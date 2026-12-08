@@ -215,7 +215,9 @@ struct CloudBanner: View {
     private func banner(_ text: String, tone: Tone, button: String?, action: @escaping () -> Void) -> some View {
         HStack(spacing: 12) {
             Circle().fill(tone.text).frame(width: 6, height: 6)
-            Text(text).font(.geist(13)).foregroundStyle(Theme.textPrimary).fixedSize(horizontal: false, vertical: true)
+            // No fixedSize here: while the split view measures its minimum, a narrow proposal
+            // would make the text one word per line and the window content taller than the window.
+            Text(text).font(.geist(13)).foregroundStyle(Theme.textPrimary).lineLimit(2).layoutPriority(1)
             Spacer()
             if let button { Button(button, action: action).lizardButton(.secondary, .small) }
         }

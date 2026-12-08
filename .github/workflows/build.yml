@@ -37,6 +37,24 @@ jobs:
           path: dist/Lizard-Bot.zip
           if-no-files-found: error
 
+      # What the first screen looks like on a real Mac (signed out: the sign-in page).
+      - name: Screenshot
+        continue-on-error: true
+        run: |
+          open "dist/Lizard Bot.app"
+          sleep 8
+          osascript -e 'tell application "System Events" to set frontmost of (first process whose name is "LizardBot") to true' || true
+          sleep 2
+          screencapture -x dist/screen.png
+          pkill -x LizardBot || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshot
+          path: dist/screen.png
+          if-no-files-found: ignore
+
       - name: Release
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         env:

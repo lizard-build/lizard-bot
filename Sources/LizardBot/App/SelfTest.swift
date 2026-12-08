@@ -89,6 +89,9 @@ enum SelfTest {
         }
         await step("open-textedit", "mac_open", ["target": "TextEdit"])
         try? await Task.sleep(nanoseconds: 2_000_000_000)
+        // Typing goes to the app in front; this app's own window may have taken it at launch.
+        await step("activate-textedit", "mac_applescript", ["script": "tell application \"TextEdit\" to activate"])
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
         await step("key-new-doc", "mac_key", ["key": "cmd+n"])
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         await step("type", "mac_type", ["text": "Typed by Lizard Bot"])

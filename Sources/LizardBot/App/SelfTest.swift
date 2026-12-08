@@ -89,12 +89,10 @@ enum SelfTest {
         }
         await step("open-textedit", "mac_open", ["target": "TextEdit"])
         try? await Task.sleep(nanoseconds: 2_000_000_000)
-        // Typing goes to the app in front; this app's own window may have taken it at launch.
-        await step("activate-textedit", "mac_applescript", ["script": "tell application \"TextEdit\" to activate"])
+        // This app is in front (it just launched): `app` makes it hand the keys to TextEdit.
+        await step("key-new-doc", "mac_key", ["key": "cmd+n", "app": "TextEdit"])
         try? await Task.sleep(nanoseconds: 1_000_000_000)
-        await step("key-new-doc", "mac_key", ["key": "cmd+n"])
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
-        await step("type", "mac_type", ["text": "Typed by Lizard Bot"])
+        await step("type", "mac_type", ["text": "Typed by Lizard Bot", "app": "TextEdit"])
         // cmd+n opened a second document; the text is in one of them.
         await step("typed-check", "mac_applescript", ["script": "tell application \"TextEdit\" to get text of every document"]) {
             str($0, "result").contains("Typed by Lizard Bot") ? nil : "TextEdit has \(str($0, "result"))"

@@ -984,6 +984,7 @@ const HINT: &str = "You run in the user's Lizard Bot sandbox, a Linux machine in
 The mcp__mac__* tools act on that Mac, not on this sandbox: shell runs zsh there, applescript runs AppleScript or JavaScript for Automation, screenshot / click / drag / scroll / type / key see and drive the screen (click with the pixel coordinates of the last screenshot), open opens URLs, files and apps, apps lists displays, apps and windows, clipboard reads or writes the clipboard, file_get copies a file from the Mac into this sandbox and file_put copies one back. \
 The mcp__browser__browser_* tools drive Chrome on the same Mac through AppleScript: tabs, page text, snapshot with @refs, clicks, typing, navigation and screenshots; there are no console or network logs. \
 Files and programs on the Mac are not in this sandbox, and the reverse. Prefer shell and applescript when an app can be scripted; use the screen tools for the rest. \
+Keys and clicks go to the app in front, which is often Lizard Bot itself: pass app to type, key and click to bring the right app forward first. \
 The user may approve or refuse each action on the Mac; a refusal is final for that action. Never run a destructive command on the Mac (deleting files, changing system settings, sending messages or mail) unless the user asked for exactly that. \
 When the Mac is not connected those tools fail at once: continue with what you can do here and say what you could not. \
 Only /workspace (and ~/.claude, ~/.config, ~/.ssh) survive if this sandbox is replaced; keep projects in /workspace.";

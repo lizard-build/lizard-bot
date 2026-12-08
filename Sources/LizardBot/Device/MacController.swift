@@ -105,9 +105,9 @@ final class MacController: @unchecked Sendable {
             }
             return text + onDisplay(args)
         case "mac_type":
-            return "Type \"\(clip(args.argString("text") ?? "", 60))\""
+            return "Type \"\(clip(args.argString("text") ?? "", 60))\"" + inApp(args)
         case "mac_key":
-            return "Press \(args.argString("key") ?? "")"
+            return "Press \(args.argString("key") ?? "")" + inApp(args)
         case "mac_open":
             let target = clip(args.argString("target") ?? "", 200)
             if let app = nonEmpty(args.argString("app")) { return "Open \(target) in \(app)" }
@@ -137,6 +137,10 @@ final class MacController: @unchecked Sendable {
 
     /// Ops that only look. The app may run these without asking. Copying a file to the cloud is
     /// not one of them: it would let Claude take any file (~/.ssh too) without a word.
+    private static func inApp(_ args: JSONValue) -> String {
+        nonEmpty(args.argString("app")).map { " in \($0)" } ?? ""
+    }
+
     static func isReadOnly(op: String, args: JSONValue) -> Bool {
         switch op {
         case "mac_screenshot", "mac_apps": return true
@@ -465,6 +469,7 @@ final class MacController: @unchecked Sendable {
         let (downType, upType, button) = try Self.mouseButton(args.argString("button") ?? "left")
         let point = try await screenPoint(x: x, y: y, display: args.argInt("display"))
         try await Self.requireAccessibility()
+        try await Self.makeWay(for: args.argString("app"), stepBack: false)
 
         let source = CGEventSource(stateID: .hidSystemState)
         Self.postMouse(.mouseMoved, at: point, button: .left, source: source)
@@ -485,6 +490,7 @@ final class MacController: @unchecked Sendable {
               let toX = args.argNumber("toX"), let toY = args.argNumber("toY") else {
             throw MacError("mac_drag needs fromX, fromY, toX and toY.")
         }
+        try await Self.makeWay(for: args.argString("app"), stepBack: false)
         let display = args.argInt("display")
         let start = try await screenPoint(x: fromX, y: fromY, display: display)
         let end = try await screenPoint(x: toX, y: toY, display: display)
@@ -514,6 +520,7 @@ final class MacController: @unchecked Sendable {
         guard dx != 0 || dy != 0 else {
             throw MacError("mac_scroll needs dy (lines, positive scrolls down) or dx (lines, positive scrolls right).")
         }
+        try await Self.makeWay(for: args.argString("app"), stepBack: false)
         let x = args.argNumber("x"), y = args.argNumber("y")
         guard (x == nil) == (y == nil) else { throw MacError("mac_scroll needs both x and y, or neither.") }
         var point: CGPoint?
@@ -571,6 +578,7 @@ final class MacController: @unchecked Sendable {
         guard let text = args.argString("text") else { throw MacError("mac_type needs `text`.") }
         if text.isEmpty { return .success(["typed": 0]) }
         try await Self.requireAccessibility()
+        try await Self.makeWay(for: args.argString("app"), stepBack: true)
 
         let source = CGEventSource(stateID: .hidSystemState)
         for piece in Self.typingPieces(text) {
@@ -634,6 +642,7 @@ final class MacController: @unchecked Sendable {
                 + "PageDown, Home, F5, a, 7, /, cmd+c, cmd+shift+t, ctrl+a, option+Left, cmd+Space.")
         }
         try await Self.requireAccessibility()
+        try await Self.makeWay(for: args.argString("app"), stepBack: true)
         await Self.postKey(press.code, flags: press.flags, source: CGEventSource(stateID: .hidSystemState))
         return .success(["pressed": .string(key)])
     }
@@ -647,6 +656,34 @@ final class MacController: @unchecked Sendable {
         down.post(tap: .cghidEventTap)
         await pause(20)
         up.post(tap: .cghidEventTap)
+    }
+
+    /// Keys go to the app in front. That is often Lizard Bot itself (the user just wrote to it),
+    /// and since macOS 14 a background process (osascript, open) may bring another app forward
+    /// only when the front app yields. So this app yields: to `app` when one is named, else (for
+    /// keys) it steps back so the app the user had in front gets the keys.
+    @MainActor private static func makeWay(for appName: String?, stepBack: Bool) async throws {
+        if let name = appName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            guard let target = runningApp(named: name) else {
+                throw MacError("\(name) is not running. Open it with mac_open first.")
+            }
+            NSApp.yieldActivation(to: target)
+            target.activate()
+            for _ in 0..<20 where !target.isActive { try? await Task.sleep(nanoseconds: 100_000_000) }
+            return
+        }
+        if stepBack, NSApp.isActive {
+            NSApp.hide(nil)
+            try? await Task.sleep(nanoseconds: 400_000_000)
+        }
+    }
+
+    /// A running app by name or bundle id, exact first, then by a part of the name.
+    @MainActor private static func runningApp(named name: String) -> NSRunningApplication? {
+        let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+        let want = name.lowercased()
+        return apps.first { $0.localizedName?.lowercased() == want || $0.bundleIdentifier?.lowercased() == want }
+            ?? apps.first { ($0.localizedName?.lowercased() ?? "").contains(want) }
     }
 
     private static func requireAccessibility() async throws {
@@ -683,6 +720,15 @@ final class MacController: @unchecked Sendable {
         guard out.exitCode == 0, !out.timedOut else {
             let detail = out.stderrText.trimmingCharacters(in: .whitespacesAndNewlines)
             throw MacError(detail.isEmpty ? "open failed with exit code \(out.exitCode)." : detail)
+        }
+        // `open` runs in the background, so macOS may leave this app in front: hand the front over.
+        if let i = arguments.firstIndex(of: "-a"), i + 1 < arguments.count {
+            let name = arguments[i + 1]
+            for _ in 0..<30 {
+                if await MainActor.run(body: { Self.runningApp(named: name) != nil }) { break }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            try? await Self.makeWay(for: name, stepBack: false)
         }
         return .success(["opened": .string(target)])
     }

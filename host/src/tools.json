@@ -402,6 +402,10 @@
      },
      "display": {
       "type": "number"
+     },
+     "app": {
+      "type": "string",
+      "description": "Bring this app to the front first (its name, e.g. \"TextEdit\"). Keys and clicks go to the app in front."
      }
     },
     "required": [
@@ -431,6 +435,10 @@
      },
      "display": {
       "type": "number"
+     },
+     "app": {
+      "type": "string",
+      "description": "Bring this app to the front first (its name, e.g. \"TextEdit\"). Keys and clicks go to the app in front."
      }
     },
     "required": [
@@ -462,6 +470,10 @@
      },
      "display": {
       "type": "number"
+     },
+     "app": {
+      "type": "string",
+      "description": "Bring this app to the front first (its name, e.g. \"TextEdit\"). Keys and clicks go to the app in front."
      }
     },
     "required": [],
@@ -470,12 +482,16 @@
   },
   {
    "name": "type",
-   "description": "Type text into the focused field on the Mac.",
+   "description": "Type text into the focused field on the Mac. Pass app to make sure it reaches that app: keys go to whatever is in front.",
    "inputSchema": {
     "type": "object",
     "properties": {
      "text": {
       "type": "string"
+     },
+     "app": {
+      "type": "string",
+      "description": "Bring this app to the front first (its name, e.g. \"TextEdit\"). Keys and clicks go to the app in front."
      }
     },
     "required": [
@@ -486,12 +502,16 @@
   },
   {
    "name": "key",
-   "description": "Press a key or chord on the Mac, e.g. \"Return\", \"Escape\", \"cmd+c\", \"cmd+shift+4\", \"Down\".",
+   "description": "Press a key or chord on the Mac, e.g. \"Return\", \"Escape\", \"cmd+c\", \"cmd+shift+4\", \"Down\". Pass app to make sure it reaches that app: keys go to whatever is in front.",
    "inputSchema": {
     "type": "object",
     "properties": {
      "key": {
       "type": "string"
+     },
+     "app": {
+      "type": "string",
+      "description": "Bring this app to the front first (its name, e.g. \"TextEdit\"). Keys and clicks go to the app in front."
      }
     },
     "required": [

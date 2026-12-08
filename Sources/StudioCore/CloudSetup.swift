@@ -30,6 +30,8 @@ public final class CloudSetup: @unchecked Sendable {
     public static let region = "us-east-1"
     public static let port = 8790
     public static let releases = "https://github.com/lizard-build/lizard-bot/releases"
+    /// The sandbox template (and snapshot name) with everything Lizard Bot needs baked in.
+    public static let template = "lizard-bot"
 
     public let api: LizardAPI
     private let lock = NSLock()
@@ -170,14 +172,16 @@ public final class CloudSetup: @unchecked Sendable {
             "name": .string(Self.volume), "sizeGb": 50, "getOrCreate": true, "region": .string(Self.region),
         ])
         let size = state.size ?? "medium"
+        let image = try await bestImage()
         var body: [String: JSONValue] = [
-            "projectId": .string(pid), "template": "claude", "size": .string(size), "region": .string(Self.region),
+            "projectId": .string(pid), "size": .string(size), "region": .string(Self.region),
             "timeoutMs": 7_200_000, "onTimeout": "pause", "volumeName": .string(Self.volume),
             "metadata": ["lizardBot": "host"],
             // The sandbox's own key lets the host pause it when idle and renew its lifetime.
             // Lizard gives one only to a sign-in that is not an OAuth app's.
             "withSessionKey": true,
         ]
+        for (k, v) in image { body[k] = v }
         let deadline = Date().addingTimeInterval(7 * 60)
         while true {
             do {
@@ -195,6 +199,23 @@ public final class CloudSetup: @unchecked Sendable {
                 throw e
             }
         }
+    }
+
+    /// What the sandbox starts from: the platform's `lizard-bot` template (Chrome, Node, Python,
+    /// Rust, the coding agents and this app's host), else a snapshot named `lizard-bot` that the
+    /// account made of the same, else the `claude` template (the host is installed at setup).
+    func bestImage() async throws -> [String: JSONValue] {
+        let templates = (try? await api.call("GET", "/api/sandbox-templates?region=\(Self.region)"))?.array ?? []
+        if templates.contains(where: { $0.string == Self.template }) { return ["template": .string(Self.template)] }
+        let snapshots = (try? await api.call("GET", "/api/sandbox-snapshots"))?.array ?? []
+        let mine = snapshots.filter {
+            $0["name"]?.string == Self.template && $0["region"]?.string == Self.region
+                && ["ready", "warming"].contains($0["status"]?.string ?? "")
+        }
+        if let snap = (mine.first { $0["accountWide"]?.bool == true } ?? mine.first)?["id"]?.string {
+            return ["snapshotId": .string(snap)]
+        }
+        return ["template": "claude"]
     }
 
     func waitRunning(_ id: String) async throws -> JSONValue {
@@ -274,8 +295,13 @@ public final class CloudSetup: @unchecked Sendable {
           fs.writeFileSync(f,JSON.stringify(j,null,2))' "$HOME/.claude.json" 2>/dev/null || true
         want='\(safeVersion)'
         if [ "$want" = dev ] || [ "$(cat "$B/bin/.version" 2>/dev/null)" != "$want" ] || [ ! -x "$B/bin/lizard-bot-host" ]; then
-          curl -fsSL --retry 3 -m 180 '\(url)' -o "$B/bin/lizard-bot-host.new" \\
-            || curl -fsSL --retry 3 -m 180 '\(releases)/latest/download/lizard-bot-host-x86_64-linux' -o "$B/bin/lizard-bot-host.new"
+          # The lizard-bot template carries a host; use it when it is this version.
+          if [ "$want" != dev ] && [ "$(cat /usr/local/share/lizard-bot-host.version 2>/dev/null)" = "$want" ]; then
+            cp /usr/local/bin/lizard-bot-host "$B/bin/lizard-bot-host.new"
+          else
+            curl -fsSL --retry 3 -m 180 '\(url)' -o "$B/bin/lizard-bot-host.new" \\
+              || curl -fsSL --retry 3 -m 180 '\(releases)/latest/download/lizard-bot-host-x86_64-linux' -o "$B/bin/lizard-bot-host.new"
+          fi
           chmod 755 "$B/bin/lizard-bot-host.new"
           mv "$B/bin/lizard-bot-host.new" "$B/bin/lizard-bot-host"
           echo "$want" > "$B/bin/.version"

@@ -35,6 +35,8 @@ Two halves, both in this repository:
   - `serve`: the WebSocket for the app (`/bot?k=<key>`, one client at a time), one `claude` process per chat driven with stream-json, Claude's permission asks, a replay of the running turn for an app that reconnects, history from Claude's session files, Claude sign-in, the model list, cloud folders and git clone. It pauses the sandbox after 30 idle minutes and keeps a two-hour "pause, never delete" lifetime.
   - `mcp`: the MCP servers `mac` and `browser` that Claude starts for each chat. A tool call goes to the daemon over a Unix socket, then to the app as a `browser` frame (`mac_<tool>` or a browser op); file copies move in chunks.
 
+The sandbox starts from the `lizard-bot` template where the region has it: Chrome, Node, Python with uv, Rust, Claude Code, Codex, Gemini CLI, Grok and the host come with it, and the app copies that host instead of downloading it when the versions match. Until then the app uses a snapshot named `lizard-bot` from your account, if you made one, else the `claude` template.
+
 Claude's tools on the Mac:
 
 | Tool | What it does on the Mac |

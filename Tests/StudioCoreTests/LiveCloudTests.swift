@@ -37,4 +37,20 @@ final class LiveCloudTests: XCTestCase {
         let me = try await cloud.api.call("GET", "/api/auth/me")
         print("SIGNED IN AS", me["username"]?.string ?? "?", "kind", await auth.current?.kind.rawValue ?? "?")
     }
+    /// With LIZARD_TEST_KEY and LIZARD_TEST_IMAGE: which image a new sandbox would start from for
+    /// this account, and (with LIZARD_TEST_SCRIPT_OUT) the setup script for that sandbox, to run by hand.
+    func testBestImage() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let key = env["LIZARD_TEST_KEY"], env["LIZARD_TEST_IMAGE"] != nil else { throw XCTSkip("no key") }
+        let auth = LizardAuth(credentials: LizardCredentials(kind: .apiKey, accessToken: key)) { _ in }
+        let cloud = CloudSetup(api: LizardAPI(auth: auth), state: CloudState()) { _ in }
+        let image = try await cloud.bestImage()
+        print("BEST IMAGE", JSONValue.object(image).jsonText())
+        XCTAssertFalse(image.isEmpty)
+        if let file = env["LIZARD_TEST_SCRIPT_OUT"] {
+            let script = CloudSetup.setupScript(sandbox: env["LIZARD_TEST_SANDBOX"] ?? "test", version: env["LIZARD_TEST_HOST_VERSION"] ?? "dev",
+                                                api: LizardAuth.base.absoluteString)
+            try script.write(toFile: file, atomically: true, encoding: .utf8)
+        }
+    }
 }

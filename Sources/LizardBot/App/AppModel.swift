@@ -70,11 +70,11 @@ final class AppModel: ObservableObject {
         client.onTurnEnded = { [weak self] chat, result in self?.turnEnded(chat, result) }
 
         startIdleWatch()
-        if ProcessInfo.processInfo.environment["LIZARD_BOT_DEMO"] == "1" { loadDemo(); return }
+        if CommandLine.arguments.contains("--demo") || ProcessInfo.processInfo.environment["LIZARD_BOT_DEMO"] == "1" { loadDemo(); return }
         if creds != nil { connect() }
     }
 
-    /// LIZARD_BOT_DEMO=1: a signed-in look with sample chats and no network (CI screenshots).
+    /// --demo (or LIZARD_BOT_DEMO=1): a signed-in look with sample chats and no network (CI screenshots).
     private func loadDemo() {
         account = .signedIn("demo")
         func ev(_ s: String) -> JSONValue { (try? JSONValue.parse(s)) ?? .null }

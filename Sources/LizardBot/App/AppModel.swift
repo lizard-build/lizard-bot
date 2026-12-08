@@ -70,7 +70,42 @@ final class AppModel: ObservableObject {
         client.onTurnEnded = { [weak self] chat, result in self?.turnEnded(chat, result) }
 
         startIdleWatch()
+        if ProcessInfo.processInfo.environment["LIZARD_BOT_DEMO"] == "1" { loadDemo(); return }
         if creds != nil { connect() }
+    }
+
+    /// LIZARD_BOT_DEMO=1: a signed-in look with sample chats and no network (CI screenshots).
+    private func loadDemo() {
+        account = .signedIn("demo")
+        func ev(_ s: String) -> JSONValue { (try? JSONValue.parse(s)) ?? .null }
+        let other = client.newChat(cwd: "/workspace", mode: "default")
+        client.rename(other, to: "What's on my screen right now?")
+        let c = client.newChat(cwd: "/workspace/downloads-cleanup", mode: "default")
+        client.rename(c, to: "Tidy up my Downloads folder")
+        c.transcript.addUser("Tidy up my Downloads folder by file type")
+        for e in [
+            #"{"type":"assistant","message":{"id":"d1","content":[{"type":"text","text":"I'll look at what's in **Downloads** first, then sort it into folders."},{"type":"tool_use","id":"t1","name":"mcp__mac__shell","input":{"command":"ls ~/Downloads | head -40"}}]}}"#,
+            #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"invoice-0412.pdf
+screenshot 2026-12-01.png
+lizard-promo.mp4
+notes.zip"}]}}"#,
+            #"{"type":"assistant","message":{"id":"d2","content":[{"type":"text","text":"There are 4 kinds of files:
+
+- PDFs (12)
+- Images (31)
+- Videos (3)
+- Archives (7)
+
+This moves them into folders by type:
+
+```sh
+cd ~/Downloads && mkdir -p PDFs Images Videos Archives
+mv *.pdf PDFs/ && mv *.png *.jpg Images/
+```"},{"type":"tool_use","id":"t2","name":"mcp__mac__shell","input":{"command":"cd ~/Downloads && mkdir -p PDFs Images Videos Archives && mv *.pdf PDFs/"}}]}}"#,
+        ] { c.transcript.apply(event: ev(e)) }
+        deviceAsks.append(DeviceAsk(chatId: c.id, op: "mac_shell", args: .object([:]),
+                                    summary: "Run in ~/Downloads: mkdir -p PDFs Images Videos Archives && mv *.pdf PDFs/") { _ in })
+        selectedChatId = c.id
     }
 
     var selectedChat: Chat? { client.chat(selectedChatId) }

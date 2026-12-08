@@ -64,7 +64,7 @@ struct SignInView: View {
                                 Text("Sign in with Lizard")
                             }
                         }
-                        .lizardButton(.secondary, .field, fullWidth: true)
+                        .lizardButton(.secondary, .provider, fullWidth: true)
                         .keyboardShortcut(.defaultAction)
                         Button("Use an API key instead") { useKey = true; model.signInError = nil }
                             .buttonStyle(LinkButtonStyle())

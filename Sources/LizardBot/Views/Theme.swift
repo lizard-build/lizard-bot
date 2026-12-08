@@ -82,7 +82,7 @@ extension Font {
 /// Primary (emerald), secondary (#2E2E2E), danger (red) and ghost buttons in the four sizes.
 struct LizardButtonStyle: ButtonStyle {
     enum Kind { case primary, secondary, danger, ghost }
-    enum Size { case mini, small, regular, large, field }
+    enum Size { case mini, small, regular, large, field, provider }
 
     var kind: Kind = .secondary
     var size: Size = .regular
@@ -120,10 +120,10 @@ private struct LizardButtonBody: View {
     }
 
     private var height: CGFloat {
-        switch size { case .mini: return 24; case .small: return 32; case .regular: return 36; case .large: return 40; case .field: return 44 }
+        switch size { case .mini: return 24; case .small: return 32; case .regular: return 36; case .large: return 40; case .field: return 44; case .provider: return 52 }
     }
     private var padding: CGFloat {
-        switch size { case .mini: return 8; case .small: return 12; case .regular: return 16; case .large, .field: return 24 }
+        switch size { case .mini: return 8; case .small: return 12; case .regular: return 16; case .large, .field, .provider: return 24 }
     }
     private var radius: CGFloat { size == .mini ? 4 : 8 }
 
@@ -263,14 +263,17 @@ struct GradientCardBackground: View {
 /// The soft emerald-to-gold glow along the bottom edge of the sign-in page.
 struct WaveGlow: View {
     var height: CGFloat = 400
-    var opacity: Double = 0.25
+    var opacity: Double = 0.27
 
     var body: some View {
+        // Tuned against lizard.build/login at the same window size: SwiftUI's blur spreads less
+        // than CSS blur(120px), and the gold half below the edge bleeds up more.
         GeometryReader { g in
             Capsule()
-                .fill(LinearGradient(colors: [Theme.emerald, Theme.gold], startPoint: .top, endPoint: .bottom))
+                .fill(LinearGradient(stops: [.init(color: Theme.emerald, location: 0), .init(color: Theme.emerald, location: 0.4),
+                                             .init(color: Theme.gold, location: 1)], startPoint: .top, endPoint: .bottom))
                 .frame(width: g.size.width, height: height)
-                .blur(radius: 120)
+                .blur(radius: 160)
                 .opacity(opacity)
                 .position(x: g.size.width / 2, y: g.size.height)
         }

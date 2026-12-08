@@ -13,13 +13,10 @@ struct RootView: View {
             case .signedOut:
                 SignInView()
             case .signedIn:
-                NavigationSplitView {
-                    Sidebar()
-                        .navigationSplitViewColumnWidth(min: 220, ideal: 264, max: 360)
-                        .toolbar(removing: .sidebarToggle)
-                        .toolbarBackground(Theme.bgPrimary, for: .windowToolbar)
-                        .toolbarBackground(.visible, for: .windowToolbar)
-                } detail: {
+                // A fixed sidebar rather than NavigationSplitView: on macOS that ignored the
+                // column width and brought its own sidebar material and toolbar.
+                HStack(spacing: 0) {
+                    Sidebar().frame(width: 264)
                     VStack(spacing: 0) {
                         CloudBanner()
                         if let chat = model.selectedChat {
@@ -28,9 +25,8 @@ struct RootView: View {
                             EmptyChatView()
                         }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Theme.bgPrimary.ignoresSafeArea())
-                    .toolbarBackground(Theme.bgPrimary, for: .windowToolbar)
-                    .toolbarBackground(.visible, for: .windowToolbar)
                 }
             }
         }

@@ -47,6 +47,8 @@ final class AppModel: ObservableObject {
     private var connecting = false
     /// The last failure needs the user (a plan, an API key): don't retry it on a timer.
     private var stuck = false
+    /// Sample chats, no network (--demo).
+    private var demo = false
     private var lastActivity = Date()
 
     private init() {
@@ -76,7 +78,7 @@ final class AppModel: ObservableObject {
 
     /// --demo (or LIZARD_BOT_DEMO=1): a signed-in look with sample chats and no network (CI screenshots).
     private func loadDemo() {
-        NSLog("Lizard Bot: demo mode")
+        demo = true
         account = .signedIn("demo")
         func ev(_ s: String) -> JSONValue { (try? JSONValue.parse(s)) ?? .null }
         let other = client.newChat(cwd: "/workspace", mode: "default")
@@ -155,7 +157,7 @@ final class AppModel: ObservableObject {
     // MARK: cloud connection
 
     func connect() {
-        guard !connecting else { return }
+        guard !connecting, !demo else { return }
         stuck = false
         reconnectTask?.cancel()
         connecting = true

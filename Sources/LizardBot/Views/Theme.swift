@@ -263,14 +263,14 @@ struct GradientCardBackground: View {
 /// The soft emerald-to-gold glow along the bottom edge of the sign-in page.
 struct WaveGlow: View {
     var height: CGFloat = 400
-    var opacity: Double = 0.27
+    var opacity: Double = 0.29
 
     var body: some View {
         // Tuned against lizard.build/login at the same window size: SwiftUI's blur spreads less
         // than CSS blur(120px), and the gold half below the edge bleeds up more.
         GeometryReader { g in
             Capsule()
-                .fill(LinearGradient(stops: [.init(color: Theme.emerald, location: 0), .init(color: Theme.emerald, location: 0.4),
+                .fill(LinearGradient(stops: [.init(color: Theme.emerald, location: 0), .init(color: Theme.emerald, location: 0.2),
                                              .init(color: Theme.gold, location: 1)], startPoint: .top, endPoint: .bottom))
                 .frame(width: g.size.width, height: height)
                 .blur(radius: 160)

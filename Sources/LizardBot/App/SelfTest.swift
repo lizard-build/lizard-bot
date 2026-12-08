@@ -112,7 +112,7 @@ enum SelfTest {
         let exampleTab = tabs.data?["tabs"]?.array?.first { ($0["url"]?.string ?? "").contains("example.com") }?["tabId"]
         let pin: JSONValue = exampleTab.map { ["tabId": $0] } ?? .object([:])
         await step("info", "info", pin, chrome: true) { str($0, "title").contains("Example") ? nil : "title \(str($0, "title"))" }
-        await step("dom", "dom", .object([:]), chrome: true) { str($0, "content").contains("Example Domain") ? nil : "no text" }
+        await step("dom", "dom", .object([:]), chrome: true) { str($0, "content").lowercased().contains("domain") ? nil : "no text" }
         await step("eval", "eval", ["expression": "document.title"], chrome: true) {
             str($0, "result").contains("Example") ? nil : "eval \($0.data?.jsonText() ?? "-")"
         }

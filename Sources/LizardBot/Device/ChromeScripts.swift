@@ -104,6 +104,14 @@ function main(P) {
   return r;
 }
 
+// Chrome's scripting gives tab and window ids as numbers or, in newer builds, as strings of
+// digits. The host and the tools want integers, so ids go out as numbers and are compared as text.
+function num(x) {
+  var n = Number(x);
+  return typeof x === "string" && x !== "" && !isNaN(n) ? n : x;
+}
+function sameId(a, b) { return String(a) === String(b); }
+
 function listTabs(app) {
   var wins = app.windows(), tabs = [], activeTabId = null;
   for (var i = 0; i < wins.length; i++) {
@@ -112,10 +120,10 @@ function listTabs(app) {
       var wid = w.id(), ids = w.tabs.id(), titles = w.tabs.title(), urls = w.tabs.url();
       var active = w.activeTabIndex() - 1;
       for (var k = 0; k < ids.length; k++) {
-        tabs.push({ tabId: ids[k], windowId: wid, title: titles[k] || "", url: urls[k] || "",
+        tabs.push({ tabId: num(ids[k]), windowId: num(wid), title: titles[k] || "", url: urls[k] || "",
           active: k === active, pinned: false, audible: false });
       }
-      if (i === 0 && active >= 0 && active < ids.length) activeTabId = ids[active];
+      if (i === 0 && active >= 0 && active < ids.length) activeTabId = num(ids[active]);
     } catch (e) {
       // The window closed while we read it.
     }
@@ -135,7 +143,7 @@ function openTab(app, P) {
     if (!w) return { ok: false, error: "Could not open a " + P.app + " window." };
     var first = w.activeTab();
     first.url = P.url;
-    id = first.id();
+    id = num(first.id());
   } else {
     w = wins[0];
     var previous = w.activeTabIndex(), before = w.tabs.id();
@@ -145,12 +153,12 @@ function openTab(app, P) {
       if (before.indexOf(after[k]) < 0) { index = k; break; }
     }
     if (index < 0) return { ok: false, error: P.app + " did not open the tab." };
-    id = after[index];
+    id = num(after[index]);
     // A new tab becomes active; put the user's tab back unless asked not to.
     if (P.active) { if (w.activeTabIndex() !== index + 1) w.activeTabIndex = index + 1; }
     else if (w.activeTabIndex() !== previous) w.activeTabIndex = previous;
   }
-  return { ok: true, data: { tabId: id, windowId: w.id(), url: P.url } };
+  return { ok: true, data: { tabId: id, windowId: num(w.id()), url: P.url } };
 }
 
 // An explicit tabId must exist; otherwise the chat's pinned tab, else the front window's active tab.
@@ -164,7 +172,7 @@ function resolveTab(app, P) {
   if (!wins.length) return { ok: false, code: "no_active_tab" };
   var w = wins[0], ids = w.tabs.id(), i = w.activeTabIndex() - 1;
   if (i < 0 || i >= ids.length) return { ok: false, code: "no_active_tab" };
-  return { ok: true, win: w, id: ids[i], tab: w.tabs.byId(ids[i]) };
+  return { ok: true, win: w, id: num(ids[i]), tab: w.tabs.byId(ids[i]) };
 }
 
 function findTab(app, id) {
@@ -172,14 +180,17 @@ function findTab(app, id) {
   for (var i = 0; i < wins.length; i++) {
     var ids;
     try { ids = wins[i].tabs.id(); } catch (e) { continue; }
-    if (ids.indexOf(id) >= 0) return { ok: true, win: wins[i], id: id, tab: wins[i].tabs.byId(id) };
+    for (var k = 0; k < ids.length; k++) {
+      if (sameId(ids[k], id)) return { ok: true, win: wins[i], id: num(ids[k]), tab: wins[i].tabs.byId(ids[k]) };
+    }
   }
   return null;
 }
 
 // Makes the tab its window's active tab; true when that changed anything.
 function selectTab(t) {
-  var i = t.win.tabs.id().indexOf(t.id) + 1;
+  var ids = t.win.tabs.id(), i = 0;
+  for (var k = 0; k < ids.length; k++) if (sameId(ids[k], t.id)) { i = k + 1; break; }
   if (i < 1 || t.win.activeTabIndex() === i) return false;
   t.win.activeTabIndex = i;
   return true;

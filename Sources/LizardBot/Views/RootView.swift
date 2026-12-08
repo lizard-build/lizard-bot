@@ -6,26 +6,34 @@ struct RootView: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        switch model.account {
-        case .unknown:
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-        case .signedOut:
-            SignInView()
-        case .signedIn:
-            NavigationSplitView {
-                Sidebar()
-                    .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 360)
-            } detail: {
-                VStack(spacing: 0) {
-                    CloudBanner()
-                    if let chat = model.selectedChat {
-                        ChatView(chat: chat).id(chat.id)
-                    } else {
-                        EmptyChatView()
+        Group {
+            switch model.account {
+            case .unknown:
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .signedOut:
+                SignInView()
+            case .signedIn:
+                NavigationSplitView {
+                    Sidebar()
+                        .navigationSplitViewColumnWidth(min: 220, ideal: 264, max: 360)
+                } detail: {
+                    VStack(spacing: 0) {
+                        CloudBanner()
+                        if let chat = model.selectedChat {
+                            ChatView(chat: chat).id(chat.id)
+                        } else {
+                            EmptyChatView()
+                        }
                     }
+                    .background(Theme.bgPrimary.ignoresSafeArea())
                 }
             }
         }
+        .background(Theme.bgPrimary.ignoresSafeArea())
+        .foregroundStyle(Theme.textPrimary)
+        .font(.body14)
+        .tint(Theme.emerald)
+        .preferredColorScheme(.dark)
     }
 }
 
@@ -45,37 +53,50 @@ struct Sidebar: View {
 
     var body: some View {
         let _ = model.revision
-        List(selection: Binding(get: { model.selectedChatId }, set: { id in
-            if let c = model.client.chat(id) { model.open(c) }
-        })) {
-            Section {
-                ForEach(chats) { chat in
-                    ChatRow(chat: chat)
-                        .tag(chat.id)
-                        .contextMenu {
-                            Button("Rename…") { renaming = chat.id; newTitle = chat.info.title }
-                            Button("Copy Folder Path") {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(chat.info.cwd, forType: .string)
-                            }
-                            Divider()
-                            Button("Delete Chat", role: .destructive) {
-                                if model.selectedChatId == chat.id { model.selectedChatId = nil }
-                                model.client.deleteChat(chat)
-                            }
-                        }
+        VStack(spacing: 0) {
+            VStack(spacing: 8) {
+                Button { model.newChat() } label: {
+                    HStack(spacing: 8) { Image(systemName: "plus"); Text("New chat") }
                 }
+                .lizardButton(.primary, .regular, fullWidth: true)
+                .help("New chat (⌘N)")
+                LizardField(placeholder: "Search chats", text: $search, height: 36)
             }
-        }
-        .searchable(text: $search, placement: .sidebar, prompt: "Search chats")
-        .safeAreaInset(edge: .bottom) { CloudChip().padding(10) }
-        .toolbar {
-            ToolbarItem {
-                Button { model.newChat() } label: { Label("New Chat", systemImage: "square.and.pencil") }
-                    .help("New chat (⌘N)")
+            .padding(.horizontal, 8).padding(.top, 12).padding(.bottom, 8)
+
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    ForEach(chats) { chat in
+                        ChatRow(chat: chat, selected: chat.id == model.selectedChatId)
+                            .onTapGesture { model.open(chat) }
+                            .contextMenu {
+                                Button("Rename…") { renaming = chat.id; newTitle = chat.info.title }
+                                Button("Copy folder path") {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(chat.info.cwd, forType: .string)
+                                }
+                                Divider()
+                                Button("Delete chat", role: .destructive) {
+                                    if model.selectedChatId == chat.id { model.selectedChatId = nil }
+                                    model.client.deleteChat(chat)
+                                }
+                            }
+                    }
+                    if chats.isEmpty {
+                        Text(search.isEmpty ? "No chats yet" : "Nothing found")
+                            .font(.body12).foregroundStyle(Theme.textTertiary).padding(.top, 12)
+                    }
+                }
+                .padding(.horizontal, 8)
             }
+
+            CloudChip()
+                .padding(8)
+                .overlay(alignment: .top) { Rectangle().fill(Theme.borderPrimary).frame(height: 1) }
         }
-        .alert("Rename Chat", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+        .background(Theme.bgPrimary.ignoresSafeArea())
+        .overlay(alignment: .trailing) { Rectangle().fill(Theme.borderPrimary).frame(width: 1) }
+        .alert("Rename chat", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Title", text: $newTitle)
             Button("Save") { if let c = model.client.chat(renaming) { model.client.rename(c, to: newTitle) }; renaming = nil }
             Button("Cancel", role: .cancel) { renaming = nil }
@@ -85,28 +106,35 @@ struct Sidebar: View {
 
 struct ChatRow: View {
     let chat: Chat
+    let selected: Bool
+    @State private var hovering = false
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             Group {
                 if chat.running { ProgressView().controlSize(.mini) }
-                else if !chat.permissions.isEmpty { Image(systemName: "hand.raised.fill").foregroundStyle(.orange) }
-                else if chat.unread { Circle().fill(Color.accentColor).frame(width: 7, height: 7) }
-                else { Circle().fill(.clear).frame(width: 7, height: 7) }
+                else if !chat.permissions.isEmpty { Circle().fill(Theme.yellow).frame(width: 6, height: 6) }
+                else if chat.unread { Circle().fill(Theme.emerald).frame(width: 6, height: 6) }
+                else { Color.clear.frame(width: 6, height: 6) }
             }
-            .frame(width: 14)
+            .frame(width: 12)
             VStack(alignment: .leading, spacing: 2) {
-                Text(chat.info.title).lineLimit(1)
+                Text(chat.info.title).font(.body14).lineLimit(1)
+                    .foregroundStyle(selected || hovering ? Theme.textPrimary : Theme.textSecondary)
                 HStack(spacing: 4) {
-                    if chat.info.fromBrowser { Image(systemName: "globe").font(.caption2) }
+                    if chat.info.fromBrowser { Image(systemName: "globe").font(.system(size: 9)) }
                     Text(folderName(chat.info.cwd)).lineLimit(1)
                     Text("·")
-                    Text(chat.info.updatedAt, style: .relative)
+                    Text(chat.info.updatedAt, style: .relative).lineLimit(1)
                 }
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.body10).foregroundStyle(Theme.textTertiary)
             }
+            Spacer(minLength: 0)
         }
-        .padding(.vertical, 2)
+        .padding(.horizontal, 8).padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: 8).fill(selected || hovering ? Theme.hover : .clear))
+        .contentShape(RoundedRectangle(cornerRadius: 8))
+        .onHover { hovering = $0 }
     }
 }
 
@@ -120,22 +148,22 @@ struct CloudChip: View {
     var body: some View {
         let _ = model.revision
         HStack(spacing: 8) {
-            Circle().fill(color).frame(width: 8, height: 8)
-            Text(text).font(.caption).lineLimit(1)
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(text).font(.body12).foregroundStyle(Theme.textSecondary).lineLimit(1)
             Spacer()
-            SettingsLink { Image(systemName: "gearshape") }.buttonStyle(.plain).help("Settings")
+            SettingsLink { Image(systemName: "gearshape").font(.system(size: 13)) }
+                .buttonStyle(.plain).foregroundStyle(Theme.textSecondary).help("Settings")
         }
-        .padding(.horizontal, 10).padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.5)))
+        .padding(.horizontal, 8).frame(height: 32)
     }
 
     private var color: Color {
         switch model.client.phase {
-        case .connected: return .green
-        case .connecting: return .yellow
-        case .idle: return .gray
-        case .takenOver: return .blue
-        case .failed: return .red
+        case .connected: return Theme.emerald
+        case .connecting: return Theme.yellow
+        case .idle: return Theme.textTertiary
+        case .takenOver: return Theme.blue
+        case .failed: return Theme.red
         }
     }
 
@@ -161,41 +189,45 @@ struct CloudBanner: View {
         switch model.client.phase {
         case .takenOver:
             banner("Your cloud chats are open in Lizard Studio in Chrome. Only one app holds them at a time.",
-                   icon: "globe", button: "Use Here") { model.useHere() }
+                   tone: .blue, button: "Use here") { model.useHere() }
         case .failed(let text):
-            banner(text, icon: "exclamationmark.triangle.fill", button: "Retry") { model.connect() }
+            banner(text, tone: .red, button: "Retry") { model.connect() }
         case .idle:
-            banner("The cloud is asleep. It wakes when you send a message.", icon: "moon.zzz", button: "Wake Now") { model.connect() }
+            banner("The cloud is asleep. It wakes when you send a message.", tone: .neutral, button: "Wake now") { model.connect() }
         case .connected:
             if let v = model.client.hostVersion, v < 47 {
                 banner("Your cloud runs Lizard Studio host v\(v), without the Mac tools. Chats work; Claude can't act on this Mac until the host updates.",
-                       icon: "arrow.triangle.2.circlepath", button: "Update") { model.updateHost() }
+                       tone: .yellow, button: "Update") { model.updateHost() }
             }
         case .connecting:
             EmptyView()
         }
     }
 
-    private func banner(_ text: String, icon: String, button: String?, action: @escaping () -> Void) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon)
-            Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
+    private func banner(_ text: String, tone: Tone, button: String?, action: @escaping () -> Void) -> some View {
+        HStack(spacing: 12) {
+            Circle().fill(tone.text).frame(width: 6, height: 6)
+            Text(text).font(.geist(13)).foregroundStyle(Theme.textPrimary).fixedSize(horizontal: false, vertical: true)
             Spacer()
-            if let button { Button(button, action: action) }
+            if let button { Button(button, action: action).lizardButton(.secondary, .small) }
         }
-        .padding(.horizontal, 16).padding(.vertical, 10)
-        .background(.yellow.opacity(0.12))
-        .overlay(alignment: .bottom) { Divider() }
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .background(tone.fill)
+        .overlay(alignment: .bottom) { Rectangle().fill(tone.border).frame(height: 1) }
     }
 }
 
 struct EmptyChatView: View {
     @EnvironmentObject var model: AppModel
     var body: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "bolt.horizontal.circle").font(.system(size: 44)).foregroundStyle(.secondary)
-            Text("Pick a chat or start a new one").foregroundStyle(.secondary)
-            Button("New Chat") { model.newChat() }.keyboardShortcut("n")
+        ZStack {
+            WaveGlow(opacity: 0.18)
+            VStack(spacing: 16) {
+                LizardMark(size: 40)
+                Text("Pick a chat or start a new one").font(.body14).foregroundStyle(Theme.textSecondary)
+                Button { model.newChat() } label: { HStack(spacing: 8) { Image(systemName: "plus"); Text("New chat") } }
+                    .lizardButton(.primary, .regular)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

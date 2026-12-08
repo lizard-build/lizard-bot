@@ -11,7 +11,6 @@ struct ChatView: View {
         let _ = model.revision
         VStack(spacing: 0) {
             ChatHeader(chat: chat)
-            Divider()
             if chat.transcript.messages.isEmpty, chat.historyState != .loading {
                 Greeting { model.send($0, in: chat) }
             } else {
@@ -19,6 +18,7 @@ struct ChatView: View {
             }
             Composer(chat: chat)
         }
+        .background(Theme.bgPrimary.ignoresSafeArea())
         .onAppear {
             if chat.historyState == .none, model.client.restored { model.client.loadHistory(chat) }
         }
@@ -28,33 +28,55 @@ struct ChatView: View {
     }
 }
 
+/// A 32 px secondary chip that opens a menu.
+struct ChipLabel: View {
+    let icon: String
+    let text: String
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon).font(.system(size: 11))
+            Text(text).lineLimit(1)
+            Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.textTertiary)
+        }
+        .font(.geist(12, .semibold))
+        .foregroundStyle(Theme.textPrimary)
+        .padding(.horizontal, 10).frame(height: 28)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.controlSecondary))
+    }
+}
+
 struct ChatHeader: View {
     @EnvironmentObject var model: AppModel
     let chat: Chat
     @State private var picking = false
 
-    static let modes: [(String, String)] = [
+    static let modes: [(id: String, label: String)] = [
         ("default", "Ask before acting"), ("acceptEdits", "Accept edits"), ("auto", "Auto"),
         ("plan", "Plan only"), ("bypassPermissions", "Don't ask"),
     ]
-    static let efforts: [(String?, String)] = [(nil, "Default"), ("low", "Low"), ("medium", "Medium"), ("high", "High"), ("xhigh", "Extra high"), ("max", "Max")]
+    static let efforts: [(id: String?, label: String)] = [
+        (nil, "Default"), ("low", "Low"), ("medium", "Medium"), ("high", "High"), ("xhigh", "Extra high"), ("max", "Max"),
+    ]
+
+    private var models: [ModelOption] {
+        model.client.models.isEmpty
+            ? [ModelOption(id: "default", label: "Default"), ModelOption(id: "opus", label: "Opus"),
+               ModelOption(id: "sonnet", label: "Sonnet"), ModelOption(id: "haiku", label: "Haiku")]
+            : model.client.models
+    }
 
     var body: some View {
-        HStack(spacing: 10) {
-            Text(chat.info.title).font(.headline).lineLimit(1)
+        HStack(spacing: 8) {
+            Text(chat.info.title).font(.title14).foregroundStyle(Theme.textPrimary).lineLimit(1)
             Spacer()
-            Button { picking = true } label: {
-                Label(folderName(chat.info.cwd), systemImage: "folder")
-            }
-            .disabled(chat.started)
-            .help(chat.started ? chat.info.cwd : "Folder in the cloud: \(chat.info.cwd)")
-            .popover(isPresented: $picking) { FolderPicker(chat: chat, done: { picking = false }) }
+            Button { picking = true } label: { ChipLabel(icon: "folder", text: folderName(chat.info.cwd)) }
+                .buttonStyle(.plain)
+                .disabled(chat.started)
+                .opacity(chat.started ? 0.6 : 1)
+                .help(chat.started ? chat.info.cwd : "Folder in the cloud: \(chat.info.cwd)")
+                .popover(isPresented: $picking) { FolderPicker(chat: chat, done: { picking = false }) }
 
             Menu {
-                let models = model.client.models.isEmpty
-                    ? [ModelOption(id: "default", label: "Default", description: ""), ModelOption(id: "opus", label: "Opus", description: ""),
-                       ModelOption(id: "sonnet", label: "Sonnet", description: ""), ModelOption(id: "haiku", label: "Haiku", description: "")]
-                    : model.client.models
                 ForEach(models) { m in
                     Button { model.client.configure(chat, model: .some(m.id == "default" ? nil : m.id)); model.settings.defaultModel = m.id } label: {
                         if (chat.info.model ?? "default") == m.id { Label(m.label, systemImage: "checkmark") } else { Text(m.label) }
@@ -62,31 +84,31 @@ struct ChatHeader: View {
                 }
                 Divider()
                 Menu("Effort") {
-                    ForEach(Self.efforts, id: \.1) { e in
-                        Button { model.client.configure(chat, effort: .some(e.0)) } label: {
-                            if chat.info.effort == e.0 { Label(e.1, systemImage: "checkmark") } else { Text(e.1) }
+                    ForEach(Self.efforts, id: \.label) { e in
+                        Button { model.client.configure(chat, effort: .some(e.id)) } label: {
+                            if chat.info.effort == e.id { Label(e.label, systemImage: "checkmark") } else { Text(e.label) }
                         }
                     }
                 }
             } label: {
-                Label(modelLabel, systemImage: "cpu")
+                ChipLabel(icon: "cpu", text: modelLabel)
             }
-            .fixedSize()
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
 
             Menu {
-                ForEach(Self.modes, id: \.0) { mode in
-                    Button { model.client.configure(chat, mode: mode.0); model.settings.defaultMode = mode.0 } label: {
-                        if chat.info.mode == mode.0 { Label(mode.1, systemImage: "checkmark") } else { Text(mode.1) }
+                ForEach(Self.modes, id: \.id) { mode in
+                    Button { model.client.configure(chat, mode: mode.id); model.settings.defaultMode = mode.id } label: {
+                        if chat.info.mode == mode.id { Label(mode.label, systemImage: "checkmark") } else { Text(mode.label) }
                     }
                 }
             } label: {
-                Label(Self.modes.first { $0.0 == chat.info.mode }?.1 ?? chat.info.mode, systemImage: "hand.raised")
+                ChipLabel(icon: "hand.raised", text: Self.modes.first { $0.id == chat.info.mode }?.label ?? chat.info.mode)
             }
-            .fixedSize()
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
             .help("What Claude may do in the cloud without asking. Actions on this Mac follow Settings → Mac.")
         }
-        .controlSize(.small)
-        .padding(.horizontal, 16).padding(.vertical, 9)
+        .padding(.horizontal, 16).frame(height: 48)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.borderPrimary).frame(height: 1) }
     }
 
     private var modelLabel: String {
@@ -106,43 +128,56 @@ struct FolderPicker: View {
     @State private var busy = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Folder in the cloud").font(.headline)
-            List {
-                ForEach(["/workspace"] + folders.filter { $0 != "/workspace" }, id: \.self) { f in
-                    Button { pick(f) } label: {
-                        HStack {
-                            Image(systemName: "folder")
-                            Text(f == "/workspace" ? "/workspace" : (f as NSString).lastPathComponent)
-                            Spacer()
-                            if chat.info.cwd == f { Image(systemName: "checkmark") }
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Folder in the cloud").font(.title14)
+            ScrollView {
+                VStack(spacing: 2) {
+                    ForEach(["/workspace"] + folders.filter { $0 != "/workspace" }, id: \.self) { f in
+                        Button { pick(f) } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "folder").foregroundStyle(Theme.textSecondary)
+                                Text(f == "/workspace" ? "/workspace" : (f as NSString).lastPathComponent)
+                                Spacer()
+                                if chat.info.cwd == f { Image(systemName: "checkmark").foregroundStyle(Theme.emerald) }
+                            }
+                            .font(.body14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
+                        .lizardButton(.ghost, .regular, fullWidth: true)
                     }
-                    .buttonStyle(.plain)
                 }
             }
             .frame(height: 200)
-            HStack {
-                TextField("New folder", text: $newName)
-                Button("Create") {
-                    busy = true
-                    model.client.makeFolder(newName) { path, err in busy = false; if let path { pick(path) } else { error = err } }
+            VStack(alignment: .leading, spacing: 6) {
+                FieldLabel("New folder")
+                HStack(spacing: 8) {
+                    LizardField(placeholder: "my-project", text: $newName, height: 32)
+                    Button("Create") {
+                        busy = true
+                        model.client.makeFolder(newName) { path, err in busy = false; if let path { pick(path) } else { error = err } }
+                    }
+                    .lizardButton(.secondary, .small)
+                    .disabled(newName.isEmpty || busy)
                 }
-                .disabled(newName.isEmpty || busy)
             }
-            HStack {
-                TextField("Clone a Git repository (URL)", text: $repo)
-                Button("Clone") {
-                    busy = true
-                    model.client.cloneRepo(repo) { path, err in busy = false; if let path { pick(path) } else { error = err } }
+            VStack(alignment: .leading, spacing: 6) {
+                FieldLabel("Clone a Git repository")
+                HStack(spacing: 8) {
+                    LizardField(placeholder: "https://github.com/…", text: $repo, height: 32)
+                    Button("Clone") {
+                        busy = true
+                        model.client.cloneRepo(repo) { path, err in busy = false; if let path { pick(path) } else { error = err } }
+                    }
+                    .lizardButton(.secondary, .small)
+                    .disabled(repo.isEmpty || busy)
                 }
-                .disabled(repo.isEmpty || busy)
             }
             if busy { ProgressView().controlSize(.small) }
-            if let error { Text(error).font(.caption).foregroundStyle(.red) }
+            if let error { Text(error).font(.body12).foregroundStyle(Theme.redText) }
         }
-        .padding(14)
+        .padding(16)
         .frame(width: 360)
+        .background(Theme.bgSecondary)
         .onAppear { model.client.listFolders { folders = $0 } }
     }
 
@@ -165,31 +200,49 @@ struct Greeting: View {
     ]
 
     var body: some View {
-        VStack(spacing: 22) {
-            Spacer()
-            Text("What should I do?").font(.system(size: 30, weight: .semibold))
-            Text("Claude runs in your Lizard cloud and can act on this Mac and its Chrome when you let it.")
-                .foregroundStyle(.secondary)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 10)], spacing: 10) {
-                ForEach(items, id: \.1) { item in
-                    Button { pick(item.1) } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: item.0).frame(width: 20)
-                            Text(item.1).multilineTextAlignment(.leading)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(.quaternary.opacity(0.4)))
-                    }
-                    .buttonStyle(.plain)
+        ZStack {
+            WaveGlow(opacity: 0.18)
+            VStack(spacing: 12) {
+                Spacer()
+                LizardMark(size: 36).padding(.bottom, 8)
+                Text("What should I do?").font(.title32).foregroundStyle(Theme.textPrimary)
+                Text("Claude runs in your Lizard Studio cloud and acts on this Mac and its Chrome when you let it.")
+                    .font(.body14).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center)
+                    .padding(.bottom, 20)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 8)], spacing: 8) {
+                    ForEach(items, id: \.1) { item in SuggestionCard(icon: item.0, text: item.1) { pick(item.1) } }
                 }
+                .frame(maxWidth: 720)
+                Spacer()
             }
-            .frame(maxWidth: 720)
-            Spacer()
+            .padding(24)
         }
-        .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct SuggestionCard: View {
+    let icon: String
+    let text: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: icon).font(.system(size: 13)).foregroundStyle(hovering ? Theme.emerald : Theme.textSecondary).frame(width: 18)
+                Text(text).font(.body14).foregroundStyle(Theme.textPrimary).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Theme.bgSecondary))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(hovering ? Theme.emerald.opacity(0.4) : Theme.borderPrimary))
+            .contentShape(RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.15), value: hovering)
     }
 }
 
@@ -200,9 +253,12 @@ struct Messages: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
+                LazyVStack(alignment: .leading, spacing: 20) {
                     if chat.historyState == .loading {
-                        HStack { ProgressView().controlSize(.small); Text("Loading the chat…").foregroundStyle(.secondary) }
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("Loading the chat…").font(.body12).foregroundStyle(Theme.textSecondary)
+                        }
                     }
                     ForEach(chat.transcript.messages) { m in
                         MessageView(message: m).id(m.id)
@@ -212,9 +268,10 @@ struct Messages: View {
                     Color.clear.frame(height: 1).id("end")
                 }
                 .frame(maxWidth: 820)
-                .padding(.horizontal, 24).padding(.vertical, 18)
+                .padding(.horizontal, 24).padding(.vertical, 20)
                 .frame(maxWidth: .infinity)
             }
+            .scrollContentBackground(.hidden)
             .onAppear { proxy.scrollTo("end", anchor: .bottom) }
             .onChange(of: model.revision) { _, _ in
                 withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("end", anchor: .bottom) }
@@ -223,7 +280,7 @@ struct Messages: View {
     }
 }
 
-/// "Working · 12 s", with the latest cost when a turn ended.
+/// "Working · 12 s", or how the last turn ended.
 struct StatusLine: View {
     let chat: Chat
     var body: some View {
@@ -234,10 +291,11 @@ struct StatusLine: View {
                     Text("Working · \(Int(ctx.date.timeIntervalSince(chat.turnStartedAt ?? ctx.date))) s")
                 } else if let r = chat.lastResult {
                     Image(systemName: r.isError ? "xmark.circle" : "checkmark.circle")
+                        .foregroundStyle(r.isError ? Theme.redText : Theme.emerald)
                     Text(summary(r))
                 }
             }
-            .font(.caption).foregroundStyle(.secondary)
+            .font(.body12).foregroundStyle(Theme.textTertiary)
         }
     }
 
@@ -272,20 +330,31 @@ struct AsksView: View {
     }
 }
 
+struct CardTitle: View {
+    let icon: String
+    let text: String
+    var tint: Color = Theme.emeraldText
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon).font(.system(size: 13)).foregroundStyle(tint)
+            Text(text).font(.title14).foregroundStyle(Theme.textPrimary)
+        }
+    }
+}
+
 struct DeviceAskCard: View {
     @EnvironmentObject var model: AppModel
     let ask: DeviceAsk
 
     var body: some View {
-        Card(tint: .orange) {
-            Label("Claude wants to act on this Mac", systemImage: "desktopcomputer").font(.subheadline.weight(.semibold))
-            Text(ask.summary).font(.system(.body, design: .monospaced)).textSelection(.enabled)
-                .lineLimit(8)
-            HStack {
-                Button("Allow") { model.answerDevice(ask, allow: true) }.keyboardShortcut(.defaultAction)
-                Button("Allow for This Chat") { model.answerDevice(ask, allow: true, forChat: true) }
+        Card(tone: .yellow) {
+            CardTitle(icon: "desktopcomputer", text: "Claude wants to act on this Mac", tint: Theme.yellowText)
+            CodeText(text: ask.summary)
+            HStack(spacing: 8) {
+                Button("Allow") { model.answerDevice(ask, allow: true) }.lizardButton(.primary, .small).keyboardShortcut(.defaultAction)
+                Button("Allow for this chat") { model.answerDevice(ask, allow: true, forChat: true) }.lizardButton(.secondary, .small)
                 Spacer()
-                Button("Deny", role: .destructive) { model.answerDevice(ask, allow: false) }
+                Button("Deny") { model.answerDevice(ask, allow: false) }.lizardButton(.danger, .small)
             }
         }
     }
@@ -297,20 +366,17 @@ struct PermissionCard: View {
     let ask: PermissionAsk
 
     var body: some View {
-        Card(tint: .accentColor) {
-            Label("Claude wants to use \(ToolStyle.title(ask.toolName))", systemImage: ToolStyle.icon(ask.toolName))
-                .font(.subheadline.weight(.semibold))
+        Card(tone: .emerald) {
+            CardTitle(icon: ToolStyle.icon(ask.toolName), text: "Claude wants to use \(ToolStyle.title(ask.toolName))")
             let summary = ToolStyle.summary(ask.toolName, ask.input)
-            if !summary.isEmpty {
-                Text(summary).font(.system(.callout, design: .monospaced)).textSelection(.enabled).lineLimit(10)
-            }
-            HStack {
-                Button("Allow") { model.answer(chat, ask, allow: true) }.keyboardShortcut(.defaultAction)
+            if !summary.isEmpty { CodeText(text: summary) }
+            HStack(spacing: 8) {
+                Button("Allow") { model.answer(chat, ask, allow: true) }.lizardButton(.primary, .small).keyboardShortcut(.defaultAction)
                 if case .array(let s) = ask.suggestions ?? .null, !s.isEmpty {
-                    Button("Always Allow") { model.answer(chat, ask, allow: true, always: true) }
+                    Button("Always allow") { model.answer(chat, ask, allow: true, always: true) }.lizardButton(.secondary, .small)
                 }
                 Spacer()
-                Button("Deny", role: .destructive) { model.answer(chat, ask, allow: false) }
+                Button("Deny") { model.answer(chat, ask, allow: false) }.lizardButton(.danger, .small)
             }
         }
     }
@@ -326,36 +392,34 @@ struct QuestionCard: View {
 
     var body: some View {
         let questions = ask.input["questions"]?.array ?? []
-        Card(tint: .accentColor) {
+        Card(tone: .emerald) {
             ForEach(Array(questions.enumerated()), id: \.offset) { _, q in
                 let text = q["question"]?.string ?? ""
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(text).font(.subheadline.weight(.semibold))
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(text).font(.title14).foregroundStyle(Theme.textPrimary)
                     FlowLayout(spacing: 6) {
                         ForEach(Array((q["options"]?.array ?? []).enumerated()), id: \.offset) { _, o in
                             let label = o["label"]?.string ?? ""
-                            Button { picked[text] = label } label: {
-                                Text(label).padding(.horizontal, 4)
-                            }
-                            .buttonStyle(.bordered)
-                            .tint(picked[text] == label ? Color.accentColor : nil)
-                            .help(o["description"]?.string ?? "")
+                            Button(label) { picked[text] = label }
+                                .lizardButton(picked[text] == label ? .primary : .secondary, .small)
+                                .help(o["description"]?.string ?? "")
                         }
                     }
-                    TextField("Or type an answer", text: Binding(get: { other[text] ?? "" }, set: { other[text] = $0; picked[text] = $0 }))
-                        .textFieldStyle(.roundedBorder)
+                    LizardField(placeholder: "Or type an answer",
+                                text: Binding(get: { other[text] ?? "" }, set: { other[text] = $0; picked[text] = $0 }), height: 32)
                 }
             }
-            HStack {
-                Button("Send Answers") {
+            HStack(spacing: 8) {
+                Button("Send answers") {
                     var answers: [String: JSONValue] = [:]
                     for (q, a) in picked where !a.isEmpty { answers[q] = .string(a) }
                     model.answer(chat, ask, allow: true, answers: .object(answers))
                 }
+                .lizardButton(.primary, .small)
                 .keyboardShortcut(.defaultAction)
                 .disabled(picked.values.allSatisfy(\.isEmpty))
                 Spacer()
-                Button("Skip") { model.answer(chat, ask, allow: false) }
+                Button("Skip") { model.answer(chat, ask, allow: false) }.lizardButton(.secondary, .small)
             }
         }
     }
@@ -366,37 +430,64 @@ struct ClaudeLoginCard: View {
     @State private var code = ""
 
     var body: some View {
-        Card(tint: .purple) {
-            Label("Claude isn't signed in in your cloud", systemImage: "person.badge.key").font(.subheadline.weight(.semibold))
+        Card(tone: .emerald) {
+            CardTitle(icon: "person.badge.key", text: "Claude isn't signed in in your cloud")
             if let url = model.client.claudeLoginURL {
-                Text("Sign in in the browser, then paste the code here.").font(.callout)
-                HStack {
-                    Button("Open Sign-in Page") { if let u = URL(string: url) { NSWorkspace.shared.open(u) } }
-                    TextField("Code", text: $code).textFieldStyle(.roundedBorder)
-                    Button("Submit") { model.client.claudeLoginCode(code); code = "" }.disabled(code.isEmpty)
+                Text("Sign in in the browser, then paste the code here.").font(.body14).foregroundStyle(Theme.textSecondary)
+                HStack(spacing: 8) {
+                    Button("Open sign-in page") { if let u = URL(string: url) { NSWorkspace.shared.open(u) } }.lizardButton(.secondary, .small)
+                    LizardField(placeholder: "Code", text: $code, height: 32) { submit() }
+                    Button("Submit") { submit() }.lizardButton(.primary, .small).disabled(code.isEmpty)
                 }
             } else if model.client.claudeLoginRunning {
-                HStack { ProgressView().controlSize(.small); Text("Starting sign-in…") }
+                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Starting sign-in…").font(.body14).foregroundStyle(Theme.textSecondary) }
             } else {
-                if let msg = model.client.claudeLoginMessage { Text(msg).font(.callout).foregroundStyle(.secondary) }
-                Button("Sign In to Claude") { model.client.claudeLogin() }
+                if let msg = model.client.claudeLoginMessage { Text(msg).font(.body14).foregroundStyle(Theme.textSecondary) }
+                Button("Sign in to Claude") { model.client.claudeLogin() }.lizardButton(.primary, .small)
             }
         }
         .onChange(of: model.client.claudeLoginURL) { _, url in
             if let url, let u = URL(string: url) { NSWorkspace.shared.open(u) }
         }
     }
+
+    private func submit() {
+        model.client.claudeLoginCode(code)
+        code = ""
+    }
 }
 
+/// A card in a semantic tone: emerald uses the brand's gradient card.
 struct Card<Content: View>: View {
-    var tint: Color
+    var tone: Tone
     @ViewBuilder var content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) { content }
-            .padding(14)
+        VStack(alignment: .leading, spacing: 12) { content }
+            .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 12).fill(tint.opacity(0.08)))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(tint.opacity(0.35)))
+            .background {
+                if tone == .emerald { GradientCardBackground() }
+                else {
+                    RoundedRectangle(cornerRadius: 12).fill(tone.fill)
+                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(tone.border))
+                }
+            }
+    }
+}
+
+/// Monospaced text on the dark surface, for commands and arguments.
+struct CodeText: View {
+    let text: String
+    var body: some View {
+        Text(text)
+            .font(.geistMono(12))
+            .foregroundStyle(Theme.textPrimary)
+            .textSelection(.enabled)
+            .lineLimit(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Theme.bgPrimary.opacity(0.6)))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.borderSecondary))
     }
 }

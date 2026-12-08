@@ -13,12 +13,13 @@ struct MessageView: View {
                 Spacer(minLength: compact ? 20 : 80)
                 VStack(alignment: .trailing, spacing: 4) {
                     ForEach(message.blocks) { b in
-                        if b.kind == .images { Label(b.text, systemImage: "photo").font(.caption).foregroundStyle(.secondary) }
-                        else { Text(b.text).textSelection(.enabled) }
+                        if b.kind == .images { Label(b.text, systemImage: "photo").font(.body12).foregroundStyle(Theme.textSecondary) }
+                        else { Text(b.text).font(.body14).lineSpacing(6).foregroundStyle(Theme.textPrimary).textSelection(.enabled) }
                     }
                 }
                 .padding(.horizontal, 14).padding(.vertical, 10)
-                .background(RoundedRectangle(cornerRadius: 16).fill(Color.accentColor.opacity(0.14)))
+                .background(RoundedRectangle(cornerRadius: 12).fill(Theme.bgSecondary))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.borderPrimary))
             }
         case .assistant:
             VStack(alignment: .leading, spacing: 10) {
@@ -33,10 +34,14 @@ struct MessageView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         case .notice:
-            Label(message.plainText, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
+            Label(message.plainText, systemImage: "info.circle").font(.body12).foregroundStyle(Theme.textTertiary)
         case .error:
             Label(message.plainText, systemImage: "exclamationmark.triangle.fill")
-                .font(.callout).foregroundStyle(.red).textSelection(.enabled)
+                .font(.body14).foregroundStyle(Theme.redText).textSelection(.enabled)
+                .padding(.horizontal, 12).padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Theme.red.opacity(0.1)))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.red.opacity(0.3)))
         }
     }
 }
@@ -48,10 +53,11 @@ struct ThinkingView: View {
 
     var body: some View {
         DisclosureGroup(isExpanded: $open) {
-            Text(text).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+            Text(text).font(.geist(13)).lineSpacing(5).foregroundStyle(Theme.textSecondary).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 6)
         } label: {
-            Label(live ? "Thinking…" : "Thought", systemImage: "brain").font(.callout).foregroundStyle(.secondary)
+            Label(live ? "Thinking…" : "Thought", systemImage: "brain").font(.body12).foregroundStyle(Theme.textTertiary)
         }
     }
 }
@@ -119,43 +125,43 @@ struct ToolCard: View {
         VStack(alignment: .leading, spacing: 0) {
             Button { open.toggle() } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: ToolStyle.icon(call.name)).frame(width: 16).foregroundStyle(.secondary)
-                    Text(ToolStyle.title(call.name)).fontWeight(.medium)
+                    Image(systemName: ToolStyle.icon(call.name)).font(.system(size: 12)).frame(width: 16).foregroundStyle(Theme.textSecondary)
+                    Text(ToolStyle.title(call.name)).font(.title12).foregroundStyle(Theme.textPrimary)
                     Text(ToolStyle.summary(call.name, call.input ?? (try? JSONValue.parse(call.inputJSON))))
-                        .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        .font(.geistMono(12)).foregroundStyle(Theme.textSecondary).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 4)
                     status
-                    Image(systemName: "chevron.right").font(.caption2).rotationEffect(.degrees(open ? 90 : 0)).foregroundStyle(.tertiary)
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                        .rotationEffect(.degrees(open ? 90 : 0)).foregroundStyle(Theme.textTertiary)
                 }
-                .font(.callout)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 10).padding(.vertical, 7)
 
             if open {
-                Divider()
+                Rectangle().fill(Theme.borderSecondary).frame(height: 1)
                 VStack(alignment: .leading, spacing: 8) {
                     if let input = call.input, input != .object([:]) {
                         CodeBox(text: input.jsonText(pretty: true), maxHeight: 200)
                     }
                     if let result = call.result {
                         CodeBox(text: result.isEmpty ? (call.resultImages > 0 ? "[image]" : "(no output)") : result, maxHeight: 280,
-                                tint: call.resultIsError ? .red : nil)
+                                tint: call.resultIsError ? Theme.redText : nil)
                     }
                 }
                 .padding(10)
             }
         }
-        .background(RoundedRectangle(cornerRadius: 9).fill(.quaternary.opacity(0.35)))
-        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(.quaternary))
+        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.bgSecondary))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.borderSecondary))
     }
 
     @ViewBuilder private var status: some View {
         if !call.finished { ProgressView().controlSize(.mini) }
-        else if call.resultIsError { Image(systemName: "xmark.circle.fill").foregroundStyle(.red) }
-        else if call.resultImages > 0 { Image(systemName: "photo").foregroundStyle(.secondary) }
-        else { Image(systemName: "checkmark").foregroundStyle(.secondary) }
+        else if call.resultIsError { Image(systemName: "xmark.circle.fill").font(.system(size: 12)).foregroundStyle(Theme.redText) }
+        else if call.resultImages > 0 { Image(systemName: "photo").font(.system(size: 12)).foregroundStyle(Theme.textSecondary) }
+        else { Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.emerald) }
     }
 }
 
@@ -168,19 +174,20 @@ struct CodeBox: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                if let language, !language.isEmpty { Text(language).font(.caption2).foregroundStyle(.secondary) }
+                if let language, !language.isEmpty { Text(language).font(.body10).foregroundStyle(Theme.textTertiary) }
                 Spacer()
                 Button {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(text, forType: .string)
-                } label: { Image(systemName: "doc.on.doc").font(.caption) }
-                .buttonStyle(.plain).foregroundStyle(.secondary).help("Copy")
+                } label: { Image(systemName: "doc.on.doc").font(.system(size: 11)) }
+                .buttonStyle(.plain).foregroundStyle(Theme.textTertiary).help("Copy")
             }
             .padding(.horizontal, 8).padding(.top, 6)
             ScrollView([.vertical, .horizontal]) {
                 Text(text)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(tint ?? .primary)
+                    .font(.geistMono(13))
+                    .lineSpacing(4)
+                    .foregroundStyle(tint ?? Theme.textPrimary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: true, vertical: true)
                     .padding(.horizontal, 10).padding(.bottom, 8).padding(.top, 2)
@@ -188,7 +195,8 @@ struct CodeBox: View {
             }
             .frame(maxHeight: maxHeight)
         }
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor).opacity(0.6)))
+        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.bgPrimary))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.borderSecondary))
     }
 }
 
@@ -212,23 +220,24 @@ struct MarkdownText: View {
             ForEach(Array(Self.parse(text).enumerated()), id: \.offset) { _, piece in
                 switch piece {
                 case .heading(let level, let s):
-                    inline(s).font(level == 1 ? .title2.bold() : level == 2 ? .title3.bold() : .headline)
-                        .padding(.top, 4)
+                    inline(s).font(level == 1 ? .title24 : level == 2 ? .geist(18, .semibold) : .title14)
+                        .foregroundStyle(Theme.textPrimary)
+                        .padding(.top, 6)
                 case .paragraph(let s):
-                    inline(s)
+                    inline(s).font(.body14).lineSpacing(6).foregroundStyle(Theme.textPrimary)
                 case .bullet(let mark, let indent, let s):
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(mark).foregroundStyle(.secondary)
-                        inline(s)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(mark).font(.body14).foregroundStyle(Theme.textTertiary)
+                        inline(s).font(.body14).lineSpacing(6).foregroundStyle(Theme.textPrimary)
                     }
                     .padding(.leading, CGFloat(indent) * 16)
                 case .quote(let s):
-                    inline(s).foregroundStyle(.secondary).padding(.leading, 10)
-                        .overlay(alignment: .leading) { Rectangle().fill(.quaternary).frame(width: 3) }
+                    inline(s).font(.body14).foregroundStyle(Theme.textSecondary).padding(.leading, 12)
+                        .overlay(alignment: .leading) { Rectangle().fill(Theme.emerald.opacity(0.5)).frame(width: 2) }
                 case .code(let lang, let s):
                     CodeBox(text: s, maxHeight: 420, language: lang)
                 case .rule:
-                    Divider()
+                    Rectangle().fill(Theme.borderPrimary).frame(height: 1)
                 }
             }
         }

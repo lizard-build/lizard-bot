@@ -10,7 +10,11 @@ struct SettingsView: View {
             BrowserSettings().tabItem { Label("Browser", systemImage: "globe") }
             CloudSettings().tabItem { Label("Cloud", systemImage: "cloud") }
         }
-        .frame(width: 560, height: 420)
+        .frame(width: 560, height: 440)
+        .font(.body14)
+        .tint(Theme.emerald)
+        .preferredColorScheme(.dark)
+        .background(Theme.bgPrimary)
     }
 }
 
@@ -24,27 +28,27 @@ struct AccountSettings: View {
                 switch model.account {
                 case .signedIn(let user):
                     LabeledContent("Signed in as", value: user.isEmpty ? "—" : user)
-                    Button("Sign Out") { model.signOut() }
+                    Button("Sign out") { model.signOut() }
                 default:
                     Text("Not signed in")
                 }
             }
             Section("Claude in the cloud") {
                 if let url = model.client.claudeLoginURL {
-                    Button("Open Sign-in Page") { if let u = URL(string: url) { NSWorkspace.shared.open(u) } }
+                    Button("Open sign-in page") { if let u = URL(string: url) { NSWorkspace.shared.open(u) } }
                 } else {
-                    Button("Sign In to Claude Again") { model.client.claudeLogin() }
+                    Button("Sign in to Claude again") { model.client.claudeLogin() }
                         .disabled(model.client.phase != .connected)
                 }
-                if let msg = model.client.claudeLoginMessage { Text(msg).font(.caption).foregroundStyle(.secondary) }
-                Text("The sign-in lives in your cloud, so the Chrome extension uses it too.").font(.caption).foregroundStyle(.secondary)
+                if let msg = model.client.claudeLoginMessage { Text(msg).font(.body12).foregroundStyle(Theme.textSecondary) }
+                Text("The sign-in lives in your cloud, so the Chrome extension uses it too.").font(.body12).foregroundStyle(Theme.textSecondary)
             }
-            Section("Quick Ask") {
-                Toggle("⌥Space opens Quick Ask (after a restart)", isOn: $settings.quickPanelHotKey)
+            Section("Quick ask") {
+                Toggle("⌥Space opens quick ask (after a restart)", isOn: $settings.quickPanelHotKey)
                 Toggle("Notify me when Claude finishes", isOn: $settings.notifyWhenDone)
             }
         }
-        .formStyle(.grouped)
+        .formStyle(.grouped).scrollContentBackground(.hidden).background(Theme.bgPrimary)
     }
 }
 
@@ -58,7 +62,7 @@ struct MacSettings: View {
                     ForEach(MacControl.allCases) { Text($0.label).tag($0) }
                 }
                 Text("Shell commands, AppleScript, clicks, typing and file copies. \"Looking\" means screenshots, the list of windows and reading the clipboard.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.body12).foregroundStyle(Theme.textSecondary)
             }
             Section("macOS permissions") {
                 PermissionRow(title: "Accessibility", detail: "Mouse and keyboard", pane: "Privacy_Accessibility")
@@ -67,7 +71,7 @@ struct MacSettings: View {
                 PermissionRow(title: "Files and Folders", detail: "Desktop, Documents, Downloads", pane: "Privacy_FilesAndFolders")
             }
         }
-        .formStyle(.grouped)
+        .formStyle(.grouped).scrollContentBackground(.hidden).background(Theme.bgPrimary)
     }
 }
 
@@ -80,7 +84,7 @@ struct PermissionRow: View {
         HStack {
             VStack(alignment: .leading) {
                 Text(title)
-                Text(detail).font(.caption).foregroundStyle(.secondary)
+                Text(detail).font(.body12).foregroundStyle(Theme.textSecondary)
             }
             Spacer()
             Button("Open") {
@@ -104,12 +108,12 @@ struct BrowserSettings: View {
             }
             Section("One-time setup in Chrome") {
                 Text("View → Developer → Allow JavaScript from Apple Events. Lizard Bot reads and drives pages through it.")
-                Text("macOS then asks once whether Lizard Bot may control Chrome.").font(.caption).foregroundStyle(.secondary)
+                Text("macOS then asks once whether Lizard Bot may control Chrome.").font(.body12).foregroundStyle(Theme.textSecondary)
                 Text("Console and network logs need the Lizard Studio Chrome extension; Lizard Bot cannot read them.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.body12).foregroundStyle(Theme.textSecondary)
             }
         }
-        .formStyle(.grouped)
+        .formStyle(.grouped).scrollContentBackground(.hidden).background(Theme.bgPrimary)
     }
 }
 
@@ -128,7 +132,7 @@ struct CloudSettings: View {
                 LabeledContent("Bridge", value: model.client.bridgeVersion.map { "v\($0)" } ?? "—")
                 HStack {
                     Button("Reconnect") { model.connect() }
-                    Button("Pause Now") { model.client.pauseCloud() }.disabled(model.client.phase != .connected)
+                    Button("Pause now") { model.client.pauseCloud() }.disabled(model.client.phase != .connected)
                 }
             }
             Section("Sleep") {
@@ -138,15 +142,15 @@ struct CloudSettings: View {
                 }
                 .onChange(of: settings.idleMinutes) { _, v in model.client.setIdleMinutes(v) }
                 Text("Counted from when nothing runs and no app is connected. This app lets go of the cloud after 10 idle minutes in the background.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.body12).foregroundStyle(Theme.textSecondary)
             }
             Section("Advanced") {
                 TextField("Lizard Studio host branch (empty: the published one)", text: $settings.hostBranch)
                 Text("Installs that branch of lizard-build/lizard-studio as the host on the next connect. For trying host changes before they ship.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.body12).foregroundStyle(Theme.textSecondary)
             }
         }
-        .formStyle(.grouped)
+        .formStyle(.grouped).scrollContentBackground(.hidden).background(Theme.bgPrimary)
     }
 
     private var statusText: String {

@@ -71,22 +71,23 @@ struct QuickAskView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Image(systemName: "sparkles").foregroundStyle(.secondary)
-                TextField(chat == nil ? "Ask Claude to do something on your Mac…" : "Reply…", text: $text, axis: .vertical)
+                LizardMark(size: 22)
+                TextField("", text: $text, prompt: Text(chat == nil ? "Ask Claude to do something on your Mac…" : "Reply…").foregroundColor(Theme.textTertiary), axis: .vertical)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 18))
+                    .font(.geist(18))
+                    .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1...5)
                     .focused($focused)
                     .onSubmit(send)
                 if let chat, chat.running {
-                    Button { model.client.stop(chat) } label: { Image(systemName: "stop.circle.fill").font(.title2) }
-                        .buttonStyle(.plain).help("Stop")
+                    Button { model.client.stop(chat) } label: { Text("Stop") }
+                        .lizardButton(.secondary, .small).help("Stop")
                 }
             }
             .padding(.horizontal, 18).padding(.vertical, 14)
 
             if let chat {
-                Divider()
+                Rectangle().fill(Theme.borderPrimary).frame(height: 1)
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
@@ -98,26 +99,31 @@ struct QuickAskView: View {
                     }
                     .onChange(of: model.revision) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
                 }
-                Divider()
-                HStack {
+                Rectangle().fill(Theme.borderPrimary).frame(height: 1)
+                HStack(spacing: 8) {
                     StatusLine(chat: chat)
                     Spacer()
-                    Button("New") { chatId = nil; focused = true }
-                    Button("Open in Window") {
+                    Button("New") { chatId = nil; focused = true }.lizardButton(.secondary, .small)
+                    Button("Open in window") {
                         model.open(chat)
                         openWindow(id: "main")
                         close()
                         NSApp.activate(ignoringOtherApps: true)
                     }
+                    .lizardButton(.secondary, .small)
                 }
-                .controlSize(.small)
-                .padding(.horizontal, 14).padding(.vertical, 8)
+                .padding(.horizontal, 14).padding(.vertical, 10)
             } else {
                 QuickSuggestions { text = $0; send() }
                     .padding(.horizontal, 18).padding(.bottom, 14)
             }
         }
-        .background(.regularMaterial)
+        .background(Theme.bgPrimary)
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.borderPrimary))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .font(.body14)
+        .tint(Theme.emerald)
+        .preferredColorScheme(.dark)
         .onAppear { focused = true }
         .onExitCommand(perform: close)
     }
@@ -143,7 +149,7 @@ struct QuickSuggestions: View {
     var body: some View {
         FlowLayout(spacing: 8) {
             ForEach(items, id: \.self) { s in
-                Button(s) { pick(s) }.buttonStyle(.bordered).controlSize(.small)
+                Button(s) { pick(s) }.lizardButton(.secondary, .small)
             }
         }
     }

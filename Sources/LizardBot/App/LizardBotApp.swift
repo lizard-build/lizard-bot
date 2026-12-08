@@ -7,6 +7,11 @@ struct LizardBotApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var model = AppModel.shared
 
+    init() {
+        // Geist must be registered before the first view draws.
+        Theme.registerFonts()
+    }
+
     var body: some Scene {
         Window("Lizard Bot", id: "main") {
             RootView()
@@ -14,12 +19,13 @@ struct LizardBotApp: App {
                 .environmentObject(model.settings)
                 .frame(minWidth: 720, minHeight: 480)
         }
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1080, height: 760)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("New Chat") { model.newChat() }.keyboardShortcut("n")
+                Button("New chat") { model.newChat() }.keyboardShortcut("n")
                 // ⌥Space is a global hot key (HotKey.swift); a menu shortcut would toggle twice.
-                Button("Quick Ask  ⌥Space") { QuickPanel.shared.toggle() }
+                Button("Quick ask  ⌥Space") { QuickPanel.shared.toggle() }
             }
         }
 
@@ -38,6 +44,11 @@ struct LizardBotApp: App {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // Lizard's palette is dark only.
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         HotKey.shared.register { QuickPanel.shared.toggle() }
@@ -57,8 +68,8 @@ struct MenuBarContent: View {
     var body: some View {
         Text(statusText)
         Divider()
-        Button("Quick Ask  ⌥Space") { QuickPanel.shared.toggle() }
-        Button("New Chat") {
+        Button("Quick ask  ⌥Space") { QuickPanel.shared.toggle() }
+        Button("New chat") {
             model.newChat()
             openWindow(id: "main")
             NSApp.activate(ignoringOtherApps: true)
@@ -69,7 +80,7 @@ struct MenuBarContent: View {
         }
         Divider()
         if model.client.phase == .connected {
-            Button("Pause the Cloud") { model.client.pauseCloud() }
+            Button("Pause the cloud") { model.client.pauseCloud() }
         } else {
             Button("Connect") { model.connect() }
         }

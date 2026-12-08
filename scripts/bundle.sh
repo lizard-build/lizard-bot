@@ -30,6 +30,10 @@ for s in 16 32 128 256 512; do
 done
 iconutil -c icns "$SET" -o "$APP/Contents/Resources/AppIcon.icns"
 
+# Geist (SIL OFL, the brand face) and the lizard mark the views draw.
+cp -R Resources/Fonts "$APP/Contents/Resources/Fonts"
+cp Resources/LizardLogo.png "$APP/Contents/Resources/LizardLogo.png"
+
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

@@ -22,9 +22,10 @@ struct Composer: View {
                         ForEach(Array(previews.enumerated()), id: \.offset) { i, img in
                             Image(nsImage: img).resizable().scaledToFill().frame(width: 56, height: 56)
                                 .clipShape(RoundedRectangle(cornerRadius: 8))
+                                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.borderPrimary))
                                 .overlay(alignment: .topTrailing) {
                                     Button { images.remove(at: i); previews.remove(at: i) } label: {
-                                        Image(systemName: "xmark.circle.fill")
+                                        Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.textPrimary, Theme.controlSecondary)
                                     }
                                     .buttonStyle(.plain).offset(x: 5, y: -5)
                                 }
@@ -35,34 +36,48 @@ struct Composer: View {
             }
             HStack(alignment: .bottom, spacing: 8) {
                 Menu {
-                    Button("Attach Image…", action: pickImage)
-                    Button("Capture Part of the Screen", action: captureScreen)
-                } label: { Image(systemName: "plus.circle").font(.title2) }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    Button("Attach image…", action: pickImage)
+                    Button("Capture part of the screen", action: captureScreen)
+                } label: {
+                    Image(systemName: "plus").font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.textSecondary)
+                        .frame(width: 28, height: 28)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.controlSecondary))
+                }
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                 .help("Attach an image")
 
-                TextField(chat.running ? "Add to the queue…" : "Message Claude", text: text, axis: .vertical)
+                TextField("", text: text, prompt: Text(chat.running ? "Add to the queue…" : "Message Claude").foregroundColor(Theme.textTertiary), axis: .vertical)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 14))
+                    .font(.body14)
+                    .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1...12)
                     .focused($focused)
                     .onSubmit(send)
                     .onPasteCommand(of: [.png, .tiff, .jpeg, .fileURL]) { providers in load(providers) }
+                    .padding(.vertical, 5)
 
                 if chat.running {
-                    Button { model.client.stop(chat) } label: { Image(systemName: "stop.circle.fill").font(.title2) }
-                        .buttonStyle(.plain).help("Stop (⌘.)").keyboardShortcut(".", modifiers: .command)
-                }
-                Button(action: send) { Image(systemName: "arrow.up.circle.fill").font(.title2) }
+                    Button { model.client.stop(chat) } label: {
+                        Image(systemName: "stop.fill").font(.system(size: 10)).foregroundStyle(Theme.textPrimary)
+                            .frame(width: 28, height: 28)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(Theme.controlSecondary))
+                    }
                     .buttonStyle(.plain)
-                    .disabled(text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && images.isEmpty)
-                    .help("Send (Return)")
+                    .help("Stop (⌘.)").keyboardShortcut(".", modifiers: .command)
+                }
+                Button(action: send) {
+                    Image(systemName: "arrow.up").font(.system(size: 13, weight: .bold)).frame(width: 28, height: 28)
+                }
+                .buttonStyle(SendButtonStyle())
+                .disabled(text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && images.isEmpty)
+                .help("Send (Return)")
             }
-            .padding(.horizontal, 12).padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: 16).fill(Color(nsColor: .textBackgroundColor)))
-            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.quaternary))
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Theme.bgSecondary))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(focused ? Theme.emerald.opacity(0.6) : Theme.borderPrimary))
             if !chat.queued.isEmpty {
-                Text("\(chat.queued.count) queued — sent when Claude finishes").font(.caption).foregroundStyle(.secondary)
+                Text("\(chat.queued.count) queued — sent when Claude finishes").font(.body12).foregroundStyle(Theme.textTertiary)
             }
         }
         .frame(maxWidth: 820)
@@ -134,5 +149,25 @@ enum ImageCodec {
         guard let scaled = ctx.makeImage(),
               let data = NSBitmapImageRep(cgImage: scaled).representation(using: .jpeg, properties: [.compressionFactor: 0.85]) else { return nil }
         return ImageAttachment(mediaType: "image/jpeg", base64: data.base64EncodedString())
+    }
+}
+
+/// The send arrow: the primary button's emerald, in a 28 px square.
+struct SendButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { SendBody(configuration: configuration) }
+}
+
+private struct SendBody: View {
+    let configuration: ButtonStyleConfiguration
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovering = false
+    var body: some View {
+        configuration.label
+            .foregroundStyle(.white)
+            .background(RoundedRectangle(cornerRadius: 8).fill(hovering || configuration.isPressed ? Theme.emerald : Theme.emerald.opacity(0.5)))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.emerald))
+            .opacity(enabled ? 1 : 0.4)
+            .scaleEffect(configuration.isPressed ? 0.95 : 1)
+            .onHover { hovering = enabled && $0 }
     }
 }

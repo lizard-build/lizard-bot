@@ -79,6 +79,8 @@ final class AppModel: ObservableObject {
     /// --demo (or LIZARD_BOT_DEMO=1): a signed-in look with sample chats and no network (CI screenshots).
     private func loadDemo() {
         demo = true
+        // Sample chats stay in memory: they must never land in the user's chats.json.
+        client.persist = { _ in }
         account = .signedIn("demo")
         func ev(_ s: String) -> JSONValue { (try? JSONValue.parse(s)) ?? .null }
         let other = client.newChat(cwd: "/workspace", mode: "default")

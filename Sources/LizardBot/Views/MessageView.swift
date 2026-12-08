@@ -183,15 +183,14 @@ struct CodeBox: View {
                 .buttonStyle(.plain).foregroundStyle(Theme.textTertiary).help("Copy")
             }
             .padding(.horizontal, 8).padding(.top, 6)
-            ScrollView([.vertical, .horizontal]) {
+            ScrollView(.vertical) {
                 Text(text)
                     .font(.geistMono(13))
                     .lineSpacing(4)
                     .foregroundStyle(tint ?? Theme.textPrimary)
                     .textSelection(.enabled)
-                    .fixedSize(horizontal: true, vertical: true)
-                    .padding(.horizontal, 10).padding(.bottom, 8).padding(.top, 2)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10).padding(.bottom, 8).padding(.top, 2)
             }
             .frame(maxHeight: maxHeight)
         }

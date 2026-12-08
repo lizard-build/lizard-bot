@@ -52,7 +52,9 @@ jobs:
           sleep 1
           "dist/Lizard Bot.app/Contents/MacOS/LizardBot" --demo >/dev/null 2>&1 &
           sleep 8
-          osascript -e 'tell application "System Events" to set frontmost of (first process whose name is "LizardBot") to true' || true
+          osascript -e 'tell application "System Events" to tell (first process whose name is "LizardBot") to set frontmost to true' \
+                    -e 'tell application "System Events" to tell (first process whose name is "LizardBot") to set position of window 1 to {0, 25}' \
+                    -e 'tell application "System Events" to tell (first process whose name is "LizardBot") to set size of window 1 to {1024, 660}' || true
           sleep 2
           screencapture -x dist/screen-chat.png
           pkill -x LizardBot || true

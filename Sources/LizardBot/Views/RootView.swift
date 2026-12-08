@@ -16,6 +16,7 @@ struct RootView: View {
                 NavigationSplitView {
                     Sidebar()
                         .navigationSplitViewColumnWidth(min: 220, ideal: 264, max: 360)
+                        .toolbar(removing: .sidebarToggle)
                 } detail: {
                     VStack(spacing: 0) {
                         CloudBanner()
@@ -62,7 +63,8 @@ struct Sidebar: View {
                 .help("New chat (⌘N)")
                 LizardField(placeholder: "Search chats", text: $search, height: 36)
             }
-            .padding(.horizontal, 8).padding(.top, 12).padding(.bottom, 8)
+            // The title bar is hidden: leave room for the window buttons.
+            .padding(.horizontal, 8).padding(.top, 40).padding(.bottom, 8)
 
             ScrollView {
                 LazyVStack(spacing: 2) {

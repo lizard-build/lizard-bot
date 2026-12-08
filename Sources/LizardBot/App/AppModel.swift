@@ -85,23 +85,8 @@ final class AppModel: ObservableObject {
         c.transcript.addUser("Tidy up my Downloads folder by file type")
         for e in [
             #"{"type":"assistant","message":{"id":"d1","content":[{"type":"text","text":"I'll look at what's in **Downloads** first, then sort it into folders."},{"type":"tool_use","id":"t1","name":"mcp__mac__shell","input":{"command":"ls ~/Downloads | head -40"}}]}}"#,
-            #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"invoice-0412.pdf
-screenshot 2026-12-01.png
-lizard-promo.mp4
-notes.zip"}]}}"#,
-            #"{"type":"assistant","message":{"id":"d2","content":[{"type":"text","text":"There are 4 kinds of files:
-
-- PDFs (12)
-- Images (31)
-- Videos (3)
-- Archives (7)
-
-This moves them into folders by type:
-
-```sh
-cd ~/Downloads && mkdir -p PDFs Images Videos Archives
-mv *.pdf PDFs/ && mv *.png *.jpg Images/
-```"},{"type":"tool_use","id":"t2","name":"mcp__mac__shell","input":{"command":"cd ~/Downloads && mkdir -p PDFs Images Videos Archives && mv *.pdf PDFs/"}}]}}"#,
+            #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"invoice-0412.pdf\nscreenshot 2026-12-01.png\nlizard-promo.mp4\nnotes.zip"}]}}"#,
+            #"{"type":"assistant","message":{"id":"d2","content":[{"type":"text","text":"There are 4 kinds of files:\n- PDFs (12)\n- Images (31)\n- Videos (3)\n- Archives (7)\nThis moves them into folders by type:\n```sh\ncd ~/Downloads && mkdir -p PDFs Images Videos Archives\nmv *.pdf PDFs/ && mv *.png *.jpg Images/\n```"},{"type":"tool_use","id":"t2","name":"mcp__mac__shell","input":{"command":"cd ~/Downloads && mkdir -p PDFs Images Videos Archives && mv *.pdf PDFs/"}}]}}"#,
         ] { c.transcript.apply(event: ev(e)) }
         deviceAsks.append(DeviceAsk(chatId: c.id, op: "mac_shell", args: .object([:]),
                                     summary: "Run in ~/Downloads: mkdir -p PDFs Images Videos Archives && mv *.pdf PDFs/") { _ in })

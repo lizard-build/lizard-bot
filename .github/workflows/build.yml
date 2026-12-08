@@ -134,10 +134,11 @@ jobs:
         timeout-minutes: 3
         run: |
           set -x
-          defaults write com.google.Chrome AppleScriptEnabled -bool true
-          open -a "Google Chrome" --args --no-first-run --no-default-browser-check about:blank
-          sleep 8
-          pkill -x "Google Chrome" || killall "Google Chrome" || true
+          # `open` waits on Chrome's first launch here; the binary itself does not.
+          CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+          "$CHROME" --no-first-run --no-default-browser-check about:blank >/dev/null 2>&1 &
+          sleep 10
+          pkill -x "Google Chrome" || true
           sleep 4
           python3 -c '
           import json, os
@@ -156,6 +157,10 @@ jobs:
             "<button id=\"save\" onclick=\"document.querySelector('#result').textContent='saved:'+document.querySelector('#name').value+':'+document.querySelector('#agree').checked+':'+document.querySelector('#size').value\">Save</button>" \
             '<div id="result"></div>' > dist/form/form.html
           cat dist/form/form.html
+          # Chrome stays open for the test, with the setting it now reads.
+          "$CHROME" --no-first-run --no-default-browser-check about:blank >/dev/null 2>&1 &
+          sleep 6
+          osascript -l JavaScript -e 'Application("Google Chrome").windows().length' || true
 
       - name: Self-test, run
         continue-on-error: true

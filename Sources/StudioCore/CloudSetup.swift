@@ -33,6 +33,8 @@ public final class CloudSetup: @unchecked Sendable {
     /// "" installs the newest host from npm; a branch name installs that branch of
     /// lizard-build/lizard-studio instead (to try host changes before they ship).
     public var hostBranch: String = ""
+    /// Run cloud-setup.sh on the next ensure even when the sandbox did not change (host update).
+    public var forceSetup = false
 
     public init(api: LizardAPI, state: CloudState, save: @escaping @Sendable (CloudState) -> Void) {
         self.api = api
@@ -73,7 +75,8 @@ public final class CloudSetup: @unchecked Sendable {
             setup = true
         }
         box = try await waitRunning(id)
-        if setup || state.bridgeKey == nil || state.hostSource != hostBranch {
+        if setup || forceSetup || state.bridgeKey == nil || state.hostSource != hostBranch {
+            forceSetup = false
             progress("Starting the Lizard Studio host…")
             try await runSetup(id)
         }

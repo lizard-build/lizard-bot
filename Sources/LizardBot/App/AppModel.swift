@@ -172,12 +172,10 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// The lizard-studio branch whose host has the Mac tools, until they ship on npm.
-    static let macToolsBranch = "mac-app"
-
-    /// Installs that host in the sandbox (cloud-setup.sh restarts the bridge) and reconnects.
-    func installMacToolsHost() {
-        settings.hostBranch = Self.macToolsBranch
+    /// Installs the newest Studio host from npm (cloud-setup.sh restarts the bridge) and reconnects.
+    func updateHost() {
+        settings.hostBranch = ""
+        cloud.forceSetup = true
         connect()
     }
 

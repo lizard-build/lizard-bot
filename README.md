@@ -13,7 +13,7 @@ A Mac app for Claude Code chats that run in your Lizard Studio cloud on Lizard (
 1. Unzip and move **Lizard Bot** to Applications. The app is signed ad hoc, not notarized, so macOS blocks the first launch: open it once, then go to System Settings → Privacy & Security and click **Open Anyway**. Or run `xattr -dr com.apple.quarantine "/Applications/Lizard Bot.app"`.
 2. Sign in with Lizard, or with an API key from lizard.build → Settings → API keys.
 3. The app finds the cloud the extension made and wakes it. With an API key it can also make one from scratch.
-4. If the cloud's host has no Mac tools yet, a bar offers to install them. Chats work either way.
+4. The first connect installs the newest Lizard Studio host in the cloud. If an older one runs there later, a bar offers to update it.
 5. For Chrome: View → Developer → **Allow JavaScript from Apple Events**, once.
 
 macOS asks for Accessibility (mouse and keyboard), Screen Recording (screenshots) and Automation (AppleScript) the first time a tool needs them.

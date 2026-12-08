@@ -168,8 +168,8 @@ struct CloudBanner: View {
             banner("The cloud is asleep. It wakes when you send a message.", icon: "moon.zzz", button: "Wake Now") { model.connect() }
         case .connected:
             if let v = model.client.hostVersion, v < 47 {
-                banner("Your cloud runs Lizard Studio host v\(v), which has no Mac tools yet. Chats work; Claude can't act on this Mac. Install the host with them from GitHub (lizard-build/lizard-studio, branch \(AppModel.macToolsBranch))?",
-                       icon: "arrow.triangle.2.circlepath", button: "Install") { model.installMacToolsHost() }
+                banner("Your cloud runs Lizard Studio host v\(v), without the Mac tools. Chats work; Claude can't act on this Mac until the host updates.",
+                       icon: "arrow.triangle.2.circlepath", button: "Update") { model.updateHost() }
             }
         case .connecting:
             EmptyView()

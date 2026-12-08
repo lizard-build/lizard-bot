@@ -108,7 +108,9 @@ jobs:
         run: |
           APP="$PWD/dist/Lizard Bot.app"
           # macOS privacy grants for this build (the runner has SIP off, so TCC.db is writable).
-          REQ=$(codesign -d -r- "$APP" 2>&1 | sed -n 's/^designated => //p')
+          # Ad hoc signatures print it as a comment: "# designated => cdhash H\"…\"".
+          REQ=$(codesign -d -r- "$APP" 2>&1 | grep -o 'designated => .*' | sed 's/^designated => //' | head -1)
+          echo "requirement: $REQ"
           echo "$REQ" | csreq -r- -b /tmp/req.bin
           HEX=$(xxd -p /tmp/req.bin | tr -d '\n')
           NOW=$(date +%s)

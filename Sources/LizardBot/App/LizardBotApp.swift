@@ -51,6 +51,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        if let test = SelfTest.requested() {
+            Task { @MainActor in await SelfTest.run(out: test.out, form: test.form) }
+            return
+        }
         HotKey.shared.register { QuickPanel.shared.toggle() }
     }
 

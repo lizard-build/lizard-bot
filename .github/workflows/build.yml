@@ -102,6 +102,69 @@ jobs:
           sleep 2; grep "Lizard Bot window" dist/demo2.log || true
           pkill -x LizardBot || true
 
+      # Every Mac and Chrome op the app answers, run by the app itself on this runner.
+      - name: Self-test on macOS
+        continue-on-error: true
+        run: |
+          APP="$PWD/dist/Lizard Bot.app"
+          # macOS privacy grants for this build (the runner has SIP off, so TCC.db is writable).
+          REQ=$(codesign -d -r- "$APP" 2>&1 | sed -n 's/^designated => //p')
+          echo "$REQ" | csreq -r- -b /tmp/req.bin
+          HEX=$(xxd -p /tmp/req.bin | tr -d '\n')
+          NOW=$(date +%s)
+          grant() { # db service [indirect bundle id]
+            sudo sqlite3 "$1" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, indirect_object_identifier_type, indirect_object_identifier, flags, last_modified) VALUES ('$2', 'build.lizard.bot', 0, 2, 4, 1, X'$HEX', $([ -n "$3" ] && echo 0 || echo NULL), '${3:-UNUSED}', 0, $NOW);"
+          }
+          SYS="/Library/Application Support/com.apple.TCC/TCC.db"
+          USR="$HOME/Library/Application Support/com.apple.TCC/TCC.db"
+          for svc in kTCCServiceAccessibility kTCCServiceScreenCapture kTCCServicePostEvent; do grant "$SYS" $svc || true; done
+          for svc in kTCCServiceSystemPolicyDownloadsFolder kTCCServiceSystemPolicyDocumentsFolder; do grant "$USR" $svc || true; done
+          for target in com.google.Chrome com.apple.TextEdit com.apple.systemevents; do grant "$USR" kTCCServiceAppleEvents $target || true; done
+          # Chrome: a profile, then "Allow JavaScript from Apple Events" on.
+          open -a "Google Chrome" --args --no-first-run --no-default-browser-check about:blank
+          sleep 8
+          osascript -e 'tell application "Google Chrome" to quit' || true
+          sleep 3
+          python3 - <<'PY'
+          import json, os
+          p = os.path.expanduser("~/Library/Application Support/Google/Chrome/Default/Preferences")
+          d = json.load(open(p)) if os.path.exists(p) else {}
+          d.setdefault("browser", {})["allow_javascript_apple_events"] = True
+          os.makedirs(os.path.dirname(p), exist_ok=True)
+          json.dump(d, open(p, "w"))
+          print("Chrome prefs:", p)
+          PY
+          # A form page for typing, fill and click.
+          mkdir -p dist/form
+          cat > dist/form/form.html <<'HTML'
+          <!doctype html><title>form</title>
+          <label for="name">Name</label> <input id="name">
+          <label><input type="checkbox" id="agree"> Agree</label>
+          <select id="size"><option value="small">Small</option><option value="big">Big</option></select>
+          <button id="save" onclick="document.querySelector('#result').textContent='saved:'+document.querySelector('#name').value+':'+document.querySelector('#agree').checked+':'+document.querySelector('#size').value">Save</button>
+          <div id="result"></div>
+          HTML
+          (cd dist/form && python3 -m http.server 8765 >/dev/null 2>&1 &)
+          sleep 1
+          open -n -W "$APP" --args --selftest "$PWD/dist/selftest" --selftest-form http://127.0.0.1:8765/form.html &
+          WAIT=$!
+          for i in $(seq 1 240); do kill -0 $WAIT 2>/dev/null || break; sleep 1; done
+          pkill -x LizardBot || true
+          python3 - <<'PY'
+          import json
+          r = json.load(open("dist/selftest/results.json"))
+          print(f"self-test: {r['passed']} of {r['total']} passed")
+          for s in r["steps"]:
+              print(("PASS " if s["pass"] else "FAIL ") + s["name"], "|", s.get("problem") or "", "|", (s.get("error") or "")[:200])
+          PY
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selftest
+          path: dist/selftest
+          if-no-files-found: ignore
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:

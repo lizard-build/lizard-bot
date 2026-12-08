@@ -52,7 +52,7 @@ final class AppModel: ObservableObject {
     private var lastActivity = Date()
 
     private init() {
-        let saved = Storage.load([ChatInfo].self, "chats.json") ?? []
+        let saved = Storage.load([ChatInfo].self, "chats-v2.json") ?? []
         client = StudioClient(chats: saved)
         let creds = Storage.loadCredentials()
         auth = LizardAuth(credentials: creds) { Storage.saveCredentials($0) }
@@ -65,7 +65,8 @@ final class AppModel: ObservableObject {
         selectedChatId = client.chats.first?.id
 
         client.onChange = { [weak self] in self?.clientChanged() }
-        client.persist = { Storage.save($0, "chats.json") }
+        // v2: chats in the Lizard Bot sandbox (v1 lived in the Lizard Studio one).
+        client.persist = { Storage.save($0, "chats-v2.json") }
         client.opHandler = { [weak self] op, args, session, reply in
             Task { @MainActor in self?.handleOp(op, args, session, reply) }
         }
@@ -172,7 +173,7 @@ final class AppModel: ObservableObject {
         reconnectTask?.cancel()
         connecting = true
         lastActivity = Date()
-        cloud.hostBranch = settings.hostBranch
+        cloud.hostVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
         client.setConnecting("Checking your cloud…")
         Task {
             do {
@@ -203,13 +204,6 @@ final class AppModel: ObservableObject {
             self?.reconnectTask = nil
             self?.connect()
         }
-    }
-
-    /// Installs the newest Studio host from npm (cloud-setup.sh restarts the bridge) and reconnects.
-    func updateHost() {
-        settings.hostBranch = ""
-        cloud.forceSetup = true
-        connect()
     }
 
     /// Take the cloud back from the Chrome extension.

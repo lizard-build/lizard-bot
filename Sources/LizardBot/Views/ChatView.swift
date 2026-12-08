@@ -206,7 +206,7 @@ struct Greeting: View {
                 Spacer()
                 LizardMark(size: 36).padding(.bottom, 8)
                 Text("What should I do?").font(.title32).foregroundStyle(Theme.textPrimary)
-                Text("Claude runs in your Lizard Studio cloud and acts on this Mac and its Chrome when you let it.")
+                Text("Claude runs in your Lizard sandbox and acts on this Mac and its Chrome when you let it.")
                     .font(.body14).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center)
                     .padding(.bottom, 20)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 8)], spacing: 8) {

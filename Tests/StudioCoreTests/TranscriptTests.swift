@@ -102,3 +102,15 @@ final class CoreTests: XCTestCase {
                        "a=b%20c&redirect_uri=http%3A%2F%2F127.0.0.1%3A47789%2Fcallback")
     }
 }
+
+final class SetupScriptTests: XCTestCase {
+    func testSetupScriptPinsTheVersionAndPrintsTheKey() throws {
+        let s = CloudSetup.setupScript(sandbox: "sbx-1", version: "0.1.20", api: "https://lizard.build")
+        XCTAssertTrue(s.contains("releases/download/v0.1.20/lizard-bot-host-x86_64-linux"))
+        XCTAssertTrue(s.contains("@@KEY@@"))
+        XCTAssertTrue(CloudSetup.setupScript(sandbox: "x", version: "1; rm -rf /", api: "https://lizard.build").contains("latest/download"))
+        if let out = ProcessInfo.processInfo.environment["SETUP_SCRIPT_OUT"] {
+            try s.write(toFile: out, atomically: true, encoding: .utf8)
+        }
+    }
+}

@@ -82,7 +82,6 @@ final class AppSettings: ObservableObject {
     @Published var defaultMode: String { didSet { d.set(defaultMode, forKey: "defaultMode") } }
     @Published var defaultModel: String { didSet { d.set(defaultModel, forKey: "defaultModel") } }
     @Published var defaultFolder: String { didSet { d.set(defaultFolder, forKey: "defaultFolder") } }
-    @Published var hostBranch: String { didSet { d.set(hostBranch, forKey: "hostBranch") } }
     @Published var idleMinutes: Int { didSet { d.set(idleMinutes, forKey: "idleMinutes") } }
     @Published var notifyWhenDone: Bool { didSet { d.set(notifyWhenDone, forKey: "notifyWhenDone") } }
 
@@ -94,7 +93,6 @@ final class AppSettings: ObservableObject {
         defaultMode = d.string(forKey: "defaultMode") ?? "default"
         defaultModel = d.string(forKey: "defaultModel") ?? "default"
         defaultFolder = d.string(forKey: "defaultFolder") ?? "/workspace"
-        hostBranch = d.string(forKey: "hostBranch") ?? ""
         idleMinutes = d.object(forKey: "idleMinutes") as? Int ?? 30
         notifyWhenDone = d.object(forKey: "notifyWhenDone") as? Bool ?? true
     }

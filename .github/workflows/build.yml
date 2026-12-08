@@ -1,6 +1,8 @@
-# Tests StudioCore and builds a universal "Lizard Bot.app" on macOS. A push to main also
-# publishes it as a GitHub release, so the newest build downloads from
+# Builds the two halves: lizard-bot-host (Rust, a static Linux binary for the sandbox) and the
+# universal "Lizard Bot.app" (Swift). A push to main publishes both as release v0.1.<run>, so
+# the newest app downloads from
 # https://github.com/lizard-build/lizard-bot/releases/latest/download/Lizard-Bot.zip
+# and the app installs the host of its own version in the sandbox.
 name: Build
 
 on:
@@ -13,6 +15,36 @@ permissions:
   contents: write
 
 jobs:
+  host:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: host
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          cargo --version
+
+      - name: Test
+        run: cargo test
+
+      - name: Build a static binary
+        env:
+          LIZARD_BOT_VERSION: "0.1.${{ github.run_number }}"
+        run: |
+          cargo build --release --target x86_64-unknown-linux-musl
+          cp target/x86_64-unknown-linux-musl/release/lizard-bot-host lizard-bot-host-x86_64-linux
+          ./lizard-bot-host-x86_64-linux version
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lizard-bot-host
+          path: host/lizard-bot-host-x86_64-linux
+          if-no-files-found: error
+
   build:
     runs-on: macos-15
     steps:
@@ -77,11 +109,19 @@ jobs:
           path: dist/screen*.png
           if-no-files-found: ignore
 
+  release:
+    needs: [host, build]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
       - name: Release
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           v="0.1.${{ github.run_number }}"
-          gh release create "v$v" dist/Lizard-Bot.zip --title "Lizard Bot $v" --latest \
-            --notes "Built from ${GITHUB_SHA::7}. Unzip and move Lizard Bot to Applications. It is not notarized: open it once, then System Settings → Privacy & Security → Open Anyway."
+          gh release create "v$v" out/Lizard-Bot/Lizard-Bot.zip out/lizard-bot-host/lizard-bot-host-x86_64-linux \
+            --repo "${{ github.repository }}" --title "Lizard Bot $v" --latest \
+            --notes "Built from ${GITHUB_SHA::7}. Unzip and move Lizard Bot to Applications. It is not notarized: open it once, then System Settings → Privacy & Security → Open Anyway. lizard-bot-host-x86_64-linux is the sandbox half; the app installs it."

@@ -18,7 +18,7 @@ struct SignInView: View {
                     .foregroundStyle(Theme.textPrimary)
                     .multilineTextAlignment(.center)
                     .padding(.bottom, 12)
-                Text("Claude Code in your Lizard Studio cloud, with hands on this Mac and its Chrome.")
+                Text("Claude Code in your own Lizard sandbox, with hands on this Mac and its Chrome.")
                     .font(.body14).foregroundStyle(Theme.textSecondary)
                     .multilineTextAlignment(.center)
                     .padding(.bottom, 40)

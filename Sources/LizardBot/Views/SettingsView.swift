@@ -41,7 +41,7 @@ struct AccountSettings: View {
                         .disabled(model.client.phase != .connected)
                 }
                 if let msg = model.client.claudeLoginMessage { Text(msg).font(.body12).foregroundStyle(Theme.textSecondary) }
-                Text("The sign-in lives in your cloud, so the Chrome extension uses it too.").font(.body12).foregroundStyle(Theme.textSecondary)
+                Text("The sign-in lives in your Lizard Bot sandbox and survives when it is replaced.").font(.body12).foregroundStyle(Theme.textSecondary)
             }
             Section("Quick ask") {
                 Toggle("⌥Space opens quick ask (after a restart)", isOn: $settings.quickPanelHotKey)
@@ -128,8 +128,8 @@ struct CloudSettings: View {
             Section("Sandbox") {
                 LabeledContent("Status", value: statusText)
                 LabeledContent("Sandbox", value: state.sandboxId ?? "—")
-                LabeledContent("Lizard Studio host", value: model.client.hostVersion.map { "v\($0)" } ?? (state.hostVersion ?? "—"))
-                LabeledContent("Bridge", value: model.client.bridgeVersion.map { "v\($0)" } ?? "—")
+                LabeledContent("Host", value: state.hostVersion ?? "—")
+                LabeledContent("Protocol", value: model.client.hostVersion.map { "v\($0)" } ?? "—")
                 HStack {
                     Button("Reconnect") { model.connect() }
                     Button("Pause now") { model.client.pauseCloud() }.disabled(model.client.phase != .connected)
@@ -142,11 +142,6 @@ struct CloudSettings: View {
                 }
                 .onChange(of: settings.idleMinutes) { _, v in model.client.setIdleMinutes(v) }
                 Text("Counted from when nothing runs and no app is connected. This app lets go of the cloud after 10 idle minutes in the background.")
-                    .font(.body12).foregroundStyle(Theme.textSecondary)
-            }
-            Section("Advanced") {
-                TextField("Lizard Studio host branch (empty: the published one)", text: $settings.hostBranch)
-                Text("Installs that branch of lizard-build/lizard-studio as the host on the next connect. For trying host changes before they ship.")
                     .font(.body12).foregroundStyle(Theme.textSecondary)
             }
         }

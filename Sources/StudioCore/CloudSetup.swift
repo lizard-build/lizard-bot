@@ -1,7 +1,10 @@
 import Foundation
 
-/// What this app remembers about the user's Studio cloud.
+/// What this app remembers about its sandbox.
 public struct CloudState: Codable, Equatable, Sendable {
+    /// "lizard-bot" for state this app wrote; anything else (an older build that used the
+    /// Lizard Studio sandbox) is dropped.
+    public var owner: String?
     public var workspaceId: String?
     public var projectId: String?
     public var sandboxId: String?
@@ -9,36 +12,42 @@ public struct CloudState: Codable, Equatable, Sendable {
     public var hostname: String?
     public var portToken: String?
     public var hostVersion: String?
-    /// The branch the host came from ("" = npm), so a changed choice installs again.
-    public var hostSource: String?
     public var size: String?
 
     public init() {}
 }
 
-/// Finds (or creates) the user's Lizard Studio sandbox, wakes it, makes sure the Studio host
-/// runs there and returns the bridge's WebSocket URL. The Chrome extension sets up the same
-/// sandbox (src/cloud.js): one workspace and project "Lizard Studio", volume "studio-data",
-/// a sandbox from template "claude" with metadata lizardStudio=host. Both clients share it.
+/// Finds (or creates) the user's Lizard Bot sandbox, wakes it, installs and starts the host
+/// (lizard-bot-host, built from host/ in this repository) and returns its WebSocket URL.
+///
+/// The sandbox has its own workspace and project, "Lizard Bot", so no teammate can run
+/// commands in the box that reaches the user's Mac; a persistent volume, "bot-data", keeps
+/// projects, Claude's sign-in and chats when the sandbox is replaced.
 public final class CloudSetup: @unchecked Sendable {
-    public static let name = "Lizard Studio"
+    public static let owner = "lizard-bot"
+    public static let name = "Lizard Bot"
+    public static let volume = "bot-data"
     public static let region = "us-east-1"
-    public static let bridgePort = 8789
-    public static let hostPackage = "@lizard-build/lizard-studio-host"
+    public static let port = 8790
+    public static let releases = "https://github.com/lizard-build/lizard-bot/releases"
 
     public let api: LizardAPI
     private let lock = NSLock()
     private var _state: CloudState
     private let save: @Sendable (CloudState) -> Void
-    /// "" installs the newest host from npm; a branch name installs that branch of
-    /// lizard-build/lizard-studio instead (to try host changes before they ship).
-    public var hostBranch: String = ""
-    /// Run cloud-setup.sh on the next ensure even when the sandbox did not change (host update).
+    /// The host build to run: the app's own version ("dev" takes the latest release).
+    public var hostVersion = "dev"
+    /// Install the host again on the next ensure, even if the sandbox did not change.
     public var forceSetup = false
 
     public init(api: LizardAPI, state: CloudState, save: @escaping @Sendable (CloudState) -> Void) {
         self.api = api
-        self._state = state
+        var s = state
+        if s.owner != Self.owner {
+            s = CloudState()
+            s.owner = Self.owner
+        }
+        self._state = s
         self.save = save
     }
 
@@ -49,7 +58,9 @@ public final class CloudSetup: @unchecked Sendable {
         save(s)
     }
 
-    public func forget() { update { $0 = CloudState() } }
+    public func forget() {
+        update { $0 = CloudState(); $0.owner = Self.owner }
+    }
 
     // MARK: ensure
 
@@ -57,12 +68,12 @@ public final class CloudSetup: @unchecked Sendable {
         var setup = false
         var sb = try await sandboxInfo(state.sandboxId)
         if sb == nil {
-            progress("Finding your Lizard Studio cloud…")
+            progress("Finding your Lizard Bot sandbox…")
             sb = try await findSandbox()
             setup = true
         }
         if sb == nil {
-            progress("Creating your Lizard Studio cloud…")
+            progress("Creating your Lizard Bot sandbox…")
             sb = try await createSandbox()
             setup = true
         }
@@ -75,32 +86,31 @@ public final class CloudSetup: @unchecked Sendable {
             setup = true
         }
         box = try await waitRunning(id)
-        if setup || forceSetup || state.bridgeKey == nil || state.hostSource != hostBranch {
+        if setup || forceSetup || state.bridgeKey == nil || state.hostVersion != hostVersion || hostVersion == "dev" {
             forceSetup = false
-            progress("Starting the Lizard Studio host…")
+            progress("Starting the Lizard Bot host…")
             try await runSetup(id)
         }
-        let exposed = (box["exposedPorts"]?.array ?? []).contains { ($0["port"]?.int ?? $0.int) == Self.bridgePort }
+        let exposed = (box["exposedPorts"]?.array ?? []).contains { ($0["port"]?.int ?? $0.int) == Self.port }
         if !exposed || state.hostname == nil {
-            try await exposeBridge(id)
+            try await expose(id)
         } else if let token = box["accessToken"]?.string, token != state.portToken {
             update { $0.portToken = token }
         }
-        // The agent logins from the project's Agents page; a refusal changes nothing here.
-        _ = try? await api.call("POST", "/api/studio/agent-env", body: ["sandboxId": .string(id)], timeout: 30)
+        // "Pause, never delete", two hours ahead: the host renews it when it has its own key.
+        _ = try? await api.call("POST", "/api/sandboxes/\(id)/timeout", body: ["timeoutMs": 7_200_000, "onTimeout": "pause"], timeout: 30)
         return try bridgeURL()
     }
 
     public func bridgeURL() throws -> URL {
         let s = state
-        guard let host = s.hostname, let key = s.bridgeKey else { throw LizardError("The cloud is not set up.", code: "SETUP_FAILED") }
+        guard let host = s.hostname, let key = s.bridgeKey else { throw LizardError("The sandbox is not set up.", code: "SETUP_FAILED") }
         var c = URLComponents()
         c.scheme = "wss"
         c.host = host
-        c.path = "/studio"
-        c.queryItems = [URLQueryItem(name: "k", value: key), URLQueryItem(name: "client", value: "mac"),
-                        URLQueryItem(name: "lizard_token", value: s.portToken ?? "")]
-        guard let url = c.url else { throw LizardError("Bad bridge address.", code: "SETUP_FAILED") }
+        c.path = "/bot"
+        c.queryItems = [URLQueryItem(name: "k", value: key), URLQueryItem(name: "lizard_token", value: s.portToken ?? "")]
+        guard let url = c.url else { throw LizardError("Bad sandbox address.", code: "SETUP_FAILED") }
         return url
     }
 
@@ -118,7 +128,7 @@ public final class CloudSetup: @unchecked Sendable {
         }
     }
 
-    /// The Studio sandbox the extension made: in project "Lizard Studio", newest first.
+    /// A sandbox this app made earlier: in project "Lizard Bot", newest first.
     func findSandbox() async throws -> JSONValue? {
         guard let project = try await findProject(create: false), let pid = project["id"]?.string else { return nil }
         let list = try await api.call("GET", "/api/projects/\(pid)/sandboxes").array ?? []
@@ -154,31 +164,34 @@ public final class CloudSetup: @unchecked Sendable {
 
     func createSandbox() async throws -> JSONValue? {
         guard let project = try await findProject(create: true), let pid = project["id"]?.string else {
-            throw LizardError("Could not make the Lizard Studio project.", code: "SETUP_FAILED")
+            throw LizardError("Could not make the Lizard Bot project.", code: "SETUP_FAILED")
         }
         _ = try await api.call("POST", "/api/projects/\(pid)/volumes", body: [
-            "name": "studio-data", "sizeGb": 50, "getOrCreate": true, "region": .string(Self.region),
+            "name": .string(Self.volume), "sizeGb": 50, "getOrCreate": true, "region": .string(Self.region),
         ])
         let size = state.size ?? "medium"
-        // The bridge pauses its own sandbox with the session key. Lizard gives one only to a
-        // sign-in that is not an OAuth app's (an API key here).
-        let body: JSONValue = [
+        var body: [String: JSONValue] = [
             "projectId": .string(pid), "template": "claude", "size": .string(size), "region": .string(Self.region),
-            "timeoutMs": 7_200_000, "onTimeout": "pause", "volumeName": "studio-data", "withSessionKey": true,
-            "metadata": ["lizardStudio": "host"],
+            "timeoutMs": 7_200_000, "onTimeout": "pause", "volumeName": .string(Self.volume),
+            "metadata": ["lizardBot": "host"],
+            // The sandbox's own key lets the host pause it when idle and renew its lifetime.
+            // Lizard gives one only to a sign-in that is not an OAuth app's.
+            "withSessionKey": true,
         ]
         let deadline = Date().addingTimeInterval(7 * 60)
         while true {
             do {
-                let sb = try await api.call("POST", "/api/sandboxes", body: body, timeout: 180)
+                let sb = try await api.call("POST", "/api/sandboxes", body: .object(body), timeout: 180)
                 update { $0.sandboxId = sb["id"]?.string; $0.bridgeKey = nil; $0.hostname = nil; $0.portToken = nil; $0.size = size }
                 return sb
             } catch let e as LizardError {
                 if e.code == "volume_attached", Date() < deadline { try await Task.sleep(nanoseconds: 15_000_000_000); continue }
-                if e.code == "SESSION_REQUIRED" {
-                    throw LizardError("Lizard lets only an API key create the Lizard Studio cloud. Set it up once from the Lizard Studio Chrome extension, or sign in with an API key.", code: "NEEDS_KEY", status: e.status)
+                if e.code == "SESSION_REQUIRED", body["withSessionKey"] != nil {
+                    // Signed in with Lizard: no session key. The app keeps the lifetime instead.
+                    body["withSessionKey"] = nil
+                    continue
                 }
-                if e.status == 402 { throw LizardError("Start Lizard Pro on lizard.build to create the Lizard Studio cloud.", code: "NEEDS_PLAN", status: 402) }
+                if e.status == 402 { throw LizardError("Start Lizard Pro on lizard.build to create the Lizard Bot sandbox.", code: "NEEDS_PLAN", status: 402) }
                 throw e
             }
         }
@@ -222,41 +235,70 @@ public final class CloudSetup: @unchecked Sendable {
         return r["stdout"]?.string ?? ""
     }
 
-    /// Installs or updates the Studio host and starts the bridge (the host's cloud-setup.sh).
+    /// Keeps the agent's state on the volume, installs this app's build of the host and starts
+    /// it under a loop that restarts it. Safe to run again at any time.
     func runSetup(_ id: String) async throws {
-        let api = LizardAuth.base.absoluteString
-        let branch = hostBranch.trimmingCharacters(in: .whitespaces)
-        let script: String
-        if branch.isEmpty || branch.range(of: "^[A-Za-z0-9._/-]+$", options: .regularExpression) == nil {
-            script = """
-            set -e
-            t=$(mktemp -d)
-            u=$(curl -fsSL --retry 3 -m 30 https://registry.npmjs.org/\(Self.hostPackage)/latest | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).dist.tarball))')
-            curl -fsSL --retry 3 -m 120 "$u" | tar xz -C "$t"
-            STUDIO_HOST_PKG="$t/package" bash "$t/package/src/host/cloud-setup.sh" ensure '\(id)' '\(api)'
-            """
-        } else {
-            // A branch of the repository: cloud-setup.sh installs it as a development host.
-            script = """
-            set -e
-            t=$(mktemp -d)
-            curl -fsSL --retry 3 -m 120 'https://codeload.github.com/lizard-build/lizard-studio/tar.gz/refs/heads/\(branch)' | tar xz -C "$t"
-            d=$(ls -d "$t"/*/ | head -1)
-            STUDIO_HOST_SRC="${d}src/host" bash "${d}src/host/cloud-setup.sh" ensure '\(id)' '\(api)'
-            """
-        }
-        let out = try await exec(id, script, timeout: 300)
+        let out = try await exec(id, Self.setupScript(sandbox: id, version: hostVersion, api: LizardAuth.base.absoluteString), timeout: 300)
         guard let key = Self.match(out, "@@KEY@@([A-Za-z0-9_-]+)") else {
-            throw LizardError("The sandbox didn't report its bridge key.", code: "SETUP_FAILED")
+            throw LizardError("The sandbox didn't report its key.", code: "SETUP_FAILED")
         }
         let version = Self.match(out, "@@HOST@@(\\S+)")
-        update { $0.bridgeKey = key; $0.hostVersion = version; $0.hostSource = branch }
+        update { $0.bridgeKey = key; $0.hostVersion = version }
     }
 
-    func exposeBridge(_ id: String) async throws {
-        let r = try await api.call("POST", "/api/sandboxes/\(id)/expose/\(Self.bridgePort)", body: .object([:]))
+    static func setupScript(sandbox: String, version: String, api: String) -> String {
+        let safeVersion = version.range(of: "^[0-9A-Za-z._-]+$", options: .regularExpression) != nil ? version : "dev"
+        let url = safeVersion == "dev" ? "\(releases)/latest/download/lizard-bot-host-x86_64-linux"
+            : "\(releases)/download/v\(safeVersion)/lizard-bot-host-x86_64-linux"
+        return """
+        set -e
+        case '\(sandbox)' in ''|*[!A-Za-z0-9_.-]*) echo "bad sandbox id" >&2; exit 2 ;; esac
+        [ -d /workspace ] || { echo "No /workspace: the volume is not attached" >&2; exit 3; }
+        B=/workspace/.lizard-bot
+        mkdir -p "$B/bin" "$B/state" "$B/home"
+        chmod 700 "$B" "$B/state" "$B/home"
+        # What a new sandbox would lose lives on the volume: Claude's sign-in, chats and settings.
+        keep() {
+          local home="$HOME/$1" vol="$B/home/$1"
+          [ -L "$home" ] && [ "$(readlink "$home")" = "$vol" ] && return 0
+          mkdir -p "$(dirname "$vol")" "$(dirname "$home")"
+          if [ -e "$home" ] && [ ! -L "$home" ]; then if [ ! -e "$vol" ]; then mv "$home" "$vol"; else rm -rf "$home"; fi; fi
+          if [ ! -e "$vol" ]; then if [ "$2" = dir ]; then mkdir -p "$vol"; else : > "$vol"; fi; fi
+          rm -f "$home"; ln -s "$vol" "$home"
+        }
+        for d in .claude .config .ssh .local; do keep "$d" dir; done
+        for f in .claude.json .gitconfig; do keep "$f" file; done
+        node -e 'const fs=require("fs"),f=process.argv[1];let j={};try{j=JSON.parse(fs.readFileSync(f,"utf8")||"{}")}catch{}
+          j.hasCompletedOnboarding=true;j.bypassPermissionsModeAccepted=true;j.projects=j.projects||{};
+          j.projects["/workspace"]={...(j.projects["/workspace"]||{}),hasTrustDialogAccepted:true};
+          fs.writeFileSync(f,JSON.stringify(j,null,2))' "$HOME/.claude.json" 2>/dev/null || true
+        want='\(safeVersion)'
+        if [ "$want" = dev ] || [ "$(cat "$B/bin/.version" 2>/dev/null)" != "$want" ] || [ ! -x "$B/bin/lizard-bot-host" ]; then
+          curl -fsSL --retry 3 -m 180 '\(url)' -o "$B/bin/lizard-bot-host.new" \\
+            || curl -fsSL --retry 3 -m 180 '\(releases)/latest/download/lizard-bot-host-x86_64-linux' -o "$B/bin/lizard-bot-host.new"
+          chmod 755 "$B/bin/lizard-bot-host.new"
+          mv "$B/bin/lizard-bot-host.new" "$B/bin/lizard-bot-host"
+          echo "$want" > "$B/bin/.version"
+          pkill -f "[l]izard-bot-host serve" || true
+        fi
+        [ -s "$B/state/key" ] || (umask 077; head -c 24 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\\n' > "$B/state/key")
+        node -e 'const fs=require("fs"),f=process.argv[1];let j={};try{j=JSON.parse(fs.readFileSync(f,"utf8"))}catch{}
+          j.sandboxId=process.argv[2];j.api=process.argv[3];if(!Number.isFinite(j.idleMinutes))j.idleMinutes=30;
+          fs.writeFileSync(f,JSON.stringify(j),{mode:0o600})' "$B/state/config.json" '\(sandbox)' '\(api)'
+        if ! pgrep -f "^lizard-bot-loop" >/dev/null 2>&1; then
+          (cd /workspace; IS_SANDBOX=1 setsid nohup bash -c 'exec -a lizard-bot-loop bash -c "while true; do \\"\\$0\\" serve --port \(port) --state \\"\\$1\\"; sleep 2; done" "$0" "$1"' "$B/bin/lizard-bot-host" "$B/state" >>"$B/state/loop.out" 2>&1 </dev/null &)
+        fi
+        for i in $(seq 1 100); do curl -fsS -m 1 http://127.0.0.1:\(port)/health >/dev/null 2>&1 && break; sleep 0.1; done
+        curl -fsS -m 2 http://127.0.0.1:\(port)/health >/dev/null || { echo "The Lizard Bot host did not start" >&2; tail -5 "$B/state/loop.out" >&2 || true; exit 4; }
+        printf '@@HOST@@%s\\n' "$want"
+        printf '@@KEY@@%s\\n' "$(cat "$B/state/key")"
+        """
+    }
+
+    func expose(_ id: String) async throws {
+        let r = try await api.call("POST", "/api/sandboxes/\(id)/expose/\(Self.port)", body: .object([:]))
         let url = r["url"]?.string.flatMap(URL.init(string:))
-        let hostname = r["hostname"]?.string ?? url?.host ?? "\(id)-\(Self.bridgePort).sandbox.\(Self.region).onlizard.com"
+        let hostname = r["hostname"]?.string ?? url?.host ?? "\(id)-\(Self.port).sandbox.\(Self.region).onlizard.com"
         var token = r["accessToken"]?.string
         if token == nil, let url, let c = URLComponents(url: url, resolvingAgainstBaseURL: false) {
             token = c.queryItems?.first { $0.name == "lizard_token" }?.value

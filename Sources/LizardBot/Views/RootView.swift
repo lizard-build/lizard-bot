@@ -178,7 +178,7 @@ struct CloudChip: View {
             return n > 0 ? "Cloud · \(n) working" : "Cloud · connected"
         case .connecting(let s): return s
         case .idle: return "Cloud · asleep"
-        case .takenOver: return "Cloud · open in Chrome"
+        case .takenOver: return "Cloud · open on another Mac"
         case .failed: return "Cloud · not connected"
         }
     }
@@ -192,18 +192,13 @@ struct CloudBanner: View {
         let _ = model.revision
         switch model.client.phase {
         case .takenOver:
-            banner("Your cloud chats are open in Lizard Studio in Chrome. Only one app holds them at a time.",
+            banner("Lizard Bot is open on another Mac. Only one of them holds your chats at a time.",
                    tone: .blue, button: "Use here") { model.useHere() }
         case .failed(let text):
             banner(text, tone: .red, button: "Retry") { model.connect() }
         case .idle:
             banner("The cloud is asleep. It wakes when you send a message.", tone: .neutral, button: "Wake now") { model.connect() }
-        case .connected:
-            if let v = model.client.hostVersion, v < 47 {
-                banner("Your cloud runs Lizard Studio host v\(v), without the Mac tools. Chats work; Claude can't act on this Mac until the host updates.",
-                       tone: .yellow, button: "Update") { model.updateHost() }
-            }
-        case .connecting:
+        case .connected, .connecting:
             EmptyView()
         }
     }

@@ -1,0 +1,22 @@
+[package]
+name = "lizard-bot-host"
+version = "0.1.0"
+edition = "2021"
+description = "Lizard Bot's host: Claude Code chats in a Lizard sandbox, with tools that reach the user's Mac and Chrome."
+license = "MIT"
+publish = false
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.8", features = ["ws"] }
+base64 = "0.22"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

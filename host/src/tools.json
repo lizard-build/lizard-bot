@@ -1,0 +1,592 @@
+{
+ "browser": [
+  {
+   "name": "browser_tabs",
+   "description": "List ALL open browser tabs across every window: tabId, windowId, title, URL, and which one is active. Also returns workingTabId \u2014 the tab this conversation is currently pinned to (see the tabId note below). Pass a tabId to any other browser_* tool to work with that tab (no need to switch to it), or use browser_tab_activate to bring it to the front for the user.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "browser_tab_activate",
+   "description": "Switch the user's browser to the given tab: makes it the active tab and focuses its window. Use only when the user asks to see the tab \u2014 other browser_* tools accept tabId and work on background tabs without switching.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "tabId": {
+      "type": "number",
+      "description": "Tab id from browser_tabs"
+     }
+    },
+    "required": [
+     "tabId"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "browser_tab_open",
+   "description": "Open a new browser tab with the given URL and return its tabId. Opens in the background by default. Use active:true only when the user asks to see the new tab.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "url": {
+      "type": "string",
+      "description": "Absolute http(s) URL"
+     },
+     "active": {
+      "type": "boolean",
+      "description": "Show the new tab (default false; use true only when the user asks)"
+     }
+    },
+    "required": [
+     "url"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "browser_tab_close",
+   "description": "Close a browser tab by tabId.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "tabId": {
+      "type": "number",
+      "description": "Tab id from browser_tabs"
+     }
+    },
+    "required": [
+     "tabId"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "browser_info",
+   "description": "Get a browser tab's URL, page title and any text the user has selected (the active tab unless tabId is given). Cheap \u2014 call this first to know what page you're looking at.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "tabId": {
+      "type": "number",
+      "description": "Tab id from browser_tabs. Omit to reuse this chat's working tab. An explicit id changes its working tab. Reads, clicks and keyboard input work in the background without switching tabs."
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "browser_dom",
+   "description": "Read the content of a tab (active tab unless tabId is given). format:'text' returns the rendered visible text (innerText); format:'html' returns outerHTML. Optionally pass a CSS `selector` to scope to one element. Use this to see what's actually on the page.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "format": {
+      "type": "string",
+      "enum": [
+       "text",
+       "html"
+      ],
+      "description": "text (default) or html"
+     },
+     "selector": {
+      "type": "string",
+      "description": "Optional CSS selector to scope to one element"
+     },
+     "tabId": {
+      "type": "number",
+      "description": "Tab id from browser_tabs. Omit to reuse this chat's working tab. An explicit id changes its working tab. Reads, clicks and keyboard input work in the background without switching tabs."
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "browser_eval",
+   "description": "Evaluate a JavaScript expression in the page of a tab (the chat's working tab unless tabId is given) and return the result, JSON-serialized. Promises are awaited (up to 15 s). It runs in the page, so it can read what the page can.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "expression": {
+      "type": "string",
+      "description": "JS expression to evaluate in the page"
+     },
+     "tabId": {
+      "type": "number",
+      "description": "Tab id from browser_tabs. Omit to reuse this chat's working tab. An explicit id changes its working tab. Reads, clicks and keyboard input work in the background without switching tabs."
+     }
+    },
+    "required": [
+     "expression"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "browser_screenshot",
+   "description": "Capture a PNG screenshot of a tab and return it as an image (the chat's working tab unless tabId is given). A background tab becomes the active tab of its window to be captured; Chrome is not brought to the front.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "tabId": {
+      "type": "number",
+      "description": "Tab id from browser_tabs. Omit to reuse this chat's working tab. An explicit id changes its working tab. Reads, clicks and keyboard input work in the background without switching tabs."
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "browser_snapshot",
+   "description": "Get an accessibility-tree snapshot of a tab (active tab unless tabId is given) \u2014 a compact list of interactive/labelled elements, each with a stable ref like @e5. This is the BEST way to understand the page for interaction: pass a ref to browser_click / browser_type / browser_fill instead of guessing CSS selectors. Refs are per-tab; pass the same tabId when using them.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "interactiveOnly": {
+      "type": "boolean",
+      "description": "Only buttons/links/inputs/etc (default true)"
+     },
+     "tabId": {
+      "type": "number",
+      "description": "Tab id from browser_tabs. Omit to reuse this chat's working tab. An explicit id changes its working tab. Reads, clicks and keyboard input work in the background without switching tabs."
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "browser_click",
+   "description": "Click an element in a tab (active tab unless tabId is given). Target it by `ref` (from browser_snapshot), `selector` (CSS), or absolute `x`/`y` viewport coordinates.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "ref": {
+      "type": "string",
+      "description": "Element ref from browser_snapshot, e.g. @e5"
+     },
+     "selector": {
+      "type": "string",
+      "description": "CSS selector"
+     },
+     "x": {
+      "type": "number"
+     },
+     "y": {
+      "type": "number"
+     },
+     "double": {
+      "type": "boolean",
+      "description": "Double-click"
+     },
+     "tabId": {
+      "type": "number",
+      "description": "Tab id from browser_tabs. Omit to reuse this chat's working tab. An explicit id changes its working tab. Reads, clicks and keyboard input work in the background without switching tabs."
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "browser_type",
+   "description": "Type text into an element (focuses it first) in a tab (active tab unless tabId is given). Target by `ref` or `selector` (else types into the focused element). Set submit:true to press Enter afterwards.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string"
+     },
+     "ref": {
+      "type": "string"
+     },
+     "selector": {
+      "type": "string"
+     },
+     "submit": {
+      "type": "boolean",
+      "description": "Press Enter after typing"
+     },
+     "tabId": {
+      "type": "number",
+      "description": "Tab id from browser_tabs. Omit to reuse this chat's working tab. An explicit id changes its working tab. Reads, clicks and keyboard input work in the background without switching tabs."
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "browser_fill",
+   "description": "Set the value of an input/textarea/select (clears it first, fires input+change) in a tab (active tab unless tabId is given). Target by `ref` or `selector`.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "value": {
+      "type": "string"
+     },
+     "ref": {
+      "type": "string"
+     },
+     "selector": {
+      "type": "string"
+     },
+     "tabId": {
+      "type": "number",
+      "description": "Tab id from browser_tabs. Omit to reuse this chat's working tab. An explicit id changes its working tab. Reads, clicks and keyboard input work in the background without switching tabs."
+     }
+    },
+    "required": [
+     "value"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "browser_key",
+   "description": "Press a key or chord in a tab (active tab unless tabId is given), e.g. \"Enter\", \"Escape\", \"Tab\", \"ArrowDown\", \"Control+a\", \"Meta+c\".",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "key": {
+      "type": "string"
+     },
+     "tabId": {
+      "type": "number",
+      "description": "Tab id from browser_tabs. Omit to reuse this chat's working tab. An explicit id changes its working tab. Reads, clicks and keyboard input work in the background without switching tabs."
+     }
+    },
+    "required": [
+     "key"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "browser_navigate",
+   "description": "Navigate a tab to a URL and wait for it to load (active tab unless tabId is given). Returns the final URL and title.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "url": {
+      "type": "string"
+     },
+     "tabId": {
+      "type": "number",
+      "description": "Tab id from browser_tabs. Omit to reuse this chat's working tab. An explicit id changes its working tab. Reads, clicks and keyboard input work in the background without switching tabs."
+     }
+    },
+    "required": [
+     "url"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "browser_reload",
+   "description": "Reload a tab and wait for it to finish loading (the chat's working tab unless tabId is given). Use this instead of asking the user to reload. Set hardReload:true to bypass the cache.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "hardReload": {
+      "type": "boolean",
+      "description": "Bypass cache (default false)"
+     },
+     "tabId": {
+      "type": "number",
+      "description": "Tab id from browser_tabs. Omit to reuse this chat's working tab. An explicit id changes its working tab. Reads, clicks and keyboard input work in the background without switching tabs."
+     }
+    },
+    "additionalProperties": false
+   }
+  }
+ ],
+ "mac": [
+  {
+   "name": "shell",
+   "description": "Run a command with /bin/zsh -l on the user's Mac (not in this sandbox). Returns the exit code, stdout and stderr (100 KB each at most). Lizard Bot may ask the user first.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "command": {
+      "type": "string"
+     },
+     "cwd": {
+      "type": "string",
+      "description": "Folder on the Mac (default: home)."
+     },
+     "stdin": {
+      "type": "string"
+     },
+     "timeoutSec": {
+      "type": "number",
+      "description": "Seconds to wait for it to finish (default 60, at most 600)."
+     }
+    },
+    "required": [
+     "command"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "applescript",
+   "description": "Run AppleScript (or JavaScript for Automation) with osascript on the user's Mac and return its result. Best way to drive apps with a scripting dictionary: Finder, Mail, Calendar, Notes, Music, System Events, Google Chrome.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "script": {
+      "type": "string"
+     },
+     "language": {
+      "type": "string",
+      "enum": [
+       "applescript",
+       "javascript"
+      ]
+     },
+     "timeoutSec": {
+      "type": "number",
+      "description": "Seconds to wait for it to finish (default 60, at most 600)."
+     }
+    },
+    "required": [
+     "script"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "screenshot",
+   "description": "Take a screenshot of the user's Mac: a display (default: the main one) or one app's front window. Coordinates in the image are what click, drag and scroll take.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "display": {
+      "type": "number",
+      "description": "Display number from apps (1 = main)."
+     },
+     "app": {
+      "type": "string",
+      "description": "App name: capture its front window only."
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "click",
+   "description": "Click at a point of the last screenshot of that display (image pixels).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "x": {
+      "type": "number"
+     },
+     "y": {
+      "type": "number"
+     },
+     "button": {
+      "type": "string",
+      "enum": [
+       "left",
+       "right"
+      ]
+     },
+     "double": {
+      "type": "boolean"
+     },
+     "display": {
+      "type": "number"
+     }
+    },
+    "required": [
+     "x",
+     "y"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "drag",
+   "description": "Drag the mouse from one point to another (image pixels of the last screenshot).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "fromX": {
+      "type": "number"
+     },
+     "fromY": {
+      "type": "number"
+     },
+     "toX": {
+      "type": "number"
+     },
+     "toY": {
+      "type": "number"
+     },
+     "display": {
+      "type": "number"
+     }
+    },
+    "required": [
+     "fromX",
+     "fromY",
+     "toX",
+     "toY"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "scroll",
+   "description": "Scroll by lines at a point (default: where the mouse is). Positive dy scrolls down.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "dx": {
+      "type": "number"
+     },
+     "dy": {
+      "type": "number"
+     },
+     "x": {
+      "type": "number"
+     },
+     "y": {
+      "type": "number"
+     },
+     "display": {
+      "type": "number"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "type",
+   "description": "Type text into the focused field on the Mac.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "key",
+   "description": "Press a key or chord on the Mac, e.g. \"Return\", \"Escape\", \"cmd+c\", \"cmd+shift+4\", \"Down\".",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "key": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "key"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "open",
+   "description": "Open a URL, a file or folder, or an app on the Mac (like the `open` command).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "target": {
+      "type": "string",
+      "description": "URL, path or app name."
+     },
+     "app": {
+      "type": "string",
+      "description": "Open the target with this app."
+     }
+    },
+    "required": [
+     "target"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "apps",
+   "description": "List the Mac's displays, running apps and visible windows (app, title, bounds).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "clipboard",
+   "description": "Read the Mac's clipboard text, or write it when text is given.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "file_get",
+   "description": "Copy a file from the Mac into this sandbox (at most 200 MB). Returns where it landed.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": "Path on the Mac."
+     },
+     "to": {
+      "type": "string",
+      "description": "Path in this sandbox (default /tmp/mac-files/<name>)."
+     }
+    },
+    "required": [
+     "path"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "file_put",
+   "description": "Copy a file from this sandbox to the Mac (at most 200 MB), e.g. into ~/Downloads.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "from": {
+      "type": "string",
+      "description": "Path in this sandbox."
+     },
+     "path": {
+      "type": "string",
+      "description": "Path on the Mac (a folder keeps the file's name)."
+     }
+    },
+    "required": [
+     "from",
+     "path"
+    ],
+    "additionalProperties": false
+   }
+  }
+ ]
+}

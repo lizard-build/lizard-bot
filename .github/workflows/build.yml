@@ -47,6 +47,7 @@ jobs:
 
   build:
     runs-on: macos-15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -105,7 +106,10 @@ jobs:
       # Every Mac and Chrome op the app answers, run by the app itself on this runner.
       - name: Self-test on macOS
         continue-on-error: true
+        timeout-minutes: 12
         run: |
+          # Nothing here may wait on a privacy prompt nobody can answer: every call has a limit.
+          t() { perl -e 'alarm shift; exec @ARGV' "$@"; }
           APP="$PWD/dist/Lizard Bot.app"
           # macOS privacy grants for this build (the runner has SIP off, so TCC.db is writable).
           # Ad hoc signatures print it as a comment: "# designated => cdhash H\"…\"".
@@ -115,7 +119,7 @@ jobs:
           HEX=$(xxd -p /tmp/req.bin | tr -d '\n')
           NOW=$(date +%s)
           grant() { # db service [indirect bundle id]
-            sudo sqlite3 "$1" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, indirect_object_identifier_type, indirect_object_identifier, flags, last_modified) VALUES ('$2', 'build.lizard.bot', 0, 2, 4, 1, X'$HEX', $([ -n "$3" ] && echo 0 || echo NULL), '${3:-UNUSED}', 0, $NOW);"
+            t 10 sudo sqlite3 "$1" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, indirect_object_identifier_type, indirect_object_identifier, flags, last_modified) VALUES ('$2', 'build.lizard.bot', 0, 2, 4, 1, X'$HEX', $([ -n "$3" ] && echo 0 || echo NULL), '${3:-UNUSED}', 0, $NOW);"
           }
           SYS="/Library/Application Support/com.apple.TCC/TCC.db"
           USR="$HOME/Library/Application Support/com.apple.TCC/TCC.db"
@@ -125,8 +129,8 @@ jobs:
           # Chrome: a profile, then "Allow JavaScript from Apple Events" on.
           open -a "Google Chrome" --args --no-first-run --no-default-browser-check about:blank
           sleep 8
-          osascript -e 'tell application "Google Chrome" to quit' || true
-          sleep 3
+          pkill -x "Google Chrome" || true
+          sleep 4
           python3 - <<'PY'
           import json, os
           p = os.path.expanduser("~/Library/Application Support/Google/Chrome/Default/Preferences")

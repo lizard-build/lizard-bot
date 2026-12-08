@@ -44,4 +44,4 @@ jobs:
         run: |
           v="0.1.${{ github.run_number }}"
           gh release create "v$v" dist/Lizard-Bot.zip --title "Lizard Bot $v" --latest \
-            --notes "Built from ${GITHUB_SHA::7}. Unzip, then right-click Lizard Bot and choose Open (the app is signed ad hoc)."
+            --notes "Built from ${GITHUB_SHA::7}. Unzip and move Lizard Bot to Applications. It is not notarized: open it once, then System Settings → Privacy & Security → Open Anyway."

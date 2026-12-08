@@ -4,8 +4,9 @@
 #   bash scripts/bundle.sh [version]
 #
 # Needs Xcode (or its command line tools) on macOS 14 or later. The app is signed ad hoc:
-# macOS asks once to open it (right-click → Open), and the privacy permissions you grant are
-# tied to this build. A Developer ID signature and notarization would remove both.
+# macOS blocks its first launch (System Settings → Privacy & Security → Open Anyway), and the
+# privacy permissions you grant are tied to this build. A Developer ID signature and
+# notarization would remove both.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

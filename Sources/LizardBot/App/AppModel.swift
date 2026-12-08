@@ -76,6 +76,7 @@ final class AppModel: ObservableObject {
 
     /// --demo (or LIZARD_BOT_DEMO=1): a signed-in look with sample chats and no network (CI screenshots).
     private func loadDemo() {
+        NSLog("Lizard Bot: demo mode")
         account = .signedIn("demo")
         func ev(_ s: String) -> JSONValue { (try? JSONValue.parse(s)) ?? .null }
         let other = client.newChat(cwd: "/workspace", mode: "default")

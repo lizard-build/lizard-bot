@@ -50,8 +50,10 @@ jobs:
           for i in $(seq 1 20); do pgrep -x LizardBot >/dev/null || break; sleep 0.5; done
           pkill -9 -x LizardBot || true
           sleep 1
-          open -n "dist/Lizard Bot.app" --args --demo
+          echo "after quit:"; pgrep -lf LizardBot || echo "none running"
+          "dist/Lizard Bot.app/Contents/MacOS/LizardBot" --demo > dist/demo.log 2>&1 &
           sleep 8
+          echo "demo running:"; pgrep -lf LizardBot || echo "none"; tail -20 dist/demo.log || true
           osascript -e 'tell application "System Events" to set frontmost of (first process whose name is "LizardBot") to true' || true
           sleep 2
           screencapture -x dist/screen-chat.png

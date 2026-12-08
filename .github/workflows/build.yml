@@ -50,13 +50,24 @@ jobs:
           for i in $(seq 1 20); do pgrep -x LizardBot >/dev/null || break; sleep 0.5; done
           pkill -9 -x LizardBot || true
           sleep 1
-          "dist/Lizard Bot.app/Contents/MacOS/LizardBot" --demo >/dev/null 2>&1 &
+          "dist/Lizard Bot.app/Contents/MacOS/LizardBot" --demo > dist/demo.log 2>&1 &
           sleep 8
           osascript -e 'tell application "System Events" to tell (first process whose name is "LizardBot") to set frontmost to true' \
                     -e 'tell application "System Events" to tell (first process whose name is "LizardBot") to set position of window 1 to {0, 25}' \
                     -e 'tell application "System Events" to tell (first process whose name is "LizardBot") to set size of window 1 to {1024, 660}' || true
           sleep 2
           screencapture -x dist/screen-chat.png
+          sleep 2; grep "Lizard Bot window" dist/demo.log || true
+          pkill -x LizardBot || true
+          sleep 2
+          "dist/Lizard Bot.app/Contents/MacOS/LizardBot" --demo --demo-greeting > dist/demo2.log 2>&1 &
+          sleep 8
+          osascript -e 'tell application "System Events" to tell (first process whose name is "LizardBot") to set frontmost to true' \
+                    -e 'tell application "System Events" to tell (first process whose name is "LizardBot") to set position of window 1 to {0, 25}' \
+                    -e 'tell application "System Events" to tell (first process whose name is "LizardBot") to set size of window 1 to {1024, 660}' || true
+          sleep 2
+          screencapture -x dist/screen-greeting.png
+          sleep 2; grep "Lizard Bot window" dist/demo2.log || true
           pkill -x LizardBot || true
 
       - uses: actions/upload-artifact@v4

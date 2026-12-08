@@ -93,7 +93,15 @@ final class AppModel: ObservableObject {
         ] { c.transcript.apply(event: ev(e)) }
         deviceAsks.append(DeviceAsk(chatId: c.id, op: "mac_shell", args: .object([:]),
                                     summary: "Run in ~/Downloads: mkdir -p PDFs Images Videos Archives && mv *.pdf PDFs/") { _ in })
-        selectedChatId = c.id
+        selectedChatId = CommandLine.arguments.contains("--demo-greeting") ? other.id : c.id
+        // Layout check for CI: the content must fit the window.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+            for w in NSApp.windows where w.isVisible {
+                NSLog("Lizard Bot window %@ frame %@ content %@ fitting %@ minSize %@", w.title,
+                      NSStringFromRect(w.frame), NSStringFromRect(w.contentLayoutRect),
+                      NSStringFromSize(w.contentView?.fittingSize ?? .zero), NSStringFromSize(w.contentMinSize))
+            }
+        }
     }
 
     var selectedChat: Chat? { client.chat(selectedChatId) }

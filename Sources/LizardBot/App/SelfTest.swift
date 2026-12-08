@@ -77,7 +77,7 @@ enum SelfTest {
             str($0, "text") == "lizard-selftest-clip" ? nil : "clipboard read \(str($0, "text"))"
         }
         await step("screenshot", "mac_screenshot", .object([:])) {
-            $0.ok && str($0, "dataUrl").hasPrefix("saved") ? nil : ($0.error ?? "no image")
+            $0.ok && str($0, "dataUrl").hasPrefix("data:image/") ? nil : ($0.error ?? "no image")
         }
         let content = Data("hello from the cloud\n".utf8).base64EncodedString()
         await step("file-write", "mac_file_write", ["path": "~/Downloads/", "name": "lizard-selftest.txt", "offset": 0,
@@ -92,10 +92,13 @@ enum SelfTest {
         await step("key-new-doc", "mac_key", ["key": "cmd+n"])
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         await step("type", "mac_type", ["text": "Typed by Lizard Bot"])
-        await step("typed-check", "mac_applescript", ["script": "tell application \"TextEdit\" to get text of front document"]) {
+        // cmd+n opened a second document; the text is in one of them.
+        await step("typed-check", "mac_applescript", ["script": "tell application \"TextEdit\" to get text of every document"]) {
             str($0, "result").contains("Typed by Lizard Bot") ? nil : "TextEdit has \(str($0, "result"))"
         }
-        await step("screenshot-app", "mac_screenshot", ["app": "TextEdit"])
+        await step("screenshot-app", "mac_screenshot", ["app": "TextEdit"]) {
+            str($0, "dataUrl").hasPrefix("data:image/") ? nil : ($0.error ?? "no image")
+        }
         await step("click", "mac_click", ["x": 200, "y": 200, "display": 1])
         await step("scroll", "mac_scroll", ["dy": 3])
         await step("quit-textedit", "mac_shell", ["command": "osascript -e 'tell application \"TextEdit\" to quit saving no'"])
@@ -120,7 +123,7 @@ enum SelfTest {
             str($0, "elements").contains("link") ? nil : "no link in snapshot"
         }
         await step("tab-screenshot", "screenshot", .object([:]), chrome: true) {
-            str($0, "dataUrl").hasPrefix("saved") ? nil : ($0.error ?? "no image")
+            str($0, "dataUrl").hasPrefix("data:image/png") ? nil : ($0.error ?? "no image")
         }
         let opened = await step("tab-open", "tab_open", ["url": "https://example.org/", "active": false], chrome: true) {
             $0.data?["tabId"]?.int != nil ? nil : "no tabId"

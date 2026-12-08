@@ -160,7 +160,6 @@ jobs:
           # Chrome stays open for the test, with the setting it now reads.
           "$CHROME" --no-first-run --no-default-browser-check about:blank >/dev/null 2>&1 &
           sleep 6
-          osascript -l JavaScript -e 'Application("Google Chrome").windows().length' || true
 
       - name: Self-test, run
         continue-on-error: true
@@ -170,11 +169,12 @@ jobs:
           (cd dist/form && nohup python3 -m http.server 8765 >/dev/null 2>&1 &)
           sleep 1
           curl -s http://127.0.0.1:8765/form.html | head -2
-          "dist/Lizard Bot.app/Contents/MacOS/LizardBot" --selftest "$PWD/dist/selftest" --selftest-form http://127.0.0.1:8765/form.html > dist/selftest.log 2>&1 &
-          APPPID=$!
-          for i in $(seq 1 300); do kill -0 $APPPID 2>/dev/null || break; sleep 1; done
-          kill $APPPID 2>/dev/null || true
-          grep -E "selftest" dist/selftest.log | sed 's/^.*LizardBot\[[0-9:]*\] //' | head -80
+          # Through LaunchServices, so macOS holds the app itself responsible and the grants above
+          # apply (started from this shell, the runner would be asked about Chrome and hang).
+          set +x
+          open -n "dist/Lizard Bot.app" --args --selftest "$PWD/dist/selftest" --selftest-form http://127.0.0.1:8765/form.html
+          for i in $(seq 1 400); do [ -f dist/selftest/results.json ] && break; sleep 1; done
+          pkill -x LizardBot || true
           python3 -c '
           import json
           r = json.load(open("dist/selftest/results.json"))

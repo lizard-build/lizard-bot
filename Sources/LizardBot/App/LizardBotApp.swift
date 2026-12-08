@@ -19,7 +19,7 @@ struct LizardBotApp: App {
                 .environmentObject(model.settings)
                 .frame(minWidth: 720, minHeight: 480)
         }
-        .windowStyle(.hiddenTitleBar)
+        .windowToolbarStyle(.unified(showsTitle: false))
         .defaultSize(width: 1080, height: 760)
         .commands {
             CommandGroup(replacing: .newItem) {

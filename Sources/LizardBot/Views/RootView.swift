@@ -17,6 +17,8 @@ struct RootView: View {
                     Sidebar()
                         .navigationSplitViewColumnWidth(min: 220, ideal: 264, max: 360)
                         .toolbar(removing: .sidebarToggle)
+                        .toolbarBackground(Theme.bgPrimary, for: .windowToolbar)
+                        .toolbarBackground(.visible, for: .windowToolbar)
                 } detail: {
                     VStack(spacing: 0) {
                         CloudBanner()
@@ -27,6 +29,8 @@ struct RootView: View {
                         }
                     }
                     .background(Theme.bgPrimary.ignoresSafeArea())
+                    .toolbarBackground(Theme.bgPrimary, for: .windowToolbar)
+                    .toolbarBackground(.visible, for: .windowToolbar)
                 }
             }
         }
@@ -35,6 +39,9 @@ struct RootView: View {
         .font(.body14)
         .tint(Theme.emerald)
         .preferredColorScheme(.dark)
+        .toolbarBackground(Theme.bgPrimary, for: .windowToolbar)
+        .toolbarBackground(.visible, for: .windowToolbar)
+        .navigationTitle("")
     }
 }
 
@@ -63,8 +70,7 @@ struct Sidebar: View {
                 .help("New chat (⌘N)")
                 LizardField(placeholder: "Search chats", text: $search, height: 36)
             }
-            // The title bar is hidden: leave room for the window buttons.
-            .padding(.horizontal, 8).padding(.top, 40).padding(.bottom, 8)
+            .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 8)
 
             ScrollView {
                 LazyVStack(spacing: 2) {

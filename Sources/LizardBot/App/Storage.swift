@@ -92,9 +92,6 @@ final class AppSettings: ObservableObject {
     @Published var defaultFolder: String { didSet { d.set(defaultFolder, forKey: "defaultFolder") } }
     @Published var idleMinutes: Int { didSet { d.set(idleMinutes, forKey: "idleMinutes") } }
     @Published var notifyWhenDone: Bool { didSet { d.set(notifyWhenDone, forKey: "notifyWhenDone") } }
-    /// Chats run on the user's Lizard Studio cloud (its sandbox, files, Claude sign-in and chat
-    /// list) instead of Lizard Bot's own; one app holds it at a time.
-    @Published var useStudioCloud: Bool { didSet { d.set(useStudioCloud, forKey: "useStudioCloud") } }
 
     init() {
         macControl = MacControl(rawValue: d.string(forKey: "macControl") ?? "") ?? .ask
@@ -106,6 +103,5 @@ final class AppSettings: ObservableObject {
         defaultFolder = d.string(forKey: "defaultFolder") ?? "/workspace"
         idleMinutes = d.object(forKey: "idleMinutes") as? Int ?? 30
         notifyWhenDone = d.object(forKey: "notifyWhenDone") as? Bool ?? true
-        useStudioCloud = d.bool(forKey: "useStudioCloud")
     }
 }

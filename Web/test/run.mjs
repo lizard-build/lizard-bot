@@ -5,13 +5,10 @@
 //
 //   node Web/test/run.mjs [scenario] [--out dir] [--host path/to/lizard-bot-host] [--chrome 9333]
 //
-// Scenario "studio" runs Lizard Studio's own host instead (--studio-host, default
-// ../lizard-studio/src/host): the app on its owner's Studio cloud.
-//
 // Chrome: any Chrome with --remote-debugging-port (CI starts one; see Web/test/README.md).
-import { spawn, spawnSync, execSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, statSync } from "node:fs";
 import { join, extname, resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -48,53 +45,18 @@ const home = join(tmp, "home"), state = join(tmp, "state"), work = join(tmp, "wo
 for (const d of [home, state, join(work, "demo-app")]) mkdirSync(d, { recursive: true });
 const KEY = "test-key-123";
 writeFileSync(join(state, "key"), KEY);
-const FAKES = join(ROOT, "Web/test/bin");
-// Studio's host: --studio-host, a lizard-studio checkout next to this one, or the newest on npm.
-function studioHost() {
-  const given = flag("--studio-host", null);
-  if (given) return resolve(given);
-  if (existsSync(join(ROOT, "../lizard-studio/src/host/cloud-bridge.mjs"))) return join(ROOT, "../lizard-studio/src/host");
-  const dir = mkdtempSync(join(tmpdir(), "studio-host-npm-"));
-  execSync(`curl -fsSL "$(npm view @lizard-build/lizard-studio-host dist.tarball)" | tar xz -C ${JSON.stringify(dir)}`, { stdio: "inherit" });
-  return join(dir, "package/src/host");
-}
-const STUDIO_HOST = scenario === "studio" ? studioHost() : null;
-const studioDir = join(tmp, "studio"), studioHostDir = join(tmp, "studio-host");
-let host;
-if (STUDIO_HOST) {
-  // Lizard Studio's bridge and host on their own folders, port and HOME (never the sandbox's
-  // own Studio host), with the fake claude, and a chat made earlier in Lizard Studio on disk.
-  cpSync(STUDIO_HOST, studioHostDir, { recursive: true, filter: (f) => !/(\.log|shell-env\.json|\.sock)$/.test(f) });
-  writeFileSync(join(studioHostDir, "host-config.json"), JSON.stringify({ claudePath: join(FAKES, "claude") }));
-  mkdirSync(join(studioDir, "state"), { recursive: true });
-  writeFileSync(join(studioDir, "state", "bridge-key"), KEY);
-  const project = join(home, ".claude", "projects", work.replace(/[^A-Za-z0-9]/g, "-"));
-  mkdirSync(project, { recursive: true });
-  const line = (o) => JSON.stringify({ ...o, sessionId: "s-from-studio", cwd: work, timestamp: new Date().toISOString() });
-  writeFileSync(join(project, "s-from-studio.jsonl"), [
-    line({ type: "user", uuid: "u1", message: { role: "user", content: "Fix the login page" } }),
-    line({ type: "assistant", uuid: "a1", parentUuid: "u1", message: { id: "m1", role: "assistant", model: "claude-opus-5-5", content: [{ type: "text", text: "Fixed it in Lizard Studio." }] } }),
-  ].join("\n") + "\n");
-  host = spawn(process.execPath, [join(studioHostDir, "cloud-bridge.mjs")], {
-    env: { ...process.env, HOME: home, LIZARD_STUDIO_BRIDGE_PORT: String(HOST_PORT), LIZARD_STUDIO_HOST_DIR: studioHostDir,
-      LIZARD_STUDIO_CLOUD_DIR: studioDir, LIZARD_STUDIO_WORKSPACE: work, PATH: FAKES + ":" + process.env.PATH },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-} else {
-  host = spawn(HOST_BIN, ["serve", "--port", String(HOST_PORT), "--state", state], {
-    env: { ...process.env, HOME: home, LIZARD_BOT_ROOT: work, PATH: FAKES + ":" + process.env.PATH },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-}
+const host = spawn(HOST_BIN, ["serve", "--port", String(HOST_PORT), "--state", state], {
+  env: { ...process.env, HOME: home, LIZARD_BOT_ROOT: work, PATH: join(ROOT, "Web/test/bin") + ":" + process.env.PATH },
+  stdio: ["ignore", "pipe", "pipe"],
+});
 let hostLog = "";
 host.stdout.on("data", (d) => { hostLog += d; });
 host.stderr.on("data", (d) => { hostLog += d; });
 for (let i = 0; i < 50; i++) { try { if ((await fetch(`http://127.0.0.1:${HOST_PORT}/health`)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 100)); }
 
 // ---- what the app gives the page (window.__botNative), and Lizard's API --------------------
-const { nativeMock, lizardMock, studioSeed, studioMock } = await import("./mock.mjs");
-let pageScript = STUDIO_HOST ? nativeMock(KEY, { local: studioSeed() }) + "\n" + studioMock(HOST_PORT, KEY)
-  : nativeMock(KEY, { signedOut: scenario === "signedout" }) + "\n" + lizardMock(HOST_PORT);
+const { nativeMock, lizardMock } = await import("./mock.mjs");
+let pageScript = nativeMock(KEY, { signedOut: scenario === "signedout" }) + "\n" + lizardMock(HOST_PORT);
 // --live <setup script> <key file>: the real Lizard. cloud.js signs in with the key in the file,
 // sets up a sandbox in project "Lizard Bot" on a volume of its own (bot-test, so the user's
 // bot-data stays free) and connects to the host the setup script installs. The script is
@@ -201,19 +163,13 @@ async function step(name, fn) {
 await cdp("Page.navigate", { url: `http://127.0.0.1:${WEB_PORT}/src/panel/panel.html?mode=tab&sourceWindowId=1` });
 const scenarios = (await import("./scenarios.mjs")).default;
 try {
-  await (scenarios[scenario] || scenarios.chat)({ step, evaluate, waitFor, screenshot, sleep, type, key, cdp, work,
-    processes: () => execSync("ps -eww -o args", { encoding: "utf8" }), readFile: (f) => readFileSync(f, "utf8"),
-    studioState: () => readFileSync(join(studioDir, "state", "config.json"), "utf8") });
+  await (scenarios[scenario] || scenarios.chat)({ step, evaluate, waitFor, screenshot, sleep, type, key, cdp, work });
 } finally {
   writeFileSync(join(OUT, "page.log"), log.join("\n"));
   writeFileSync(join(OUT, "host.log"), hostLog);
   writeFileSync(join(OUT, "results.json"), JSON.stringify(results, null, 2));
   await fetch(`http://127.0.0.1:${CHROME}/json/close/${target.id}`).catch(() => {});
-  // Studio's bridge starts its host as a daemon of its own, and starts it again when it goes:
-  // the bridge goes first.
-  const gone = new Promise((r) => host.once("exit", r));
-  host.kill(STUDIO_HOST ? "SIGKILL" : "SIGTERM"); server.close();
-  if (STUDIO_HOST) { await gone; spawnSync("pkill", ["-f", studioHostDir + "/"]); }
+  host.kill(); server.close();
   console.log(`${results.filter((r) => r.ok).length}/${results.length} passed; screenshots and logs in ${OUT}`);
   process.exit(failed ? 1 : 0);
 }

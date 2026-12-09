@@ -155,55 +155,6 @@ export default {
       chats: window.__botNative.storage.local.rkChatV2,
       starts: window.__botNative.calls.length })`));
   },
-  // Settings → "Use my Lizard Studio cloud", on Lizard Studio's own host (run.mjs studio): the app
-  // takes the Studio sandbox the account runs, lists the chats made in Lizard Studio, and its
-  // chats get the Mac tools.
-  async studio({ step, evaluate, waitFor, screenshot, sleep, type, key, processes, studioState, readFile }) {
-    const stored = `(() => { try { return JSON.parse(sessionStorage.getItem("__bot_local")) || {}; } catch (_) { return {}; } })()`;
-    await step("takes the Studio sandbox, makes none", async () => {
-      await waitFor(`!document.getElementById("panel-startup") || document.getElementById("panel-startup").hidden`, 20000);
-      await waitFor(`${stored}.studioCloud?.hostVersion === "1.0.85"`, 30000);
-      const calls = await evaluate(`window.__lizardCalls`);
-      if (calls.includes("POST /api/sandboxes")) throw new Error("created a sandbox");
-      const { sandboxId, projectId, workspaceSlug } = await evaluate(`${stored}.studioCloud`);
-      if (sandboxId !== "studio-box" || projectId !== "p-studio") throw new Error(JSON.stringify({ sandboxId, projectId }));
-      await sleep(2500);
-      await screenshot("connected");
-      return `${sandboxId} in ${workspaceSlug}`;
-    });
-    await step("the chat made in Lizard Studio is in the list", async () => {
-      await waitFor(`(${stored}.rkChatV2?.history || []).some((h) => h.sessionId === "s-from-studio" && h.where === "cloud")`, 20000);
-      await waitFor(`document.body.innerText.includes("Fix the login page")`, 10000);
-      await screenshot("history");
-      return JSON.parse(studioState()).sharedWithMac ? "bridge knows Lizard Bot uses this cloud" : "";
-    });
-    await step("a new chat gets the Mac tools", async () => {
-      // A folder first. With no /workspace (CI) the panel has already opened its folder menu,
-      // and a click on the chip would close it.
-      await sleep(1000);
-      await evaluate(`document.querySelector(".cloud-menu") || document.getElementById("folder-btn").click()`);
-      await waitFor(`document.body.innerText.includes("demo-app")`, 15000);
-      await evaluate(`[...document.querySelectorAll("*")].filter((e) => e.textContent.trim() === "demo-app").pop().click()`);
-      await sleep(500);
-      await evaluate(`document.querySelector("textarea").focus()`);
-      await type("hello from the test");
-      await key("Enter");
-      await waitFor(`document.body.innerText.includes("test reply from the fake Claude")`, 30000);
-      // The host passes its MCP servers in a file (--mcp-config <path>).
-      const claude = processes().split("\n").find((l) => /^\S*node \S*fake-claude\.mjs .*--mcp-config /.test(l));
-      if (!claude) throw new Error("no claude running");
-      const servers = Object.keys(JSON.parse(readFile(/--mcp-config (\S+)/.exec(claude)[1])).mcpServers);
-      if (!servers.includes("mac")) throw new Error("MCP servers: " + servers.join(", "));
-      await sleep(800);
-      return await screenshot("replied");
-    });
-    await step("opening the Studio chat shows its history", async () => {
-      await evaluate(`[...document.querySelectorAll(".chat-menu-row, [class*=chat-menu] [class*=row]")].find((r) => r.textContent.includes("Fix the login page")).click()`);
-      await waitFor(`document.body.innerText.includes("Fixed it in Lizard Studio.")`, 20000);
-      await sleep(800);
-      return await screenshot("studio-chat");
-    });
-  },
   async chat({ step, evaluate, waitFor, screenshot, sleep, type, key }) {
     await step("panel opens", async () => {
       await waitFor(`!document.getElementById("panel-startup") || document.getElementById("panel-startup").hidden`, 20000);

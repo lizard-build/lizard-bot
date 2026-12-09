@@ -1,5 +1,4 @@
 import AppKit
-import Combine
 import Network
 import StudioCore
 import WebKit
@@ -12,12 +11,8 @@ final class WebPanel: NSObject, ObservableObject {
     static let shared = WebPanel()
 
     let webView: WKWebView
-    private(set) var storage: PanelStorage
-    let settings: AppSettings
-    private var cloudSwitch: AnyCancellable?
-    /// Each load of the panel's number: a call from a page already replaced (a late storageSet
-    /// after a switch of cloud) must not land in the new page's storage.
-    private var generation = 0
+    let storage = PanelStorage()
+    let settings = AppSettings()
     lazy var device = DeviceGate(settings: settings)
     /// What the menu bar shows.
     @Published private(set) var running = 0
@@ -26,9 +21,6 @@ final class WebPanel: NSObject, ObservableObject {
     private let test = PanelTest.fromEnvironment()
 
     private override init() {
-        let settings = AppSettings()
-        self.settings = settings
-        storage = PanelStorage(studio: settings.useStudioCloud)
         let config = WKWebViewConfiguration()
         config.setURLSchemeHandler(PanelScheme(), forURLScheme: PanelScheme.scheme)
         // The panel keeps a few view settings of its own in localStorage (the chat list's width).
@@ -43,20 +35,6 @@ final class WebPanel: NSObject, ObservableObject {
         if #available(macOS 13.3, *) { webView.isInspectable = true }
         installScripts()
         webView.load(URLRequest(url: PanelScheme.home))
-        // Settings → "Use my Lizard Studio cloud": the panel starts again on the other cloud,
-        // with that cloud's chats and state.
-        // @Published sends before the value changes: on the next run loop turn it has.
-        cloudSwitch = settings.$useStudioCloud.dropFirst().removeDuplicates().receive(on: RunLoop.main).sink { [weak self] studio in
-            MainActor.assumeIsolated { self?.switchCloud(studio: studio) }
-        }
-    }
-
-    private func switchCloud(studio: Bool) {
-        storage.save()
-        storage = PanelStorage(studio: studio)
-        running = 0
-        cloudPhase = ""
-        reload()
     }
 
     /// The first scripts of every load of the panel: the bridge with storage as it is now.
@@ -64,15 +42,13 @@ final class WebPanel: NSObject, ObservableObject {
         let controller = webView.configuration.userContentController
         controller.removeAllUserScripts()
         oauthPort = OAuthLoopback.freePort() ?? OAuthLoopback.ports[0]
-        generation += 1
         let (local, session) = storage.snapshot()
         let boot = """
         window.__botVersion = \(Self.js(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"));
         window.__botOAuthPort = \(oauthPort);
-        window.__botStudioCloud = \(settings.useStudioCloud);
         window.__botNative = {
           storage: { local: \(local), session: \(session) },
-          call(op, payload) { return window.webkit.messageHandlers.bot.postMessage({ op, payload: payload === undefined ? null : payload, gen: \(generation) }); },
+          call(op, payload) { return window.webkit.messageHandlers.bot.postMessage({ op, payload: payload === undefined ? null : payload }); },
         };
         """
         controller.addUserScript(WKUserScript(source: boot, injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -194,7 +170,6 @@ extension WebPanel: WKScriptMessageHandlerWithReply {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
         let body = message.body as? [String: Any] ?? [:]
-        if let gen = body["gen"] as? Int, gen != generation { replyHandler(nil, "This page was replaced."); return }
         var answered = false
         handle(body["op"] as? String ?? "", body["payload"] as? [String: Any] ?? [:]) { value, error in
             guard !answered else { return }

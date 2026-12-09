@@ -58,9 +58,6 @@
     });
     const post = port.postMessage.bind(port);
     port.postMessage = (msg) => {
-      // Lizard Studio's host gives a chat the Mac tools only when it says so (Lizard Bot's own
-      // host gives them to every chat).
-      if (msg?.type === "start") msg = { ...msg, device: "mac" };
       if (msg?.type === "permissionResult" && asks.has(msg.requestId)) {
         const ask = asks.get(msg.requestId);
         asks.delete(msg.requestId);

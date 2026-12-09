@@ -132,11 +132,6 @@ struct SettingsView: View {
                 Text("Chrome: View → Developer → Allow JavaScript from Apple Events, once.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("Cloud") {
-                Toggle("Use my Lizard Studio cloud", isOn: $settings.useStudioCloud)
-                Text("Chats run in the sandbox Lizard Studio uses, with its files, Claude sign-in and chat list. One app holds it at a time: opening it here moves it from the browser, and back.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
             Section("App") {
                 Toggle("⌥Space opens Lizard Bot", isOn: $settings.quickPanelHotKey)
                 Toggle("Notify me when Claude finishes", isOn: $settings.notifyWhenDone)

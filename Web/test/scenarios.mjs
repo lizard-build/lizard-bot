@@ -1,5 +1,26 @@
 // What the panel test does (run.mjs): each scenario drives the page and checks it.
 export default {
+  // A reload in the middle of a turn: the host replays the turn so far and the rest follows.
+  async reload({ step, evaluate, waitFor, screenshot, sleep, type, key, cdp }) {
+    await step("panel opens", async () => {
+      await waitFor(`document.getElementById("panel-startup")?.hidden`, 20000);
+      await sleep(2500);
+    });
+    await step("a reply survives a reload in the middle of the turn", async () => {
+      await evaluate(`document.querySelector("textarea").focus()`);
+      await type("give me a slow answer");
+      await key("Enter");
+      await waitFor(`document.body.innerText.includes("one word at a time")`, 20000);
+      await cdp("Page.reload");
+      await sleep(1500);
+      await waitFor(`document.getElementById("panel-startup")?.hidden`, 20000);
+      await waitFor(`document.body.innerText.includes("ends with the word done")`, 30000);
+      await sleep(500);
+      const text = await evaluate(`document.body.innerText`);
+      if ((text.match(/one word at a time/g) || []).length !== 1) throw new Error("the reply shows twice or not at all");
+      return await screenshot("after-reload");
+    });
+  },
   // The page runs in-app.mjs's steps itself; this waits for its testDone.
   async inapp({ step, evaluate, waitFor, screenshot }) {
     await step("in-app steps", async () => {

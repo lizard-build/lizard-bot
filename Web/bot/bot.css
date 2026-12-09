@@ -1,1 +1,4 @@
 /* Lizard Bot: changes to the Studio panel for a window of its own. */
+
+/* "Open in a Chrome tab": the panel already has its own window here. */
+#window-mode-btn { display: none !important; }

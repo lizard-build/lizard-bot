@@ -44,11 +44,21 @@ export function nativeMock(key) {
   const calls = [];
   window.__botOAuthPort = 47789;
   window.__botVersion = "dev";
+  // Kept across reloads in the page's own storage, as the app keeps it in a file.
+  const saved = (area) => { try { return JSON.parse(sessionStorage.getItem("__bot_" + area)); } catch (_) { return null; } };
+  const store = { local: saved("local") || ${JSON.stringify(seed(key))}, session: saved("session") || {} };
   window.__botNative = {
-    storage: { local: ${JSON.stringify(seed(key))}, session: {} },
+    storage: JSON.parse(JSON.stringify(store)),
     calls,
     async call(op, payload) {
       calls.push([op, payload]);
+      if (op === "storageSet") {
+        const data = store[payload.area] || (store[payload.area] = {});
+        for (const k of payload.removed || []) delete data[k];
+        for (const [k, v] of Object.entries(payload.values || {})) if (v !== null && !(payload.removed || []).includes(k)) data[k] = v;
+        sessionStorage.setItem("__bot_" + payload.area, JSON.stringify(data));
+        return true;
+      }
       if (op === "browserOp") return { ok: true, data: { echo: payload.op } };
       if (op === "chromeTabs") return [];
       return {};

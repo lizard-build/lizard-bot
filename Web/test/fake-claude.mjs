@@ -33,11 +33,14 @@ function init() {
   out({ type: "system", subtype: "init", session_id: sessionId, cwd, model, permissionMode: mode, tools: ["Bash", "Read", "Edit"],
     mcp_servers: [], slash_commands: ["compact", "usage", "review"], skills: [], plugins: [], apiKeySource: "none", claude_code_version: "2.1.999" });
 }
-function reply(text) {
+async function reply(text, delayMs = 0) {
   const id = "msg_" + (++n);
   out({ type: "stream_event", session_id: sessionId, event: { type: "message_start", message: { id, type: "message", role: "assistant", model, content: [], usage: { input_tokens: 10, output_tokens: 0 } } } });
   out({ type: "stream_event", session_id: sessionId, event: { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } } });
-  for (const word of text.match(/\S+\s*/g) || []) out({ type: "stream_event", session_id: sessionId, event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: word } } });
+  for (const word of text.match(/\S+\s*/g) || []) {
+    out({ type: "stream_event", session_id: sessionId, event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: word } } });
+    if (delayMs) await new Promise((r) => setTimeout(r, delayMs));
+  }
   out({ type: "stream_event", session_id: sessionId, event: { type: "content_block_stop", index: 0 } });
   out({ type: "stream_event", session_id: sessionId, event: { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 12 } } });
   out({ type: "stream_event", session_id: sessionId, event: { type: "message_stop" } });
@@ -78,5 +81,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     out({ type: "control_request", request_id: req, request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "echo hello", description: "Say hello" }, tool_use_id: id } });
     return;
   }
+  // "slow": a reply that takes a few seconds, for reconnects in the middle of a turn.
+  if (/\bslow\b/i.test(text)) { reply("This slow reply arrives one word at a time and ends with the word done.", 400); return; }
   reply(`You said: ${text.slice(0, 200)}. This is a test reply from the fake Claude.`);
 });

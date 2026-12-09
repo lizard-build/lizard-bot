@@ -236,6 +236,29 @@ jobs:
           path: dist/panel
           if-no-files-found: ignore
 
+  # Lizard deploys the phone's web app (Web/pwa) from a copy of this repository on Lizard Git
+  # (yura-build/lizard-bot): each push to main puts main's files there as one commit.
+  lizard-git:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: lizard-git-mirror
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Lizard CLI
+        run: npm install -g @lizard-build/cli && lizard --version
+
+      - name: Copy main to Lizard Git
+        env:
+          LIZARD_GIT_TOKEN: ${{ secrets.LIZARD_GIT_TOKEN }}
+        run: bash scripts/mirror-lizard-git.sh
+
   release:
     needs: [host, web, build]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'

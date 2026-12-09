@@ -34,7 +34,7 @@ Three parts, all in this repository:
 - **The panel** (`Web/`). `Web/studio` is Lizard Studio's own chat panel and its worker scripts (`cloud.js`, `session-runtime.js`, `prefs-sync.js`), copied from lizard-build/lizard-studio by `scripts/sync-studio.sh` (`STUDIO_COMMIT` says which commit). `Web/bot` gives them what Chrome gives an extension: `shim.js` (the `chrome.*` calls), `worker.js` (what the extension's background script does for a chat) and `config.js` (the Lizard Bot cloud for `cloud.js`: its project, volume, image, host and port).
 - **The app** (`Sources/`, Swift). `LizardBot/Web` shows the panel (`lizard-bot://app/`) and answers it: storage (the Lizard sign-in in the Keychain), links, the sign-in redirect, and the Mac and Chrome tools (`LizardBot/Device`). `StudioCore` keeps the setup script and builds on Linux too.
 - **The host** (`host/`, Rust with tokio and axum). One static binary that the app installs in the sandbox (`/workspace/.lizard-bot`) from the release of its own version. It speaks Lizard Studio's host protocol:
-  - `serve`: the WebSocket for the app (`/bot?k=<key>`, one client at a time); one `claude` per chat with stream-json and Studio's arguments; permission asks; every chat's frames since its last prompt replayed to an app that reconnects; history in pages; rewind; slash commands, skills and plugins; bash mode and background shells; git branches and diffs; CLAUDE.md, hooks, MCP and plugin settings; the cloud's folders, files and stats; Remote Control; Claude sign-in and the agent logins from the Lizard project's Agents page. It pauses the sandbox after 30 idle minutes and keeps a two-hour "pause, never delete" lifetime.
+  - `serve`: the WebSocket for the app (`/bot?k=<key>`, the Mac app and phones at once: every app sees every chat's frames, a reply goes to the app that asked, Mac tools go to the Mac used last); one `claude` per chat with stream-json and Studio's arguments; permission asks; every chat's frames since its last prompt replayed to an app that reconnects; history in pages; rewind; slash commands, skills and plugins; bash mode and background shells; git branches and diffs; CLAUDE.md, hooks, MCP and plugin settings; the cloud's folders, files and stats; Remote Control; Claude sign-in and the agent logins from the Lizard project's Agents page. It pauses the sandbox after 30 idle minutes and keeps a two-hour "pause, never delete" lifetime.
   - `mcp`: the MCP servers `mac` and `browser` that Claude starts for each chat. A tool call goes to the daemon over a Unix socket, then to the app as a `browser` frame (`mac_<tool>` or a browser op); file copies move in chunks.
 
 The sandbox starts from the `lizard-bot` template where the region has it: Chrome, Node, Python with uv, Rust, Claude Code, Codex, Gemini CLI, Grok and the host come with it, and the app copies that host instead of downloading it when the versions match. Until then the app uses a snapshot named `lizard-bot` from your account, if you made one, else the `claude` template.
@@ -64,7 +64,7 @@ Settings (⌘,) → Cloud → **Use my Lizard Studio cloud** moves the app onto 
 
 Open https://lizard-bot-os711.onlizard.com in Safari, tap Share, then **Add to Home Screen**. It opens full screen from there, laid out like the ChatGPT app: one chat on screen, the chat list slides in from the left (☰), your messages sit in bubbles, the composer rides on the keyboard, and settings fill the screen. In the chat list, **Notifications** turns on a push when Claude finishes or asks for your OK while the app is closed.
 
-It is the same panel and the same sandbox as the Mac app: sign in with the same Lizard account and the phone takes over the sandbox the Mac made, with its chats. One app holds the sandbox at a time, so opening it on the phone shows "In Lizard Bot" on the Mac, and the other way round. A phone has no Mac tools: while it holds the sandbox, Claude works in the sandbox, which has its own Chrome.
+It is the same panel and the same sandbox as the Mac app: sign in with the same Lizard account and the phone joins the sandbox the Mac made. Both stay connected. Each lists the chats made on the other (past ones when it connects, new ones as soon as their turn ends), and opening one picks the conversation up with every turn: the other app's idle `claude` for it gives way, so one conversation never runs in two. A chat on the phone can use the Mac's tools while the Mac app is open (Claude's ask shows on the phone); with only the phone connected, Claude works in the sandbox, which has its own Chrome.
 
 How it is made (`Web/pwa`):
 
@@ -76,7 +76,7 @@ How it is made (`Web/pwa`):
 Test it as an iPhone in Chrome (390 × 844, touch, the notch's safe areas):
 
 ```sh
-node Web/test/pwa.mjs phone     # also: signin, chat; site --origin https://lizard-bot-os711.onlizard.com
+node Web/test/pwa.mjs phone     # also: signin, chat, together (the phone and the Mac on one host); site --origin https://lizard-bot-os711.onlizard.com
 ```
 
 ## Safety
@@ -117,7 +117,7 @@ On a Mac the same steps run inside the app (`Web/test/in-app.mjs`, `LIZARD_BOT_P
 
 - Developer ID signing, notarization and auto-update.
 - Console and network logs, dialogs and file uploads in Chrome (the app drives Chrome through AppleScript).
-- More than one app connected at once: the newer one takes over, so the Mac and a phone can't both hold the sandbox, and Mac tools can't be used from the phone.
+- A chat started on one app shows on the other in its history (once its first turn ends), not as an open tab with the turn running live.
 - Tools on the phone itself (photos, location, files): a web app can't reach them in the background.
 
 ## License

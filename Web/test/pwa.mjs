@@ -11,9 +11,12 @@
 //   signin  signed out: Lizard's sign-in and back, then the account's sandbox is taken over
 //   chat    the Mac app's chat scenario (scenarios.mjs), on the phone
 //   site    a deployed site (--origin https://…): the service worker keeps the build, no CSP errors
+//   together  the phone and the Mac app's panel on one host at once: neither takes it from the
+//             other, both list the sandbox's past chats, an ask shows on both and leaves both when
+//             answered, and a Mac tool from the phone's chat runs on the Mac
 import { spawn, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync, statSync } from "node:fs";
 import { join, extname, resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -49,7 +52,12 @@ if (!flag("--origin")) await new Promise((r) => server.listen(WEB_PORT, "127.0.0
 // ---- the host ---------------------------------------------------------------------------------
 const home = join(tmp, "home"), state = join(tmp, "state"), work = join(tmp, "workspace");
 for (const d of [home, state, join(work, "demo-app")]) mkdirSync(d, { recursive: true });
-const KEY = "test-key-123";
+// A chat made earlier on this sandbox (by the Mac, say): cloudSessions lists it to every app.
+mkdirSync(join(home, ".claude/projects/-workspace-demo-app"), { recursive: true });
+writeFileSync(join(home, ".claude/projects/-workspace-demo-app/0b7e3c1a-past.jsonl"),
+  JSON.stringify({ type: "user", cwd: join(work, "demo-app"), sessionId: "0b7e3c1a-past", message: { role: "user", content: "Old chat from the Mac" } }) + "\n");
+// A key of this run's own: a tab left open by an earlier run can't join this host.
+const KEY = "test-key-" + Math.random().toString(36).slice(2, 10);
 writeFileSync(join(state, "key"), KEY);
 const host = spawn(HOST_BIN, ["serve", "--port", String(HOST_PORT), "--state", state], {
   env: { ...process.env, HOME: home, LIZARD_BOT_ROOT: work, PATH: join(ROOT, "Web/test/bin") + ":" + process.env.PATH },
@@ -109,6 +117,10 @@ const pageScript = `
 })();`;
 
 // ---- Chrome, as an iPhone -------------------------------------------------------------------
+// Tabs an earlier run left on these ports (it was stopped halfway) go first.
+for (const t of await (await fetch(`http://127.0.0.1:${CHROME}/json/list`)).json()) {
+  if (t.type === "page" && /^http:\/\/127\.0\.0\.1:1880[0-2]\//.test(t.url)) await fetch(`http://127.0.0.1:${CHROME}/json/close/${t.id}`).catch(() => {});
+}
 const target = await (await fetch(`http://127.0.0.1:${CHROME}/json/new?about:blank`, { method: "PUT" })).json();
 const ws = new WebSocket(target.webSocketDebuggerUrl);
 let seq = 0; const waiting = new Map(); const log = []; const paused = [];
@@ -148,7 +160,10 @@ const evaluate = async (expression) => {
   return r.result.value;
 };
 let shot = 0;
+// A background tab in headless Chrome may never paint: bring this one to the front first.
+const front = () => fetch(`http://127.0.0.1:${CHROME}/json/activate/${target.id}`).catch(() => {});
 const screenshot = async (name) => {
+  await front();
   const r = await cdp("Page.captureScreenshot", { format: "png" });
   const file = join(OUT, `${String(++shot).padStart(2, "0")}-${name}.png`);
   writeFileSync(file, Buffer.from(r.data, "base64"));
@@ -168,6 +183,7 @@ const key = async (k) => {
 const tap = async (selectorExpr) => {
   const box = await evaluate(`(() => { const e = ${selectorExpr}; if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
   if (!box) throw new Error("nothing to tap: " + selectorExpr);
+  await front();
   await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: box.x, y: box.y }] });
   await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   await sleep(350);
@@ -175,14 +191,70 @@ const tap = async (selectorExpr) => {
 
 const results = [];
 let failed = false;
-async function step(name, fn) {
-  try { const v = await fn(); results.push({ name, ok: true, v }); console.log("PASS", name, v ?? ""); }
+async function step(name, fn, ms = 90000) {
+  try {
+    const v = await Promise.race([fn(), new Promise((_, rej) => setTimeout(() => rej(new Error(`step took over ${ms / 1000} s`)), ms))]);
+    results.push({ name, ok: true, v }); console.log("PASS", name, v ?? "");
+  }
   catch (e) {
     failed = true; results.push({ name, ok: false, error: e.message }); console.log("FAIL", name, e.message);
     await screenshot("failed-" + name.replace(/\W+/g, "-").slice(0, 40)).catch(() => {});
   }
 }
 const opened = `document.getElementById("panel-startup")?.hidden && !!document.querySelector("textarea")`;
+
+// The Mac app's panel (Web/bot/panel.html with mock.mjs's bridge, as run.mjs serves it) in a
+// second tab, on the same host: for "together".
+async function macPanel() {
+  const { nativeMock, lizardMock } = await import("./mock.mjs");
+  const MAC_PORT = 18802;
+  const macServer = createServer((req, res) => {
+    const path = decodeURIComponent(new URL(req.url, "http://x").pathname);
+    const file = path === "/src/panel/panel.html" ? join(ROOT, "Web/bot/panel.html") : path.startsWith("/bot/") ? join(ROOT, "Web", path) : join(ROOT, "Web/studio", path);
+    if (!file.startsWith(join(ROOT, "Web")) || !existsSync(file) || statSync(file).isDirectory()) { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { "Content-Type": TYPES[extname(file)] || "application/octet-stream", "Cache-Control": "no-store" });
+    res.end(readFileSync(file));
+  });
+  await new Promise((r) => macServer.listen(MAC_PORT, "127.0.0.1", r));
+  const t = await (await fetch(`http://127.0.0.1:${CHROME}/json/new?about:blank`, { method: "PUT" })).json();
+  const sock = new WebSocket(t.webSocketDebuggerUrl);
+  let n = 0; const wait = new Map();
+  const call = (method, params = {}) => new Promise((res, rej) => { const id = ++n; wait.set(id, { res, rej }); sock.send(JSON.stringify({ id, method, params })); });
+  sock.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id && wait.has(m.id)) { const w = wait.get(m.id); wait.delete(m.id); m.error ? w.rej(new Error(m.error.message)) : w.res(m.result); } };
+  await new Promise((r) => (sock.onopen = r));
+  await call("Page.enable"); await call("Runtime.enable");
+  await call("Emulation.setDeviceMetricsOverride", { width: 1180, height: 780, deviceScaleFactor: 1, mobile: false });
+  // The Mac tools it runs, kept across a reload of the page.
+  const ops = `(() => { const n = window.__botNative, call = n.call.bind(n);
+    n.call = (op, p) => { if (op === "browserOp") sessionStorage.setItem("__ops", (sessionStorage.getItem("__ops") || "") + p.op + ","); return call(op, p); }; })();`;
+  await call("Page.addScriptToEvaluateOnNewDocument", { source: nativeMock(KEY) + "\n" + ops + "\n" + lizardMock(HOST_PORT) });
+  await call("Storage.clearDataForOrigin", { origin: `http://127.0.0.1:${MAC_PORT}`, storageTypes: "all" });
+  await call("Page.navigate", { url: `http://127.0.0.1:${MAC_PORT}/src/panel/panel.html?mode=tab&sourceWindowId=1` });
+  const ev = async (expression) => {
+    const r = await call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+    return r.result.value;
+  };
+  return {
+    evaluate: ev,
+    async waitFor(expression, ms = 15000) {
+      const until = Date.now() + ms;
+      while (Date.now() < until) { try { if (await ev(expression)) return true; } catch {} await sleep(200); }
+      throw new Error("Timed out on the Mac waiting for " + expression);
+    },
+    async screenshot(name) {
+      await fetch(`http://127.0.0.1:${CHROME}/json/activate/${t.id}`).catch(() => {});
+      const r = await call("Page.captureScreenshot", { format: "png" });
+      writeFileSync(join(OUT, `${String(++shot).padStart(2, "0")}-${name}.png`), Buffer.from(r.data, "base64"));
+    },
+    type: (text) => call("Input.insertText", { text }),
+    async key(k) {
+      await call("Input.dispatchKeyEvent", { type: "keyDown", key: k, code: k, windowsVirtualKeyCode: k === "Enter" ? 13 : 0, text: k === "Enter" ? "\r" : undefined });
+      await call("Input.dispatchKeyEvent", { type: "keyUp", key: k, code: k, windowsVirtualKeyCode: k === "Enter" ? 13 : 0 });
+    },
+    async close() { await fetch(`http://127.0.0.1:${CHROME}/json/close/${t.id}`).catch(() => {}); macServer.close(); },
+  };
+}
 
 const scenarios = {
   async phone() {
@@ -274,6 +346,89 @@ const scenarios = {
       if (bad.length) throw new Error(bad.join("\n"));
       return "none";
     });
+  },
+  async together() {
+    await step("the phone opens and connects", async () => {
+      await waitFor(opened, 20000);
+      await waitFor(`document.body.innerText.includes("workspace")`, 15000);
+    });
+    const mac = await macPanel();
+    await step("the Mac app's panel opens too, and neither takes the host from the other", async () => {
+      await mac.waitFor(`document.getElementById("panel-startup")?.hidden && !!document.querySelector("textarea")`, 20000);
+      await mac.waitFor(`document.body.innerText.includes("workspace")`, 15000);
+      await sleep(2500);
+      const phoneStatus = await evaluate(`new Promise((r) => chrome.storage.session.get("studioCloudStatus", (d) => r(d.studioCloudStatus?.phase || "")))`);
+      const macStatus = await mac.evaluate(`new Promise((r) => chrome.storage.session.get("studioCloudStatus", (d) => r(d.studioCloudStatus?.phase || "")))`);
+      if (/takenOver/.test(phoneStatus + macStatus)) throw new Error(`phone ${phoneStatus}, Mac ${macStatus}`);
+      if (!/2 in all/.test(readFileSync(join(state, "host.log"), "utf8"))) throw new Error("the host never had two apps");
+      await mac.screenshot("mac");
+      return `phone ${phoneStatus || "ok"}, Mac ${macStatus || "ok"}`;
+    });
+    await step("both list the sandbox's past chats", async () => {
+      const kept = `new Promise((r) => chrome.storage.local.get("rkChatV2", (d) => r((d.rkChatV2?.history || []).some((h) => h.title === "Old chat from the Mac"))))`;
+      await waitFor(kept, 15000);
+      await mac.waitFor(kept, 15000);
+      await tap(`document.getElementById("menu-btn")`);
+      await waitFor(`[...document.querySelectorAll(".chat-menu-row-title")].some((e) => e.textContent.includes("Old chat from the Mac"))`, 10000);
+      await screenshot("phone-list");
+      await tap(`document.getElementById("menu-btn")`);
+      return "Old chat from the Mac";
+    });
+    let chat = null;
+    await step("an ask from the phone's chat shows on the Mac, and leaves it when the phone answers", async () => {
+      await evaluate(`document.querySelector("textarea").focus()`);
+      await type("please run it");
+      await key("Enter");
+      const card = `[...document.querySelectorAll(".perm-card")].length > 0`;
+      await waitFor(card, 20000);
+      chat = await evaluate(`document.querySelector(".chat-tab.active")?.dataset.tabId`);
+      const onMac = await mac.waitFor(card, 10000).then(() => true, () => false);
+      await mac.screenshot("mac-ask");
+      const yes = `[...document.querySelectorAll(".perm-opt")][0]`;
+      await tap(yes);
+      await waitFor(`!document.querySelector(".perm-card")`, 10000);
+      const leftMac = onMac ? await mac.waitFor(`!document.querySelector(".perm-card")`, 10000).then(() => true, () => false) : null;
+      await mac.screenshot("mac-after");
+      if (onMac && !leftMac) throw new Error("the answered ask stayed on the Mac");
+      return onMac ? "shown on the Mac, then gone" : "not shown on the Mac (the Mac has this chat closed)";
+    });
+    await step("a Mac tool from the phone's chat runs on the Mac", async () => {
+      const files = readdirSync(state).filter((f) => /^mcp-.*\.json$/.test(f));
+      if (!files.length) throw new Error("no chat's MCP config");
+      const cfg = JSON.parse(readFileSync(join(state, files[0]), "utf8")).mcpServers.mac;
+      const server = spawn(cfg.command, cfg.args, { env: { ...process.env, ...cfg.env }, stdio: ["pipe", "pipe", "inherit"] });
+      const answers = [];
+      let buf = "";
+      server.stdout.on("data", (d) => { buf += d; let i; while ((i = buf.indexOf("\n")) >= 0) { answers.push(JSON.parse(buf.slice(0, i))); buf = buf.slice(i + 1); } });
+      const ask = (m) => server.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\n");
+      ask({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } } });
+      ask({ id: 2, method: "tools/call", params: { name: "apps", arguments: {} } });
+      const until = Date.now() + 15000;
+      while (!answers.some((a) => a.id === 2) && Date.now() < until) await sleep(100);
+      server.kill();
+      const answer = answers.find((a) => a.id === 2);
+      const ran = await mac.evaluate(`sessionStorage.getItem("__ops") || ""`);
+      if (!/mac_apps/.test(ran)) throw new Error(`the Mac never got it (it ran "${ran}"): ` + JSON.stringify(answer));
+      return `the Mac ran ${ran}; Claude got ${JSON.stringify(answer?.result?.content?.[0]?.text || answer?.result || answer?.error).slice(0, 80)}`;
+    });
+    await step("the phone's chat reaches the Mac's history when its turn ends", async () => {
+      await mac.waitFor(`new Promise((r) => chrome.storage.local.get("rkChatV2", (d) => r((d.rkChatV2?.history || []).some((h) => h.title === "please run it"))))`, 15000);
+      await mac.waitFor(`[...document.querySelectorAll(".chat-menu-row-title")].some((e) => e.textContent.includes("please run it"))`, 10000);
+      return await mac.evaluate(`[...document.querySelectorAll(".chat-menu-row-title")].map((e) => e.textContent).join(" | ")`);
+    });
+    await step("the Mac opens it and goes on; the phone's idle claude gives way", async () => {
+      await mac.evaluate(`[...document.querySelectorAll(".chat-menu-item")].find((e) => e.textContent.includes("please run it")).click()`);
+      await sleep(1500);
+      await mac.evaluate(`document.querySelector("textarea").focus()`);
+      await mac.type("hello from the Mac");
+      await mac.key("Enter");
+      await mac.waitFor(`document.body.innerText.includes("You said: hello from the Mac")`, 20000);
+      await mac.screenshot("mac-goes-on");
+      const log = readFileSync(join(state, "host.log"), "utf8");
+      if (!/ gives .* to /.test(log)) throw new Error("two claudes on one conversation");
+      return log.split("\n").find((l) => / gives .* to /.test(l)).replace(/^\d+ /, "");
+    });
+    await mac.close();
   },
   async chat() {
     const all = (await import("./scenarios.mjs")).default;

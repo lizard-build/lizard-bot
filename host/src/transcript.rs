@@ -623,6 +623,142 @@ fn has_messages(data: &[u8]) -> bool {
         .any(|o| matches!(o.get("type").and_then(Value::as_str), Some("user" | "assistant")) && truthy(o.get("message")))
 }
 
+// ---- past chats ------------------------------------------------------------------------------
+//
+// Every conversation kept on this sandbox's disk, newest first, for an app that has no record of
+// them (cloudSessions): the Mac app and a phone share this host, and each adds the chats made on
+// the other to its history. Claude Code's session files and Codex's rollouts; only each file's
+// head is read, for its folder and first real prompt (the title). As Lizard Studio's host does.
+
+const PAST_MAX: usize = 300;
+const HEAD_BYTES: usize = 64 * 1024;
+
+fn head_lines(path: &Path) -> Vec<String> {
+    let Ok(mut f) = File::open(path) else { return Vec::new() };
+    let mut buf = vec![0u8; HEAD_BYTES];
+    let mut n = 0;
+    while n < HEAD_BYTES {
+        match f.read(&mut buf[n..]) { Ok(0) | Err(_) => break, Ok(k) => n += k }
+    }
+    let text = String::from_utf8_lossy(&buf[..n]).into_owned();
+    // A line cut at the buffer's end is not JSON: drop it.
+    let text = if n == HEAD_BYTES { text[..text.rfind('\n').unwrap_or(0)].to_owned() } else { text };
+    text.lines().map(str::to_owned).collect()
+}
+
+/// A prompt as a chat's title: not the panel's context marks, tags, or housekeeping commands.
+pub fn prompt_title(text: &str) -> String {
+    let mut t = String::new();
+    let mut rest = text;
+    // The panel wraps context it adds (open tabs, selections) in ZWSP x3 ... ZWNJ x3.
+    while let Some(start) = rest.find("\u{200b}\u{200b}\u{200b}") {
+        t.push_str(&rest[..start]);
+        t.push(' ');
+        rest = match rest[start..].find("\u{200c}\u{200c}\u{200c}") { Some(end) => &rest[start + end + 9..], None => "" };
+    }
+    t.push_str(rest);
+    // <tag>...</tag> blocks (system reminders, command output) are not the user's words.
+    let mut out = String::new();
+    let mut rest = t.as_str();
+    while let Some(open) = rest.find('<') {
+        let tag: String = rest[open + 1..].chars().take_while(|c| c.is_ascii_lowercase() || *c == '_' || *c == '-').collect();
+        let close = format!("</{tag}>");
+        match (tag.is_empty(), rest[open..].find(&close)) {
+            (false, Some(end)) if rest[open + 1 + tag.len()..].starts_with('>') => {
+                out.push_str(&rest[..open]);
+                out.push(' ');
+                rest = &rest[open + end + close.len()..];
+            }
+            _ => { out.push_str(&rest[..=open]); rest = &rest[open + 1..]; }
+        }
+    }
+    out.push_str(rest);
+    let t = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    let first = t.split(' ').next().unwrap_or("");
+    if t.is_empty() || t.starts_with("Caveat:") || ["/usage", "/usage-credits", "/extra-usage", "/clear", "/compact"].contains(&first) {
+        return String::new();
+    }
+    if t.chars().count() > 80 { format!("{}…", t.chars().take(79).collect::<String>().trim_end()) } else { t }
+}
+
+fn text_of(content: Option<&Value>, kind: &str) -> String {
+    match content {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Array(a)) => a.iter().filter(|b| b.get("type").and_then(Value::as_str) == Some(kind))
+            .filter_map(|b| b.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join(" "),
+        _ => String::new(),
+    }
+}
+
+fn mtime_ms(path: &Path) -> Option<u64> {
+    let m = std::fs::metadata(path).ok()?;
+    (m.is_file() && m.len() > 0).then(|| (m.mtime() as u64) * 1000 + (m.mtime_nsec() as u64) / 1_000_000)
+}
+
+fn claude_chats(root: &Path, out: &mut Vec<Value>) {
+    let Ok(dirs) = std::fs::read_dir(root) else { return };
+    for dir in dirs.flatten() {
+        let Ok(files) = std::fs::read_dir(dir.path()) else { continue };
+        for f in files.flatten() {
+            let path = f.path();
+            let Some(id) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".jsonl")).map(str::to_owned) else { continue };
+            let Some(updated) = mtime_ms(&path) else { continue };
+            let (mut cwd, mut title, mut side) = (String::new(), String::new(), false);
+            for line in head_lines(&path) {
+                let Ok(o) = serde_json::from_str::<Value>(&line) else { continue };
+                if truthy(o.get("isSidechain")) { side = true; break; }
+                if cwd.is_empty() { if let Some(c) = o.get("cwd").and_then(Value::as_str) { cwd = c.to_owned(); } }
+                if title.is_empty() && o.get("type").and_then(Value::as_str) == Some("user") && !truthy(o.get("isMeta")) {
+                    title = prompt_title(&text_of(o.pointer("/message/content"), "text"));
+                }
+                if !cwd.is_empty() && !title.is_empty() { break; }
+            }
+            if !side && !cwd.is_empty() && !title.is_empty() {
+                out.push(json!({ "agent": "claude", "sessionId": id, "cwd": cwd, "title": title, "updatedAt": updated }));
+            }
+        }
+    }
+}
+
+fn codex_chats(dir: &Path, depth: usize, out: &mut Vec<Value>) {
+    let Ok(names) = std::fs::read_dir(dir) else { return };
+    for e in names.flatten() {
+        let path = e.path();
+        if depth < 3 { codex_chats(&path, depth + 1, out); continue; }
+        let name = e.file_name().to_string_lossy().into_owned();
+        if !name.starts_with("rollout-") || !name.ends_with(".jsonl") { continue; }
+        let Some(updated) = mtime_ms(&path) else { continue };
+        let (mut id, mut cwd, mut title) = (String::new(), String::new(), String::new());
+        for line in head_lines(&path) {
+            let Ok(o) = serde_json::from_str::<Value>(&line) else { continue };
+            let p = o.get("payload").cloned().unwrap_or(Value::Null);
+            let kind = o.get("type").and_then(Value::as_str);
+            if kind == Some("session_meta") {
+                if let Some(v) = p.get("id").and_then(Value::as_str) { id = v.to_owned(); }
+                if let Some(v) = p.get("cwd").and_then(Value::as_str) { cwd = v.to_owned(); }
+            }
+            if title.is_empty() && kind == Some("response_item") && p.get("type").and_then(Value::as_str) == Some("message")
+                && p.get("role").and_then(Value::as_str) == Some("user") {
+                title = prompt_title(&text_of(p.get("content"), "input_text"));
+            }
+            if !id.is_empty() && !cwd.is_empty() && !title.is_empty() { break; }
+        }
+        if !id.is_empty() && !cwd.is_empty() && !title.is_empty() {
+            out.push(json!({ "agent": "codex", "sessionId": id, "cwd": cwd, "title": title, "updatedAt": updated }));
+        }
+    }
+}
+
+pub fn past_chats() -> Vec<Value> {
+    let mut out = Vec::new();
+    claude_chats(&home().join(".claude").join("projects"), &mut out);
+    let codex = std::env::var_os("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".codex"));
+    codex_chats(&codex.join("sessions"), 0, &mut out);
+    out.sort_by_key(|c| std::cmp::Reverse(c.get("updatedAt").and_then(Value::as_u64).unwrap_or(0)));
+    out.truncate(PAST_MAX);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -986,6 +1122,46 @@ mod tests {
         assert_eq!(evs[2]["message"]["content"][0]["content"].as_array().unwrap().len(), 1);
         let small = read_batches(&path, 10).unwrap();
         assert_eq!(small.iter().map(Vec::len).sum::<usize>(), 3);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn titles_are_the_users_words() {
+        assert_eq!(prompt_title("fix the  login\nbug"), "fix the login bug");
+        assert_eq!(prompt_title("\u{200b}\u{200b}\u{200b}tabs: x\u{200c}\u{200c}\u{200c}\nwhat is on this page"), "what is on this page");
+        assert_eq!(prompt_title("<system-reminder>be nice</system-reminder> hello"), "hello");
+        assert_eq!(prompt_title("a < b and <b>bold</b> c"), "a < b and c");
+        assert_eq!(prompt_title("/clear"), "");
+        assert_eq!(prompt_title("Caveat: the messages below"), "");
+        let long = "word ".repeat(40);
+        assert!(prompt_title(&long).ends_with('…') && prompt_title(&long).chars().count() <= 80);
+    }
+
+    #[test]
+    fn lists_past_chats() {
+        let dir = std::env::temp_dir().join(format!("past-{}", std::process::id()));
+        let proj = dir.join("projects").join("-workspace-app");
+        std::fs::create_dir_all(&proj).unwrap();
+        std::fs::write(proj.join("s1.jsonl"), concat!(
+            r#"{"type":"user","isMeta":true,"cwd":"/workspace/app","message":{"content":"meta"}}"#, "\n",
+            r#"{"type":"user","cwd":"/workspace/app","message":{"content":[{"type":"text","text":"build the phone app"}]}}"#, "\n")).unwrap();
+        std::fs::write(proj.join("side.jsonl"), r#"{"type":"user","isSidechain":true,"cwd":"/w","message":{"content":"x"}}"#).unwrap();
+        std::fs::write(proj.join("empty.jsonl"), "").unwrap();
+        let mut out = Vec::new();
+        claude_chats(&dir.join("projects"), &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0]["sessionId"], "s1");
+        assert_eq!(out[0]["title"], "build the phone app");
+        assert_eq!(out[0]["cwd"], "/workspace/app");
+        let rollouts = dir.join("sessions").join("2026").join("12").join("09");
+        std::fs::create_dir_all(&rollouts).unwrap();
+        std::fs::write(rollouts.join("rollout-1.jsonl"), concat!(
+            r#"{"type":"session_meta","payload":{"id":"c1","cwd":"/workspace"}}"#, "\n",
+            r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hi codex"}]}}"#, "\n")).unwrap();
+        let mut out = Vec::new();
+        codex_chats(&dir.join("sessions"), 0, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!((out[0]["agent"].as_str(), out[0]["sessionId"].as_str(), out[0]["title"].as_str()), (Some("codex"), Some("c1"), Some("hi codex")));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -28,6 +28,8 @@ use tokio::sync::{mpsc, oneshot};
 
 /// The protocol this host speaks; the app shows a banner below 47 (the Mac tools).
 pub const PROTOCOL: u64 = 100;
+/// Apps connected at once (Macs and phones); one more makes the quietest leave.
+const MAX_CLIENTS: usize = 6;
 pub const BUILD: &str = match option_env!("LIZARD_BOT_VERSION") { Some(v) => v, None => "dev" };
 
 pub struct Options {
@@ -51,8 +53,9 @@ enum Ev {
     RewindCut { id: String, resume: bool },
     Relay { req: Value, reply: oneshot::Sender<Value> },
     OpTimeout { bid: u64 },
-    /// A finished background job's message for the client (history, folders, models, sign-in).
-    Send(Value),
+    /// A finished background job's message: for the app that asked (history, folders, files), or
+    /// for every app when no one asked (models, sign-in).
+    Send(Option<u64>, Value),
     /// A frame of a chat's own (a bash run's output): sent and kept for a client that connects.
     Chat(Value),
     /// A frame from the Codex harness (ChatGPT chats); its router keeps the journal.
@@ -111,10 +114,26 @@ struct Session {
     turn_started_at: u64,
     last_result_at: u64,
     stderr: String,
+    /// The first prompt's words: the chat's title in other apps' history (cloudSessions).
+    title: Option<String>,
 }
 
 struct Pending {
     reply: oneshot::Sender<Value>,
+    /// The app the op went to: its going away ends the call.
+    conn: u64,
+}
+
+/// One connected app. Several may be connected at once (the Mac app, a phone, another Mac):
+/// each sees every chat live; replies go to the app that asked; Mac tools go to a Mac.
+struct Client {
+    tx: mpsc::UnboundedSender<Out>,
+    /// "mac", or "phone" (the web app, Web/pwa, which has no Mac or Chrome tools).
+    kind: String,
+    /// The app left the screen (the phone's web app says so): it sleeps soon after.
+    hidden: bool,
+    /// When it last sent anything: Mac tools go to the Mac used last.
+    seen: u64,
 }
 
 /// `claude auth login` while it runs: the chat that asked, a way to stop it, its stdin.
@@ -131,11 +150,11 @@ struct Hub {
     exe: PathBuf,
     relay_socket: PathBuf,
     relay_token: String,
-    client: Option<(u64, mpsc::UnboundedSender<Out>)>,
-    /// The connected app: "mac", or "phone" (the web app, which has no Mac or Chrome tools).
-    client_kind: String,
-    /// The phone's app left the screen: it is about to sleep, so turns that end get a push.
-    client_hidden: bool,
+    clients: std::collections::BTreeMap<u64, Client>,
+    /// The app whose frame is being handled: send() answers it alone.
+    origin: Option<u64>,
+    /// Codex requests (history, prompts) by requestId: the app that asked, for the answer.
+    codex_asks: HashMap<String, u64>,
     push: crate::push::Push,
     sessions: HashMap<String, Session>,
     next_gen: u64,
@@ -150,8 +169,8 @@ struct Hub {
     commands: crate::commands::Cache,
     /// Chats moved in from the user's computer, while their archives arrive.
     uploads: crate::cloud_move::Uploads,
-    /// The connection now served, for long downloads to stop when it changes.
-    client_conn: Arc<std::sync::atomic::AtomicU64>,
+    /// The apps connected now, for a long download to stop when its app is gone.
+    live: Arc<std::sync::Mutex<std::collections::HashSet<u64>>>,
     /// The composer's `!` commands.
     bash: crate::bash::BashRuns,
     /// ChatGPT chats: one `codex app-server` for all of them (codex/), and what to replay of them.
@@ -240,9 +259,9 @@ pub async fn serve(opts: Options) -> Result<()> {
         tx: tx.clone(),
         relay_socket,
         relay_token,
-        client: None,
-        client_kind: String::new(),
-        client_hidden: false,
+        clients: std::collections::BTreeMap::new(),
+        origin: None,
+        codex_asks: HashMap::new(),
         push,
         sessions: HashMap::new(),
         next_gen: 1,
@@ -258,7 +277,7 @@ pub async fn serve(opts: Options) -> Result<()> {
         codex,
         codex_router: crate::codex::Router::new(),
         uploads: crate::cloud_move::Uploads::new(uploads_dir),
-        client_conn: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        live: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
         recent_claudes: Default::default(),
         skill_dir,
         last_results,
@@ -381,22 +400,28 @@ impl Hub {
             match ev {
                 Ev::Connected { conn, tx, kind } => self.connected(conn, tx, kind),
                 Ev::FromClient { conn, msg } => {
-                    if self.client.as_ref().map(|c| c.0) == Some(conn) {
+                    if let Some(c) = self.clients.get_mut(&conn) {
+                        c.seen = now_ms();
+                        self.origin = Some(conn);
                         self.from_client(msg);
+                        self.origin = None;
                     }
                 }
                 Ev::Closed { conn } => {
-                    if self.client.as_ref().map(|c| c.0) == Some(conn) {
-                        self.client = None;
-                        self.client_kind.clear();
-                        self.client_hidden = false;
-                        self.client_conn.store(0, std::sync::atomic::Ordering::Relaxed);
-                        self.client_gone_at = now_ms();
-                        // Nobody can answer the calls in flight now.
-                        for (_, p) in self.ops.drain() {
-                            let _ = p.reply.send(json!({ "ok": false, "error": "Lizard Bot disconnected during the call. Check with a read before you repeat an action; it may have happened." }));
+                    if self.clients.remove(&conn).is_some() {
+                        self.live.lock().unwrap().remove(&conn);
+                        self.codex_asks.retain(|_, c| *c != conn);
+                        if self.clients.is_empty() {
+                            self.client_gone_at = now_ms();
                         }
-                        log!("client {conn} gone");
+                        // Nobody can answer this app's calls in flight now.
+                        let gone: Vec<u64> = self.ops.iter().filter(|(_, p)| p.conn == conn).map(|(b, _)| *b).collect();
+                        for bid in gone {
+                            if let Some(p) = self.ops.remove(&bid) {
+                                let _ = p.reply.send(json!({ "ok": false, "error": "Lizard Bot disconnected during the call. Check with a read before you repeat an action; it may have happened." }));
+                            }
+                        }
+                        log!("client {conn} gone, {} left", self.clients.len());
                     }
                 }
                 Ev::Claude { id, gen, line } => self.claude_line(&id, gen, line),
@@ -423,7 +448,13 @@ impl Hub {
                         let _ = p.reply.send(json!({ "ok": false, "error": "Lizard Bot did not answer in time. Check with a read before you repeat an action; it may have happened." }));
                     }
                 }
-                Ev::Send(msg) => self.send(msg),
+                Ev::Send(to, msg) => {
+                    self.origin = to;
+                    if to.is_none() || to.is_some_and(|c| self.clients.contains_key(&c)) {
+                        self.send(msg);
+                    }
+                    self.origin = None;
+                }
                 Ev::Codex(frame) => {
                     if str_of(&frame, "type") == Some("event") && frame.pointer("/data/type").and_then(Value::as_str) == Some("result") {
                         self.last_activity = now_ms();
@@ -433,14 +464,17 @@ impl Hub {
                             let _ = write_private(&self.opts.state.join("chats.json"), Value::Object(self.last_results.clone()).to_string().as_bytes());
                         }
                     }
+                    let asked = frame.get("requestId").filter(|_| matches!(str_of(&frame, "type"), Some("transcript" | "rewindResult" | "promptResult")))
+                        .and_then(|r| self.codex_asks.remove(&r.to_string()));
                     let text = self.codex_router.record(&frame);
-                    if let Some((_, tx)) = &self.client {
-                        let _ = tx.send(Out::Text(text));
+                    match asked {
+                        Some(conn) => self.send_text_to(conn, text),
+                        None => self.broadcast(text, None),
                     }
                 }
                 Ev::Chat(msg) => match string_of(&msg, "id") {
                     Some(id) if self.sessions.contains_key(&id) => self.send_chat(&id, msg),
-                    _ => self.send(msg),
+                    _ => self.send_all(msg),
                 },
                 Ev::AuthOutput(gen, text) => if self.auth.as_ref().map(|a| a.gen) == Some(gen) { self.auth_output(text) },
                 Ev::AuthExit(gen, code) => if self.auth.as_ref().map(|a| a.gen) == Some(gen) { self.auth_exit(code) },
@@ -467,45 +501,67 @@ impl Hub {
         }
     }
 
+    /// An answer: to the app whose frame is being handled, else to every app.
     fn send(&mut self, msg: Value) {
-        if let Some((_, tx)) = &self.client {
-            let _ = tx.send(Out::Text(msg.to_string()));
+        match self.origin {
+            Some(conn) => self.send_text_to(conn, msg.to_string()),
+            None => self.broadcast(msg.to_string(), None),
         }
     }
 
-    /// Sends a chat's frame and keeps it for a client that connects mid-turn.
+    /// News every app needs, whoever asked.
+    fn send_all(&mut self, msg: Value) {
+        self.broadcast(msg.to_string(), None);
+    }
+
+    fn send_text_to(&self, conn: u64, text: String) {
+        if let Some(c) = self.clients.get(&conn) {
+            let _ = c.tx.send(Out::Text(text));
+        }
+    }
+
+    fn broadcast(&self, text: String, except: Option<u64>) {
+        for (conn, c) in &self.clients {
+            if Some(*conn) != except {
+                let _ = c.tx.send(Out::Text(text.clone()));
+            }
+        }
+    }
+
+    /// Sends a chat's frame to every app and keeps it for an app that connects mid-turn.
     fn send_chat(&mut self, id: &str, msg: Value) {
         let text = msg.to_string();
         if let Some(s) = self.sessions.get_mut(id) {
             s.journal.push(text.clone());
         }
-        if let Some((_, tx)) = &self.client {
-            let _ = tx.send(Out::Text(text));
-        }
+        self.broadcast(text, None);
     }
 
     /// A push to the phones that turned notifications on, when nobody watches the chats: no app
-    /// connected, or the phone's app off screen (it sleeps soon after and misses the frames).
+    /// connected, or only phones whose app is off screen (it sleeps soon after and misses frames).
     fn notify(&mut self, note: crate::push::Note) {
-        if !self.push.any() || (self.client.is_some() && !self.client_hidden) {
+        if !self.push.any() || self.clients.values().any(|c| !c.hidden) {
             return;
         }
         let tx = self.tx.clone();
         self.push.send_all(&note, move |endpoint| { let _ = tx.send(Ev::PushGone(endpoint)); });
     }
 
+    /// Apps no longer take the host from each other: the Mac and a phone stay connected together.
+    /// Past MAX_CLIENTS the one quiet longest makes room.
     fn connected(&mut self, conn: u64, tx: mpsc::UnboundedSender<Out>, kind: String) {
-        if let Some((old, old_tx)) = self.client.take() {
-            log!("client {old} taken over by {conn} ({kind})");
-            let why = if kind == "phone" { "Lizard Bot opened on a phone" } else { "Lizard Bot opened on another Mac" };
-            let _ = old_tx.send(Out::Close(4009, why.into()));
+        if self.clients.len() >= MAX_CLIENTS {
+            if let Some((&old, _)) = self.clients.iter().min_by_key(|(_, c)| c.seen) {
+                if let Some(c) = self.clients.remove(&old) {
+                    let _ = c.tx.send(Out::Close(4009, "Lizard Bot opened on too many devices".into()));
+                }
+                self.live.lock().unwrap().remove(&old);
+            }
         }
-        self.client = Some((conn, tx));
-        self.client_kind = kind;
-        self.client_hidden = false;
-        self.client_conn.store(conn, std::sync::atomic::Ordering::Relaxed);
+        log!("client {conn} connected ({kind}), {} in all", self.clients.len() + 1);
+        self.clients.insert(conn, Client { tx, kind, hidden: false, seen: now_ms() });
+        self.live.lock().unwrap().insert(conn);
         self.last_activity = now_ms();
-        log!("client {conn} connected");
     }
 
     fn from_client(&mut self, msg: Value) {
@@ -516,13 +572,21 @@ impl Hub {
         }
         // A ChatGPT chat's messages (by `agent`, or the chat's binding) go to the Codex harness.
         if self.codex_router.claims(&msg) {
+            if let (Some(r), Some(conn)) = (msg.get("requestId"), self.origin) {
+                self.codex_asks.insert(r.to_string(), conn);
+            }
             self.codex.handle(&msg);
             return;
         }
         match kind.as_str() {
             "cloudPing" => self.send(json!({ "type": "cloudPong", "at": now_ms() })),
             // The web app on a phone (Web/pwa): whether it is on screen, and its push subscription.
-            "clientState" => self.client_hidden = msg.get("hidden").and_then(Value::as_bool).unwrap_or(false),
+            "clientState" => {
+                let hidden = msg.get("hidden").and_then(Value::as_bool).unwrap_or(false);
+                if let Some(c) = self.origin.and_then(|o| self.clients.get_mut(&o)) {
+                    c.hidden = hidden;
+                }
+            }
             "pushConfig" => {
                 let endpoint = str_of(&msg, "endpoint").unwrap_or("");
                 let frame = json!({ "type": "pushConfig", "key": self.push.public_key(), "subscribed": self.push.has(endpoint) });
@@ -553,8 +617,16 @@ impl Hub {
                         "lastResultAt": s.last_result_at.max(self.last_results.get(&s.id).and_then(Value::as_u64).unwrap_or(0)), "failed": s.failed }));
                 }
                 let cfg = self.config();
-                self.send(json!({ "type": "cloudHello", "bridgeVersion": PROTOCOL, "build": BUILD,
+                // `shared`: the Mac app and phones use this host together, so each adds the chats
+                // made on the others to its history (cloudSessions).
+                self.send(json!({ "type": "cloudHello", "bridgeVersion": PROTOCOL, "build": BUILD, "shared": true,
                     "sandboxId": cfg.get("sandboxId"), "idleMinutes": self.idle_minutes(), "chats": chats, "now": now_ms() }));
+            }
+            "cloudSessions" => {
+                let (tx, to, req) = (self.tx.clone(), self.origin, msg.get("reqId").cloned().unwrap_or(Value::Null));
+                tokio::task::spawn_blocking(move || {
+                    let _ = tx.send(Ev::Send(to, json!({ "type": "cloudSessions", "reqId": req, "sessions": crate::transcript::past_chats() })));
+                });
             }
             "cloudConfig" => {
                 if let Some(m) = msg.get("idleMinutes").and_then(Value::as_u64).filter(|m| *m <= 24 * 60) {
@@ -564,8 +636,8 @@ impl Hub {
                 }
             }
             "cloudPauseNow" => {
-                if let Some((_, tx)) = &self.client {
-                    let _ = tx.send(Out::Close(1000, "Pausing".into()));
+                for c in self.clients.values() {
+                    let _ = c.tx.send(Out::Close(1000, "Pausing".into()));
                 }
                 self.pause("asked by the user");
             }
@@ -583,7 +655,7 @@ impl Hub {
             "restartSession" => {
                 // The panel sends the whole wanted trio (model, effort, mode), not what changed.
                 let (cwd, resume) = self.sessions.get(&id).map(|s| (Some(s.cwd.clone()), s.session_id.clone())).unwrap_or((None, None));
-                self.send(json!({ "type": "interrupted", "id": id }));
+                self.send_all(json!({ "type": "interrupted", "id": id }));
                 let mut m = json!({ "id": id, "cwd": cwd, "model": msg.get("model"), "effort": msg.get("effort"),
                     "permissionMode": msg.get("permissionMode"), "resume": resume });
                 if m["cwd"].is_null() { m["cwd"] = json!(""); }
@@ -605,14 +677,14 @@ impl Hub {
                     others: self.sessions.values().filter(|s| s.id != id).filter_map(|s| s.pid).collect(),
                     recent: self.recent_claudes.list(),
                 };
-                let (tx, id, msg, kind) = (self.tx.clone(), id.clone(), msg.clone(), kind.clone());
+                let (tx, to, id, msg, kind) = (self.tx.clone(), self.origin, id.clone(), msg.clone(), kind.clone());
                 tokio::spawn(async move {
                     let frame = match kind.as_str() {
                         "probeShells" => crate::shells::probe_shells(&id, &msg, scope).await,
                         "probeShellPort" => crate::shells::probe_shell_port(&id, &msg, scope).await,
                         _ => crate::shells::kill_shell(&id, &msg, scope).await,
                     };
-                    let _ = tx.send(Ev::Send(frame));
+                    let _ = tx.send(Ev::Send(to, frame));
                 });
             }
             // The sandbox has no desktop: the panel asks for a folder path itself.
@@ -623,10 +695,10 @@ impl Hub {
                 self.send(json!({ "type": "openPath", "id": id, "path": path, "ok": false, "error": error }));
             }
             "gitBranches" | "checkoutBranch" | "gitDiff" => {
-                let (tx, id, msg) = (self.tx.clone(), id.clone(), msg.clone());
+                let (tx, to, id, msg) = (self.tx.clone(), self.origin, id.clone(), msg.clone());
                 tokio::spawn(async move {
                     for frame in crate::git::reply(&id, &msg).await {
-                        let _ = tx.send(Ev::Send(frame));
+                        let _ = tx.send(Ev::Send(to, frame));
                     }
                 });
             }
@@ -661,33 +733,34 @@ impl Hub {
             "cloudListDirs" => self.send(crate::cloud_files::list_dirs(&msg)),
             "cloudMkdir" => self.send(crate::cloud_files::make_dir(&msg)),
             "cloudClone" => {
-                let (tx, msg) = (self.tx.clone(), msg.clone());
-                tokio::spawn(async move { let _ = tx.send(Ev::Send(crate::cloud_files::clone_repo(&msg).await)); });
+                let (tx, to, msg) = (self.tx.clone(), self.origin, msg.clone());
+                tokio::spawn(async move { let _ = tx.send(Ev::Send(to, crate::cloud_files::clone_repo(&msg).await)); });
             }
             "cloudStats" => {
-                let (tx, msg) = (self.tx.clone(), msg.clone());
-                tokio::spawn(async move { let _ = tx.send(Ev::Send(crate::cloud_files::stats(&msg).await)); });
+                let (tx, to, msg) = (self.tx.clone(), self.origin, msg.clone());
+                tokio::spawn(async move { let _ = tx.send(Ev::Send(to, crate::cloud_files::stats(&msg).await)); });
             }
             "cloudReadFile" => {
                 // A download goes out in 512 KB pieces; it stops when the app that asked is gone.
-                let (tx, frames, conn) = (self.tx.clone(), crate::cloud_files::read_file(&msg), self.client.as_ref().map(|c| c.0));
-                let live = self.client_conn.clone();
+                let (tx, frames, to) = (self.tx.clone(), crate::cloud_files::read_file(&msg), self.origin);
+                let live = self.live.clone();
                 tokio::task::spawn_blocking(move || {
                     for frame in frames {
-                        if live.load(std::sync::atomic::Ordering::Relaxed) != conn.unwrap_or(0) || tx.send(Ev::Send(frame)).is_err() { break; }
+                        let here = to.is_some_and(|c| live.lock().unwrap().contains(&c));
+                        if !here || tx.send(Ev::Send(to, frame)).is_err() { break; }
                     }
                 });
             }
             "stashFile" => {
-                let (tx, msg) = (self.tx.clone(), msg.clone());
-                tokio::task::spawn_blocking(move || { let _ = tx.send(Ev::Send(crate::cloud_files::stash_file(&msg))); });
+                let (tx, to, msg) = (self.tx.clone(), self.origin, msg.clone());
+                tokio::task::spawn_blocking(move || { let _ = tx.send(Ev::Send(to, crate::cloud_files::stash_file(&msg))); });
             }
             "cloudUploadStart" => { let r = self.uploads.start(&msg); self.send(r); }
             "cloudUploadPart" => { let r = self.uploads.part(&msg); self.send(r); }
             "cloudUploadCancel" => self.uploads.cancel(&msg),
             "cloudMoveIn" => {
-                let (tx, job) = (self.tx.clone(), self.uploads.move_in(&msg));
-                tokio::spawn(async move { let _ = tx.send(Ev::Send(job.run().await)); });
+                let (tx, to, job) = (self.tx.clone(), self.origin, self.uploads.move_in(&msg));
+                tokio::spawn(async move { let _ = tx.send(Ev::Send(to, job.run().await)); });
             }
             _ => {}
         }
@@ -713,9 +786,9 @@ impl Hub {
         let mut replay: Vec<String> = self.codex_router.ready();
         replay.extend(self.sessions.values().flat_map(|s| s.journal.clone()));
         replay.extend(self.codex_router.journals());
-        if let Some((_, tx)) = &self.client {
+        if let Some(conn) = self.origin {
             for text in replay {
-                let _ = tx.send(Out::Text(text));
+                self.send_text_to(conn, text);
             }
         }
         self.send(json!({ "type": "daemonRestoreDone" }));
@@ -744,7 +817,21 @@ impl Hub {
             return;
         }
         let rc_on = self.sessions.get(id).and_then(|s| s.rc_on.clone());
+        let title = self.sessions.get(id).and_then(|s| s.title.clone());
         self.kill(id);
+        // The same conversation opened in another app (from its history): one claude per
+        // conversation, or the two would each write turns the other never saw. An idle one
+        // gives way; its app sees the chat end and resumes it, with every turn, on its next prompt.
+        if let Some(sid) = resume.as_deref() {
+            let idle: Vec<String> = self.sessions.values()
+                .filter(|o| o.id != id && o.session_id.as_deref() == Some(sid) && o.stdin.is_some() && !o.running)
+                .map(|o| o.id.clone()).collect();
+            for other in idle {
+                log!("{other} gives {sid} to {id}");
+                self.kill(&other);
+                self.send_chat(&other, json!({ "type": "exit", "id": other, "code": 0 }));
+            }
+        }
         // No silent fallback to $HOME: a chat runs in a real folder the user chose.
         if cwd.is_empty() || !crate::cloud_files::real_path(&cwd).is_dir() {
             self.sessions.remove(id);
@@ -758,7 +845,7 @@ impl Hub {
             submitted: resume.is_some(), session_id: resume, gen: 0, pid: None, stdin: None, kill: None, started: false, running: false,
             failed: false, saw_init: false, resumed: false, pending_prompt: None, perm_pending: HashMap::new(),
             ctrl_pending: HashMap::new(), rc_on, rc_rearm: false,
-            journal: Vec::new(), turn_started_at: 0, last_result_at: 0, stderr: String::new(),
+            journal: Vec::new(), turn_started_at: 0, last_result_at: 0, stderr: String::new(), title,
         };
         self.sessions.insert(id.to_owned(), s);
         self.spawn(id);
@@ -955,6 +1042,10 @@ impl Hub {
             }
         }
         let text = str_of(msg, "text").unwrap_or("");
+        if let Some(s) = self.sessions.get_mut(id).filter(|s| s.title.is_none()) {
+            let title = transcript::prompt_title(text);
+            if !title.is_empty() { s.title = Some(title); }
+        }
         if !text.trim().is_empty() || content.is_empty() {
             content.push(json!({ "type": "text", "text": text }));
         }
@@ -1046,6 +1137,13 @@ impl Hub {
                 if kind == "result" {
                     let note = done_note(id, &line);
                     self.notify(note);
+                    // The chat in every app's history at once (cloudSessions), not at their next connect.
+                    if let Some(s) = self.sessions.get(id) {
+                        if let (Some(sid), Some(title)) = (s.session_id.clone(), s.title.clone()) {
+                            let entry = json!({ "agent": "claude", "sessionId": sid, "cwd": s.cwd, "title": title, "updatedAt": now_ms() });
+                            self.send_all(json!({ "type": "cloudSessions", "reqId": "live", "sessions": [entry] }));
+                        }
+                    }
                     let Some(s) = self.sessions.get_mut(id) else { return };
                     s.running = false;
                     s.failed = line.get("is_error").and_then(Value::as_bool).unwrap_or(false);
@@ -1124,6 +1222,12 @@ impl Hub {
         };
         let line = json!({ "type": "control_response", "response": { "subtype": "success", "request_id": rid, "response": response } });
         self.write_child(id, line);
+        // Answered on one app: the ask leaves the others (and a replay to an app that connects).
+        let cancel = json!({ "type": "permissionCancel", "id": id, "requestId": rid }).to_string();
+        if let Some(s) = self.sessions.get_mut(id) {
+            s.journal.push(cancel.clone());
+        }
+        self.broadcast(cancel, self.origin);
     }
 
     /// Remote Control (claude.ai and the phone app join the chat): a control request to claude.
@@ -1161,14 +1265,17 @@ impl Hub {
     fn relay_call(&mut self, req: Value, reply: oneshot::Sender<Value>) {
         let op = string_of(&req, "op").unwrap_or_default();
         let args = req.get("args").cloned().unwrap_or(json!({}));
-        if self.client.is_none() {
-            let _ = reply.send(json!({ "ok": false, "error": "Lizard Bot is not connected right now (the Mac may be asleep or the app closed). Continue with work that does not need the Mac or its browser, and say what you could not do." }));
+        // To the Mac used last; a phone has no Mac tools.
+        let mac = self.clients.iter().filter(|(_, c)| c.kind == "mac").max_by_key(|(_, c)| c.seen).map(|(conn, _)| *conn);
+        let Some(mac) = mac else {
+            let error = if self.clients.is_empty() {
+                "Lizard Bot is not connected right now (the Mac may be asleep or the app closed). Continue with work that does not need the Mac or its browser, and say what you could not do."
+            } else {
+                "Lizard Bot is open only on the user's phone now, not on the Mac: the Mac and its Chrome can't be reached until the Mac app is open. Use the sandbox (its own Chrome is there for web work), and say what you could not do."
+            };
+            let _ = reply.send(json!({ "ok": false, "error": error }));
             return;
-        }
-        if self.client_kind == "phone" {
-            let _ = reply.send(json!({ "ok": false, "error": "Lizard Bot is open on the user's phone now, not on the Mac: the Mac and its Chrome can't be reached. Use the sandbox (its own Chrome is there for web work), and say what you could not do." }));
-            return;
-        }
+        };
         let mut session = req.get("session").cloned().unwrap_or(Value::Null);
         if let Some(name) = session.as_str().filter(|s| s.starts_with("codex-")).map(str::to_owned) {
             match self.codex.browser_owner(&name) {
@@ -1181,10 +1288,10 @@ impl Hub {
         }
         let bid = self.next_bid;
         self.next_bid += 1;
-        self.ops.insert(bid, Pending { reply });
+        self.ops.insert(bid, Pending { reply, conn: mac });
         self.last_activity = now_ms();
         let frame = json!({ "type": "browser", "bid": bid, "op": op, "args": args, "session": session });
-        self.send(frame);
+        self.send_text_to(mac, frame.to_string());
         let (tx, wait) = (self.tx.clone(), op_timeout_ms(&op, &args));
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(wait)).await;
@@ -1198,10 +1305,10 @@ impl Hub {
     fn load_transcript(&mut self, id: &str, msg: &Value) {
         let mut req = transcript::HistoryRequest::from_msg(id, msg);
         req.cwd = req.cwd.map(|c| crate::cloud_files::real_path(&c).to_string_lossy().into_owned());
-        let tx = self.tx.clone();
+        let (tx, to) = (self.tx.clone(), self.origin);
         tokio::task::spawn_blocking(move || {
             for frame in transcript::history_page(&req) {
-                let _ = tx.send(Ev::Send(frame));
+                let _ = tx.send(Ev::Send(to, frame));
             }
         });
     }
@@ -1378,7 +1485,7 @@ impl Hub {
             });
         }
         let idle = self.idle_minutes();
-        if idle == 0 || self.client.is_some() || self.pausing {
+        if idle == 0 || !self.clients.is_empty() || self.pausing {
             return;
         }
         if self.bash.live() > 0 {

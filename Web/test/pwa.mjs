@@ -387,6 +387,17 @@ const scenarios = {
       if (r.lines !== 1 || !r.under) throw new Error(JSON.stringify(r));
       return JSON.stringify(r);
     });
+    await step("a picture that loads late keeps the chat's end above the composer", async () => {
+      await evaluate(`(() => { const m = document.querySelector(".chat-messages:not(.hidden)");
+        const row = document.createElement("div"); row.className = "msg msg-user test-late"; const img = document.createElement("img"); row.appendChild(img);
+        m.appendChild(row); m.scrollTop = m.scrollHeight; m.dispatchEvent(new Event("scroll"));
+        setTimeout(() => { img.src = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="400"/>'); }, 300); })()`);
+      await sleep(900);
+      const gap = await evaluate(`(() => { const m = document.querySelector(".chat-messages:not(.hidden)"); const last = m.querySelector(".test-late"); const c = document.querySelector(".composer-box");
+        const g = Math.round(c.getBoundingClientRect().top - last.getBoundingClientRect().bottom); last.remove(); return g; })()`);
+      if (gap < 28) throw new Error("the picture ends " + gap + " px from the composer");
+      return gap + " px above the composer";
+    });
     await step("a reply's copy button shows without hover", async () => {
       // The fake claude's replies get no footer: check the rule on one put in a reply.
       const o = await evaluate(`(() => { const m = [...document.querySelectorAll(".msg-assistant .assistant-body")].pop(); const f = document.createElement("div"); f.className = "msg-footer";

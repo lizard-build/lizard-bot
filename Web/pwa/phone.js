@@ -266,6 +266,26 @@
     if (e.key === "Enter" && !e.shiftKey && !matchMedia("(pointer: coarse)").matches && e.target?.id === "composer-input" && draft()) sentAt = Date.now();
   }, true);
 
+  // A picture that loads after its message went in (a sent or queued photo) makes the chat
+  // taller under the reader. The panel follows the bottom only when something is added, so a
+  // reader at the bottom was left a picture's height short of it, the last lines under the
+  // composer. Follow it here.
+  const atEnd = new WeakMap();
+  const isEnd = (box) => box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  document.addEventListener("scroll", (e) => {
+    const box = e.target;
+    if (box?.classList?.contains("chat-messages")) atEnd.set(box, isEnd(box));
+  }, { passive: true, capture: true });
+  document.addEventListener("load", (e) => {
+    if (e.target?.tagName !== "IMG") return;
+    const box = e.target.closest(".chat-messages");
+    if (!box || box.classList.contains("hidden")) return;
+    // With a pinned message, the room under the answer shrinks first; while it lasts, the end is
+    // where the pinned message stands at the top.
+    if (pin && pin.box === box) fitTail();
+    if (atEnd.get(box) !== false) box.scrollTop = box.scrollHeight;
+  }, true);
+
   // On a touch screen Enter starts a new line, as in the ChatGPT app; the arrow sends. The panel
   // sends on Enter: its handler never sees this one (capture, before it). The slash menu keeps
   // Enter to pick a command.

@@ -303,12 +303,22 @@
   // ---- the service worker: the app's files offline, and the pushes --------------------------
   if ("serviceWorker" in navigator && location.protocol === "https:") {
     navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch((e) => console.warn("[Lizard Bot] service worker", e));
-    // A new version took over: start it the next time the app leaves the screen.
+    // iOS keeps a Home Screen app's page alive for hours: each time it comes back on screen it
+    // asks for a newer build. A new build that took over starts at once unless the user is in
+    // the middle of something (a field in use, text in the composer), else when the app next
+    // leaves the screen.
     let fresh = !navigator.serviceWorker.controller;
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) navigator.serviceWorker.getRegistration("/").then((r) => r?.update()).catch(() => {});
+    });
+    const busy = () => {
+      const a = document.activeElement;
+      return !!(a && /^(INPUT|TEXTAREA)$/.test(a.tagName)) || !!document.getElementById("composer-input")?.value.trim();
+    };
     navigator.serviceWorker.addEventListener("controllerchange", () => {
       if (fresh) { fresh = false; return; }
-      const reload = () => { if (document.hidden) location.reload(); };
-      document.addEventListener("visibilitychange", reload);
+      if (!document.hidden && !busy()) { location.reload(); return; }
+      document.addEventListener("visibilitychange", () => { if (document.hidden || !busy()) location.reload(); });
     });
   }
 })().catch((e) => {

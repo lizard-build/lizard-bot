@@ -133,6 +133,17 @@
   }
   window.__botPhone = { openChat, toast };
 
+  // On a touch screen Enter starts a new line, as in the ChatGPT app; the arrow sends. The panel
+  // sends on Enter: its handler never sees this one (capture, before it). The slash menu keeps
+  // Enter to pick a command.
+  if (matchMedia("(pointer: coarse)").matches) {
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || e.shiftKey || e.isComposing || e.target?.id !== "composer-input") return;
+      if (!document.getElementById("slash-menu")?.classList.contains("hidden")) return;
+      e.stopImmediatePropagation();
+    }, true);
+  }
+
   // The cloud's waiting screens (waking, setting up, connecting) stay off the chat on a phone
   // (phone.css); this pill says what is going on until the chat's cloud is up.
   const status = document.createElement("div");

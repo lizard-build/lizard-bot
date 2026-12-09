@@ -176,7 +176,12 @@ const waitFor = async (expression, ms = 15000) => {
   throw new Error("Timed out waiting for " + expression);
 };
 const type = async (text) => { await cdp("Input.insertText", { text }); };
+// On the phone Enter makes a new line (phone.js); a phone user sends with the arrow.
 const key = async (k) => {
+  if (k === "Enter" && await evaluate(`document.activeElement?.id === "composer-input" && document.getElementById("slash-menu").classList.contains("hidden") && !!document.getElementById("composer-input").value.trim()`)) {
+    await evaluate(`document.getElementById("send-btn").click()`);
+    return;
+  }
   const codes = { Enter: 13 };
   await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: k, code: k, windowsVirtualKeyCode: codes[k] || 0, text: k === "Enter" ? "\r" : undefined });
   await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: k, code: k, windowsVirtualKeyCode: codes[k] || 0 });
@@ -304,6 +309,17 @@ const scenarios = {
       await tap(`document.querySelector(".composer-input")`);
       await waitFor(`document.querySelector(".phone-sheet").hidden`, 5000);
       return rows;
+    });
+    await step("Enter makes a new line; the arrow sends", async () => {
+      await evaluate(`document.querySelector("textarea").focus()`);
+      await type("line one");
+      await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+      await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+      await type("line two");
+      const v = await evaluate(`document.getElementById("composer-input").value`);
+      await evaluate(`document.getElementById("composer-input").value = ""; document.getElementById("composer-input").dispatchEvent(new Event("input", { bubbles: true }))`);
+      if (v !== "line one\nline two") throw new Error(JSON.stringify(v));
+      return JSON.stringify(v);
     });
     await step("a reply's copy button shows without hover", async () => {
       // The fake claude's replies get no footer: check the rule on one put in a reply.

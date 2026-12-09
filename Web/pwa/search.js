@@ -1,0 +1,300 @@
+"use strict";
+// Search on a phone, as the ChatGPT app's: a round button in the chat list opens a screen of its
+// own with the field in a glass pill over the keyboard. It finds chats (by title, and by what was
+// said in them: the session files on the volume) and files on the sandbox's persistent volume (by
+// name and by content), and opens what it found: a chat in place, a file or folder in a viewer.
+// The sandbox does the searching (Lizard's exec API with the app's sign-in, as cloud.js sets the
+// host up), so the host needs nothing new.
+(function () {
+  const ICON = {
+    search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4.2-4.2"/></svg>',
+    close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+    clear: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="currentColor"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7" stroke="#000" stroke-width="2" stroke-linecap="round"/></svg>',
+    chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 4c4.4 0 8 3 8 7s-3.6 7-8 7c-1 0-2-.1-2.9-.4L5 19l1.2-3.4C4.8 14.4 4 12.8 4 11c0-4 3.6-7 8-7Z"/></svg>',
+    file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>',
+    folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+    image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 17-5-5-9 8"/></svg>',
+    back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
+  };
+  const ROOT = "/workspace";
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const mark = (text, q) => {
+    const t = String(text), i = q ? t.toLowerCase().indexOf(q.toLowerCase()) : -1;
+    return i < 0 ? esc(t) : esc(t.slice(0, i)) + "<b>" + esc(t.slice(i, i + q.length)) + "</b>" + esc(t.slice(i + q.length));
+  };
+  const isImage = (p) => /\.(png|jpe?g|gif|webp|avif|svg|bmp|ico)$/i.test(p);
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // ---- the sandbox: a script through Lizard's exec API, with cloud.js's sign-in ---------------
+  async function run(script, args, timeoutS = 20) {
+    const cloud = globalThis.StudioCloud?._test;
+    const id = cloud?.state?.sandboxId;
+    if (!cloud?.api || !id) throw new Error("Not connected to your sandbox yet.");
+    let r = await cloud.api("POST", `/api/sandboxes/${encodeURIComponent(id)}/exec`,
+      { cmd: ["bash", "-c", script, "search", ...args], timeoutMs: timeoutS * 1000 }, { timeoutMs: (timeoutS + 20) * 1000 });
+    if (r?.operationId && r.exitCode == null) {
+      const until = Date.now() + (timeoutS + 20) * 1000;
+      while (Date.now() < until) {
+        await sleep(800);
+        const p = await cloud.api("GET", `/api/sandboxes/${encodeURIComponent(id)}/exec-operations/${r.operationId}`);
+        const done = p?.result || p;
+        if (done && (done.exitCode != null || p.status === "done" || p.status === "failed")) { r = done; break; }
+      }
+    }
+    return r?.stdout || "";
+  }
+
+  // Two scripts, so names and chats show at once and contents follow (a 40 GB volume takes
+  // seconds to read). Tab-separated: kind, file type (f or d), path.
+  // NAMES: file and folder names under /workspace, and the chats whose session files say it.
+  const NAMES = `q="$1"
+timeout 6 find ${ROOT} -xdev -mindepth 1 \\( -name node_modules -o -name .git -o -name .lizard-bot -o -name .cache -o -name target -o -name dist -o -name .next -o -name .venv -o -name __pycache__ -o -name lost+found \\) -prune -o -iname "*$q*" -printf 'name\\t%y\\t%p\\n' 2>/dev/null | head -50
+timeout 6 grep -rliF --include='*.jsonl' -- "$q" "$HOME/.claude/projects" 2>/dev/null | head -80 | sed 's/^/chat\\tf\\t/'
+true`;
+  // TEXT: files whose content says it (rg skips binaries; else grep).
+  const TEXT = `q="$1"
+if command -v rg >/dev/null 2>&1; then
+  timeout 15 rg -l -i -F --max-filesize 1M --hidden -g '!node_modules' -g '!.git' -g '!.lizard-bot' -g '!.cache' -g '!.studio' -g '!target' -g '!dist' -g '!build' -g '!out' -g '!.next' -g '!.turbo' -g '!.venv' -g '!*.jsonl' -g '!*.map' -g '!*.lock' -g '!*-lock.json' -- "$q" ${ROOT} 2>/dev/null | head -50 | sed 's/^/text\\tf\\t/'
+else
+  timeout 15 grep -rIli --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=.lizard-bot --exclude-dir=.cache --exclude-dir=target --exclude-dir=dist --exclude='*.jsonl' -- "$q" ${ROOT} 2>/dev/null | head -50 | sed 's/^/text\\tf\\t/'
+fi
+true`;
+
+  // ---- the screen -----------------------------------------------------------------------------
+  let screen = null, field = null, list = null, tabsEl = null, tab = "all", query = "", serial = 0;
+  let found = { chats: [], files: [], pending: false, error: "" };
+
+  async function chatIndex() {
+    const key = globalThis.StudioCloud?.storeKey?.() || "rkChatV2";
+    const d = await new Promise((r) => chrome.storage.local.get([key], r));
+    const prefs = d?.[key] || {};
+    const bySession = new Map();
+    for (const t of [...(prefs.tabs || []), ...(prefs.history || [])]) if (t.sessionId) bySession.set(t.sessionId, t);
+    return bySession;
+  }
+  function chatsByTitle(q) {
+    const out = [];
+    for (const item of document.querySelectorAll(".chat-menu-item[data-chat-id]")) {
+      const title = item.querySelector(".chat-menu-row-title")?.textContent || "";
+      if (title.toLowerCase().includes(q.toLowerCase())) out.push({ id: item.dataset.chatId, title, where: "Chat" });
+    }
+    return out;
+  }
+
+  async function search(q) {
+    const mine = ++serial;
+    found = { chats: q ? chatsByTitle(q) : [], files: [], pending: q.length >= 2, error: "" };
+    render();
+    if (q.length < 2) return;
+    const seenChat = new Set(found.chats.map((c) => c.id));
+    const seenFile = new Set();
+    const bySession = chatIndex();
+    const take = async (out) => {
+      const sessions = await bySession;
+      if (mine !== serial) return;
+      for (const line of out.split("\n")) {
+        const [kind, type, path] = line.split("\t");
+        if (!path) continue;
+        if (kind === "chat") {
+          const sid = path.split("/").pop().replace(/\.jsonl$/, "");
+          const t = sessions.get(sid);
+          const id = t?.id || "cloud-" + sid;
+          if (!t || seenChat.has(id)) continue;
+          seenChat.add(id);
+          found.chats.push({ id, title: t.title || "Chat", where: "Said in the chat" });
+        } else if (!seenFile.has(path)) {
+          seenFile.add(path);
+          found.files.push({ path, dir: type === "d", byName: kind === "name" });
+        }
+      }
+      found.files.sort((a, b) => (b.byName - a.byName) || a.path.length - b.path.length);
+      render();
+    };
+    const fail = (e) => { if (mine === serial && !found.error) found.error = e?.message || String(e); };
+    await Promise.all([run(NAMES, [q]).then(take, fail), run(TEXT, [q], 25).then(take, fail)]);
+    if (mine !== serial) return;
+    found.pending = false;
+    render();
+  }
+
+  function row(icon, title, sub, onTap) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "phone-search-row";
+    b.innerHTML = `<span class="phone-search-tile">${icon}</span><span class="phone-search-text"><span class="phone-search-title">${title}</span><span class="phone-search-sub">${sub}</span></span>`;
+    b.addEventListener("click", onTap);
+    return b;
+  }
+  function render() {
+    if (!screen) return;
+    const q = query.trim();
+    screen.classList.toggle("has-query", !!q);
+    tabsEl.hidden = !q;
+    for (const t of tabsEl.children) t.classList.toggle("on", t.dataset.tab === tab);
+    list.replaceChildren();
+    if (!q) return;
+    const rel = (p) => p.startsWith(ROOT + "/") ? p.slice(ROOT.length + 1) : p;
+    if (tab !== "files") for (const c of found.chats) {
+      list.appendChild(row(ICON.chat, mark(c.title, q), esc(c.where), () => { close(); window.__botPhone?.openChat(c.id); }));
+    }
+    if (tab !== "chats") for (const f of found.files) {
+      const name = f.path.split("/").pop();
+      const icon = f.dir ? ICON.folder : isImage(name) ? ICON.image : ICON.file;
+      const where = rel(f.path.slice(0, -name.length - 1)) || "workspace";
+      list.appendChild(row(icon, mark(name, q), esc((f.dir ? "Folder" : f.byName ? "File" : "Found inside") + " · " + where), () => view(f.path, f.dir, q)));
+    }
+    if (found.pending) for (let i = 0; i < 4; i++) {
+      const s = document.createElement("div");
+      s.className = "phone-search-row skeleton";
+      s.innerHTML = '<span class="phone-search-tile"></span><span class="phone-search-text"><span></span><span></span></span>';
+      list.appendChild(s);
+    }
+    if (!found.pending && !list.children.length) {
+      const n = document.createElement("div");
+      n.className = "phone-search-none";
+      n.textContent = found.error || "Nothing found";
+      list.appendChild(n);
+    }
+  }
+
+  function build() {
+    screen = document.createElement("div");
+    screen.className = "phone-search";
+    screen.hidden = true;
+    screen.innerHTML = `
+      <div class="phone-search-tabs" hidden>
+        <button type="button" data-tab="all">All</button><button type="button" data-tab="chats">Chats</button><button type="button" data-tab="files">Files</button>
+      </div>
+      <div class="phone-search-list"></div>
+      <div class="phone-search-empty">${ICON.search}<span>Search chats and files</span></div>
+      <div class="phone-search-bar">
+        <label class="phone-search-field">${ICON.search}<input type="search" placeholder="Search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" />
+          <button type="button" class="phone-search-clear" aria-label="Clear" hidden>${ICON.clear}</button></label>
+        <button type="button" class="phone-search-close" aria-label="Close search">${ICON.close}</button>
+      </div>`;
+    document.body.appendChild(screen);
+    field = screen.querySelector("input");
+    list = screen.querySelector(".phone-search-list");
+    tabsEl = screen.querySelector(".phone-search-tabs");
+    const clear = screen.querySelector(".phone-search-clear");
+    let timer = 0;
+    field.addEventListener("input", () => {
+      query = field.value;
+      clear.hidden = !query;
+      clearTimeout(timer);
+      timer = setTimeout(() => search(query.trim()), 280);
+      render();
+    });
+    field.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); field.blur(); } });
+    clear.addEventListener("click", () => { field.value = ""; field.dispatchEvent(new Event("input")); field.focus(); });
+    screen.querySelector(".phone-search-close").addEventListener("click", close);
+    tabsEl.addEventListener("click", (e) => { const t = e.target.closest("[data-tab]"); if (t) { tab = t.dataset.tab; render(); } });
+  }
+  function open() {
+    if (!screen) build();
+    screen.hidden = false;
+    tab = "all";
+    render();
+    setTimeout(() => field.focus(), 60);
+  }
+  function close() {
+    if (screen) { screen.hidden = true; field.blur(); }
+  }
+
+  // ---- the viewer: a file (text with what was found marked, or an image) or a folder ----------
+  let viewer = null;
+  const VIEW = `p="$1"
+if [ -d "$p" ]; then echo "dir"; ls -1Ap -- "$p" 2>/dev/null | head -400; exit 0; fi
+[ -f "$p" ] || { echo "gone"; exit 0; }
+size=$(stat -c %s -- "$p"); mime=$(file -b --mime-type -- "$p" 2>/dev/null || echo application/octet-stream)
+echo "file	$size	$mime"
+case "$mime" in
+  image/svg*) head -c 400000 -- "$p" | base64 -w0 ;;
+  image/*) [ "$size" -le 4000000 ] && base64 -w0 -- "$p" ;;
+  text/*|application/json|application/javascript|application/xml|application/x-sh*|inode/x-empty|application/x-empty) head -c 300000 -- "$p" ;;
+  *) if LC_ALL=C grep -Iq . -- "$p" 2>/dev/null; then head -c 300000 -- "$p"; fi ;;
+esac
+true`;
+  async function view(path, dir, q) {
+    if (!viewer) {
+      viewer = document.createElement("div");
+      viewer.className = "phone-viewer";
+      viewer.innerHTML = `<div class="phone-viewer-bar"><button type="button" class="phone-viewer-back" aria-label="Back">${ICON.back}</button>
+        <span class="phone-viewer-title"><b></b><span></span></span></div><div class="phone-viewer-body"></div>`;
+      document.body.appendChild(viewer);
+      viewer.querySelector(".phone-viewer-back").addEventListener("click", () => {
+        const stack = viewer._stack || [];
+        stack.pop();
+        const prev = stack.pop();
+        if (prev) view(prev.path, prev.dir, prev.q); else viewer.hidden = true;
+      });
+    }
+    viewer._stack = [...(viewer._stack && !viewer.hidden ? viewer._stack : []), { path, dir, q }];
+    viewer.hidden = false;
+    const name = path.split("/").pop() || path;
+    viewer.querySelector(".phone-viewer-title b").textContent = name;
+    viewer.querySelector(".phone-viewer-title span").textContent = path.startsWith(ROOT) ? path.slice(ROOT.length + 1, -name.length - 1) || "workspace" : path;
+    const body = viewer.querySelector(".phone-viewer-body");
+    body.className = "phone-viewer-body loading";
+    body.textContent = "";
+    let out;
+    try { out = await run(VIEW, [path], 30); }
+    catch (e) { body.className = "phone-viewer-body note"; body.textContent = e?.message || String(e); return; }
+    const nl = out.indexOf("\n");
+    const head = (nl < 0 ? out : out.slice(0, nl)).split("\t");
+    const rest = nl < 0 ? "" : out.slice(nl + 1);
+    body.className = "phone-viewer-body";
+    if (head[0] === "gone") { body.className += " note"; body.textContent = "This file is gone."; return; }
+    if (head[0] === "dir") {
+      body.classList.add("list");
+      for (const entry of rest.split("\n").filter(Boolean)) {
+        const isDir = entry.endsWith("/");
+        const child = path.replace(/\/$/, "") + "/" + entry.replace(/\/$/, "");
+        body.appendChild(row(isDir ? ICON.folder : isImage(entry) ? ICON.image : ICON.file, mark(entry.replace(/\/$/, ""), q), isDir ? "Folder" : "File", () => view(child, isDir, q)));
+      }
+      if (!body.children.length) { body.className = "phone-viewer-body note"; body.textContent = "Empty folder"; }
+      return;
+    }
+    const [, size, mime] = head;
+    if (mime.startsWith("image/") && rest) {
+      const img = document.createElement("img");
+      img.alt = name;
+      img.src = `data:${mime.startsWith("image/svg") ? "image/svg+xml" : mime};base64,${rest.trim()}`;
+      body.classList.add("image");
+      body.appendChild(img);
+      return;
+    }
+    if (!rest && Number(size) > 0) {
+      body.className += " note";
+      body.textContent = `No preview for this file (${mime}, ${(Number(size) / 1024).toFixed(0)} KB).`;
+      return;
+    }
+    const pre = document.createElement("pre");
+    pre.className = "phone-viewer-text";
+    let html = esc(rest);
+    if (q) {
+      const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/[&<>"]/g, (c) => esc(c)), "gi");
+      html = html.replace(re, (m) => `<mark>${m}</mark>`);
+    }
+    pre.innerHTML = html + (Number(size) > 300000 ? '\n\n<span class="phone-viewer-more">… the first 300 KB of the file</span>' : "");
+    body.appendChild(pre);
+    pre.querySelector("mark")?.scrollIntoView({ block: "center" });
+  }
+
+  // ---- the chat list's search button ----------------------------------------------------------
+  function button() {
+    const head = document.querySelector(".chat-menu-head");
+    if (!head || head.querySelector(".phone-search-btn")) return !!head;
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "phone-search-btn";
+    b.setAttribute("aria-label", "Search chats and files");
+    b.innerHTML = ICON.search;
+    b.addEventListener("click", open);
+    head.appendChild(b);
+    return true;
+  }
+  const watch = new MutationObserver(() => { if (button()) watch.disconnect(); });
+  watch.observe(document.body, { childList: true, subtree: true });
+  window.__botSearch = { open, close, view };
+})();

@@ -264,7 +264,7 @@
     s.onerror = () => reject(new Error("Could not load " + src));
     document.body.appendChild(s);
   });
-  for (const src of ["/bot/shim.js", "/bot/config.js", "/pwa/config.js", "../cloud.js", "../prefs-sync.js", "../session-runtime.js", "/bot/worker.js", "/pwa/phone.js", "startup.js"]) {
+  for (const src of ["/bot/shim.js", "/bot/config.js", "/pwa/config.js", "../cloud.js", "../prefs-sync.js", "../session-runtime.js", "/bot/worker.js", "/pwa/phone.js", "/pwa/search.js", "startup.js"]) {
     await load(src);
   }
 

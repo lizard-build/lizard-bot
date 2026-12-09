@@ -92,7 +92,14 @@ const pageScript = `
       { id: "test-box", status: "running", size: "big", createdAt: "2026-12-09" }]);
     if (p === "/api/sandboxes/test-box") return json({ id: "test-box", status: "running", exposedPorts: [{ port: 8790 }], accessToken: "t" });
     if (p === "/api/sandboxes/test-box/expose/8790") return json({ hostname: "test-box-8790.local", accessToken: "t" });
-    if (p === "/api/sandboxes/test-box/exec") return json({ exitCode: 0, stdout: "@@HOST@@0.1.41\\n@@KEY@@${KEY}\\n" });
+    if (p === "/api/sandboxes/test-box/exec") {
+      // search.js: the find script, then the viewer's; anything else is the host's setup.
+      const cmd = JSON.parse(opts?.body || "{}").cmd || [];
+      if (cmd[3] === "search" && /-iname/.test(cmd[2])) return json({ exitCode: 0, stdout: "name\\tf\\t/workspace/demo-app/phone-plan.md\\nchat\\tf\\t/root/.claude/projects/-workspace-demo-app/0b7e3c1a-past.jsonl\\n" });
+      if (cmd[3] === "search" && / rg /.test(cmd[2])) return json({ exitCode: 0, stdout: "text\\tf\\t/workspace/demo-app/notes.txt\\n" });
+      if (cmd[3] === "search") return json({ exitCode: 0, stdout: "file\\t24\\ttext/plain\\nhello phone search world\\n" });
+      return json({ exitCode: 0, stdout: "@@HOST@@0.1.41\\n@@KEY@@${KEY}\\n" });
+    }
     if (p === "/api/sandboxes/limits") return json({ tier: "enterprise", limits: null });
     if (p === "/api/billing/subscription") return json({ plan: "enterprise", status: "active" });
     if (p === "/api/sandboxes" && m === "POST") return json({ error: "the test never makes a sandbox" }, 500);
@@ -345,6 +352,23 @@ const scenarios = {
       await tap(`document.getElementById("menu-btn")`);
       await sleep(500);
       return await screenshot("chat-list");
+    });
+    await step("search finds chats and files on the volume, and opens a file", async () => {
+      await tap(`document.querySelector(".phone-search-btn")`);
+      await waitFor(`!document.querySelector(".phone-search").hidden`, 5000);
+      await sleep(300);
+      await screenshot("search-empty");
+      await evaluate(`document.querySelector(".phone-search input").focus()`);
+      await type("phone");
+      await waitFor(`document.querySelectorAll(".phone-search-row:not(.skeleton)").length >= 4`, 15000);
+      const rows = await evaluate(`[...document.querySelectorAll(".phone-search-row:not(.skeleton) .phone-search-title")].map((e) => e.textContent).join(" | ")`);
+      await screenshot("search-results");
+      await tap(`[...document.querySelectorAll(".phone-search-row")].find((r) => r.textContent.includes("notes.txt"))`);
+      await waitFor(`document.querySelector(".phone-viewer-text mark")?.textContent === "phone"`, 10000);
+      await screenshot("search-file");
+      await tap(`document.querySelector(".phone-viewer-back")`);
+      await tap(`document.querySelector(".phone-search-close")`);
+      return rows;
     });
     await step("settings", async () => {
       await evaluate(`document.getElementById("settings-btn")?.click()`);

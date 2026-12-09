@@ -14,7 +14,7 @@ cp -R "$WEB/studio/src" "$OUT/src"
 cp -R "$WEB/studio/icons" "$OUT/icons"
 cp -R "$WEB/bot" "$OUT/bot"
 rm -f "$OUT/bot/panel.html"
-for f in app.js phone.js phone.css config.js setup-script.js; do cp "$WEB/pwa/$f" "$OUT/pwa/"; done
+for f in app.js phone.js search.js phone.css config.js setup-script.js; do cp "$WEB/pwa/$f" "$OUT/pwa/"; done
 cp -R "$WEB/pwa/icons" "$OUT/pwa/icons"
 cp "$WEB/pwa/panel.html" "$OUT/src/panel/panel.html"
 cp "$WEB/pwa/manifest.webmanifest" "$OUT/manifest.webmanifest"

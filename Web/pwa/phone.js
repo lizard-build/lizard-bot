@@ -190,6 +190,7 @@
     // Only real changes: this runs from a MutationObserver, which its own writes would wake.
     if (waiting && status.textContent !== text) status.textContent = text;
     if (status.hidden === !!waiting) status.hidden = !waiting;
+    if (document.body.classList.contains("phone-connecting") !== !!connecting) document.body.classList.toggle("phone-connecting", !!connecting);
   }
   new MutationObserver(watchCloud).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
 

@@ -687,3 +687,253 @@ body.lizard-phone { font-size: var(--fs-body); }
 /* Something to send while Claude works: the arrow, not stop (phone.js). */
 .lizard-phone .send-btn.busy.phone-draft .morph-send { opacity: 1; transform: none; }
 .lizard-phone .send-btn.busy.phone-draft .morph-stop { opacity: 0; transform: rotate(-90deg) scale(0.8); }
+
+/* While the cloud connects, a chat's "couldn't connect" card says what the pill already says. */
+.lizard-phone.phone-connecting .session-failure { display: none; }
+
+/* ---- search, as the ChatGPT app's (search.js) -------------------------------------------------
+   A round button in the chat list opens it. The field is a glass pill over the keyboard with a
+   round close beside it; results are tiles with the match in bold, under All / Chats / Files. */
+.lizard-phone .chat-menu-search { display: none; }
+.phone-search-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin-left: auto;
+  padding: 0;
+  border: 1px solid var(--glass-line);
+  border-radius: 22px;
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(22px);
+  backdrop-filter: blur(22px);
+  color: var(--text-primary);
+  appearance: none;
+}
+.phone-search-btn svg { width: 22px; height: 22px; }
+.phone-search,
+.phone-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: #000;
+  color: var(--text-primary);
+}
+.phone-search[hidden],
+.phone-viewer[hidden] { display: none; }
+.phone-search-empty {
+  position: absolute;
+  inset: 0 0 30% 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  color: var(--text-primary);
+  font-size: var(--fs-body);
+  pointer-events: none;
+}
+.phone-search-empty svg { width: 40px; height: 40px; color: var(--text-secondary); }
+.phone-search.has-query .phone-search-empty { display: none; }
+.phone-search-tabs {
+  position: absolute;
+  top: calc(var(--phone-top) + 10px);
+  left: 0;
+  right: 0;
+  z-index: 2;
+  display: flex;
+  gap: 6px;
+  padding: 0 16px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.phone-search-tabs[hidden] { display: none; }
+.phone-search-tabs button {
+  flex: 0 0 auto;
+  height: 40px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 20px;
+  background: none;
+  color: var(--text-secondary);
+  font: 500 var(--fs-body) var(--font-family);
+  appearance: none;
+}
+.phone-search-tabs button.on { background: rgba(255, 255, 255, 0.16); color: var(--text-primary); }
+.phone-search-list {
+  position: absolute;
+  inset: calc(var(--phone-top) + 60px) 0 0 0;
+  overflow-y: auto;
+  padding: 0 12px calc(var(--kb, 0px) + var(--phone-bottom) + 90px);
+}
+.phone-search-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 64px;
+  padding: 8px 6px;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  color: inherit;
+  text-align: left;
+  appearance: none;
+}
+.phone-search-row:active { background: rgba(255, 255, 255, 0.06); }
+.phone-search-tile {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--glass-line);
+  border-radius: 12px;
+  background: #141414;
+}
+.phone-search-tile svg { width: 22px; height: 22px; }
+.phone-search-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.phone-search-title {
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--fs-body);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.phone-search-title b { color: var(--text-primary); font-weight: 600; }
+.phone-search-sub {
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: var(--fs-sub);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.phone-search-row.skeleton .phone-search-tile { border: 0; background: #161616; }
+.phone-search-row.skeleton .phone-search-text span {
+  display: block;
+  height: 14px;
+  border-radius: 7px;
+  background: #1c1c1c;
+  animation: logo-pulse 1.8s ease-in-out infinite;
+}
+.phone-search-row.skeleton .phone-search-text span:first-child { width: 55vw; }
+.phone-search-row.skeleton .phone-search-text span:last-child { width: 38vw; margin-top: 6px; }
+.phone-search-none { padding: 40px 16px; color: var(--text-secondary); font-size: var(--fs-sub); text-align: center; }
+.phone-search-bar {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: calc(var(--kb, 0px) + max(12px, var(--phone-bottom)));
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.phone-search-field {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 52px;
+  padding: 0 10px 0 16px;
+  border: 1px solid var(--glass-line);
+  border-radius: 26px;
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(22px) saturate(170%);
+  backdrop-filter: blur(22px) saturate(170%);
+  box-shadow: var(--glass-shine);
+}
+.phone-search-field > svg { flex: 0 0 auto; width: 20px; height: 20px; color: var(--text-primary); }
+.phone-search-field input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--text-primary);
+  font: var(--fs-body) var(--font-family);
+  -webkit-appearance: none;
+  appearance: none;
+}
+.phone-search-field input::-webkit-search-cancel-button { display: none; }
+.phone-search-clear,
+.phone-search-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #c7c7cc;
+  appearance: none;
+}
+.phone-search-clear svg { width: 22px; height: 22px; }
+.phone-search-clear[hidden] { display: none; }
+.phone-search-close {
+  flex: 0 0 auto;
+  width: 52px;
+  height: 52px;
+  border: 1px solid var(--glass-line);
+  border-radius: 26px;
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(22px);
+  backdrop-filter: blur(22px);
+  color: var(--text-primary);
+}
+.phone-search-close svg { width: 22px; height: 22px; }
+
+/* the viewer */
+.phone-viewer { z-index: 90; display: flex; flex-direction: column; }
+.phone-viewer-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: calc(var(--phone-top) + 6px) 14px 10px;
+}
+.phone-viewer-back {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--glass-line);
+  border-radius: 22px;
+  background: var(--glass);
+  color: var(--text-primary);
+  appearance: none;
+}
+.phone-viewer-back svg { width: 22px; height: 22px; }
+.phone-viewer-title { display: flex; flex-direction: column; min-width: 0; }
+.phone-viewer-title b,
+.phone-viewer-title span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.phone-viewer-title b { font-size: var(--fs-body); font-weight: 600; }
+.phone-viewer-title span { color: var(--text-tertiary); font-size: var(--fs-small); }
+.phone-viewer-body { flex: 1 1 auto; overflow: auto; padding: 6px 16px calc(var(--phone-bottom) + 16px); }
+.phone-viewer-body.list { padding: 0 10px calc(var(--phone-bottom) + 16px); }
+.phone-viewer-body.loading::before {
+  content: "";
+  display: block;
+  width: 40px;
+  height: 40px;
+  margin: 30vh auto 0;
+  background: #10b981;
+  -webkit-mask: url("/icons/lizard.svg") center / contain no-repeat;
+  mask: url("/icons/lizard.svg") center / contain no-repeat;
+  animation: logo-pulse 1.8s ease-in-out infinite;
+}
+.phone-viewer-body.note { display: grid; place-items: center; color: var(--text-secondary); font-size: var(--fs-sub); text-align: center; }
+.phone-viewer-body.image { display: grid; place-items: center; }
+.phone-viewer-body.image img { max-width: 100%; max-height: 100%; border-radius: 12px; }
+.phone-viewer-text {
+  margin: 0;
+  color: var(--text-primary);
+  font: var(--fs-code) / 1.55 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.phone-viewer-text mark { border-radius: 3px; background: rgba(16, 185, 129, 0.35); color: #fff; }
+.phone-viewer-more { color: var(--text-tertiary); }

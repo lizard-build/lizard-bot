@@ -73,12 +73,15 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   init();
   const text = promptText(msg);
   save({ type: "user", uuid: randomUUID(), message: { role: "user", content: text } });
-  if (/\brun\b/i.test(text)) {
+  // "run": asks for Bash; "use the mac": asks for a Mac tool (the Mac app's own ask may follow).
+  const mac = /\buse the mac\b/i.test(text);
+  if (mac || /\brun\b/i.test(text)) {
     const id = "toolu_" + (++n), req = "req_" + n;
-    const message = { id: "msg_" + n, type: "message", role: "assistant", model, content: [{ type: "tool_use", id, name: "Bash", input: { command: "echo hello", description: "Say hello" } }] };
+    const [name, input] = mac ? ["mcp__mac__apps", {}] : ["Bash", { command: "echo hello", description: "Say hello" }];
+    const message = { id: "msg_" + n, type: "message", role: "assistant", model, content: [{ type: "tool_use", id, name, input }] };
     out({ type: "assistant", session_id: sessionId, message }); save({ type: "assistant", uuid: randomUUID(), message });
     pendingTool = { id, req };
-    out({ type: "control_request", request_id: req, request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "echo hello", description: "Say hello" }, tool_use_id: id } });
+    out({ type: "control_request", request_id: req, request: { subtype: "can_use_tool", tool_name: name, input, tool_use_id: id } });
     return;
   }
   // "slow": a reply that takes a few seconds, for reconnects in the middle of a turn.

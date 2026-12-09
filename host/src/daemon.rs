@@ -1220,10 +1220,17 @@ impl Hub {
             if msg.get("interrupt").and_then(Value::as_bool) == Some(true) { r["interrupt"] = json!(true); }
             r
         };
+        // Answered on one app: the ask leaves the others (and a replay to an app that connects).
+        // A Mac's app learns what was allowed: a Mac tool allowed on the phone needs no second ask.
+        let mut cancel = json!({ "type": "permissionCancel", "id": id, "requestId": rid });
+        if str_of(&response, "behavior") == Some("allow") {
+            cancel["answered"] = json!("allow");
+            cancel["updatedInput"] = response["updatedInput"].clone();
+            cancel["always"] = json!(response.get("updatedPermissions").is_some());
+        }
+        let cancel = cancel.to_string();
         let line = json!({ "type": "control_response", "response": { "subtype": "success", "request_id": rid, "response": response } });
         self.write_child(id, line);
-        // Answered on one app: the ask leaves the others (and a replay to an app that connects).
-        let cancel = json!({ "type": "permissionCancel", "id": id, "requestId": rid }).to_string();
         if let Some(s) = self.sessions.get_mut(id) {
             s.journal.push(cancel.clone());
         }

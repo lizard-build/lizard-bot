@@ -226,7 +226,11 @@ async function macPanel() {
   await call("Emulation.setDeviceMetricsOverride", { width: 1180, height: 780, deviceScaleFactor: 1, mobile: false });
   // The Mac tools it runs, kept across a reload of the page.
   const ops = `(() => { const n = window.__botNative, call = n.call.bind(n);
-    n.call = (op, p) => { if (op === "browserOp") sessionStorage.setItem("__ops", (sessionStorage.getItem("__ops") || "") + p.op + ","); return call(op, p); }; })();`;
+    n.call = (op, p) => {
+      if (op === "browserOp") sessionStorage.setItem("__ops", (sessionStorage.getItem("__ops") || "") + p.op + ",");
+      if (op === "macApproved") sessionStorage.setItem("__approved", (sessionStorage.getItem("__approved") || "") + p.tool + ",");
+      return call(op, p);
+    }; })();`;
   await call("Page.addScriptToEvaluateOnNewDocument", { source: nativeMock(KEY) + "\n" + ops + "\n" + lizardMock(HOST_PORT) });
   await call("Storage.clearDataForOrigin", { origin: `http://127.0.0.1:${MAC_PORT}`, storageTypes: "all" });
   await call("Page.navigate", { url: `http://127.0.0.1:${MAC_PORT}/src/panel/panel.html?mode=tab&sourceWindowId=1` });
@@ -410,6 +414,15 @@ const scenarios = {
       const ran = await mac.evaluate(`sessionStorage.getItem("__ops") || ""`);
       if (!/mac_apps/.test(ran)) throw new Error(`the Mac never got it (it ran "${ran}"): ` + JSON.stringify(answer));
       return `the Mac ran ${ran}; Claude got ${JSON.stringify(answer?.result?.content?.[0]?.text || answer?.result || answer?.error).slice(0, 80)}`;
+    });
+    await step("a Mac tool allowed on the phone needs no second ask on the Mac", async () => {
+      await type("use the mac");
+      await key("Enter");
+      await waitFor(`[...document.querySelectorAll(".perm-card")].length > 0`, 20000);
+      await tap(`[...document.querySelectorAll(".perm-opt")][0]`);
+      await waitFor(`!document.querySelector(".perm-card")`, 10000);
+      await mac.waitFor(`(sessionStorage.getItem("__approved") || "").includes("mcp__mac__apps")`, 10000);
+      return await mac.evaluate(`sessionStorage.getItem("__approved")`);
     });
     await step("the phone's chat reaches the Mac's history when its turn ends", async () => {
       await mac.waitFor(`new Promise((r) => chrome.storage.local.get("rkChatV2", (d) => r((d.rkChatV2?.history || []).some((h) => h.title === "please run it"))))`, 15000);

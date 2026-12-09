@@ -39,7 +39,8 @@
   }
 
   // A Mac tool the user allowed in Claude's own permission card runs without a second ask from
-  // the app (DeviceGate.preApprove). The host port is watched here: its asks, and the answers.
+  // the app (DeviceGate.preApprove). The host port is watched here: its asks, and the answers,
+  // given here or on a phone on the same host (its permissionCancel then says what it allowed).
   const connectHost = StudioCloud.connectHost;
   StudioCloud.connectHost = function () {
     const port = connectHost.apply(this, arguments);
@@ -47,7 +48,13 @@
     port.onMessage.addListener((msg) => {
       if (msg?.type === "permission" && String(msg.toolName || "").startsWith("mcp__mac__")) {
         asks.set(msg.requestId, { tool: msg.toolName, input: msg.input || {} });
-      } else if (msg?.type === "permissionCancel") asks.delete(msg.requestId);
+      } else if (msg?.type === "permissionCancel") {
+        const ask = asks.get(msg.requestId);
+        asks.delete(msg.requestId);
+        if (ask && msg.answered === "allow") {
+          native.call("macApproved", { tool: ask.tool, input: msg.updatedInput || ask.input, session: msg.id || "", always: !!msg.always }).catch(() => {});
+        }
+      }
     });
     const post = port.postMessage.bind(port);
     port.postMessage = (msg) => {

@@ -359,9 +359,12 @@ const scenarios = {
     });
     await step("a reply's copy button shows without hover", async () => {
       // The fake claude's replies get no footer: check the rule on one put in a reply.
-      const o = await evaluate(`(() => { const m = document.querySelector(".msg-assistant"); const f = document.createElement("div"); f.className = "msg-footer";
-        m.appendChild(f); const v = getComputedStyle(f).opacity; f.remove(); return v; })()`);
+      const o = await evaluate(`(() => { const m = [...document.querySelectorAll(".msg-assistant .assistant-body")].pop(); const f = document.createElement("div"); f.className = "msg-footer";
+        f.innerHTML = '<button class="msg-action"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button><span class="msg-time">now</span>';
+        m.appendChild(f); return getComputedStyle(f).opacity; })()`);
       if (o !== "1") throw new Error("opacity " + o);
+      await sleep(200);
+      await screenshot("reply-footer");
       return o;
     });
     await step("the chat list opens over the chat", async () => {

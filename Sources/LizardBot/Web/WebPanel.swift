@@ -57,7 +57,7 @@ final class WebPanel: NSObject, ObservableObject {
     }
 
     func newChat() {
-        webView.evaluateJavaScript("document.getElementById('new-chat-btn')?.click()")
+        webView.evaluateJavaScript("document.getElementById('new-chat-btn')?.click()", completionHandler: nil)
     }
 
     func reload() {
@@ -143,10 +143,10 @@ final class WebPanel: NSObject, ObservableObject {
                 let target = try await OAuthLoopback.waitForCallback(listener)
                 listener.cancel()
                 NSApp.activate(ignoringOtherApps: true)
-                webView.evaluateJavaScript("window.__bot.tabUpdated(\(tabId), \(Self.js("http://127.0.0.1:\(port)" + target)))")
+                webView.evaluateJavaScript("window.__bot.tabUpdated(\(tabId), \(Self.js("http://127.0.0.1:\(port)" + target)))", completionHandler: nil)
             } catch {
                 listener.cancel()
-                webView.evaluateJavaScript("window.__bot.tabRemoved(\(tabId))")
+                webView.evaluateJavaScript("window.__bot.tabRemoved(\(tabId))", completionHandler: nil)
             }
         }
     }

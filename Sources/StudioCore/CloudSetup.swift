@@ -267,7 +267,7 @@ public final class CloudSetup: @unchecked Sendable {
         update { $0.bridgeKey = key; $0.hostVersion = version }
     }
 
-    static func setupScript(sandbox: String, version: String, api: String) -> String {
+    public static func setupScript(sandbox: String, version: String, api: String) -> String {
         let safeVersion = version.range(of: "^[0-9A-Za-z._-]+$", options: .regularExpression) != nil ? version : "dev"
         let url = safeVersion == "dev" ? "\(releases)/latest/download/lizard-bot-host-x86_64-linux"
             : "\(releases)/download/v\(safeVersion)/lizard-bot-host-x86_64-linux"

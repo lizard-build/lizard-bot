@@ -75,7 +75,7 @@ enum MainWindow {
         NSApp.activate(ignoringOtherApps: true)
         if let window { window.makeKeyAndOrderFront(nil) }
         else { NSApp.sendAction(Selector(("newWindowForTab:")), to: nil, from: nil) }
-        WebPanel.shared.webView.evaluateJavaScript("document.querySelector('textarea')?.focus()")
+        WebPanel.shared.webView.evaluateJavaScript("document.querySelector('textarea')?.focus()", completionHandler: nil)
     }
 
     static func toggle() {

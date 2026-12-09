@@ -1,6 +1,6 @@
 // Lizard Bot's web app (Web/pwa) as an iPhone sees it: the site as build.sh puts it together,
 // served with the server's two redirects (Web/pwa/Caddyfile), in headless Chrome made to look
-// like an iPhone (390 x 844, touch, the notch's safe areas), with a local lizard-bot-host that
+// like an iPhone (393 x 798 under the status bar, touch, the home bar's safe area), with a local lizard-bot-host that
 // runs the fake claude. Lizard's API is answered in the page. Screenshots and logs go to OUT.
 //
 //   node Web/test/pwa.mjs [phone|signin|chat] [--out dir] [--host path] [--chrome 9333] [--origin url]
@@ -143,11 +143,12 @@ ws.onmessage = (e) => {
 };
 await new Promise((r) => (ws.onopen = r));
 await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Log.enable");
-const W = Number(flag("--width", 390)), H = Number(flag("--height", 844));
+// An iPhone 15/16 Pro with the app's opaque status bar: the page starts under it (852 - 54 pt).
+const W = Number(flag("--width", 393)), H = Number(flag("--height", 798));
 await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 3, mobile: true });
 await cdp("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
 await cdp("Emulation.setUserAgentOverride", { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1", platform: "iPhone" });
-await cdp("Emulation.setSafeAreaInsetsOverride", { insets: { top: 59, bottom: 34, left: 0, right: 0 } }).catch(() => log.push("[note] no safe-area override in this Chrome"));
+await cdp("Emulation.setSafeAreaInsetsOverride", { insets: { top: 0, bottom: 34, left: 0, right: 0 } }).catch(() => log.push("[note] no safe-area override in this Chrome"));
 await cdp("Fetch.enable", { patterns: [{ urlPattern: "https://lizard.build/oauth/authorize*", requestStage: "Request" }] });
 await cdp("Page.addScriptToEvaluateOnNewDocument", { source: pageScript });
 // A fresh origin each run: no storage left from the last one.

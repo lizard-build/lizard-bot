@@ -1,19 +1,23 @@
 "use strict";
 // Lizard Bot on a phone: what phone.css can't do alone.
-//   - The keyboard: iOS keeps the page's height and slides it up under the keyboard. The app
-//     takes the visible height instead (--app-h), so the header stays put and the composer
-//     sits on the keyboard, as in the ChatGPT app.
-//   - The chat list gets "New chat" on top and "Notifications" over Settings (app.js's push).
+//   - The keyboard: iOS keeps the page's height and slides it up under the keyboard. The page's
+//     bottom edge moves up by the keyboard's height instead (--kb), so the header stays put and
+//     the composer sits on the keyboard, as in the ChatGPT app.
+//   - ChatGPT's controls: a two-line menu button, a pencil for a new chat, and at the foot of
+//     the chat list a white "New chat" pill with round notifications (app.js's push) and
+//     settings buttons.
 //   - Safari, before the app is on the Home Screen: how to put it there.
 //   - window.__botPhone.openChat(id): a notification's chat.
 (function () {
   const root = document.documentElement;
   const vv = window.visualViewport;
+  // innerHeight and the visual viewport share iOS's idea of the page's height (both leave out
+  // the status bar on some iOS versions): their difference is the keyboard either way.
   function fit() {
-    const h = Math.round(vv ? vv.height : innerHeight);
-    root.style.setProperty("--app-h", h + "px");
-    document.body.classList.toggle("keyboard-open", !!vv && innerHeight - vv.height > 120);
     if (scrollY || vv?.offsetTop) scrollTo(0, 0);
+    const kb = vv ? Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop)) : 0;
+    root.style.setProperty("--kb", kb + "px");
+    document.body.classList.toggle("keyboard-open", kb > 120);
   }
   vv?.addEventListener("resize", fit);
   vv?.addEventListener("scroll", fit);
@@ -21,6 +25,7 @@
   fit();
 
   const ICON = {
+    menu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 9h16"/><path d="M4 15h10"/></svg>',
     compose: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/><path d="M17.6 3.4a2 2 0 0 1 2.9 2.9L12 14.8l-3.8.9.9-3.8z"/></svg>',
     bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="18" height="18" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10.3 20a2 2 0 0 0 3.4 0"/></svg>',
   };
@@ -37,10 +42,12 @@
     toastTimer = setTimeout(() => el.remove(), 4500);
   }
 
-  // The new header button reads as ChatGPT's: a pencil on a page.
+  // The header's buttons read as ChatGPT's: two lines for the chat list, a pencil for a new chat.
   function headerIcons() {
-    const btn = document.getElementById("new-chat-btn");
-    if (btn && !btn.dataset.phone) { btn.dataset.phone = "1"; btn.innerHTML = ICON.compose; btn.setAttribute("aria-label", "New chat"); }
+    for (const [id, icon, label] of [["menu-btn", ICON.menu, "Chats"], ["new-chat-btn", ICON.compose, "New chat"]]) {
+      const btn = document.getElementById(id);
+      if (btn && !btn.dataset.phone) { btn.dataset.phone = "1"; btn.innerHTML = icon; btn.setAttribute("aria-label", label); }
+    }
   }
 
   function closeMenu() {
@@ -48,14 +55,14 @@
   }
 
   function newChatRow() {
-    const list = document.getElementById("chat-menu-list");
-    if (!list || document.querySelector(".phone-new-chat")) return;
+    const foot = document.querySelector(".chat-menu-foot");
+    if (!foot || document.querySelector(".phone-new-chat")) return;
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "phone-new-chat";
     btn.innerHTML = ICON.compose + "<span>New chat</span>";
     btn.addEventListener("click", () => { closeMenu(); setTimeout(() => document.getElementById("new-chat-btn")?.click(), 50); });
-    list.before(btn);
+    foot.prepend(btn);
   }
 
   function notifyRow() {
@@ -65,12 +72,13 @@
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "chat-menu-foot-btn phone-notify";
-    btn.innerHTML = `<span class="chat-menu-foot-ic">${ICON.bell}</span><span>Notifications</span><span class="phone-notify-state"></span>`;
-    const state = btn.querySelector(".phone-notify-state");
+    btn.innerHTML = `<span class="chat-menu-foot-ic">${ICON.bell}</span><span>Notifications</span>`;
     const render = () => {
       const on = !!push.state.endpoint && push.state.subscribed;
       btn.classList.toggle("on", on);
-      state.textContent = !push.supported() ? "Home Screen app" : on ? "On" : "Off";
+      const state = !push.supported() ? "only in the Home Screen app" : on ? "on" : "off";
+      btn.title = "Notifications: " + state;
+      btn.setAttribute("aria-label", btn.title);
     };
     btn.addEventListener("click", async () => {
       try {
@@ -81,7 +89,9 @@
     });
     push.onChange(render);
     render();
-    foot.prepend(btn);
+    const settings = document.getElementById("settings-btn");
+    if (settings?.parentElement === foot) { foot.insertBefore(btn, settings); settings.setAttribute("aria-label", "Settings"); }
+    else foot.append(btn);
   }
 
   // Safari on an iPhone, not from the Home Screen: the app works, but notifications need the

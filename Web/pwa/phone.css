@@ -3,25 +3,34 @@
    chat's title and a new chat, your messages sit in bubbles on the right, Claude's reply runs
    full width, and the composer is a round box on the keyboard. Only this page loads this file.
 
-   --app-h is the visible height (phone.js: the keyboard takes the rest). env(safe-area-inset-*)
-   keeps the header off the notch and the composer off the home bar. */
+   The page fills the screen by its edges, never by a height: on a Home Screen app iOS gives
+   100vh, 100dvh and innerHeight without the status bar, and a page that size stops short of the
+   bottom. --kb is the keyboard's height (phone.js); the page's bottom edge sits on it.
+   env(safe-area-inset-*) keeps the header off the notch and the composer off the home bar. */
 
 :root {
   --phone-top: env(safe-area-inset-top, 0px);
   --phone-bottom: env(safe-area-inset-bottom, 0px);
-  --phone-bubble: #1e1e1e;
-  --phone-field: #171717;
+  /* ChatGPT's dark: black, with raised controls a step lighter. */
+  --bg-primary: #000;
+  --phone-raised: #1c1c1e;
+  --phone-raised-line: rgba(255, 255, 255, 0.08);
+  --phone-bubble: #262628;
+  --phone-field: #1c1c1e;
 }
 
-html,
-body.lizard-phone {
-  height: var(--app-h, 100dvh);
+html {
+  height: 100%;
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
 }
 body.lizard-phone {
   position: fixed;
-  inset: 0 0 auto 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: var(--kb, 0px);
+  height: auto;
   font-size: 15px;
 }
 /* Inputs under 16px make iOS zoom the page when they take focus. */
@@ -34,16 +43,21 @@ body.lizard-phone {
   align-items: center;
   gap: 4px;
   min-height: 48px;
-  padding: calc(var(--phone-top) + 4px) 6px 4px;
+  padding: calc(var(--phone-top) + 8px) 6px 6px;
   background: var(--bg-primary);
   box-shadow: none;
 }
+.lizard-phone .chat-subbar { padding-left: 12px; padding-right: 12px; }
+/* Round buttons that float on the black, as ChatGPT's. */
 .lizard-phone .subbar-actions .icon-btn {
   width: 44px;
   height: 44px;
+  border: 1px solid var(--phone-raised-line);
   border-radius: 22px;
+  background: var(--phone-raised);
   color: var(--text-primary);
 }
+.lizard-phone .subbar-actions .icon-btn:active { background: #2c2c2e; }
 .lizard-phone .subbar-actions .icon-btn svg { width: 22px; height: 22px; }
 .lizard-phone .chat-tabs {
   justify-content: center;
@@ -125,8 +139,8 @@ body.lizard-phone {
 }
 .lizard-phone .composer-box {
   padding: 8px 8px 8px 10px;
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  border-radius: 26px;
+  border: 1px solid var(--phone-raised-line);
+  border-radius: 28px;
   background: var(--phone-field);
 }
 .lizard-phone .composer-input {
@@ -144,31 +158,76 @@ body.lizard-phone {
 
 /* ---- the chat list ----------------------------------------------------------------------- */
 .lizard-phone .chat-menu-viewport { --chat-menu-w: min(86%, calc(100% - 56px)); }
+.lizard-phone .chat-menu-track,
+.lizard-phone .chat-menu,
+.lizard-phone .chat-menu-group { background: #000; }
+/* The chat beside the open list: a card with round corners, as ChatGPT's. */
+.lizard-phone .chat-shell.pushed {
+  border-radius: 36px 0 0 36px;
+  box-shadow: 0 0 0 1px var(--phone-raised-line), -20px 0 44px -10px rgba(0, 0, 0, 0.8);
+}
 .lizard-phone .chat-menu-head { padding: calc(var(--phone-top) + 12px) 18px 10px; }
 .lizard-phone .chat-menu-title { font-size: 20px; font-weight: 700; }
 .lizard-phone .chat-menu-search {
   margin: 0 12px 8px;
-  padding: 8px 12px;
-  border: 0;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.07);
+  padding: 9px 12px;
+  border: 1px solid var(--phone-raised-line);
+  border-radius: 14px;
+  background: var(--phone-raised);
 }
 .lizard-phone .chat-menu-search-input { font-size: 16px; }
-.lizard-phone .phone-new-chat {
+/* The list's foot, as ChatGPT's: a white "New chat" pill, then round buttons for
+   notifications and settings. */
+.lizard-phone .chat-menu-foot {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin: 0 6px 6px;
-  padding: 11px 12px;
-  border: 0;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--text-primary);
-  font: 600 16px var(--font-family);
-  text-align: left;
+  gap: 10px;
+  padding: 10px 14px max(12px, var(--phone-bottom));
+  border-top: 0;
 }
-.lizard-phone .phone-new-chat:active { background: rgba(255, 255, 255, 0.07); }
+.lizard-phone .phone-new-chat {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 48px;
+  margin-right: auto;
+  padding: 0 20px 0 16px;
+  border: 0;
+  border-radius: 24px;
+  background: #fff;
+  color: #000;
+  font: 600 17px var(--font-family);
+}
+.lizard-phone .phone-new-chat:active { background: #d9d9d9; }
 .lizard-phone .phone-new-chat svg { width: 20px; height: 20px; }
+.lizard-phone .chat-menu-foot .chat-menu-foot-btn {
+  position: relative;
+  flex: 0 0 auto;
+  justify-content: center;
+  width: 48px;
+  min-height: 48px;
+  height: 48px;
+  padding: 0;
+  border: 1px solid var(--phone-raised-line);
+  border-radius: 24px;
+  background: var(--phone-raised);
+  color: var(--text-primary);
+}
+.lizard-phone .chat-menu-foot .chat-menu-foot-btn > span:not(.chat-menu-foot-ic) { display: none; }
+.lizard-phone .chat-menu-foot .chat-menu-foot-ic,
+.lizard-phone .chat-menu-foot .chat-menu-foot-ic svg { width: 20px; height: 20px; margin: 0; }
+/* Notifications on: a green dot on the bell. */
+.lizard-phone .phone-notify.on::after {
+  content: "";
+  position: absolute;
+  top: 9px;
+  right: 10px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--control-primary);
+  box-shadow: 0 0 0 2px var(--phone-raised);
+}
 .lizard-phone .chat-menu-item {
   min-height: 44px;
   padding: 8px 12px;
@@ -179,14 +238,6 @@ body.lizard-phone {
 .lizard-phone .chat-menu-item.active .chat-menu-rename,
 .lizard-phone .chat-menu-item.active .chat-menu-del { display: inline-flex; }
 .lizard-phone .chat-menu-item.active .chat-menu-time { display: none; }
-.lizard-phone .chat-menu-foot { padding: 6px 6px max(8px, var(--phone-bottom)); }
-.lizard-phone .chat-menu-foot-btn { min-height: 46px; font-size: 16px; }
-.lizard-phone .phone-notify-state {
-  margin-left: auto;
-  color: var(--text-tertiary);
-  font-size: 14px;
-}
-.lizard-phone .phone-notify.on .phone-notify-state { color: var(--control-primary); }
 
 /* ---- settings: a full screen ------------------------------------------------------------- */
 .lizard-phone .settings-overlay { padding: 0; align-items: stretch; }

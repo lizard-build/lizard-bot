@@ -54,6 +54,10 @@
         if (ask && msg.answered === "allow") {
           native.call("macApproved", { tool: ask.tool, input: msg.updatedInput || ask.input, session: msg.id || "", always: !!msg.always }).catch(() => {});
         }
+      } else if (msg?.type === "cloudHello" && msg.shared) {
+        post({ type: "cloudSessions", reqId: "sync-" + Date.now(), where: "cloud" });
+      } else if (msg?.type === "cloudSessions") {
+        addCloudChats(msg.sessions);
       }
     });
     const post = port.postMessage.bind(port);
@@ -76,6 +80,34 @@
     chrome.storage.local.get(["rkChatV2"], (d) => {
       const tab = (d?.rkChatV2?.tabs || []).find((t) => t.id === id);
       native.call("turnDone", { id, title: tab?.title || "Lizard Bot" }).catch(() => {});
+    });
+  }
+
+  // The chats made on the other apps on this host (the Mac app and phones share it): the host
+  // lists the sandbox's past chats when an app connects (cloudSessions, host/src/transcript.rs)
+  // and sends one each time a chat's turn ends. Each joins the history once, so one the user
+  // removes stays removed; a chat already listed moves up when another app used it.
+  const SEEN_KEY = "lizardBotChatsSeen";
+  function addCloudChats(list) {
+    if (!Array.isArray(list) || !list.length) return;
+    chrome.storage.local.get([SEEN_KEY], (data) => {
+      const seen = new Set(Array.isArray(data?.[SEEN_KEY]) ? data[SEEN_KEY] : []);
+      prefsStore.update((prefs) => {
+        const history = [...(prefs.history || [])];
+        const known = new Set([...(prefs.tabs || []), ...history].map((t) => t.sessionId).filter(Boolean));
+        for (const c of list) {
+          if (!c || typeof c.sessionId !== "string" || !c.sessionId) continue;
+          const i = history.findIndex((h) => h.sessionId === c.sessionId);
+          if (i >= 0) { if ((c.updatedAt || 0) > (history[i].ts || 0)) history[i] = { ...history[i], ts: c.updatedAt }; continue; }
+          if (known.has(c.sessionId) || seen.has(c.sessionId)) continue;
+          history.push({ id: "cloud-" + c.sessionId, title: String(c.title || ""), where: "cloud", cwd: c.cwd || null,
+            harness: c.agent === "codex" ? "codex" : "claude", sessionId: c.sessionId, ts: c.updatedAt || Date.now() });
+        }
+        return { ...prefs, history };
+      }).then(() => {
+        for (const c of list) if (typeof c?.sessionId === "string" && c.sessionId) seen.add(c.sessionId);
+        chrome.storage.local.set({ [SEEN_KEY]: [...seen].slice(-3000) });
+      }).catch((error) => console.error("[Lizard Bot] Chats from other apps", error));
     });
   }
 

@@ -79,6 +79,7 @@ jobs:
           node Web/test/pwa.mjs phone --out dist/pwa-phone
           node Web/test/pwa.mjs signin --out dist/pwa-signin
           node Web/test/pwa.mjs chat --out dist/pwa-chat
+          node Web/test/pwa.mjs together --out dist/pwa-together
 
       - uses: actions/upload-artifact@v4
         if: always()

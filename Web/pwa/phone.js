@@ -133,6 +133,34 @@
   }
   window.__botPhone = { openChat, toast };
 
+  // While Claude works the arrow turns into stop. Once there is something to send (a letter, a
+  // picture, a file) it is the arrow again and sends, as the panel's Enter would (the message
+  // waits its turn); with nothing typed it stops the turn.
+  function draft() {
+    const input = document.getElementById("composer-input");
+    const thumbs = document.getElementById("attach-thumbs");
+    return !!(input?.value.trim() || (thumbs && !thumbs.classList.contains("hidden") && thumbs.children.length));
+  }
+  function markDraft() {
+    const send = document.getElementById("send-btn");
+    if (!send) return;
+    const has = draft();
+    if (send.classList.contains("phone-draft") !== has) send.classList.toggle("phone-draft", has);
+  }
+  document.addEventListener("input", (e) => { if (e.target?.id === "composer-input") markDraft(); }, true);
+  new MutationObserver(markDraft).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ["class"], childList: true });
+  let sending = false;
+  document.addEventListener("click", (e) => {
+    const send = e.target?.closest?.("#send-btn");
+    if (!send || sending || !send.classList.contains("busy") || !draft()) return;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+    sending = true;
+    send.classList.remove("busy");
+    try { send.click(); } finally { send.classList.add("busy"); sending = false; }
+    setTimeout(markDraft, 0);
+  }, true);
+
   // On a touch screen Enter starts a new line, as in the ChatGPT app; the arrow sends. The panel
   // sends on Enter: its handler never sees this one (capture, before it). The slash menu keeps
   // Enter to pick a command.

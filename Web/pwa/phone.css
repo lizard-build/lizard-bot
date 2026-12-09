@@ -37,12 +37,11 @@ body.lizard-phone {
   right: 0;
   bottom: var(--kb, 0px);
   height: auto;
-  font-size: 15px;
 }
 /* Inputs under 16px make iOS zoom the page when they take focus. */
 .lizard-phone input,
 .lizard-phone textarea,
-.lizard-phone select { font-size: 16px; }
+.lizard-phone select { }
 
 /* ---- header: two round buttons floating over the chat ------------------------------------
    As ChatGPT's: no bar and no title, the chat scrolls under the buttons and the status bar. */
@@ -96,7 +95,6 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   border-radius: 10px;
   background: transparent;
   color: var(--text-primary);
-  font-size: 17px;
   font-weight: 600;
 }
 .lizard-phone .chat-tab.active::before,
@@ -110,10 +108,10 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   padding: calc(var(--phone-top) + 70px) 16px 28px;
   gap: 20px;
 }
-.lizard-phone .md { font-size: 16px; line-height: 1.6; }
-.lizard-phone .md-h { font-size: 18px; }
+.lizard-phone .md { line-height: 1.6; }
+.lizard-phone .md-h { }
 .lizard-phone .md pre,
-.lizard-phone .md code { font-size: 13px; }
+.lizard-phone .md code { }
 .lizard-phone .msg-user { justify-content: flex-end; }
 .lizard-phone .msg-user .bubble {
   width: auto;
@@ -126,16 +124,15 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
 /* Claude's asks: answered with a thumb, so bigger text and rows. */
 .lizard-phone .perm-card { padding: 14px 16px 12px; border-radius: 18px; }
 .lizard-phone .perm-title,
-.lizard-phone .perm-question { font-size: 15px; }
+.lizard-phone .perm-question { }
 .lizard-phone .perm-sub,
-.lizard-phone .perm-desc { font-size: 13px; }
+.lizard-phone .perm-desc { }
 .lizard-phone .perm-opts { gap: 2px; }
 .lizard-phone .perm-opt {
   align-items: center;
   min-height: 44px;
   padding: 10px 10px;
   border-radius: 12px;
-  font-size: 15px;
 }
 .lizard-phone .perm-opt:active { background: rgba(255, 255, 255, 0.08); }
 /* The empty chat asks, as ChatGPT's does. */
@@ -146,7 +143,6 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
 .lizard-phone .chat-empty-mark::after {
   content: "What can I help with?";
   color: var(--text-primary);
-  font-size: 22px;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -159,7 +155,6 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   min-height: 34px;
   padding: 0 12px;
   border-radius: 17px;
-  font-size: 14px;
 }
 .lizard-phone .composer-box {
   padding: 8px 8px 8px 10px;
@@ -169,14 +164,13 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
 }
 .lizard-phone .composer-input {
   padding: 6px 8px 4px;
-  font-size: 16px;
   line-height: 1.45;
   max-height: 34vh;
 }
 .lizard-phone .composer-toolbar { gap: 4px; }
 .lizard-phone .composer-toolbar .icon-btn { width: 36px; height: 36px; border-radius: 18px; }
 .lizard-phone .mode-btn,
-.lizard-phone .model-btn { min-height: 32px; font-size: 13px; }
+.lizard-phone .model-btn { min-height: 32px; }
 .lizard-phone .send-btn { width: 36px; height: 36px; }
 .lizard-phone .send-btn svg { width: 18px; height: 18px; }
 
@@ -191,7 +185,7 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   box-shadow: 0 0 0 1px var(--phone-raised-line), -20px 0 44px -10px rgba(0, 0, 0, 0.8);
 }
 .lizard-phone .chat-menu-head { padding: calc(var(--phone-top) + 12px) 18px 10px; }
-.lizard-phone .chat-menu-title { font-size: 20px; font-weight: 700; }
+.lizard-phone .chat-menu-title { font-weight: 700; }
 .lizard-phone .chat-menu-search {
   margin: 0 12px 8px;
   padding: 9px 12px;
@@ -199,7 +193,7 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   border-radius: 14px;
   background: var(--phone-raised);
 }
-.lizard-phone .chat-menu-search-input { font-size: 16px; }
+.lizard-phone .chat-menu-search-input { }
 /* The list's foot, as ChatGPT's: a white "New chat" pill, then round buttons for
    notifications and settings. */
 .lizard-phone .chat-menu-foot {
@@ -220,7 +214,7 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   border-radius: 24px;
   background: #fff;
   color: #000;
-  font: 600 17px var(--font-family);
+  font-weight: 600; font-family: var(--font-family);
 }
 .lizard-phone .phone-new-chat:active { background: #d9d9d9; }
 .lizard-phone .phone-new-chat svg { width: 20px; height: 20px; }
@@ -257,7 +251,7 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   padding: 8px 12px;
   border-radius: 10px;
 }
-.lizard-phone .chat-menu-row-title { font-size: 16px; }
+.lizard-phone .chat-menu-row-title { }
 /* No hover on a phone: the chat on screen shows its rename and close. */
 .lizard-phone .chat-menu-item.active .chat-menu-rename,
 .lizard-phone .chat-menu-item.active .chat-menu-del { display: inline-flex; }
@@ -274,9 +268,9 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   padding-bottom: var(--phone-bottom);
   box-shadow: none;
 }
-.lizard-phone .settings-title { font-size: 20px; }
-.lizard-phone .settings-tabs button { font-size: 15px; }
-.lizard-phone .settings-body { font-size: 15px; }
+.lizard-phone .settings-title { }
+.lizard-phone .settings-tabs button { }
+.lizard-phone .settings-body { }
 
 /* ---- the web app's own notes ------------------------------------------------------------- */
 .phone-toast {
@@ -289,7 +283,6 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   border-radius: 14px;
   background: #2a2a2a;
   color: var(--text-primary);
-  font-size: 15px;
   line-height: 1.4;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
   animation: settings-fade 0.2s ease-out;
@@ -312,8 +305,8 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   box-shadow: 0 16px 50px rgba(0, 0, 0, 0.6);
 }
 .phone-install img { width: 44px; height: 44px; border-radius: 10px; }
-.phone-install b { display: block; font-size: 16px; margin-bottom: 2px; }
-.phone-install span { color: var(--text-secondary); font-size: 14px; line-height: 1.4; }
+.phone-install b { display: block; margin-bottom: 2px; }
+.phone-install span { color: var(--text-secondary); line-height: 1.4; }
 .phone-install button {
   align-self: start;
   width: 32px;
@@ -322,7 +315,6 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   border-radius: 16px;
   background: rgba(255, 255, 255, 0.08);
   color: var(--text-secondary);
-  font-size: 18px;
 }
 
 /* ---- starting and signing in ------------------------------------------------------------
@@ -358,15 +350,14 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
 }
 .lizard-phone .cloud-ob-card .onboarding-logo { width: 64px; height: 64px; border-radius: 16px; }
 .lizard-phone .cloud-ob-card .onboarding-logo svg { width: 36px; height: 36px; }
-.lizard-phone .cloud-ob-card h2 { margin-top: 8px; font-size: 22px; line-height: 28px; font-weight: 700; }
-.lizard-phone .cloud-ob-card p { max-width: 330px; margin: 8px auto 0; font-size: 16px; line-height: 23px; }
+.lizard-phone .cloud-ob-card h2 { margin-top: 8px; line-height: 28px; font-weight: 700; }
+.lizard-phone .cloud-ob-card p { max-width: 330px; margin: 8px auto 0; line-height: 23px; }
 .lizard-phone .cloud-ob-actions .cloud-btn {
   height: 54px;
   border-radius: 27px;
-  font-size: 17px;
 }
 .lizard-phone .cloud-ob-actions .cloud-btn svg { width: 20px; height: 20px; }
-.lizard-phone .cloud-ob-actions .cloud-link { font-size: 15px; padding: 10px; }
+.lizard-phone .cloud-ob-actions .cloud-link { padding: 10px; }
 
 /* ---- Liquid Glass, as the ChatGPT app -------------------------------------------------------
    The header's buttons and the composer are glass over the chat: the chat runs under them and
@@ -488,12 +479,11 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   padding: 0 6px 0 12px;
   border-radius: 14px;
   color: var(--text-primary);
-  font-size: 16px;
 }
 .phone-sheet-row > .phone-sheet-label { color: var(--text-secondary); }
 .phone-sheet .mode-btn,
 .phone-sheet .model-btn,
-.phone-sheet .usage-btn { min-height: 36px; font-size: 15px; }
+.phone-sheet .usage-btn { min-height: 36px; }
 .phone-sheet { max-height: calc(100% - var(--phone-top) - 80px); overflow-y: auto; }
 .phone-sheet-row { flex-wrap: wrap; }
 /* A control's menu opens in place, under its row, and pushes the rows below down. */
@@ -537,7 +527,6 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   backdrop-filter: blur(22px) saturate(170%);
   box-shadow: var(--glass-shine);
   color: var(--text-secondary);
-  font-size: 14px;
   transform: translateX(-50%);
   transition: opacity 0.25s ease;
   pointer-events: none;
@@ -574,3 +563,127 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
 
 /* A chat's history loading shows in the same pill (phone.js), not as its own line. */
 .lizard-phone .history-more:disabled { display: none; }
+
+/* ---- type: four sizes, as iOS's ----------------------------------------------------------------
+   The panel is made for Chrome's side panel (10.5 to 15 px in ten steps). On a phone every text
+   takes one of four sizes: title 22, body 17, secondary 15, small 13; code 14 (monospace reads
+   larger). Line heights follow the size. */
+.lizard-phone {
+  --fs-title: 22px;
+  --fs-body: 17px;
+  --fs-sub: 15px;
+  --fs-small: 13px;
+  --fs-code: 14px;
+}
+body.lizard-phone { font-size: var(--fs-body); }
+
+/* title */
+.lizard-phone .chat-menu-title,
+.lizard-phone .settings-title,
+.lizard-phone .cloud-ob-card h2 { font-size: var(--fs-title); line-height: 28px; }
+
+/* body */
+.lizard-phone input,
+.lizard-phone textarea,
+.lizard-phone select,
+.lizard-phone .md,
+.lizard-phone .md-h,
+.lizard-phone .msg-user .bubble,
+.lizard-phone .msg-edit,
+.lizard-phone .composer-input,
+.lizard-phone .chat-menu-row-title,
+.lizard-phone .chat-menu-search-input,
+.lizard-phone .chat-menu-rename-input,
+.lizard-phone .chat-menu-foot-btn,
+.lizard-phone .phone-new-chat,
+.lizard-phone .phone-sheet-row,
+.lizard-phone .cloud-ob-card p,
+.lizard-phone .cloud-btn,
+.lizard-phone .perm-title,
+.lizard-phone .perm-question,
+.lizard-phone .perm-opt,
+.lizard-phone .ask-question,
+.lizard-phone .ask-block-q,
+.lizard-phone .ask-other-input,
+.lizard-phone .session-failure-title,
+.lizard-phone .model-item-label,
+.lizard-phone .mode-item-label,
+.lizard-phone .settings-tabs button,
+.lizard-phone .custom-model-label { font-size: var(--fs-body); }
+.lizard-phone .md { line-height: 1.55; }
+.lizard-phone .md-h { font-weight: 650; }
+
+/* secondary */
+.lizard-phone .tool-group-summary,
+.lizard-phone .tool-name,
+.lizard-phone .tool-icon,
+.lizard-phone .tool-summary,
+.lizard-phone .work-tray-head,
+.lizard-phone .turn-status,
+.lizard-phone .turn-status.running,
+.lizard-phone .sys-note,
+.lizard-phone .history-more,
+.lizard-phone .perm-sub,
+.lizard-phone .perm-desc,
+.lizard-phone .ask-opt-desc,
+.lizard-phone .ask-block-head,
+.lizard-phone .ask-answer,
+.lizard-phone .ask-dismissed,
+.lizard-phone .session-failure-description,
+.lizard-phone .session-failure-details,
+.lizard-phone .bash-run-card,
+.lizard-phone .bash-run-foot,
+.lizard-phone .md-table,
+.lizard-phone .mode-btn,
+.lizard-phone .model-btn,
+.lizard-phone .model-description,
+.lizard-phone .model-catalog-error,
+.lizard-phone .chat-setup > button,
+.lizard-phone .folder-btn,
+.lizard-phone .harness-btn,
+.lizard-phone .phone-sheet-label,
+.lizard-phone .phone-status,
+.lizard-phone .phone-toast,
+.lizard-phone .phone-install span,
+.lizard-phone .cloud-ob-actions .cloud-link,
+.lizard-phone .cloud-note,
+.lizard-phone .chat-menu-empty,
+.lizard-phone .settings-body,
+.lizard-phone .set-blurb,
+.lizard-phone .set-field-label,
+.lizard-phone .hint,
+.lizard-phone .status,
+.lizard-phone .task-card-title,
+.lizard-phone .task-card-kind,
+.lizard-phone .task-card-status,
+.lizard-phone .git-status-badge { font-size: var(--fs-sub); }
+
+/* small */
+.lizard-phone .chat-menu-time,
+.lizard-phone .chat-menu-group,
+.lizard-phone .msg-time,
+.lizard-phone .model-head,
+.lizard-phone .mode-head,
+.lizard-phone .model-group,
+.lizard-phone .ask-step,
+.lizard-phone .ask-tag,
+.lizard-phone .ask-hint,
+.lizard-phone .ask-dismiss,
+.lizard-phone .result-label,
+.lizard-phone .bash-pill,
+.lizard-phone .task-card-time,
+.lizard-phone .cloud-step-val { font-size: var(--fs-small); }
+.lizard-phone .chat-menu-group { letter-spacing: 0; }
+
+/* code */
+.lizard-phone .code-block,
+.lizard-phone code.inline,
+.lizard-phone .md pre,
+.lizard-phone .md code,
+.lizard-phone .bash-run-out,
+.lizard-phone .bash-prompt,
+.lizard-phone .set-code { font-size: var(--fs-code); }
+
+/* Something to send while Claude works: the arrow, not stop (phone.js). */
+.lizard-phone .send-btn.busy.phone-draft .morph-send { opacity: 1; transform: none; }
+.lizard-phone .send-btn.busy.phone-draft .morph-stop { opacity: 0; transform: rotate(-90deg) scale(0.8); }

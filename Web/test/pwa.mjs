@@ -321,6 +321,19 @@ const scenarios = {
       if (v !== "line one\nline two") throw new Error(JSON.stringify(v));
       return JSON.stringify(v);
     });
+    await step("while Claude works, a draft turns stop back into send, and it sends", async () => {
+      await evaluate(`document.querySelector("textarea").focus()`);
+      await type("slow");
+      await key("Enter");
+      await waitFor(`document.getElementById("send-btn").classList.contains("busy")`, 10000);
+      await type("and then this");
+      await waitFor(`document.getElementById("send-btn").classList.contains("phone-draft")`, 5000);
+      const look = await evaluate(`getComputedStyle(document.querySelector("#send-btn .morph-send")).opacity`);
+      await tap(`document.getElementById("send-btn")`);
+      await waitFor(`document.body.innerText.includes("ends with the word done")`, 30000);
+      await waitFor(`document.body.innerText.includes("You said: and then this")`, 30000);
+      return "arrow opacity " + look + ", turn kept, draft sent";
+    });
     await step("a reply's copy button shows without hover", async () => {
       // The fake claude's replies get no footer: check the rule on one put in a reply.
       const o = await evaluate(`(() => { const m = document.querySelector(".msg-assistant"); const f = document.createElement("div"); f.className = "msg-footer";

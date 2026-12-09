@@ -987,3 +987,6 @@ body.lizard-phone { font-size: var(--fs-body); }
 .lizard-phone .chat-menu-item:not(.is-open) .chat-menu-row-title { color: var(--text-primary); }
 .lizard-phone .chat-menu-bookmark,
 .lizard-phone .chat-menu-bookmark-filter { display: none; }
+
+/* An empty chat is empty: no mark, no question in the middle. */
+.lizard-phone .chat-empty-mark { display: none !important; }

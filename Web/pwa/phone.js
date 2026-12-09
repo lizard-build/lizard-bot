@@ -153,9 +153,12 @@
   function watchCloud() {
     if (!status.isConnected) document.body.appendChild(status);
     const gate = [...document.querySelectorAll(".chat-shell .cloud-gate, #chat-onboarding.cloud-mode")].find((g) => !g.classList.contains("hidden") && g.querySelector(".cloud-ob"));
-    const waiting = gate && !gate.querySelector(".cloud-ob-actions .cloud-btn");
-    const title = waiting ? gate.querySelector("h2")?.textContent || "" : "";
-    const text = /wak/i.test(title) ? "Waking up" : /set/i.test(title) ? "Starting" : "Connecting";
+    const connecting = gate && !gate.querySelector(".cloud-ob-actions .cloud-btn");
+    // Then the open chat's history, still on its way.
+    const loading = !connecting && [...document.querySelectorAll(".chat-messages:not(.hidden) .history-more")].some((b) => b.disabled && !b.hidden);
+    const waiting = connecting || loading;
+    const title = connecting ? gate.querySelector("h2")?.textContent || "" : "";
+    const text = loading ? "Loading" : /wak/i.test(title) ? "Waking up" : /set/i.test(title) ? "Starting" : "Connecting";
     // Only real changes: this runs from a MutationObserver, which its own writes would wake.
     if (waiting && status.textContent !== text) status.textContent = text;
     if (status.hidden === !!waiting) status.hidden = !waiting;

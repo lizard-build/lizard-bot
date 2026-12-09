@@ -334,23 +334,19 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
 .lizard-phone #panel-startup-message { display: none; }
 .lizard-phone .panel-startup:has(#panel-startup-retry:not([hidden])) #panel-startup-message { display: block; }
 .phone-mark {
-  display: grid;
-  place-items: center;
-  width: 64px;
-  height: 64px;
-  border: 1px solid #2e2e2e;
-  border-radius: 16px;
-  background: #141414;
-  transform: translateY(-90px);
-}
-.phone-mark::before {
-  content: "";
-  width: 36px;
-  height: 36px;
+  /* As lizard-client's FullScreenLoader: the bare mark, breathing (logo-pulse), dead centre. */
+  width: 40px;
+  height: 40px;
   background: #10b981;
   -webkit-mask: url("/icons/lizard.svg") center / contain no-repeat;
   mask: url("/icons/lizard.svg") center / contain no-repeat;
+  animation: logo-pulse 1.8s ease-in-out infinite;
 }
+@keyframes logo-pulse {
+  0%, 100% { opacity: 0.7; transform: scale(1.08); }
+  50% { opacity: 0.3; transform: scale(1); }
+}
+.lizard-phone .panel-startup { gap: 0; padding: 0; }
 .lizard-phone .chat-shell:has(.cloud-gate:not(.hidden) .cloud-ob-actions .cloud-btn) .chat-subbar,
 .lizard-phone .chat-shell:has(.cloud-gate:not(.hidden) .cloud-ob-actions .cloud-btn) .composer { display: none; }
 .lizard-phone .cloud-gate,
@@ -575,3 +571,6 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
 .lizard-phone .code-copy { opacity: 1; }
 /* The same for the panel's startup overlay, which shows the cloud's screens before the chat. */
 .lizard-phone #chat-onboarding.cloud-mode:not(.hidden):not(:has(.cloud-ob-actions .cloud-btn)) { display: none; }
+
+/* A chat's history loading shows in the same pill (phone.js), not as its own line. */
+.lizard-phone .history-more:disabled { display: none; }

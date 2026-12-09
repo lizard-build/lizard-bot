@@ -178,9 +178,10 @@ export default {
       return JSON.parse(studioState()).sharedWithMac ? "bridge knows Lizard Bot uses this cloud" : "";
     });
     await step("a new chat gets the Mac tools", async () => {
-      // A folder first: with no /workspace (CI) the panel would ask for one.
-      await evaluate(`([...document.querySelectorAll("button")].find((b) => b.offsetParent && b.textContent.trim() === "Select folder")
-        || document.getElementById("folder-btn")).click()`);
+      // A folder first. With no /workspace (CI) the panel has already opened its folder menu,
+      // and a click on the chip would close it.
+      await sleep(1000);
+      await evaluate(`document.querySelector(".cloud-menu") || document.getElementById("folder-btn").click()`);
       await waitFor(`document.body.innerText.includes("demo-app")`, 15000);
       await evaluate(`[...document.querySelectorAll("*")].filter((e) => e.textContent.trim() === "demo-app").pop().click()`);
       await sleep(500);

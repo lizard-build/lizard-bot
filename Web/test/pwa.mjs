@@ -347,6 +347,12 @@ const scenarios = {
       const text = await evaluate(`document.querySelector(".phone-status").textContent`);
       await evaluate(`(() => { const g = document.querySelector(".chat-shell .cloud-gate"); g.classList.add("hidden"); g.innerHTML = g.dataset.was; })()`);
       await waitFor(`document.querySelector(".phone-status").hidden`, 5000);
+      // The startup overlay's waiting screen too.
+      await evaluate(`(() => { const o = document.getElementById("chat-onboarding"); o.dataset.was = o.innerHTML; o.dataset.cls = o.className; o.className = "chat-onboarding cloud-mode";
+        o.innerHTML = '<div class="cloud-ob"><div class="cloud-ob-content"><h2>Connecting to the cloud</h2></div><div class="cloud-ob-actions"></div></div>'; })()`);
+      await waitFor(`!document.querySelector(".phone-status").hidden && getComputedStyle(document.getElementById("chat-onboarding")).display === "none"`, 5000);
+      await evaluate(`(() => { const o = document.getElementById("chat-onboarding"); o.className = o.dataset.cls; o.innerHTML = o.dataset.was; })()`);
+      await waitFor(`document.querySelector(".phone-status").hidden`, 5000);
       return text;
     });
     await step("a phone gets no Mac tools", async () => {

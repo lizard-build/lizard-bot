@@ -573,3 +573,5 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
 .lizard-phone .msg-action { width: 34px; height: 34px; border-radius: 10px; }
 .lizard-phone .msg-action svg { width: 17px; height: 17px; }
 .lizard-phone .code-copy { opacity: 1; }
+/* The same for the panel's startup overlay, which shows the cloud's screens before the chat. */
+.lizard-phone #chat-onboarding.cloud-mode:not(.hidden):not(:has(.cloud-ob-actions .cloud-btn)) { display: none; }

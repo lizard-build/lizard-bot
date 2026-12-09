@@ -4,8 +4,8 @@
 //     bottom edge moves up by the keyboard's height instead (--kb), so the header stays put and
 //     the composer sits on the keyboard, as in the ChatGPT app.
 //   - ChatGPT's controls: a two-line menu button, a pencil for a new chat, and at the foot of
-//     the chat list a white "New chat" pill with round notifications (app.js's push) and
-//     settings buttons.
+//     the chat list a white "New chat" pill and a round settings button. Push notifications
+//     (app.js's push) are a switch in Settings → General.
 //   - Safari, before the app is on the Home Screen: how to put it there.
 //   - window.__botPhone.openChat(id): a notification's chat.
 (function () {
@@ -74,34 +74,42 @@
     foot.prepend(btn);
   }
 
-  function notifyRow() {
-    const foot = document.querySelector(".chat-menu-foot");
+  // Push notifications live in Settings → General, under Notifications, a switch like the
+  // panel's Completion sound (app.js's push). The panel draws that tab again on each visit.
+  function pushRow() {
     const push = window.__botPush;
-    if (!foot || !push || foot.querySelector(".phone-notify")) return;
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "chat-menu-foot-btn phone-notify";
-    btn.innerHTML = `<span class="chat-menu-foot-ic">${ICON.bell}</span><span>Notifications</span>`;
+    const body = document.getElementById("settings-body");
+    if (!push || !body) return;
+    const section = [...body.querySelectorAll(".settings-section")]
+      .find((x) => x.querySelector(".settings-section-title")?.textContent === "Notifications");
+    const list = section?.querySelector(".settings-toggle-list");
+    if (!list || list.querySelector(".phone-push-row")) return;
+    const row = document.createElement("div");
+    row.className = "settings-toggle-row phone-push-row";
+    row.innerHTML = '<div class="settings-toggle-info"><div class="settings-toggle-name">Push notifications</div><div class="settings-toggle-sub"></div></div>' +
+      '<button type="button" class="settings-switch" role="switch" aria-label="Push notifications"><span class="settings-switch-knob"></span></button>';
+    const sw = row.querySelector("button"), sub = row.querySelector(".settings-toggle-sub");
     const render = () => {
       const on = !!push.state.endpoint && push.state.subscribed;
-      btn.classList.toggle("on", on);
-      const state = !push.supported() ? "only in the Home Screen app" : on ? "on" : "off";
-      btn.title = "Notifications: " + state;
-      btn.setAttribute("aria-label", btn.title);
+      sw.classList.toggle("on", on);
+      sw.setAttribute("aria-checked", String(on));
+      sub.textContent = push.supported()
+        ? "On this phone when Claude finishes or needs your OK while the app is closed."
+        : "Only in the app opened from the Home Screen.";
     };
-    btn.addEventListener("click", async () => {
+    sw.addEventListener("click", async () => {
       try {
-        if (btn.classList.contains("on")) { await push.disable(); toast("Notifications are off."); }
-        else { await push.enable(); toast("Lizard Bot will tell you when Claude finishes or needs your OK."); }
+        if (sw.classList.contains("on")) await push.disable();
+        else await push.enable();
       } catch (e) { toast(e?.message || String(e)); }
       render();
     });
     push.onChange(render);
     render();
-    const settings = document.getElementById("settings-btn");
-    if (settings?.parentElement === foot) { foot.insertBefore(btn, settings); settings.setAttribute("aria-label", "Settings"); }
-    else foot.append(btn);
+    list.prepend(row);
   }
+  new MutationObserver(pushRow).observe(document.body, { childList: true, subtree: true });
+
 
   // Safari on an iPhone, not from the Home Screen: the app works, but notifications need the
   // installed app, and it opens full screen there.
@@ -318,8 +326,8 @@
   // chat.js builds the panel after load: dress it once its parts are there.
   const watch = new MutationObserver(() => dress());
   function dress() {
-    headerIcons(); newChatRow(); notifyRow(); settingsSheet();
-    if (document.querySelector(".phone-new-chat") && document.querySelector(".phone-notify") && document.getElementById("new-chat-btn")?.dataset.phone && document.getElementById("attach-file-btn")?.dataset.phone && document.querySelector(".phone-sheet")) watch.disconnect();
+    headerIcons(); newChatRow(); settingsSheet();
+    if (document.querySelector(".phone-new-chat") && document.getElementById("new-chat-btn")?.dataset.phone && document.getElementById("attach-file-btn")?.dataset.phone && document.querySelector(".phone-sheet")) watch.disconnect();
   }
   watch.observe(document.body, { childList: true, subtree: true });
   addEventListener("load", () => { dress(); installHint(); });

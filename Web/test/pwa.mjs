@@ -405,8 +405,10 @@ const scenarios = {
       return rows;
     });
     await step("settings", async () => {
+      if (await evaluate(`!!document.querySelector(".chat-menu-foot .phone-notify")`)) throw new Error("the bell is still in the chat list");
       await evaluate(`document.getElementById("settings-btn")?.click()`);
       await sleep(900);
+      await waitFor(`!!document.querySelector("#settings-body .phone-push-row .settings-switch")`, 5000);
       return await screenshot("settings");
     });
     await step("a waiting cloud screen stays off the chat, a pill says it instead", async () => {

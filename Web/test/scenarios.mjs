@@ -1,5 +1,26 @@
 // What the panel test does (run.mjs): each scenario drives the page and checks it.
 export default {
+  // The real Lizard (run.mjs --live): sign-in, sandbox, host, a chat.
+  async live({ step, evaluate, waitFor, screenshot, sleep, type, key }) {
+    await step("the cloud comes up", async () => {
+      await waitFor(`document.getElementById("panel-startup")?.hidden`, 30000);
+      await waitFor(`(window.__botNative.storage && true) && JSON.stringify(window.__botNative.calls).includes("setupScript") || document.body.innerText.includes("Choose")`, 240000);
+      await screenshot("setup");
+      await waitFor(`(() => { try { return JSON.parse(sessionStorage.getItem("__bot_live")).studioCloud.hostVersion; } catch (_) { return false; } })()`, 300000);
+      await sleep(8000);
+      await screenshot("connected");
+      return await evaluate(`JSON.stringify((({ sandboxId, hostVersion, size, projectId }) => ({ sandboxId, hostVersion, size, projectId }))(JSON.parse(sessionStorage.getItem("__bot_live")).studioCloud))`);
+    });
+    await step("a chat starts in the cloud", async () => {
+      await evaluate(`document.querySelector("textarea").focus()`);
+      await type("Reply with exactly: lizard bot live ok");
+      await key("Enter");
+      await waitFor(`/lizard bot live ok|sign in|Sign in|not logged in|Not logged in/i.test(document.querySelector(".chat-messages:not([hidden])")?.innerText || document.body.innerText)`, 180000);
+      await sleep(3000);
+      await screenshot("chat");
+      return await evaluate(`(document.body.innerText.match(/lizard bot live ok|Claude isn.t signed in[^\\n]*|Not logged in[^\\n]*/i) || ["?"])[0]`);
+    });
+  },
   // ChatGPT (Codex) as the chat's agent, against the fake codex app-server.
   async chatgpt({ step, evaluate, waitFor, screenshot, sleep, type, key }) {
     await step("panel opens", async () => {

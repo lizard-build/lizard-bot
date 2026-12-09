@@ -57,6 +57,44 @@ for (let i = 0; i < 50; i++) { try { if ((await fetch(`http://127.0.0.1:${HOST_P
 // ---- what the app gives the page (window.__botNative), and Lizard's API --------------------
 const { nativeMock, lizardMock } = await import("./mock.mjs");
 let pageScript = nativeMock(KEY) + "\n" + lizardMock(HOST_PORT);
+// --live <setup script> <key file>: the real Lizard. cloud.js signs in with the key in the file,
+// sets up a sandbox in project "Lizard Bot" on a volume of its own (bot-test, so the user's
+// bot-data stays free) and connects to the host the setup script installs. The script is
+// CloudSetup.setupScript with __SANDBOX__ for the sandbox id (LiveCloudTests.testBestImage).
+const live = flag("--live", null);
+if (live) {
+  const script = readFileSync(live, "utf8");
+  const token = readFileSync(flag("--key-file"), "utf8").trim();
+  pageScript = `
+(() => {
+  const script = ${JSON.stringify(script)};
+  const store = (() => { try { return JSON.parse(sessionStorage.getItem("__bot_live")); } catch (_) { return null; } })()
+    || { studioCloudAuth: { accessToken: ${JSON.stringify(token)} }, studioCloud: { mode: "cloud", size: "small" } };
+  const calls = [];
+  window.__botOAuthPort = 47789;
+  window.__botVersion = "live";
+  window.__botNative = {
+    storage: { local: JSON.parse(JSON.stringify(store)), session: {} },
+    calls,
+    async call(op, payload) {
+      calls.push([op, op === "storageSet" ? Object.keys(payload.values || {}) : payload]);
+      if (op === "storageSet" && payload.area === "local") {
+        for (const k of payload.removed || []) delete store[k];
+        for (const [k, v] of Object.entries(payload.values || {})) if (v !== null) store[k] = v;
+        sessionStorage.setItem("__bot_live", JSON.stringify(store));
+      }
+      if (op === "setupScript") return script.split("__SANDBOX__").join(payload.sandbox);
+      if (op === "browserOp") return { ok: false, error: "No Mac in this test." };
+      if (op === "chromeTabs") return [];
+      return true;
+    },
+  };
+  // config.js sets the cloud; the test keeps it off the user's volume.
+  let cloud;
+  Object.defineProperty(window, "__STUDIO_CLOUD__", { configurable: true,
+    get: () => cloud, set: (v) => { cloud = { ...v, volume: "bot-test" }; } });
+})();`;
+}
 // "inapp": the steps the real app runs (in-app.mjs), here in Chrome.
 if (scenario === "inapp") {
   const file = join(tmp, "inapp.js");

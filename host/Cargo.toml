@@ -7,13 +7,18 @@ license = "MIT"
 publish = false
 
 [dependencies]
+aes-gcm = "0.10"
 anyhow = "1"
 axum = { version = "0.8", features = ["ws"] }
 base64 = "0.22"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+hkdf = "0.12"
 libc = "0.2"
+p256 = { version = "0.13", features = ["ecdh", "ecdsa"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
 serde = "1"
 serde_json = "1"
+sha2 = "0.10"
 tokio = { version = "1", features = ["full"] }
 
 [profile.release]

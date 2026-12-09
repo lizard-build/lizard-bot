@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Lizard Bot</title>
+    <!-- maximum-scale=1: iOS zooms into a focused field otherwise, and the page stays zoomed. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0a0a0a" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Lizard Bot" />
+    <meta name="format-detection" content="telephone=no" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/pwa/icons/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/pwa/icons/favicon-32.png" />
+    <link rel="stylesheet" href="startup.css" />
+    <link rel="stylesheet" href="/bot/bot.css" />
+    <link rel="stylesheet" href="/pwa/phone.css" />
+  </head>
+  <body class="lizard-bot lizard-phone">
+    <div id="panel-startup" class="panel-startup" role="status" aria-live="polite">
+      <span class="panel-startup-title">Lizard Bot</span>
+      <span id="panel-startup-message">Opening chats…</span>
+      <button id="panel-startup-retry" type="button" hidden>Retry</button>
+    </div>
+    <main class="views">
+      <section id="view-chat" class="view"></section>
+    </main>
+    <!-- Lizard Studio's panel with Lizard Bot's worker, as in the Mac app (Web/bot/panel.html).
+         app.js reads the saved storage first, then loads them in the same order. -->
+    <script src="/pwa/setup-script.js"></script>
+    <script src="/pwa/app.js"></script>
+  </body>
+</html>

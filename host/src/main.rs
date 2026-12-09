@@ -15,6 +15,7 @@ mod git;
 mod bash;
 mod shells;
 mod mcp;
+mod push;
 mod transcript;
 mod util;
 mod workflows;

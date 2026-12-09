@@ -38,7 +38,8 @@ pub struct Options {
 // ---- events into the loop -------------------------------------------------------------
 
 enum Ev {
-    Connected { conn: u64, tx: mpsc::UnboundedSender<Out> },
+    /// `kind`: the app that connected, from the URL's `client` ("mac", or "phone" for the web app).
+    Connected { conn: u64, tx: mpsc::UnboundedSender<Out>, kind: String },
     FromClient { conn: u64, msg: Value },
     Closed { conn: u64 },
     Claude { id: String, gen: u64, line: Value },
@@ -63,6 +64,8 @@ enum Ev {
     CtrlTimeout { id: String, rid: String },
     /// A folder's slash commands, skills and plugins came back from a throwaway claude.
     CommandsDone { cwd: String, found: Option<crate::commands::Commands> },
+    /// The push service forgot this subscription (the phone turned notifications off).
+    PushGone(String),
     Tick,
 }
 
@@ -129,6 +132,11 @@ struct Hub {
     relay_socket: PathBuf,
     relay_token: String,
     client: Option<(u64, mpsc::UnboundedSender<Out>)>,
+    /// The connected app: "mac", or "phone" (the web app, which has no Mac or Chrome tools).
+    client_kind: String,
+    /// The phone's app left the screen: it is about to sleep, so turns that end get a push.
+    client_hidden: bool,
+    push: crate::push::Push,
     sessions: HashMap<String, Session>,
     next_gen: u64,
     ops: HashMap<u64, Pending>,
@@ -225,6 +233,7 @@ pub async fn serve(opts: Options) -> Result<()> {
         });
     }
     let last_results = read_json(&opts.state.join("chats.json")).as_object().cloned().unwrap_or_default();
+    let push = crate::push::Push::load(&opts.state);
     let hub = Hub {
         exe,
         opts,
@@ -232,6 +241,9 @@ pub async fn serve(opts: Options) -> Result<()> {
         relay_socket,
         relay_token,
         client: None,
+        client_kind: String::new(),
+        client_hidden: false,
+        push,
         sessions: HashMap::new(),
         next_gen: 1,
         ops: HashMap::new(),
@@ -288,17 +300,18 @@ async fn ws_upgrade(ws: WebSocketUpgrade, Query(q): Query<HashMap<String, String
     if !same_secret(q.get("k").map(String::as_str).unwrap_or(""), &key) {
         return (axum::http::StatusCode::FORBIDDEN, "Forbidden").into_response();
     }
-    ws.max_message_size(256 * 1024 * 1024).max_frame_size(256 * 1024 * 1024).on_upgrade(move |socket| client(socket, tx))
+    let kind = if q.get("client").map(String::as_str) == Some("phone") { "phone" } else { "mac" }.to_owned();
+    ws.max_message_size(256 * 1024 * 1024).max_frame_size(256 * 1024 * 1024).on_upgrade(move |socket| client(socket, tx, kind))
 }
 
 static CONN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-async fn client(socket: WebSocket, tx: Tx) {
+async fn client(socket: WebSocket, tx: Tx, kind: String) {
     use futures_util::{SinkExt, StreamExt};
     let conn = CONN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (mut sink, mut stream) = socket.split();
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Out>();
-    let _ = tx.send(Ev::Connected { conn, tx: out_tx });
+    let _ = tx.send(Ev::Connected { conn, tx: out_tx, kind });
     let writer = tokio::spawn(async move {
         // Proxies drop a quiet connection; a ping every 25 s keeps it open.
         let mut ping = tokio::time::interval(Duration::from_secs(25));
@@ -366,7 +379,7 @@ impl Hub {
     async fn run(mut self, mut rx: mpsc::UnboundedReceiver<Ev>) {
         while let Some(ev) = rx.recv().await {
             match ev {
-                Ev::Connected { conn, tx } => self.connected(conn, tx),
+                Ev::Connected { conn, tx, kind } => self.connected(conn, tx, kind),
                 Ev::FromClient { conn, msg } => {
                     if self.client.as_ref().map(|c| c.0) == Some(conn) {
                         self.from_client(msg);
@@ -375,6 +388,8 @@ impl Hub {
                 Ev::Closed { conn } => {
                     if self.client.as_ref().map(|c| c.0) == Some(conn) {
                         self.client = None;
+                        self.client_kind.clear();
+                        self.client_hidden = false;
                         self.client_conn.store(0, std::sync::atomic::Ordering::Relaxed);
                         self.client_gone_at = now_ms();
                         // Nobody can answer the calls in flight now.
@@ -413,6 +428,7 @@ impl Hub {
                     if str_of(&frame, "type") == Some("event") && frame.pointer("/data/type").and_then(Value::as_str) == Some("result") {
                         self.last_activity = now_ms();
                         if let Some(id) = string_of(&frame, "id") {
+                            self.notify(done_note(&id, frame.get("data").unwrap_or(&Value::Null)));
                             self.last_results.insert(id, json!(now_ms()));
                             let _ = write_private(&self.opts.state.join("chats.json"), Value::Object(self.last_results.clone()).to_string().as_bytes());
                         }
@@ -445,6 +461,7 @@ impl Hub {
                         self.send(json!({ "type": "remoteControl", "id": id, "ok": false, "enabled": false, "error": "Claude didn't answer the Remote Control request." }));
                     }
                 }
+                Ev::PushGone(endpoint) => self.push.unsubscribe(&endpoint),
                 Ev::Tick => self.tick(),
             }
         }
@@ -467,12 +484,25 @@ impl Hub {
         }
     }
 
-    fn connected(&mut self, conn: u64, tx: mpsc::UnboundedSender<Out>) {
+    /// A push to the phones that turned notifications on, when nobody watches the chats: no app
+    /// connected, or the phone's app off screen (it sleeps soon after and misses the frames).
+    fn notify(&mut self, note: crate::push::Note) {
+        if !self.push.any() || (self.client.is_some() && !self.client_hidden) {
+            return;
+        }
+        let tx = self.tx.clone();
+        self.push.send_all(&note, move |endpoint| { let _ = tx.send(Ev::PushGone(endpoint)); });
+    }
+
+    fn connected(&mut self, conn: u64, tx: mpsc::UnboundedSender<Out>, kind: String) {
         if let Some((old, old_tx)) = self.client.take() {
-            log!("client {old} taken over by {conn}");
-            let _ = old_tx.send(Out::Close(4009, "Lizard Bot opened on another Mac".into()));
+            log!("client {old} taken over by {conn} ({kind})");
+            let why = if kind == "phone" { "Lizard Bot opened on a phone" } else { "Lizard Bot opened on another Mac" };
+            let _ = old_tx.send(Out::Close(4009, why.into()));
         }
         self.client = Some((conn, tx));
+        self.client_kind = kind;
+        self.client_hidden = false;
         self.client_conn.store(conn, std::sync::atomic::Ordering::Relaxed);
         self.last_activity = now_ms();
         log!("client {conn} connected");
@@ -491,6 +521,27 @@ impl Hub {
         }
         match kind.as_str() {
             "cloudPing" => self.send(json!({ "type": "cloudPong", "at": now_ms() })),
+            // The web app on a phone (Web/pwa): whether it is on screen, and its push subscription.
+            "clientState" => self.client_hidden = msg.get("hidden").and_then(Value::as_bool).unwrap_or(false),
+            "pushConfig" => {
+                let endpoint = str_of(&msg, "endpoint").unwrap_or("");
+                let frame = json!({ "type": "pushConfig", "key": self.push.public_key(), "subscribed": self.push.has(endpoint) });
+                self.send(frame);
+            }
+            "pushSubscribe" => {
+                let ok = msg.get("subscription").map(|s| self.push.subscribe(s));
+                let frame = match ok {
+                    Some(Ok(())) => json!({ "type": "pushSubscribed", "ok": true }),
+                    Some(Err(e)) => json!({ "type": "pushSubscribed", "ok": false, "error": e.to_string() }),
+                    None => json!({ "type": "pushSubscribed", "ok": false, "error": "no subscription" }),
+                };
+                self.send(frame);
+            }
+            "pushUnsubscribe" => {
+                if let Some(endpoint) = str_of(&msg, "endpoint") {
+                    self.push.unsubscribe(endpoint);
+                }
+            }
             "cloudHello" => {
                 let mut chats: serde_json::Map<String, Value> = self.last_results.iter()
                     .map(|(id, at)| (id.clone(), json!({ "running": false, "waiting": false, "lastResultAt": at, "failed": false }))).collect();
@@ -947,7 +998,9 @@ impl Hub {
                         "toolName": req.get("tool_name"), "input": req.get("input").cloned().unwrap_or(json!({})),
                         "suggestions": req.get("permission_suggestions"), "description": req.get("description"),
                         "toolUseId": req.get("tool_use_id") });
+                    let note = ask_note(id, &req);
                     self.send_chat(id, ask);
+                    self.notify(note);
                 } else {
                     // A control request this host does not do: refuse it so claude never waits on it.
                     let refuse = json!({ "type": "control_response", "response": { "subtype": "error", "request_id": req_id,
@@ -990,8 +1043,10 @@ impl Hub {
                         self.rc_request(id, true, name);
                     }
                 }
-                let Some(s) = self.sessions.get_mut(id) else { return };
                 if kind == "result" {
+                    let note = done_note(id, &line);
+                    self.notify(note);
+                    let Some(s) = self.sessions.get_mut(id) else { return };
                     s.running = false;
                     s.failed = line.get("is_error").and_then(Value::as_bool).unwrap_or(false);
                     s.last_result_at = now_ms();
@@ -1108,6 +1163,10 @@ impl Hub {
         let args = req.get("args").cloned().unwrap_or(json!({}));
         if self.client.is_none() {
             let _ = reply.send(json!({ "ok": false, "error": "Lizard Bot is not connected right now (the Mac may be asleep or the app closed). Continue with work that does not need the Mac or its browser, and say what you could not do." }));
+            return;
+        }
+        if self.client_kind == "phone" {
+            let _ = reply.send(json!({ "ok": false, "error": "Lizard Bot is open on the user's phone now, not on the Mac: the Mac and its Chrome can't be reached. Use the sandbox (its own Chrome is there for web work), and say what you could not do." }));
             return;
         }
         let mut session = req.get("session").cloned().unwrap_or(Value::Null);
@@ -1437,6 +1496,31 @@ async fn lizard_call(cfg: &Value, action: &str, body: Value) -> Result<()> {
         anyhow::bail!("{action}: {}", String::from_utf8_lossy(&out.stderr).trim());
     }
     Ok(())
+}
+
+/// The push for a turn that ended: its last words, or that it failed.
+fn done_note(id: &str, result: &Value) -> crate::push::Note {
+    let failed = result.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+    let text = str_of(result, "result").map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
+    crate::push::Note {
+        title: if failed { "Claude stopped".into() } else { "Claude finished".into() },
+        body: if text.is_empty() { "Open the chat to see the reply.".into() } else { crate::util::clip(&text, 160) },
+        chat: id.to_owned(),
+    }
+}
+
+/// The push for a tool Claude may not use without the user's yes.
+fn ask_note(id: &str, req: &Value) -> crate::push::Note {
+    let tool = str_of(req, "tool_name").unwrap_or("a tool");
+    let input = req.get("input").cloned().unwrap_or(Value::Null);
+    let what = str_of(&input, "command").or_else(|| str_of(&input, "file_path")).or_else(|| str_of(&input, "url"))
+        .or_else(|| str_of(req, "description")).unwrap_or("");
+    let tool = tool.strip_prefix("mcp__").map(|t| t.replace("__", " ")).unwrap_or_else(|| tool.to_owned());
+    crate::push::Note {
+        title: format!("Claude asks to use {tool}"),
+        body: if what.is_empty() { "Open the chat to allow or deny.".into() } else { crate::util::clip(what, 160) },
+        chat: id.to_owned(),
+    }
 }
 
 pub fn random_hex(bytes: usize) -> String {

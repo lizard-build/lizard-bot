@@ -8,8 +8,9 @@
 // and Mac tools go to the app through window.__botNative (see Sources/LizardBot/Web).
 //
 // window.__botNative: { call(op, payload) -> Promise, storage: { local, session } } is set by
-// the app before this file runs (or by a test page). The app calls window.__bot.tabUpdated(id,
-// url) when the Lizard sign-in comes back.
+// the app before this file runs (or by a test page, or by Web/pwa/app.js on a phone). The app
+// calls window.__bot.tabUpdated(id, url) when the Lizard sign-in comes back. The web app sets
+// window.__botRedirectURL (the sign-in comes back to its own site) and window.__botOS.
 (function () {
   const native = window.__botNative;
   if (!native) throw new Error("Lizard Bot: no native bridge");
@@ -193,7 +194,7 @@
       lastError: undefined,
       getURL: (p) => ORIGIN + "/" + String(p || "").replace(/^\//, ""),
       getManifest: () => ({ version: String(window.__botVersion || "0.0.0"), name: "Lizard Bot" }),
-      getPlatformInfo: (cb) => both(Promise.resolve({ os: "mac", arch: "arm" }), cb),
+      getPlatformInfo: (cb) => both(Promise.resolve({ os: window.__botOS || "mac", arch: "arm" }), cb),
       connect, connectNative, sendMessage,
       sendNativeMessage: (h, m, cb) => both(Promise.reject(new Error("No native host")), cb),
       onConnect, onMessage, onInstalled: event(), onStartup: event(),
@@ -212,7 +213,7 @@
       update: (id, p, cb) => both(Promise.resolve({ id }), cb),
       onFocusChanged: event(),
     },
-    identity: { getRedirectURL: () => `http://127.0.0.1:${oauthPort}/callback` },
+    identity: { getRedirectURL: () => window.__botRedirectURL || `http://127.0.0.1:${oauthPort}/callback` },
     sidePanel: { open: () => Promise.resolve(), close: () => Promise.resolve(), setPanelBehavior: () => Promise.resolve(), setOptions: () => Promise.resolve() },
     action: { setBadgeText() {}, setBadgeBackgroundColor() {}, setTitle() {}, onClicked: event() },
     commands: { onCommand: event() },

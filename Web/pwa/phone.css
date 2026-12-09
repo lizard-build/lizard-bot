@@ -1,0 +1,251 @@
+/* Lizard Bot on a phone: Lizard Studio's panel laid out the way the ChatGPT app is. One chat
+   fills the screen: the chat list slides in from the left, the header holds the menu, the
+   chat's title and a new chat, your messages sit in bubbles on the right, Claude's reply runs
+   full width, and the composer is a round box on the keyboard. Only this page loads this file.
+
+   --app-h is the visible height (phone.js: the keyboard takes the rest). env(safe-area-inset-*)
+   keeps the header off the notch and the composer off the home bar. */
+
+:root {
+  --phone-top: env(safe-area-inset-top, 0px);
+  --phone-bottom: env(safe-area-inset-bottom, 0px);
+  --phone-bubble: #1e1e1e;
+  --phone-field: #171717;
+}
+
+html,
+body.lizard-phone {
+  height: var(--app-h, 100dvh);
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+body.lizard-phone {
+  position: fixed;
+  inset: 0 0 auto 0;
+  font-size: 15px;
+}
+/* Inputs under 16px make iOS zoom the page when they take focus. */
+.lizard-phone input,
+.lizard-phone textarea,
+.lizard-phone select { font-size: 16px; }
+
+/* ---- header: menu, the chat's title, new chat ------------------------------------------- */
+.lizard-phone .chat-subbar {
+  align-items: center;
+  gap: 4px;
+  min-height: 48px;
+  padding: calc(var(--phone-top) + 4px) 6px 4px;
+  background: var(--bg-primary);
+  box-shadow: none;
+}
+.lizard-phone .subbar-actions .icon-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 22px;
+  color: var(--text-primary);
+}
+.lizard-phone .subbar-actions .icon-btn svg { width: 22px; height: 22px; }
+.lizard-phone .chat-tabs {
+  justify-content: center;
+  overflow: hidden;
+}
+.lizard-phone .chat-tabs-ind { display: none; }
+/* One chat on screen; the list holds the others. */
+.lizard-phone .chat-tab:not(.active) { display: none; }
+.lizard-phone .chat-tab.active {
+  max-width: 100%;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 17px;
+  font-weight: 600;
+}
+.lizard-phone .chat-tab.active::before,
+.lizard-phone .chat-tab.active::after { display: none; }
+.lizard-phone .chat-tab .tab-place,
+.lizard-phone .chat-tab .tab-close,
+.lizard-phone .chat-tab .tab-dot { display: none; }
+
+/* ---- the chat ---------------------------------------------------------------------------- */
+.lizard-phone .chat-messages {
+  padding: 12px 16px 28px;
+  gap: 20px;
+}
+.lizard-phone .md { font-size: 16px; line-height: 1.6; }
+.lizard-phone .md-h { font-size: 18px; }
+.lizard-phone .md pre,
+.lizard-phone .md code { font-size: 13px; }
+.lizard-phone .msg-user { justify-content: flex-end; }
+.lizard-phone .msg-user .bubble {
+  width: auto;
+  max-width: 82%;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 22px;
+  background: var(--phone-bubble);
+}
+/* Claude's asks: answered with a thumb, so bigger text and rows. */
+.lizard-phone .perm-card { padding: 14px 16px 12px; border-radius: 18px; }
+.lizard-phone .perm-title,
+.lizard-phone .perm-question { font-size: 15px; }
+.lizard-phone .perm-sub,
+.lizard-phone .perm-desc { font-size: 13px; }
+.lizard-phone .perm-opts { gap: 2px; }
+.lizard-phone .perm-opt {
+  align-items: center;
+  min-height: 44px;
+  padding: 10px 10px;
+  border-radius: 12px;
+  font-size: 15px;
+}
+.lizard-phone .perm-opt:active { background: rgba(255, 255, 255, 0.08); }
+/* The empty chat asks, as ChatGPT's does. */
+.lizard-phone .chat-empty-mark {
+  place-content: center;
+  gap: 18px;
+}
+.lizard-phone .chat-empty-mark::after {
+  content: "What can I help with?";
+  color: var(--text-primary);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+/* ---- composer ---------------------------------------------------------------------------- */
+.lizard-phone .composer { padding: 0 10px max(10px, var(--phone-bottom)); }
+.lizard-phone.keyboard-open .composer { padding-bottom: 8px; }
+.lizard-phone .chat-setup { gap: 8px; padding: 0 2px 10px; }
+.lizard-phone .chat-setup > button {
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 17px;
+  font-size: 14px;
+}
+.lizard-phone .composer-box {
+  padding: 8px 8px 8px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 26px;
+  background: var(--phone-field);
+}
+.lizard-phone .composer-input {
+  padding: 6px 8px 4px;
+  font-size: 16px;
+  line-height: 1.45;
+  max-height: 34vh;
+}
+.lizard-phone .composer-toolbar { gap: 4px; }
+.lizard-phone .composer-toolbar .icon-btn { width: 36px; height: 36px; border-radius: 18px; }
+.lizard-phone .mode-btn,
+.lizard-phone .model-btn { min-height: 32px; font-size: 13px; }
+.lizard-phone .send-btn { width: 36px; height: 36px; }
+.lizard-phone .send-btn svg { width: 18px; height: 18px; }
+
+/* ---- the chat list ----------------------------------------------------------------------- */
+.lizard-phone .chat-menu-viewport { --chat-menu-w: min(86%, calc(100% - 56px)); }
+.lizard-phone .chat-menu-head { padding: calc(var(--phone-top) + 12px) 18px 10px; }
+.lizard-phone .chat-menu-title { font-size: 20px; font-weight: 700; }
+.lizard-phone .chat-menu-search {
+  margin: 0 12px 8px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.07);
+}
+.lizard-phone .chat-menu-search-input { font-size: 16px; }
+.lizard-phone .phone-new-chat {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 6px 6px;
+  padding: 11px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-primary);
+  font: 600 16px var(--font-family);
+  text-align: left;
+}
+.lizard-phone .phone-new-chat:active { background: rgba(255, 255, 255, 0.07); }
+.lizard-phone .phone-new-chat svg { width: 20px; height: 20px; }
+.lizard-phone .chat-menu-item {
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 10px;
+}
+.lizard-phone .chat-menu-row-title { font-size: 16px; }
+/* No hover on a phone: the chat on screen shows its rename and close. */
+.lizard-phone .chat-menu-item.active .chat-menu-rename,
+.lizard-phone .chat-menu-item.active .chat-menu-del { display: inline-flex; }
+.lizard-phone .chat-menu-item.active .chat-menu-time { display: none; }
+.lizard-phone .chat-menu-foot { padding: 6px 6px max(8px, var(--phone-bottom)); }
+.lizard-phone .chat-menu-foot-btn { min-height: 46px; font-size: 16px; }
+.lizard-phone .phone-notify-state {
+  margin-left: auto;
+  color: var(--text-tertiary);
+  font-size: 14px;
+}
+.lizard-phone .phone-notify.on .phone-notify-state { color: var(--control-primary); }
+
+/* ---- settings: a full screen ------------------------------------------------------------- */
+.lizard-phone .settings-overlay { padding: 0; align-items: stretch; }
+.lizard-phone .settings-modal {
+  max-width: none;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  padding-top: var(--phone-top);
+  padding-bottom: var(--phone-bottom);
+  box-shadow: none;
+}
+.lizard-phone .settings-title { font-size: 20px; }
+.lizard-phone .settings-tabs button { font-size: 15px; }
+.lizard-phone .settings-body { font-size: 15px; }
+
+/* ---- the web app's own notes ------------------------------------------------------------- */
+.phone-toast {
+  position: fixed;
+  left: 16px;
+  right: 16px;
+  bottom: calc(max(10px, var(--phone-bottom)) + 88px);
+  z-index: 100;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: #2a2a2a;
+  color: var(--text-primary);
+  font-size: 15px;
+  line-height: 1.4;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  animation: settings-fade 0.2s ease-out;
+}
+.phone-install {
+  position: fixed;
+  left: 10px;
+  right: 10px;
+  top: calc(var(--phone-top) + 56px);
+  z-index: 90;
+  display: grid;
+  grid-template-columns: 44px 1fr auto;
+  gap: 12px;
+  align-items: center;
+  padding: 14px;
+  border: 1px solid var(--border-primary);
+  border-radius: 20px;
+  background: #161616;
+  color: var(--text-primary);
+  box-shadow: 0 16px 50px rgba(0, 0, 0, 0.6);
+}
+.phone-install img { width: 44px; height: 44px; border-radius: 10px; }
+.phone-install b { display: block; font-size: 16px; margin-bottom: 2px; }
+.phone-install span { color: var(--text-secondary); font-size: 14px; line-height: 1.4; }
+.phone-install button {
+  align-self: start;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-secondary);
+  font-size: 18px;
+}

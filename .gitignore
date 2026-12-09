@@ -3,3 +3,4 @@ dist/
 .swiftpm/
 .DS_Store
 host/target/
+Web/pwa/site/

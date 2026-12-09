@@ -1,0 +1,31 @@
+# Lizard Bot's web app (Web/pwa): the site build.sh puts together, and two redirects.
+{
+	admin off
+	auto_https off
+}
+
+:{$PORT:8080} {
+	root * /srv
+	encode zstd gzip
+
+	# The app's page is Studio's panel at its own address (its scripts load ../cloud.js and the like).
+	@root path /
+	redir @root /src/panel/panel.html 302
+	# Lizard's sign-in comes back here (the redirect URI in Studio's OAuth client); app.js takes it.
+	@callback path /callback
+	redir @callback /src/panel/panel.html?signin=1&{query} 302
+
+	header {
+		# The service worker keeps each build; the browser asks again for everything else.
+		Cache-Control "no-cache"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		# The panel runs as a Chrome extension page does: no inline scripts, no eval. It talks to
+		# Lizard's API and to the sandbox's host (wss://<sandbox>-8790.sandbox.<region>.onlizard.com).
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://lizard.build wss://*.onlizard.com https://*.onlizard.com; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+	}
+	header /manifest.webmanifest Content-Type "application/manifest+json"
+
+	file_server
+}

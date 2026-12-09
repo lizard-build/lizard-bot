@@ -294,7 +294,10 @@ public final class CloudSetup: @unchecked Sendable {
           j.projects["/workspace"]={...(j.projects["/workspace"]||{}),hasTrustDialogAccepted:true};
           fs.writeFileSync(f,JSON.stringify(j,null,2))' "$HOME/.claude.json" 2>/dev/null || true
         want='\(safeVersion)'
-        if [ "$want" = dev ] || [ "$(cat "$B/bin/.version" 2>/dev/null)" != "$want" ] || [ ! -x "$B/bin/lizard-bot-host" ]; then
+        have=$(cat "$B/bin/.version" 2>/dev/null || true)
+        # The Mac app and the phone's web app (Web/pwa) share this host: never go back to an older one.
+        older() { [ -z "$1" ] || [ "$1" = dev ] || { [ "$1" != "$2" ] && [ "$(printf '%s\\n%s\\n' "$1" "$2" | sort -V | head -1)" = "$1" ]; }; }
+        if [ "$want" = dev ] || [ ! -x "$B/bin/lizard-bot-host" ] || older "$have" "$want"; then
           # The lizard-bot template carries a host; use it when it is this version.
           if [ "$want" != dev ] && [ "$(cat /usr/local/share/lizard-bot-host.version 2>/dev/null)" = "$want" ]; then
             cp /usr/local/bin/lizard-bot-host "$B/bin/lizard-bot-host.new"
@@ -316,7 +319,7 @@ public final class CloudSetup: @unchecked Sendable {
         fi
         for i in $(seq 1 100); do curl -fsS -m 1 http://127.0.0.1:\(port)/health >/dev/null 2>&1 && break; sleep 0.1; done
         curl -fsS -m 2 http://127.0.0.1:\(port)/health >/dev/null || { echo "The Lizard Bot host did not start" >&2; tail -5 "$B/state/loop.out" >&2 || true; exit 4; }
-        printf '@@HOST@@%s\\n' "$want"
+        printf '@@HOST@@%s\\n' "$(cat "$B/bin/.version" 2>/dev/null || echo "$want")"
         printf '@@KEY@@%s\\n' "$(cat "$B/state/key")"
         """
     }

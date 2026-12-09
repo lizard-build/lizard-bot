@@ -27,16 +27,5 @@
 	}
 	header /manifest.webmanifest Content-Type "application/manifest+json"
 
-	# The app's size report (phone.js diag): answered empty, and the only path the log keeps.
-	handle /pwa/diag {
-		respond 204
-	}
-	log {
-		output stderr
-		format json
-	}
-	@quiet not path /pwa/diag
-	log_skip @quiet
-
 	file_server
 }

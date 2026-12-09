@@ -125,9 +125,11 @@
   }
   window.__botPhone = { openChat, toast };
 
-  // What this phone does with the page's size, sent twice per launch to /pwa/diag (the server
-  // logs that path alone, Web/pwa/Caddyfile): iOS changes how Home Screen apps are sized, and
-  // nobody here holds the phone. Sizes and the iOS version only.
+  // What this phone does with the page's size, measured twice per launch and written to the
+  // user's own sandbox (/workspace/.lizard-bot/state/phone-sizes.log, through Lizard's exec API
+  // with the app's sign-in): iOS changes how Home Screen apps are sized, and nobody here holds
+  // the phone. Sizes and the iOS version only.
+  const sizes = [];
   async function diag(at) {
     const probe = document.createElement("div");
     probe.style.cssText = "position:fixed;left:0;top:0;width:1px;visibility:hidden;pointer-events:none;" +
@@ -149,10 +151,25 @@
       kb: getComputedStyle(root).getPropertyValue("--kb").trim(),
     };
     probe.remove();
-    fetch("/pwa/diag?d=" + encodeURIComponent(JSON.stringify(info)), { cache: "no-store" }).catch(() => {});
+    sizes.push(info);
   }
-  addEventListener("load", () => { setTimeout(() => diag("0.4s"), 400); setTimeout(() => diag("2s"), 2000); });
-  if (document.readyState === "complete") { setTimeout(() => diag("0.4s"), 400); setTimeout(() => diag("2s"), 2000); }
+  async function report(tries) {
+    const d = await new Promise((r) => chrome.storage.local.get(["studioCloud", "studioCloudAuth"], r)).catch(() => null);
+    const id = d?.studioCloud?.sandboxId, token = d?.studioCloudAuth?.accessToken;
+    const line = JSON.stringify({ t: new Date().toISOString(), sizes });
+    const ok = id && token && await fetch(`https://lizard.build/api/sandboxes/${encodeURIComponent(id)}/exec`, {
+      method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ cmd: ["bash", "-c", 'mkdir -p /workspace/.lizard-bot/state && printf "%s\\n" "$1" >> /workspace/.lizard-bot/state/phone-sizes.log', "sizes", line], timeoutMs: 10000 }),
+    }).then((r) => r.ok, () => false);
+    if (!ok && tries > 0) setTimeout(() => report(tries - 1), 30000);
+  }
+  function measure() {
+    setTimeout(() => diag("0.4s"), 400);
+    setTimeout(() => diag("2s"), 2000);
+    // Sent once the sandbox is likely awake and connected.
+    setTimeout(() => report(2), 12000);
+  }
+  if (document.readyState === "complete") measure(); else addEventListener("load", measure, { once: true });
 
   // chat.js builds the panel after load: dress it once its parts are there.
   const watch = new MutationObserver(() => dress());

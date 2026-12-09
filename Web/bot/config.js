@@ -14,7 +14,9 @@
     client: "mac",
     cloudOnly: true,
     hostLabel: "Lizard Bot host",
-    metadata: { lizardBot: "host" },
+    // lizardStudio=host lets Lizard write the project's agent logins into it (POST /api/studio/agent-env):
+    // Claude in the sandbox is signed in from the project's Agents page, as in Lizard Studio.
+    metadata: { lizardStudio: "host", lizardBot: "host" },
     // The lizard-bot template (Chrome, Node, Python, Rust, the coding agents, the host) where the
     // region has it; else a ready snapshot named lizard-bot in the account; else claude.
     async image(api) {

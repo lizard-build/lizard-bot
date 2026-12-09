@@ -53,7 +53,7 @@ self.addEventListener("push", (event) => {
   let note = {};
   try { note = event.data ? event.data.json() : {}; } catch (_) { note = { body: event.data?.text() || "" }; }
   // iOS takes back the subscription of an app whose pushes show nothing: every push shows.
-  event.waitUntil(self.registration.showNotification(note.title || "Lizard Bot", {
+  event.waitUntil(self.registration.showNotification(note.title || "Lizard Bot – Claude", {
     body: note.body || "",
     tag: note.chat || "lizard-bot",
     data: { chat: note.chat || null },

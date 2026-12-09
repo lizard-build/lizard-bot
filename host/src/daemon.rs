@@ -1612,13 +1612,17 @@ async fn lizard_call(cfg: &Value, action: &str, body: Value) -> Result<()> {
     Ok(())
 }
 
+/// Every push reads "Lizard Bot – Claude" over what Claude said or asks.
+const NOTE_TITLE: &str = "Lizard Bot – Claude";
+
 /// The push for a turn that ended: its last words, or that it failed.
 fn done_note(id: &str, result: &Value) -> crate::push::Note {
     let failed = result.get("is_error").and_then(Value::as_bool).unwrap_or(false);
     let text = str_of(result, "result").map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
+    let body = if text.is_empty() { "Open the chat to see the reply.".to_owned() } else { crate::util::clip(&text, 160) };
     crate::push::Note {
-        title: if failed { "Claude stopped".into() } else { "Claude finished".into() },
-        body: if text.is_empty() { "Open the chat to see the reply.".into() } else { crate::util::clip(&text, 160) },
+        title: NOTE_TITLE.into(),
+        body: if failed { format!("Stopped: {body}") } else { body },
         chat: id.to_owned(),
     }
 }
@@ -1631,8 +1635,8 @@ fn ask_note(id: &str, req: &Value) -> crate::push::Note {
         .or_else(|| str_of(req, "description")).unwrap_or("");
     let tool = tool.strip_prefix("mcp__").map(|t| t.replace("__", " ")).unwrap_or_else(|| tool.to_owned());
     crate::push::Note {
-        title: format!("Claude asks to use {tool}"),
-        body: if what.is_empty() { "Open the chat to allow or deny.".into() } else { crate::util::clip(what, 160) },
+        title: NOTE_TITLE.into(),
+        body: if what.is_empty() { format!("Asks to use {tool}. Open the chat to allow or deny.") } else { crate::util::clip(&format!("Asks to use {tool}: {what}"), 160) },
         chat: id.to_owned(),
     }
 }

@@ -126,7 +126,7 @@
       // The host pushes when this phone subscribed; this covers a page that still runs unseen.
       if (!document.hidden || push.endpoint || Notification?.permission !== "granted") return true;
       const reg = await navigator.serviceWorker?.getRegistration();
-      await reg?.showNotification(title || "Lizard Bot", { body: "Claude finished.", tag: id, data: { chat: id }, icon: "/pwa/icons/icon-192.png" });
+      await reg?.showNotification("Lizard Bot – Claude", { body: title || "The reply is in.", tag: id, data: { chat: id }, icon: "/pwa/icons/icon-192.png" });
       return true;
     },
     testShot: async () => true,

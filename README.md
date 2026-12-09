@@ -56,6 +56,10 @@ The `browser_*` tools run in Chrome through AppleScript: tabs, page text, snapsh
 
 When the app is not connected, these tools fail at once with a clear error and Claude goes on with what it can do in the sandbox.
 
+## On your Lizard Studio cloud
+
+Settings (⌘,) → Cloud → **Use my Lizard Studio cloud** moves the app onto the sandbox Lizard Studio uses in Chrome. The app then shares that sandbox's files, Claude sign-in and chats. The app finds the sandbox through the "Lizard Studio" project and its `lizardStudio: host` mark, and never makes a second one. It connects as the Mac app, so its chats get the Mac tools (`start` with `device: "mac"`). One app holds the sandbox at a time: opening it here shows "In Lizard Bot" in Chrome, and the other way round. Each side adds the chats made in the other to its chat list (the bridge's `cloudSessions`). The app keeps this cloud's state in `panel-storage-studio.json`, so turning the setting off brings back Lizard Bot's own cloud as it was. Test: `node Web/test/run.mjs studio` runs Lizard Studio's own host (`../lizard-studio`, or the newest from npm).
+
 ## On a phone
 
 Open https://lizard-bot-os711.onlizard.com in Safari, tap Share, then **Add to Home Screen**. It opens full screen from there, laid out like the ChatGPT app: one chat on screen, the chat list slides in from the left (☰), your messages sit in bubbles, the composer rides on the keyboard, and settings fill the screen. In the chat list, **Notifications** turns on a push when Claude finishes or asks for your OK while the app is closed.

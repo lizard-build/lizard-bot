@@ -4,6 +4,22 @@
 // host/) on port 8790 instead of the Studio host. Loaded before cloud.js.
 (function () {
   const native = window.__botNative;
+  // Settings → "Use my Lizard Studio cloud": Studio's own cloud (its project, volume, host and
+  // setup) with the same sandbox, files, Claude sign-in and chats as Lizard Studio in the
+  // browser. The app takes the host sandbox the account already runs, says it is the Mac app
+  // (Mac tools, and the browser learns where its chats went), and each side adds the chats made
+  // in the other to its history. One holds the cloud at a time.
+  if (window.__botStudioCloud) {
+    globalThis.__STUDIO_CLOUD__ = {
+      client: "mac",
+      cloudOnly: true,
+      adoptHost: true,
+      syncChats: true,
+      browserLabel: "Cloud chats can use Chrome on this Mac",
+      signInText: "Sign in with Lizard to use your Lizard Studio cloud: the same sandbox, files and chats as Lizard Studio in your browser. It works on this Mac and in its Chrome when you let it.",
+    };
+    return;
+  }
   const REGION = "us-east-1";
   const IMAGE = "lizard-bot";
   globalThis.__STUDIO_CLOUD__ = {

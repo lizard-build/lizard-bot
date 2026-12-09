@@ -554,9 +554,14 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
 .lizard-phone .chat-menu-item.active,
 .lizard-phone .chat-menu-item.active:hover { background: rgba(255, 255, 255, 0.07); }
 .lizard-phone .chat-menu-item:active { background: rgba(255, 255, 255, 0.07); }
-.lizard-phone .msg-footer { opacity: 1; pointer-events: auto; margin-top: 0; gap: 6px; }
-.lizard-phone .msg-action { width: 34px; height: 34px; border-radius: 10px; }
-.lizard-phone .msg-action svg { width: 17px; height: 17px; }
+/* A reply's buttons as ChatGPT's: white, a size up, spaced out, no time beside them. */
+.lizard-phone .msg-footer { opacity: 1; pointer-events: auto; margin: 6px 0 0 -6px; gap: 10px; }
+.lizard-phone .msg-action { width: 36px; height: 36px; border-radius: 10px; color: var(--text-primary); }
+.lizard-phone .msg-action svg { width: 21px; height: 21px; }
+.lizard-phone .msg-time { display: none; }
+/* The composer's + as ChatGPT's: white and bold. */
+.lizard-phone .attach-file-btn { color: var(--text-primary); }
+.lizard-phone .attach-file-btn svg { width: 24px; height: 24px; }
 .lizard-phone .code-copy { opacity: 1; }
 /* The same for the panel's startup overlay, which shows the cloud's screens before the chat. */
 .lizard-phone #chat-onboarding.cloud-mode:not(.hidden):not(:has(.cloud-ob-actions .cloud-btn)) { display: none; }

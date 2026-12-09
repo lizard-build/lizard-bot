@@ -34,6 +34,7 @@
 
   const ICON = {
     menu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 9h16"/><path d="M4 15h10"/></svg>',
+    plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
     compose: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/><path d="M17.6 3.4a2 2 0 0 1 2.9 2.9L12 14.8l-3.8.9.9-3.8z"/></svg>',
     bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="18" height="18" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10.3 20a2 2 0 0 0 3.4 0"/></svg>',
   };
@@ -52,7 +53,7 @@
 
   // The header's buttons read as ChatGPT's: two lines for the chat list, a pencil for a new chat.
   function headerIcons() {
-    for (const [id, icon, label] of [["menu-btn", ICON.menu, "Chats"], ["new-chat-btn", ICON.compose, "New chat"]]) {
+    for (const [id, icon, label] of [["menu-btn", ICON.menu, "Chats"], ["new-chat-btn", ICON.compose, "New chat"], ["attach-file-btn", ICON.plus, "Add a file"]]) {
       const btn = document.getElementById(id);
       if (btn && !btn.dataset.phone) { btn.dataset.phone = "1"; btn.innerHTML = icon; btn.setAttribute("aria-label", label); }
     }
@@ -305,7 +306,7 @@
   const watch = new MutationObserver(() => dress());
   function dress() {
     headerIcons(); newChatRow(); notifyRow(); settingsSheet();
-    if (document.querySelector(".phone-new-chat") && document.querySelector(".phone-notify") && document.getElementById("new-chat-btn")?.dataset.phone && document.querySelector(".phone-sheet")) watch.disconnect();
+    if (document.querySelector(".phone-new-chat") && document.querySelector(".phone-notify") && document.getElementById("new-chat-btn")?.dataset.phone && document.getElementById("attach-file-btn")?.dataset.phone && document.querySelector(".phone-sheet")) watch.disconnect();
   }
   watch.observe(document.body, { childList: true, subtree: true });
   addEventListener("load", () => { dress(); installHint(); });

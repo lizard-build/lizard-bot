@@ -363,17 +363,19 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
 .lizard-phone .cloud-ob-actions .cloud-link { padding: 10px; }
 
 /* ---- Liquid Glass, as the ChatGPT app and iOS 26 -------------------------------------------
-   The header's buttons and the composer are glass over the chat: the chat runs under them and
-   shows through, only a little blurred and dimmed, so the words under the glass stay readable.
-   The edge is light, not a line: brighter where light would catch it (top left, bottom right),
-   faint along the sides, drawn by ::after as a 1 px gradient ring (a mask cuts out the middle).
-   The composer floats on the chat's bottom edge instead of below it. */
+   The header's buttons and the composer are clear glass over the chat, as in ChatGPT: the words
+   under them stay sharp enough to read, only dimmed a little (a hair of blur takes the edge off).
+   No thick frosting. The glass's edge is light, not a line: brighter where light would catch it
+   (top left, bottom right), faint along the sides, drawn by ::after as a 1 px gradient ring (a
+   mask cuts out the middle); an inner glow near the edge gives it thickness. Apple's bending of
+   what is under the edge (refraction) needs an SVG filter in backdrop-filter, which Safari does
+   not run, so there is none here. The composer floats on the chat's bottom edge. */
 .lizard-phone {
-  --glass: rgba(60, 60, 64, 0.52);
-  --glass-blur: blur(7px) saturate(190%) brightness(0.92);
+  --glass: rgba(24, 24, 26, 0.38);
+  --glass-blur: blur(1.5px) saturate(160%);
   --glass-line: rgba(255, 255, 255, 0.12);
-  --glass-rim: linear-gradient(150deg, rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0.08) 30%, rgba(255, 255, 255, 0.04) 60%, rgba(255, 255, 255, 0.24));
-  --glass-shine: inset 0 1px 1px rgba(255, 255, 255, 0.10), inset 0 -1px 1px rgba(255, 255, 255, 0.04), inset 0 0 18px rgba(255, 255, 255, 0.035), 0 8px 28px rgba(0, 0, 0, 0.32);
+  --glass-rim: linear-gradient(150deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.1) 28%, rgba(255, 255, 255, 0.05) 62%, rgba(255, 255, 255, 0.3));
+  --glass-shine: inset 0 1px 1px rgba(255, 255, 255, 0.14), inset 0 -1px 1px rgba(255, 255, 255, 0.06), inset 0 0 10px rgba(255, 255, 255, 0.06), 0 6px 22px rgba(0, 0, 0, 0.28);
 }
 .lizard-phone .subbar-actions .icon-btn,
 .lizard-phone .phone-pill,

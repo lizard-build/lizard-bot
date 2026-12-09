@@ -419,6 +419,43 @@ const scenarios = {
       await tap(`document.querySelector(".phone-search-close")`);
       return rows;
     });
+    await step("a long press on a chat opens Rename and Delete; rows show no time", async () => {
+      const shown = await evaluate(`[...document.querySelectorAll(".chat-menu-item .chat-menu-time, .chat-menu-item .chat-menu-del, .chat-menu-item .chat-menu-rename")].filter((e) => e.offsetParent).length`);
+      if (shown) throw new Error(shown + " row times or buttons show");
+      const press = async (title) => {
+        const p = await evaluate(`(() => { const r = [...document.querySelectorAll(".chat-menu-item")].find((r) => r.textContent.includes(${JSON.stringify(title)})); if (!r) return null; const b = r.getBoundingClientRect(); return { x: b.x + 60, y: b.y + b.height / 2 }; })()`);
+        if (!p) throw new Error("no row " + title);
+        await front();
+        await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [p] });
+        await sleep(650);
+        await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        await sleep(300);
+      };
+      await press("Old chat from the Mac");
+      const items = await evaluate(`[...document.querySelectorAll(".phone-row-menu-item")].map((b) => b.textContent).join(", ")`);
+      if (items !== "Rename, Delete") throw new Error("menu: " + JSON.stringify(items));
+      if (await evaluate(`!!document.querySelector(".chat-messages:not(.hidden)")?.textContent.includes("Old chat") `)) throw new Error("the press opened the chat");
+      const shot = await screenshot("row-menu");
+      await tap(`[...document.querySelectorAll(".phone-row-menu-item")].find((b) => b.textContent === "Delete")`);
+      await sleep(300);
+      if (await evaluate(`[...document.querySelectorAll(".chat-menu-item")].some((r) => r.textContent.includes("Old chat from the Mac"))`)) throw new Error("Delete left the chat in the list");
+      const title = await evaluate(`document.querySelector(".chat-menu-item .chat-menu-row-title")?.textContent`);
+      await press(title);
+      await tap(`[...document.querySelectorAll(".phone-row-menu-item")].find((b) => b.textContent === "Rename")`);
+      await waitFor(`document.activeElement?.classList.contains("chat-menu-rename-input")`, 3000);
+      await evaluate(`document.activeElement.value = ""`);
+      await type("Renamed on the phone");
+      await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+      await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+      await waitFor(`[...document.querySelectorAll(".chat-menu-row-title")].some((t) => t.textContent === "Renamed on the phone")`, 3000);
+      // The open chat: Delete closes it and forgets it too.
+      await sleep(300);
+      await press("Renamed on the phone");
+      await tap(`[...document.querySelectorAll(".phone-row-menu-item")].find((b) => b.textContent === "Delete")`);
+      await sleep(300);
+      if (await evaluate(`[...document.querySelectorAll(".chat-menu-row-title")].some((t) => t.textContent === "Renamed on the phone")`)) throw new Error("the open chat stayed in the list");
+      return shot;
+    });
     await step("settings", async () => {
       if (await evaluate(`!!document.querySelector(".chat-menu-foot .phone-notify")`)) throw new Error("the bell is still in the chat list");
       await evaluate(`document.getElementById("settings-btn")?.click()`);

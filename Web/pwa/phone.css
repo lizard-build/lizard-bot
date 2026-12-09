@@ -252,10 +252,13 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   border-radius: 10px;
 }
 .lizard-phone .chat-menu-row-title { }
-/* No hover on a phone: the chat on screen shows its rename and close. */
-.lizard-phone .chat-menu-item.active .chat-menu-rename,
-.lizard-phone .chat-menu-item.active .chat-menu-del { display: inline-flex; }
-.lizard-phone .chat-menu-item.active .chat-menu-time { display: none; }
+/* A row is its title: no time, no buttons. A long press opens its menu (phone.js). */
+.lizard-phone .chat-menu-item .chat-menu-time,
+.lizard-phone .chat-menu-item .chat-menu-rename,
+.lizard-phone .chat-menu-item .chat-menu-del { display: none !important; }
+.lizard-phone .chat-menu-item { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.lizard-phone .chat-menu-item.editing,
+.lizard-phone .chat-menu-rename-input { -webkit-user-select: text; user-select: text; }
 
 /* ---- settings: a full screen ------------------------------------------------------------- */
 .lizard-phone .settings-overlay { padding: 0; align-items: stretch; }
@@ -555,9 +558,6 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
    taps to open. A row stays as it is under a finger: the time on the others, rename and close on
    the open one. What a mouse reveals by hovering (a reply's copy and its other buttons, a code
    block's copy) always shows. */
-.lizard-phone .chat-menu-item:not(.active):is(:hover, :focus-within) .chat-menu-time { display: inline; }
-.lizard-phone .chat-menu-item:not(.active):is(:hover, :focus-within) .chat-menu-del,
-.lizard-phone .chat-menu-item:not(.active):is(:hover, :focus-within) .chat-menu-rename { display: none; }
 .lizard-phone .chat-menu-item:hover { background: none; }
 .lizard-phone .chat-menu-item.active,
 .lizard-phone .chat-menu-item.active:hover { background: rgba(255, 255, 255, 0.07); }
@@ -991,3 +991,62 @@ body.lizard-phone { font-size: var(--fs-body); }
 
 /* An empty chat is empty: no mark, no question in the middle. */
 .lizard-phone .chat-empty-mark { display: none !important; }
+
+/* ---- a chat's menu (long press in the list) ------------------------------------------------ */
+.phone-row-menu {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(0, 0, 0, 0.35);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  animation: phone-row-menu-in 0.18s ease-out;
+}
+@keyframes phone-row-menu-in { from { opacity: 0; } }
+.phone-row-menu-card {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  padding: 8px 14px;
+  border-radius: 14px;
+  background: #1c1c1e;
+  color: var(--text-primary);
+  font-size: var(--fs-body);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.phone-row-menu-list {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  width: 250px;
+  padding: 6px;
+  border: 1px solid var(--glass-line);
+  border-radius: 22px;
+  background: rgba(44, 44, 46, 0.82);
+  -webkit-backdrop-filter: blur(28px) saturate(170%);
+  backdrop-filter: blur(28px) saturate(170%);
+  box-shadow: var(--glass-shine);
+  transform-origin: top left;
+  animation: phone-row-menu-pop 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+@keyframes phone-row-menu-pop { from { opacity: 0; transform: scale(0.9); } }
+.phone-row-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 48px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--fs-body);
+  text-align: left;
+}
+.phone-row-menu-item svg { width: 22px; height: 22px; flex: none; }
+.phone-row-menu-item:active { background: rgba(255, 255, 255, 0.08); }
+.phone-row-menu-item.danger { color: #ff6b6b; }

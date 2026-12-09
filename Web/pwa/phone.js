@@ -380,6 +380,108 @@
   }
   if (document.readyState === "complete") measure(); else addEventListener("load", measure, { once: true });
 
+  // A long press on a chat in the list opens its menu, as in the ChatGPT app: the row lifts over
+  // a blurred list, Rename and Delete under it. The row's own buttons (rename, close, delete)
+  // and its time don't show on a phone (phone.css); the menu clicks those hidden buttons.
+  const ROW_ICONS = {
+    rename: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4z"/></svg>',
+    del: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M9 7V4h6v3"/></svg>',
+  };
+  let rowMenu = null;
+  function closeRowMenu() {
+    if (!rowMenu) return;
+    rowMenu.remove();
+    rowMenu = null;
+  }
+  function deleteRow(row) {
+    const list = row.parentElement;
+    const past = () => [...list.querySelectorAll(".chat-menu-item:not(.is-open)")];
+    const titleOf = (r) => r.querySelector(".chat-menu-row-title")?.textContent;
+    const title = titleOf(row);
+    const open = row.classList.contains("is-open");
+    const before = past().map(titleOf);
+    row.querySelector(".chat-menu-del")?.click();
+    if (!open) return;
+    // An open chat's button only closes it: it comes back as a past chat, and that row's button
+    // forgets it. The past chats are the same list plus that one row; find where it went in.
+    const after = past();
+    let i = 0;
+    while (i < before.length && titleOf(after[i]) === before[i]) i++;
+    if (after.length === before.length + 1 && titleOf(after[i]) === title) after[i].querySelector(".chat-menu-del")?.click();
+  }
+  function openRowMenu(row) {
+    closeRowMenu();
+    const r = row.getBoundingClientRect();
+    const box = document.createElement("div");
+    box.className = "phone-row-menu";
+    box.innerHTML = '<div class="phone-row-menu-card"></div><div class="phone-row-menu-list" role="menu"></div>';
+    const card = box.firstChild;
+    card.textContent = row.querySelector(".chat-menu-row-title")?.textContent || "";
+    const list = box.lastChild;
+    const item = (name, label, run, cls) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "phone-row-menu-item" + (cls ? " " + cls : "");
+      b.setAttribute("role", "menuitem");
+      b.innerHTML = ROW_ICONS[name] + "<span></span>";
+      b.lastChild.textContent = label;
+      b.addEventListener("click", (e) => { e.stopPropagation(); closeRowMenu(); run(); });
+      list.appendChild(b);
+    };
+    item("rename", "Rename", () => row.querySelector(".chat-menu-rename")?.click());
+    item("del", "Delete", () => deleteRow(row), "danger");
+    box.addEventListener("click", (e) => { if (e.target === box) closeRowMenu(); });
+    box.addEventListener("touchmove", (e) => e.preventDefault(), { passive: false });
+    document.body.appendChild(box);
+    // The card where the row was, the menu under it; both move up when the menu would run off
+    // the bottom.
+    const menuH = list.getBoundingClientRect().height;
+    const bottom = innerHeight - 50;
+    const top = Math.max(r.top, 0) - Math.max(0, r.top + r.height + 8 + menuH - bottom);
+    card.style.cssText = `top:${top}px;left:${r.left}px;width:${r.width}px;min-height:${r.height}px`;
+    list.style.cssText = `top:${top + r.height + 8}px;left:${r.left}px`;
+    rowMenu = box;
+  }
+  let press = null;
+  let held = false; // the finger that held a row is still down
+  let swallowUntil = 0;
+  document.addEventListener("touchstart", (e) => {
+    const t = e.touches[0];
+    const row = e.target.closest?.(".chat-menu-item");
+    clearTimeout(press?.timer);
+    press = null;
+    if (!t || e.touches.length > 1 || !row || row.classList.contains("editing")) return;
+    press = { x: t.clientX, y: t.clientY, row, timer: setTimeout(() => { held = true; press = null; openRowMenu(row); }, 450) };
+  }, { passive: true, capture: true });
+  document.addEventListener("touchmove", (e) => {
+    const t = e.touches[0];
+    if (press && t && Math.hypot(t.clientX - press.x, t.clientY - press.y) > 10) { clearTimeout(press.timer); press = null; }
+  }, { passive: true, capture: true });
+  for (const type of ["touchend", "touchcancel"]) {
+    document.addEventListener(type, (e) => {
+      if (press) { clearTimeout(press.timer); press = null; }
+      if (!held) return;
+      // The finger lifting after a long press is not a tap on the row.
+      held = false;
+      swallowUntil = Date.now() + 500;
+      if (e.cancelable) e.preventDefault();
+    }, { passive: false, capture: true });
+  }
+  document.addEventListener("click", (e) => {
+    // Only the finger's own click: the menu's actions click the row's hidden buttons in code.
+    if (!e.isTrusted || Date.now() > swallowUntil || e.target.closest?.(".phone-row-menu")) return;
+    swallowUntil = 0;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+  }, true);
+  // A mouse (and the tests): the right button.
+  document.addEventListener("contextmenu", (e) => {
+    const row = e.target.closest?.(".chat-menu-item");
+    if (!row) return;
+    e.preventDefault();
+    openRowMenu(row);
+  }, true);
+
   // chat.js builds the panel after load: dress it once its parts are there.
   const watch = new MutationObserver(() => dress());
   function dress() {

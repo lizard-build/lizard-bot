@@ -11,15 +11,12 @@ export function seed(key) {
   };
 }
 
-// The owner's Lizard Studio cloud (Settings → "Use my Lizard Studio cloud"): signed in, with no
-// sandbox on record yet. Lizard's API lists the Studio project and its host sandbox, whose setup
-// reports the local Studio bridge's key; nothing may create a sandbox.
+// The owner's Lizard Studio cloud (Settings → "Use my Lizard Studio cloud") the first time: the
+// Lizard sign-in (the Keychain's, shared by both clouds) and nothing else in this cloud's file.
+// Lizard's API lists the Studio project and its host sandbox, whose setup reports the local
+// Studio bridge's key; nothing may create a sandbox.
 export function studioSeed() {
-  return {
-    studioCloudAuth: { accessToken: "test-token" },
-    studioCloud: { mode: "cloud", size: "medium", user: { id: "u1", username: "yura-build" }, idleMinutes: 30,
-      plan: { tier: "enterprise", account: "enterprise", label: "Enterprise", blocked: {}, at: Date.now() + 864e5 } },
-  };
+  return { studioCloudAuth: { accessToken: "test-token" } };
 }
 
 export function studioMock(hostPort, key) {

@@ -674,6 +674,9 @@
     return port;
   }
   const idleMinutes = () => (Number.isFinite(state.idleMinutes) ? state.idleMinutes : 30);
+  // A host several apps use at once (Lizard Bot's: the Mac app and phones) says `shared` in its
+  // cloudHello: each app adds the chats made on the others to its history (cloudSessions).
+  const syncsChats = (hello) => !!hello?.shared;
   // Failures worth retrying without telling the user (cloudPort), and how many in a row so far.
   const TRANSIENT = new Set(["NETWORK", "BRIDGE_UNREACHABLE"]);
   let transientFails = 0;
@@ -1015,7 +1018,7 @@
   function seen() { saveState({ lastSeenAt: Date.now() }); }
 
   globalThis.StudioCloud = {
-    ready, isCloud, storeKey, browserAllowed, connectHost, reconnectCloud, handle, finishedWhileAway, seen, SIZES,
+    ready, isCloud, storeKey, syncsChats, browserAllowed, connectHost, reconnectCloud, handle, finishedWhileAway, seen, SIZES,
     // For tests in Node and the e2e harness.
     _test: { ensure, api, cloudPort, saveState, saveAuth, planFromLimits, bestSize, compositePort, setStatus, get state() { return state; } },
   };

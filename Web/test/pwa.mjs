@@ -341,6 +341,22 @@ const scenarios = {
       await waitFor(`document.body.innerText.includes("You said: and then this")`, 30000);
       return "arrow opacity " + look + ", turn kept, draft sent";
     });
+    await step("the chat scrolls past a tall composer; a tap on the chat puts the keyboard away", async () => {
+      await evaluate(`document.querySelector("textarea").focus()`);
+      await type("one\ntwo\nthree\nfour\nfive");
+      await sleep(400);
+      const gap = await evaluate(`(() => { const m = document.querySelector(".chat-messages:not(.hidden)"); m.scrollTop = m.scrollHeight;
+        const last = [...m.children].filter((e) => e.offsetParent).pop(); const c = document.querySelector(".composer-box");
+        return Math.round(c.getBoundingClientRect().top - last.getBoundingClientRect().bottom); })()`);
+      if (gap < 0) throw new Error("the last message ends " + -gap + " px under the composer");
+      await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 200, y: 300 }] });
+      await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await sleep(200);
+      const focused = await evaluate(`document.activeElement?.id || ""`);
+      await evaluate(`document.getElementById("composer-input").value = ""; document.getElementById("composer-input").dispatchEvent(new Event("input", { bubbles: true }))`);
+      if (focused === "composer-input") throw new Error("the composer kept focus");
+      return "last message " + gap + " px above the composer, keyboard away";
+    });
     await step("a reply's copy button shows without hover", async () => {
       // The fake claude's replies get no footer: check the rule on one put in a reply.
       const o = await evaluate(`(() => { const m = document.querySelector(".msg-assistant"); const f = document.createElement("div"); f.className = "msg-footer";

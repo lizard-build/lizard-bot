@@ -147,7 +147,33 @@
     const has = draft();
     if (send.classList.contains("phone-draft") !== has) send.classList.toggle("phone-draft", has);
   }
-  document.addEventListener("input", (e) => { if (e.target?.id === "composer-input") markDraft(); }, true);
+  for (const type of ["input", "keyup", "compositionend", "change"]) {
+    document.addEventListener(type, (e) => { if (e.target?.id === "composer-input") markDraft(); }, true);
+  }
+
+  // The chat ends above the composer however tall it grows (lines of text, the git flap, the
+  // setup chips): --composer-h is its height, the messages' bottom padding follows it.
+  const sized = new WeakSet();
+  function watchComposer() {
+    const c = document.querySelector(".composer");
+    if (!c || sized.has(c)) return;
+    sized.add(c);
+    new ResizeObserver(() => {
+      const h = Math.ceil(c.getBoundingClientRect().height);
+      if (root.style.getPropertyValue("--composer-h") !== h + "px") root.style.setProperty("--composer-h", h + "px");
+    }).observe(c);
+  }
+  new MutationObserver(watchComposer).observe(document.body, { childList: true, subtree: true });
+  watchComposer();
+
+  // One tap on the chat (or anywhere off the composer) puts the keyboard away, as in the ChatGPT
+  // app; iOS keeps it up for a tap on text that is not a field.
+  document.addEventListener("touchstart", (e) => {
+    const input = document.activeElement;
+    if (!input || !/^(TEXTAREA|INPUT)$/.test(input.tagName)) return;
+    if (e.target.closest?.(".composer, .phone-sheet, .phone-search-bar, input, textarea, select, [contenteditable]")) return;
+    input.blur();
+  }, { passive: true, capture: true });
   new MutationObserver(markDraft).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ["class"], childList: true });
   let sending = false;
   document.addEventListener("click", (e) => {

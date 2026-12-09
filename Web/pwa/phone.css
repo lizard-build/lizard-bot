@@ -418,7 +418,7 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   z-index: 5;
   background: none;
 }
-.lizard-phone .chat-messages { padding-bottom: calc(var(--phone-bottom) + 120px); }
+.lizard-phone .chat-messages { padding-bottom: calc(var(--composer-h, 120px) + 16px); }
 /* One row, as ChatGPT's: + | the text | send. The chat's settings live behind ⋯. */
 .lizard-phone .composer-box {
   display: flex;

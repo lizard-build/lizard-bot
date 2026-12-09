@@ -15,10 +15,19 @@ export default {
       await evaluate(`document.querySelector("textarea").focus()`);
       await type("Reply with exactly: lizard bot live ok");
       await key("Enter");
-      await waitFor(`/lizard bot live ok|sign in|Sign in|not logged in|Not logged in/i.test(document.querySelector(".chat-messages:not([hidden])")?.innerText || document.body.innerText)`, 180000);
+      // The answer, Claude's sign-in card, or the panel's own sign-in gate: whichever comes.
+      const answer = `(() => { const t = document.body.innerText;
+        const said = [...document.querySelectorAll(".assistant-stream, .assistant-body")].map((n) => n.textContent).join(" ");
+        if (/lizard bot live ok/i.test(said)) return "Claude answered";
+        if (/Claude isn.t signed in|Not logged in/i.test(t)) return "Claude asks to sign in";
+        if (/Sign in with Lizard/.test(t)) return "signed out of Lizard";
+        return ""; })()`;
+      await waitFor(answer, 180000);
       await sleep(3000);
       await screenshot("chat");
-      return await evaluate(`(document.body.innerText.match(/lizard bot live ok|Claude isn.t signed in[^\\n]*|Not logged in[^\\n]*/i) || ["?"])[0]`);
+      const what = await evaluate(answer);
+      if (what === "signed out of Lizard") throw new Error(what);
+      return what;
     });
   },
   // ChatGPT (Codex) as the chat's agent, against the fake codex app-server.

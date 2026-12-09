@@ -17,6 +17,7 @@ mod shells;
 mod mcp;
 mod transcript;
 mod util;
+mod workflows;
 
 use std::path::PathBuf;
 

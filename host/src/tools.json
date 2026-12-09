@@ -106,7 +106,7 @@
   },
   {
    "name": "browser_eval",
-   "description": "Evaluate a JavaScript expression in the page of a tab (the chat's working tab unless tabId is given) and return the result, JSON-serialized. Promises are awaited (up to 15 s). It runs in the page, so it can read what the page can.",
+   "description": "Evaluate a JavaScript expression in the page context of a tab (the chat's working tab unless tabId is given) and return the result (JSON-serialized). It runs in the page, so it can read anything the page can \u2014 window globals, app state, DOM, localStorage, fetch(), etc. The last expression's value is returned; promises are awaited (up to 15 s), so use an async IIFE for awaits.",
    "inputSchema": {
     "type": "object",
     "properties": {

@@ -3,9 +3,11 @@
 //! It speaks MCP (newline-delimited JSON-RPC) on stdin/stdout and passes each tool call to the
 //! daemon over its Unix socket; the daemon sends it to Lizard Bot on the Mac as a `browser`
 //! frame and returns the answer. File copies between the Mac and the sandbox move in chunks
-//! here, so no single message gets large.
+//! here, so no single message gets large. Browser plans (browser_run and the tools built on it)
+//! run here too, on top of the same ops (workflows.rs).
 
 use crate::util::{clip, string_of};
+use crate::workflows::{self, Runner, SystemClock};
 use anyhow::{anyhow, Context, Result};
 use base64::Engine;
 use serde_json::{json, Value};
@@ -72,9 +74,18 @@ impl Relay {
     }
 }
 
-pub async fn run(opts: Options) -> Result<()> {
+/// A toolset's tools: tools.json's, plus the workflow tools for `browser`.
+fn tool_list(toolset: &str) -> Result<Vec<Value>> {
     let tools: Value = serde_json::from_str(TOOLS).context("tools.json")?;
-    let list = tools.get(&opts.toolset).cloned().ok_or_else(|| anyhow!("unknown toolset {}", opts.toolset))?;
+    let mut list = tools.get(toolset).and_then(Value::as_array).cloned().ok_or_else(|| anyhow!("unknown toolset {toolset}"))?;
+    if toolset == "browser" {
+        list.extend(workflows::tools());
+    }
+    Ok(list)
+}
+
+pub async fn run(opts: Options) -> Result<()> {
+    let list = tool_list(&opts.toolset)?;
     let stream = UnixStream::connect(&opts.socket).await.context("connect to the host")?;
     let (read, write) = stream.into_split();
     let relay = Arc::new(Relay {
@@ -84,18 +95,38 @@ pub async fn run(opts: Options) -> Result<()> {
         token: opts.token.clone(),
         session: opts.session.clone(),
     });
+    // This chat's browser plans, on top of the same ops the single tools send.
+    let runner = (opts.toolset == "browser").then(|| {
+        let relay = relay.clone();
+        let exec: workflows::Exec = Arc::new(move |op: String, args: Value| {
+            let relay = relay.clone();
+            Box::pin(async move { relay.call(&op, args).await }) as workflows::BoxFuture<Value>
+        });
+        Arc::new(Runner::new(exec, Arc::new(SystemClock::new()), &list))
+    });
     // Answers from the daemon, matched to calls by reqId.
     let reader_relay = relay.clone();
+    let reader_runner = runner.clone();
     tokio::spawn(async move {
         let mut lines = BufReader::new(read).lines();
         while let Ok(Some(line)) = lines.next_line().await {
             let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+            // The daemon ends this chat's plans, e.g. when it stops the chat's claude.
+            if v.get("type").and_then(Value::as_str) == Some("workflowCancel") {
+                if let Some(r) = &reader_runner {
+                    r.cancel_all();
+                }
+                continue;
+            }
             let Some(id) = v.get("reqId").and_then(Value::as_u64) else { continue };
             if let Some(tx) = reader_relay.pending.lock().await.remove(&id) {
                 let _ = tx.send(v);
             }
         }
-        // The daemon went away: fail what is in flight.
+        // The daemon went away: no plan can go on, and what is in flight fails.
+        if let Some(r) = &reader_runner {
+            r.cancel_all();
+        }
         for (_, tx) in reader_relay.pending.lock().await.drain() {
             let _ = tx.send(json!({ "ok": false, "error": "Lizard Bot's host restarted during the call." }));
         }
@@ -120,9 +151,15 @@ pub async fn run(opts: Options) -> Result<()> {
             "tools/call" => {
                 let relay = relay.clone();
                 let toolset = opts.toolset.clone();
+                let runner = runner.clone();
                 tokio::spawn(async move {
                     let name = msg.pointer("/params/name").and_then(Value::as_str).unwrap_or("").to_owned();
                     let args = msg.pointer("/params/arguments").cloned().unwrap_or(json!({}));
+                    if let Some(runner) = runner.filter(|r| r.handles(&name)) {
+                        let res = runner.execute(&name, args, id.clone()).await;
+                        reply(&out, &id, workflow_result(&name, res)).await;
+                        return;
+                    }
                     let res = if toolset == "mac" { mac_call(&relay, &name, args).await } else {
                         relay.call(name.trim_start_matches("browser_"), args).await
                     };
@@ -135,6 +172,12 @@ pub async fn run(opts: Options) -> Result<()> {
                     reply(&out, &id, result).await;
                 });
             }
+            // Claude gave up on a call: stop the plan it started.
+            "notifications/cancelled" => {
+                if let Some(r) = &runner {
+                    r.cancel_request(msg.pointer("/params/requestId").unwrap_or(&Value::Null));
+                }
+            }
             m if m.starts_with("notifications/") || m == "initialized" => {}
             _ => {
                 if !id.is_null() {
@@ -143,6 +186,11 @@ pub async fn run(opts: Options) -> Result<()> {
                 }
             }
         }
+    }
+    // Claude is gone (stopped or killed): no plan step may start after it. Returning ends the
+    // process, which drops whatever was still running.
+    if let Some(r) = &runner {
+        r.cancel_all();
     }
     Ok(())
 }
@@ -184,6 +232,22 @@ pub fn tool_result(_name: &str, data: Value) -> Value {
         other => serde_json::to_string_pretty(other).unwrap_or_default(),
     };
     json!({ "content": [{ "type": "text", "text": clip(&text, 100_000) }] })
+}
+
+/// A workflow tool's answer: its summary as text, an error when the run failed or was
+/// cancelled (reading a failed run's result is no error).
+pub fn workflow_result(name: &str, res: std::result::Result<Value, String>) -> Value {
+    match res {
+        Err(e) => json!({ "content": [{ "type": "text", "text": format!("Error: {e}") }], "isError": true }),
+        Ok(data) => {
+            let failed = name != "browser_run_result" && matches!(data["status"].as_str(), Some("failed" | "cancelled"));
+            let mut out = tool_result(name, data);
+            if failed {
+                out["isError"] = json!(true);
+            }
+            out
+        }
+    }
 }
 
 async fn mac_call(relay: &Relay, name: &str, args: Value) -> Value {
@@ -267,6 +331,34 @@ mod tests {
         let v: Value = serde_json::from_str(TOOLS).unwrap();
         assert_eq!(v["mac"].as_array().unwrap().len(), 13);
         assert!(v["browser"].as_array().unwrap().iter().any(|t| t["name"] == "browser_snapshot"));
+    }
+
+    #[test]
+    fn browser_list_adds_the_workflow_tools_once() {
+        let list = tool_list("browser").unwrap();
+        let names: Vec<&str> = list.iter().filter_map(|t| t["name"].as_str()).collect();
+        let unique: std::collections::HashSet<&&str> = names.iter().collect();
+        assert_eq!(unique.len(), names.len());
+        for n in ["browser_run", "browser_resume", "browser_run_result", "browser_cancel", "browser_open_page", "browser_fill_form",
+            "browser_click_and_observe", "browser_observe", "browser_check_pages", "browser_wait_for", "browser_assert"] {
+            assert!(names.contains(&n), "{n}");
+        }
+        // Lizard Bot can't serve these; they stay out.
+        for n in ["browser_console", "browser_network", "browser_dialog", "browser_handle_dialog", "browser_upload_file"] {
+            assert!(!names.contains(&n), "{n}");
+        }
+        assert_eq!(tool_list("mac").unwrap().len(), 13);
+    }
+
+    #[test]
+    fn failed_runs_are_errors_but_reading_them_is_not() {
+        let failed = json!({ "runId": "r", "status": "failed", "error": "x" });
+        assert_eq!(workflow_result("browser_run", Ok(failed.clone()))["isError"], true);
+        assert!(workflow_result("browser_run_result", Ok(failed)).get("isError").is_none());
+        assert!(workflow_result("browser_run", Ok(json!({ "status": "paused" }))).get("isError").is_none());
+        let e = workflow_result("browser_resume", Err("Only paused runs can resume".into()));
+        assert_eq!(e["isError"], true);
+        assert_eq!(e["content"][0]["text"], "Error: Only paused runs can resume");
     }
 
     #[test]

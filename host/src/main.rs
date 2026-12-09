@@ -4,6 +4,7 @@
 //!   lizard-bot-host mcp --toolset mac|browser --session <chat id> --socket <path>
 //!   lizard-bot-host version
 
+mod briefing;
 mod daemon;
 mod mcp;
 mod transcript;

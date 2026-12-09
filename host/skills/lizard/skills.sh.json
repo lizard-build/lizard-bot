@@ -1,0 +1,13 @@
+{
+  "$schema": "https://skills.sh/schemas/skills.sh.schema.json",
+  "notGrouped": "bottom",
+  "groupings": [
+    {
+      "title": "Sandboxes and deploys",
+      "description": "Run code and agents in cloud sandboxes, and deploy apps, workers and databases, with the lizard CLI.",
+      "skills": [
+        "lizard"
+      ]
+    }
+  ]
+}

@@ -45,6 +45,39 @@ jobs:
           path: host/lizard-bot-host-x86_64-linux
           if-no-files-found: error
 
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Host
+        working-directory: host
+        run: cargo build
+
+      - name: Chrome
+        run: |
+          google-chrome --version
+          google-chrome --headless=new --no-sandbox --disable-gpu --remote-debugging-address=127.0.0.1 \
+            --remote-debugging-port=9333 --user-data-dir=/tmp/prof about:blank > /tmp/chrome.log 2>&1 &
+          for i in $(seq 1 50); do curl -s 127.0.0.1:9333/json/version >/dev/null && break; sleep 0.2; done
+
+      # Lizard Studio's panel with Lizard Bot's worker, against lizard-bot-host and the fake claude.
+      - name: Panel test
+        run: |
+          node Web/test/run.mjs chat --out dist/web-chat
+          node Web/test/run.mjs inapp --out dist/web-inapp
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: panel-chrome
+          path: dist/web-*
+          if-no-files-found: ignore
+
   build:
     runs-on: macos-15
     timeout-minutes: 40
@@ -70,38 +103,32 @@ jobs:
           path: dist/Lizard-Bot.zip
           if-no-files-found: error
 
-      # What the first screen looks like on a real Mac (signed out: the sign-in page).
-      - name: Screenshot
-        continue-on-error: true
+      # Lizard Studio's panel in the real app (WKWebView, the app's bridge), against a local
+      # lizard-bot-host and the fake claude: open, a reply, a permission ask (Web/test/in-app.mjs).
+      - name: Panel test in the app
+        timeout-minutes: 10
         run: |
-          open "dist/Lizard Bot.app"
-          sleep 8
-          osascript -e 'tell application "System Events" to set frontmost of (first process whose name is "LizardBot") to true' || true
-          sleep 2
-          screencapture -x dist/screen.png
-          osascript -e 'tell application "Lizard Bot" to quit' || true
-          for i in $(seq 1 20); do pgrep -x LizardBot >/dev/null || break; sleep 0.5; done
-          pkill -9 -x LizardBot || true
-          sleep 1
-          "dist/Lizard Bot.app/Contents/MacOS/LizardBot" --demo > dist/demo.log 2>&1 &
-          sleep 8
-          osascript -e 'tell application "System Events" to tell (first process whose name is "LizardBot") to set frontmost to true' \
-                    -e 'tell application "System Events" to tell (first process whose name is "LizardBot") to set position of window 1 to {0, 25}' \
-                    -e 'tell application "System Events" to tell (first process whose name is "LizardBot") to set size of window 1 to {1024, 660}' || true
-          sleep 2
-          screencapture -x dist/screen-chat.png
-          sleep 2; grep "Lizard Bot window" dist/demo.log || true
-          pkill -x LizardBot || true
-          sleep 2
-          "dist/Lizard Bot.app/Contents/MacOS/LizardBot" --demo --demo-greeting > dist/demo2.log 2>&1 &
-          sleep 8
-          osascript -e 'tell application "System Events" to tell (first process whose name is "LizardBot") to set frontmost to true' \
-                    -e 'tell application "System Events" to tell (first process whose name is "LizardBot") to set position of window 1 to {0, 25}' \
-                    -e 'tell application "System Events" to tell (first process whose name is "LizardBot") to set size of window 1 to {1024, 660}' || true
-          sleep 2
-          screencapture -x dist/screen-greeting.png
-          sleep 2; grep "Lizard Bot window" dist/demo2.log || true
-          pkill -x LizardBot || true
+          (cd host && cargo build)
+          T=$(mktemp -d)
+          mkdir -p "$T/state" "$T/home" "$T/work" dist/panel
+          printf test-key-123 > "$T/state/key"
+          HOME="$T/home" LIZARD_BOT_ROOT="$T/work" PATH="$PWD/Web/test/bin:$PATH" \
+            host/target/debug/lizard-bot-host serve --port 18790 --state "$T/state" > dist/panel/host.log 2>&1 &
+          for i in $(seq 1 50); do curl -s 127.0.0.1:18790/health && break; sleep 0.2; done
+          node Web/test/in-app.mjs --host-port 18790 --key test-key-123 --script "$T/test.js" --storage "$T/storage"
+          LIZARD_BOT_PANEL_TEST="$T/test.js" LIZARD_BOT_PANEL_OUT="$PWD/dist/panel" LIZARD_BOT_STORAGE_DIR="$T/storage" \
+            "dist/Lizard Bot.app/Contents/MacOS/LizardBot" > dist/panel/app.log 2>&1 &
+          APP=$!
+          sleep 14
+          osascript -e 'tell application "System Events" to tell (first process whose name is "LizardBot") to set frontmost to true' || true
+          screencapture -x dist/panel/window.png || true
+          set +e
+          wait $APP
+          code=$?
+          cat dist/panel/results.json || true
+          echo "app exit $code"
+          cp "$T/state/host.log" dist/panel/host-state.log 2>/dev/null || true
+          exit $code
 
       # Every Mac and Chrome op the app answers, run by the app itself on this runner.
       - name: Self-test, privacy grants
@@ -193,12 +220,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: screenshot
-          path: dist/screen*.png
+          name: panel-mac
+          path: dist/panel
           if-no-files-found: ignore
 
   release:
-    needs: [host, build]
+    needs: [host, web, build]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:

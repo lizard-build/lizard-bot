@@ -48,9 +48,11 @@ enum Ev {
     OpTimeout { bid: u64 },
     /// A finished background job's message for the client (history, folders, models, sign-in).
     Send(Value),
-    AuthOutput(String),
-    AuthExit(Option<i32>),
-    ModelsDone(Option<Value>),
+    AuthOutput(u64, String),
+    AuthExit(u64, Option<i32>),
+    ModelsDone(Result<Value, String>),
+    /// A control request we sent claude (Remote Control) got no answer in time.
+    CtrlTimeout { id: String, rid: String },
     Tick,
 }
 
@@ -80,7 +82,16 @@ struct Session {
     resumed: bool,
     pending_prompt: Option<Value>,
     perm_pending: HashMap<String, Value>,
-    /// The current turn's frames, replayed to a client that connects mid-turn.
+    /// Control requests we sent claude, by request id: Remote Control on or off, and its name.
+    ctrl_pending: HashMap<String, (bool, Option<String>)>,
+    /// Remote Control was on: turned on again in the next process (a Stop or a model switch).
+    rc_on: Option<Option<String>>,
+    /// That re-arm waits for the new process's `init`: its control channel answers only then.
+    rc_rearm: bool,
+    /// The chat has a conversation (resumed or prompted): the panel shows its history.
+    submitted: bool,
+    /// The chat's frames since its last prompt (and its start), replayed to a client that
+    /// connects later, as Lizard Studio's router does.
     journal: Vec<String>,
     turn_started_at: u64,
     last_result_at: u64,
@@ -93,6 +104,7 @@ struct Pending {
 
 /// `claude auth login` while it runs: the chat that asked, a way to stop it, its stdin.
 struct Auth {
+    gen: u64,
     id: String,
     kill: Option<oneshot::Sender<()>>,
     stdin: mpsc::UnboundedSender<String>,
@@ -111,6 +123,13 @@ struct Hub {
     next_bid: u64,
     models: Option<Value>,
     models_running: bool,
+    /// Folders the user opened as a chat this run: the only ones settings files may be written in.
+    opened_cwds: std::collections::HashSet<String>,
+    /// The bundled lizard skill's folder (--plugin-dir), when it could be written.
+    skill_dir: Option<PathBuf>,
+    /// When each chat's last turn ended, kept across host restarts (chats.json) for cloudHello.
+    last_results: serde_json::Map<String, Value>,
+    next_ctrl: u64,
     auth: Option<Auth>,
     auth_buf: String,
     auth_url_sent: bool,
@@ -142,6 +161,15 @@ pub async fn serve(opts: Options) -> Result<()> {
     tokio::spawn(relay_accept(listener, tx.clone(), relay_token.clone()));
 
     let port = opts.port;
+    // Session mcp configs a host that died left behind carry its relay token: drop them.
+    if let Ok(rd) = std::fs::read_dir(&opts.state) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with("mcp-") && name.ends_with(".json") { let _ = std::fs::remove_file(e.path()); }
+        }
+    }
+    let skill_dir = crate::briefing::install_skill(&opts.state);
+    let last_results = read_json(&opts.state.join("chats.json")).as_object().cloned().unwrap_or_default();
     let hub = Hub {
         exe: std::env::current_exe().unwrap_or_else(|_| PathBuf::from("lizard-bot-host")),
         opts,
@@ -155,6 +183,10 @@ pub async fn serve(opts: Options) -> Result<()> {
         next_bid: 1,
         models: None,
         models_running: false,
+        opened_cwds: Default::default(),
+        skill_dir,
+        last_results,
+        next_ctrl: 1,
         auth: None,
         auth_buf: String::new(),
         auth_url_sent: false,
@@ -306,13 +338,18 @@ impl Hub {
                     }
                 }
                 Ev::Send(msg) => self.send(msg),
-                Ev::AuthOutput(text) => self.auth_output(text),
-                Ev::AuthExit(code) => self.auth_exit(code),
-                Ev::ModelsDone(models) => {
+                Ev::AuthOutput(gen, text) => if self.auth.as_ref().map(|a| a.gen) == Some(gen) { self.auth_output(text) },
+                Ev::AuthExit(gen, code) => if self.auth.as_ref().map(|a| a.gen) == Some(gen) { self.auth_exit(code) },
+                Ev::ModelsDone(result) => {
                     self.models_running = false;
-                    if let Some(m) = models {
-                        self.models = Some(m.clone());
-                        self.send(m);
+                    match result {
+                        Ok(m) => { self.models = Some(m.clone()); self.send(m); }
+                        Err(error) => self.send(json!({ "type": "modelsError", "agent": "claude", "error": error })),
+                    }
+                }
+                Ev::CtrlTimeout { id, rid } => {
+                    if self.sessions.get_mut(&id).and_then(|s| s.ctrl_pending.remove(&rid)).is_some() {
+                        self.send(json!({ "type": "remoteControl", "id": id, "ok": false, "enabled": false, "error": "Claude didn't answer the Remote Control request." }));
                     }
                 }
                 Ev::Tick => self.tick(),
@@ -356,9 +393,12 @@ impl Hub {
         match kind.as_str() {
             "cloudPing" => self.send(json!({ "type": "cloudPong", "at": now_ms() })),
             "cloudHello" => {
-                let chats: serde_json::Map<String, Value> = self.sessions.values().map(|s| (s.id.clone(), json!({
-                    "running": s.running, "waiting": !s.perm_pending.is_empty(), "lastResultAt": s.last_result_at, "failed": s.failed,
-                }))).collect();
+                let mut chats: serde_json::Map<String, Value> = self.last_results.iter()
+                    .map(|(id, at)| (id.clone(), json!({ "running": false, "waiting": false, "lastResultAt": at, "failed": false }))).collect();
+                for s in self.sessions.values() {
+                    chats.insert(s.id.clone(), json!({ "running": s.running, "waiting": !s.perm_pending.is_empty(),
+                        "lastResultAt": s.last_result_at.max(self.last_results.get(&s.id).and_then(Value::as_u64).unwrap_or(0)), "failed": s.failed }));
+                }
                 let cfg = self.config();
                 self.send(json!({ "type": "cloudHello", "bridgeVersion": PROTOCOL, "build": BUILD,
                     "sandboxId": cfg.get("sandboxId"), "idleMinutes": self.idle_minutes(), "chats": chats, "now": now_ms() }));
@@ -377,26 +417,30 @@ impl Hub {
                 self.pause("asked by the user");
             }
             "runtimeAttach" => self.attach(),
-            "start" => self.start(&id, &msg),
+            "start" => self.start(&id, &msg, false),
             "prompt" => self.prompt(&id, &msg),
             "interrupt" => {
+                // Stop must stop: claude's own interrupt waits for the next checkpoint, so the
+                // process is killed and the conversation resumed in a fresh one.
                 if self.sessions.contains_key(&id) {
-                    self.send(json!({ "type": "interrupted", "id": id }));
+                    self.send_chat(&id, json!({ "type": "interrupted", "id": id }));
                     self.respawn(&id, None, None, None);
                 }
             }
             "restartSession" => {
-                if self.sessions.contains_key(&id) {
-                    self.send(json!({ "type": "interrupted", "id": id }));
-                    self.respawn(&id, Some(string_of(&msg, "model")), Some(string_of(&msg, "effort")), string_of(&msg, "permissionMode"));
-                }
+                // The panel sends the whole wanted trio (model, effort, mode), not what changed.
+                let (cwd, resume) = self.sessions.get(&id).map(|s| (Some(s.cwd.clone()), s.session_id.clone())).unwrap_or((None, None));
+                self.send(json!({ "type": "interrupted", "id": id }));
+                let mut m = json!({ "id": id, "cwd": cwd, "model": msg.get("model"), "effort": msg.get("effort"),
+                    "permissionMode": msg.get("permissionMode"), "resume": resume });
+                if m["cwd"].is_null() { m["cwd"] = json!(""); }
+                self.start(&id, &m, true);
             }
-            "stop" => self.kill(&id),
-            "close" => {
+            "stop" | "close" => {
                 self.kill(&id);
                 self.sessions.remove(&id);
-                let _ = std::fs::remove_file(self.mcp_config_path(&id));
             }
+            "remoteControl" => self.remote_control(&id, &msg),
             "permissionResult" => self.permission_result(&id, &msg),
             "browserResult" => {
                 if let Some(bid) = msg.get("bid").and_then(Value::as_u64) {
@@ -418,7 +462,8 @@ impl Hub {
                 }
             }
             "authCancel" => {
-                if let Some(kill) = self.auth.take().and_then(|a| a.kill) {
+                // The login ends; its exit answers the chat with authDone.
+                if let Some(kill) = self.auth.as_mut().and_then(|a| a.kill.take()) {
                     let _ = kill.send(());
                 }
             }
@@ -450,18 +495,17 @@ impl Hub {
         let sessions: Vec<Value> = self.sessions.values().map(|s| json!({
             "id": s.id, "agent": "claude",
             "spec": { "cwd": s.cwd, "model": s.model, "effort": s.effort, "permissionMode": s.mode },
-            "started": s.started, "running": s.running, "submitted": s.running, "sessionId": s.session_id,
+            "started": s.started, "running": s.running, "submitted": s.submitted, "sessionId": s.session_id,
             "turnIds": [], "turnStartedAt": s.turn_started_at, "failed": s.failed,
         })).collect();
         self.send(json!({ "type": "daemonSnapshot", "sessions": sessions }));
-        let claude_ok = which("claude").is_some();
-        self.send(json!({ "type": "ready", "version": PROTOCOL, "build": BUILD, "home": home(), "ok": claude_ok, "user": std::env::var("USER").ok() }));
+        let claude = which("claude");
+        self.send(json!({ "type": "ready", "version": PROTOCOL, "build": BUILD, "home": home(), "claudePath": claude,
+            "ok": claude.is_some(), "user": std::env::var("USER").ok() }));
         if let Some(m) = self.models.clone() {
             self.send(m);
         }
-        let replay: Vec<String> = self.sessions.values()
-            .filter(|s| s.running || !s.perm_pending.is_empty())
-            .flat_map(|s| s.journal.clone()).collect();
+        let replay: Vec<String> = self.sessions.values().flat_map(|s| s.journal.clone()).collect();
         if let Some((_, tx)) = &self.client {
             for text in replay {
                 let _ = tx.send(Out::Text(text));
@@ -472,31 +516,40 @@ impl Hub {
 
     // ---- claude ---------------------------------------------------------------------------
 
-    fn start(&mut self, id: &str, msg: &Value) {
+    /// `start` from the panel (or a restart): a claude for the chat in its folder. A panel that
+    /// reconnected without knowing the chat is mid-turn asks again; that keeps the turn.
+    fn start(&mut self, id: &str, msg: &Value, restart: bool) {
         let cwd = string_of(msg, "cwd").unwrap_or_default();
-        if let Some(s) = self.sessions.get(id) {
-            // The app asked again for a chat that is mid-turn: keep the turn.
-            let resume = string_of(msg, "resume");
-            if s.stdin.is_some() && s.running && s.cwd == cwd && (resume.is_none() || resume == s.session_id) {
-                let m = json!({ "type": "started", "id": id, "cwd": s.cwd, "model": s.model, "effort": s.effort, "permissionMode": s.mode });
-                self.send(m);
-                return;
+        let resume = string_of(msg, "resume");
+        if !restart {
+            if let Some(s) = self.sessions.get(id) {
+                if s.stdin.is_some() && s.running && (cwd.is_empty() || s.cwd == cwd)
+                    && (resume.is_none() || s.session_id.is_none() || resume == s.session_id) {
+                    let m = json!({ "type": "started", "id": id, "cwd": s.cwd, "model": s.model, "effort": s.effort, "permissionMode": s.mode });
+                    self.send_chat(id, m);
+                    return;
+                }
             }
         }
-        if cwd.is_empty() || !Path::new(&cwd).is_dir() {
-            self.send(json!({ "type": "needsFolder", "id": id, "message": "Choose a folder in the cloud to start the chat." }));
-            return;
-        }
         let mode = string_of(msg, "permissionMode").unwrap_or_else(|| "default".into());
-        if !["default", "acceptEdits", "auto", "bypassPermissions", "dontAsk", "plan"].contains(&mode.as_str()) {
+        if !["default", "manual", "acceptEdits", "auto", "bypassPermissions", "dontAsk", "plan"].contains(&mode.as_str()) {
             self.send(json!({ "type": "error", "id": id, "code": "INVALID_PERMISSION_MODE", "message": "This permission setting is not supported by Claude Code." }));
             return;
         }
+        let rc_on = self.sessions.get(id).and_then(|s| s.rc_on.clone());
         self.kill(id);
+        // No silent fallback to $HOME: a chat runs in a real folder the user chose.
+        if cwd.is_empty() || !real_path(&cwd).is_dir() {
+            self.sessions.remove(id);
+            self.send(json!({ "type": "needsFolder", "id": id, "message": "Choose a project folder to start a session." }));
+            return;
+        }
+        self.opened_cwds.insert(cwd.clone());
         let s = Session {
             id: id.to_owned(), cwd, model: string_of(msg, "model"), effort: string_of(msg, "effort"), mode,
-            session_id: string_of(msg, "resume"), gen: 0, stdin: None, kill: None, started: false, running: false,
+            submitted: resume.is_some(), session_id: resume, gen: 0, stdin: None, kill: None, started: false, running: false,
             failed: false, saw_init: false, resumed: false, pending_prompt: None, perm_pending: HashMap::new(),
+            ctrl_pending: HashMap::new(), rc_on, rc_rearm: false,
             journal: Vec::new(), turn_started_at: 0, last_result_at: 0, stderr: String::new(),
         };
         self.sessions.insert(id.to_owned(), s);
@@ -516,15 +569,24 @@ impl Hub {
         self.spawn(id);
     }
 
+    /// Ends the chat's claude. Late output from it is ignored, and an ask still waiting on the
+    /// user is withdrawn, or its card would wait on a process that can't hear the answer.
     fn kill(&mut self, id: &str) {
+        let mut withdrawn = Vec::new();
         if let Some(s) = self.sessions.get_mut(id) {
-            s.gen = 0; // late output from the old process is ignored
+            s.gen = 0;
             s.stdin = None;
             if let Some(k) = s.kill.take() {
                 let _ = k.send(());
             }
             s.started = false;
+            withdrawn = s.perm_pending.drain().map(|(rid, _)| rid).collect();
+            s.ctrl_pending.clear();
         }
+        for rid in withdrawn {
+            self.send_chat(id, json!({ "type": "permissionCancel", "id": id, "requestId": rid }));
+        }
+        let _ = std::fs::remove_file(self.mcp_config_path(id));
     }
 
     fn mcp_config_path(&self, id: &str) -> PathBuf {
@@ -552,18 +614,28 @@ impl Hub {
             "--include-partial-messages", "--verbose", "--permission-prompt-tool", "stdio"].iter().map(|a| a.to_string()).collect();
         args.extend(["--permission-mode".into(), s.mode.clone()]);
         if let Some(m) = s.model.as_ref().filter(|m| m.as_str() != "default") { args.extend(["--model".into(), m.clone()]); }
-        if let Some(e) = &s.effort { args.extend(["--effort".into(), e.clone()]); }
+        // "ultracode" is no --effort value: it is xhigh plus the dynamic-workflow setting.
+        match s.effort.as_deref() {
+            Some("ultracode") => args.extend(["--effort".into(), "xhigh".into(), "--settings".into(), r#"{"ultracode":true}"#.into()]),
+            Some(e) => args.extend(["--effort".into(), e.to_owned()]),
+            None => {}
+        }
         if let Some(r) = &s.session_id { args.extend(["--resume".into(), r.clone()]); }
+        // Attachments the user picked in the panel: claude may read them without an ask.
+        if let Some(dir) = stash_dir() { args.extend(["--add-dir".into(), dir.to_string_lossy().into_owned()]); }
+        if let Some(dir) = &self.skill_dir { args.extend(["--plugin-dir".into(), dir.to_string_lossy().into_owned()]); }
         args.extend(["--mcp-config".into(), mcp_path.to_string_lossy().into_owned()]);
-        args.extend(["--append-system-prompt".into(), HINT.into()]);
+        if let Some(tools) = crate::briefing::allowed_tools(&s.mode) { args.extend(["--allowedTools".into(), tools]); }
+        args.extend(["--append-system-prompt".into(), crate::briefing::system_prompt(self.skill_dir.is_some())]);
 
         let mut cmd = Command::new("claude");
-        cmd.args(&args).current_dir(&s.cwd).env("IS_SANDBOX", "1")
-            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+        cmd.args(&args).current_dir(real_path(&s.cwd));
+        crate::briefing::apply_env(&mut cmd);
+        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
         let mut child: Child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
-                let msg = json!({ "type": "error", "id": id, "message": format!("Could not start Claude Code: {e}") });
+                let msg = json!({ "type": "error", "id": id, "message": format!("Failed to start claude: {e}") });
                 self.send(msg);
                 return;
             }
@@ -571,6 +643,7 @@ impl Hub {
         s.gen = gen;
         s.saw_init = false;
         s.started = true;
+        s.rc_rearm = s.rc_on.is_some();
         s.stderr.clear();
         s.resumed = s.session_id.is_some();
         let (stdin_tx, mut stdin_rx) = mpsc::unbounded_channel::<String>();
@@ -616,7 +689,7 @@ impl Hub {
             };
             let _ = tx.send(Ev::Exit { id: sid, gen, code });
         });
-        self.send(started);
+        self.send_chat(id, started);
     }
 
     fn write_child(&mut self, id: &str, line: Value) -> bool {
@@ -658,6 +731,7 @@ impl Hub {
         }
         s.running = true;
         s.failed = false;
+        s.submitted = true;
         self.write_child(id, line);
     }
 
@@ -686,7 +760,23 @@ impl Hub {
                     self.write_child(id, refuse);
                 }
             }
-            "control_response" => {}
+            "control_response" => {
+                // The answer to a control request we sent (Remote Control); never a transcript event.
+                let rid = line.pointer("/response/request_id").and_then(Value::as_str).unwrap_or("").to_owned();
+                if let Some((enabled, name)) = s.ctrl_pending.remove(&rid) {
+                    let resp = line.get("response").cloned().unwrap_or(Value::Null);
+                    let frame = if str_of(&resp, "subtype") != Some("success") {
+                        json!({ "type": "remoteControl", "id": id, "ok": false, "enabled": false,
+                            "error": str_of(&resp, "error").unwrap_or("Remote Control failed.") })
+                    } else {
+                        s.rc_on = if enabled { Some(name) } else { None };
+                        let payload = resp.get("response").cloned().unwrap_or(json!({}));
+                        json!({ "type": "remoteControl", "id": id, "ok": true, "enabled": enabled,
+                            "sessionUrl": payload.get("session_url"), "connectUrl": payload.get("connect_url") })
+                    };
+                    self.send(frame);
+                }
+            }
             "control_cancel_request" => {
                 let rid = str_of(&line, "request_id").unwrap_or("").to_owned();
                 s.perm_pending.remove(&rid);
@@ -699,13 +789,21 @@ impl Hub {
                     }
                     s.saw_init = true;
                     s.pending_prompt = None;
+                    if s.rc_rearm {
+                        s.rc_rearm = false;
+                        let name = s.rc_on.clone().flatten();
+                        self.rc_request(id, true, name);
+                    }
                 }
+                let Some(s) = self.sessions.get_mut(id) else { return };
                 if kind == "result" {
                     s.running = false;
                     s.failed = line.get("is_error").and_then(Value::as_bool).unwrap_or(false);
                     s.last_result_at = now_ms();
                     s.perm_pending.clear();
                     self.last_activity = now_ms();
+                    self.last_results.insert(id.to_owned(), json!(now_ms()));
+                    let _ = write_private(&self.opts.state.join("chats.json"), Value::Object(self.last_results.clone()).to_string().as_bytes());
                 }
                 let data = if kind == "user" && line.get("message").is_some() {
                     let mut l = line.clone();
@@ -777,6 +875,36 @@ impl Hub {
         self.write_child(id, line);
     }
 
+    /// Remote Control (claude.ai and the phone app join the chat): a control request to claude.
+    fn remote_control(&mut self, id: &str, msg: &Value) {
+        if !self.sessions.get(id).map(|s| s.stdin.is_some()).unwrap_or(false) {
+            self.send(json!({ "type": "remoteControl", "id": id, "ok": false, "enabled": false, "error": "No active Claude session. Start one first." }));
+            return;
+        }
+        let enabled = msg.get("enabled").and_then(Value::as_bool) != Some(false);
+        let name = string_of(msg, "name").map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
+        self.rc_request(id, enabled, name);
+    }
+
+    fn rc_request(&mut self, id: &str, enabled: bool, name: Option<String>) {
+        let rid = format!("rc-{}", self.next_ctrl);
+        self.next_ctrl += 1;
+        let mut request = json!({ "subtype": "remote_control", "enabled": enabled });
+        if let Some(n) = &name { request["name"] = json!(n); }
+        if let Some(s) = self.sessions.get_mut(id) { s.ctrl_pending.insert(rid.clone(), (enabled, name)); }
+        if !self.write_child(id, json!({ "type": "control_request", "request_id": rid, "request": request })) {
+            if let Some(s) = self.sessions.get_mut(id) { s.ctrl_pending.remove(&rid); }
+            self.send(json!({ "type": "remoteControl", "id": id, "ok": false, "enabled": false, "error": "No active Claude session. Start one first." }));
+            return;
+        }
+        // Claude answers when the bridge to claude.ai is up, and a dead child never does.
+        let (tx, id) = (self.tx.clone(), id.to_owned());
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(45)).await;
+            let _ = tx.send(Ev::CtrlTimeout { id, rid });
+        });
+    }
+
     // ---- the Mac's ops ----------------------------------------------------------------
 
     fn relay_call(&mut self, req: Value, reply: oneshot::Sender<Value>) {
@@ -826,31 +954,37 @@ impl Hub {
         });
     }
 
-    /// Claude's own model picker, from an `initialize` request to a throwaway process.
+    /// Claude's own model picker, from an `initialize` request to a throwaway process. Asked
+    /// again on every refresh (a login or an update changes it); the last list goes out first.
     fn refresh_models(&mut self, cwd: Option<String>) {
         if let Some(m) = self.models.clone() {
             self.send(m);
-            return;
         }
         if self.models_running {
             return;
         }
         self.models_running = true;
         let tx = self.tx.clone();
-        let cwd = cwd.filter(|c| Path::new(c).is_dir()).unwrap_or_else(|| "/".into());
+        let cwd = cwd.map(|c| real_path(&c)).filter(|c| c.is_dir()).unwrap_or_else(home);
         tokio::spawn(async move {
-            let result = tokio::time::timeout(Duration::from_secs(35), probe_models(cwd)).await.ok().flatten();
+            let result = tokio::time::timeout(Duration::from_secs(35), probe_models(cwd)).await
+                .unwrap_or_else(|_| Err("Claude Code model refresh timed out. Try again.".into()));
             let _ = tx.send(Ev::ModelsDone(result));
         });
     }
 
     fn auth_login(&mut self, id: &str) {
-        if let Some(kill) = self.auth.take().and_then(|a| a.kill) {
-            let _ = kill.send(());
+        // Another chat's sign-in is in progress: tell it before taking over, or its card waits.
+        if let Some(old) = self.auth.take() {
+            if old.id != id {
+                self.send(json!({ "type": "authDone", "id": old.id, "ok": false, "message": "Sign-in was started in another tab." }));
+            }
+            if let Some(kill) = old.kill { let _ = kill.send(()); }
         }
         let mut cmd = Command::new("claude");
-        cmd.args(["auth", "login", "--claudeai"]).current_dir(home()).env("IS_SANDBOX", "1")
-            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+        cmd.args(["auth", "login", "--claudeai"]).current_dir(home());
+        crate::briefing::apply_env(&mut cmd);
+        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
@@ -861,9 +995,11 @@ impl Hub {
         self.auth_buf.clear();
         self.auth_url_sent = false;
         self.auth_rejected = None;
+        let gen = self.next_gen;
+        self.next_gen += 1;
         let (kill_tx, kill_rx) = oneshot::channel::<()>();
         let (in_tx, mut in_rx) = mpsc::unbounded_channel::<String>();
-        self.auth = Some(Auth { id: id.to_owned(), kill: Some(kill_tx), stdin: in_tx });
+        self.auth = Some(Auth { gen, id: id.to_owned(), kill: Some(kill_tx), stdin: in_tx });
         let mut stdin = child.stdin.take().unwrap();
         tokio::spawn(async move {
             while let Some(line) = in_rx.recv().await {
@@ -879,7 +1015,7 @@ impl Hub {
                 let mut buf = vec![0u8; 4096];
                 while let Ok(n) = stream.read(&mut buf).await {
                     if n == 0 { break; }
-                    let _ = tx.send(Ev::AuthOutput(String::from_utf8_lossy(&buf[..n]).into_owned()));
+                    let _ = tx.send(Ev::AuthOutput(gen, String::from_utf8_lossy(&buf[..n]).into_owned()));
                 }
             });
         }
@@ -889,7 +1025,7 @@ impl Hub {
                 s = child.wait() => s.ok().and_then(|s| s.code()),
                 _ = kill_rx => { let _ = child.kill().await; Some(-9) }
             };
-            let _ = tx.send(Ev::AuthExit(code));
+            let _ = tx.send(Ev::AuthExit(gen, code));
         });
     }
 
@@ -980,14 +1116,25 @@ impl Hub {
 
 // ---- helpers ----------------------------------------------------------------------------------
 
-const HINT: &str = "You run in the user's Lizard Bot sandbox, a Linux machine in the cloud; the user talks to you from Lizard Bot, a Mac app. \
-The mcp__mac__* tools act on that Mac, not on this sandbox: shell runs zsh there, applescript runs AppleScript or JavaScript for Automation, screenshot / click / drag / scroll / type / key see and drive the screen (click with the pixel coordinates of the last screenshot), open opens URLs, files and apps, apps lists displays, apps and windows, clipboard reads or writes the clipboard, file_get copies a file from the Mac into this sandbox and file_put copies one back. \
-The mcp__browser__browser_* tools drive Chrome on the same Mac through AppleScript: tabs, page text, snapshot with @refs, clicks, typing, navigation and screenshots; there are no console or network logs. \
-Files and programs on the Mac are not in this sandbox, and the reverse. Prefer shell and applescript when an app can be scripted; use the screen tools for the rest. \
-Keys and clicks go to the app in front, which is often Lizard Bot itself: pass app to type, key and click to bring the right app forward first. \
-The user may approve or refuse each action on the Mac; a refusal is final for that action. Never run a destructive command on the Mac (deleting files, changing system settings, sending messages or mail) unless the user asked for exactly that. \
-When the Mac is not connected those tools fail at once: continue with what you can do here and say what you could not. \
-Only /workspace (and ~/.claude, ~/.config, ~/.ssh) survive if this sandbox is replaced; keep projects in /workspace.";
+/// A chat's folder as the panel names it (/workspace/...) on this machine. LIZARD_BOT_ROOT
+/// stands in for /workspace where there is none (the app's tests on a Mac).
+fn real_path(p: &str) -> PathBuf {
+    match std::env::var_os("LIZARD_BOT_ROOT") {
+        Some(root) if p == "/workspace" || p.starts_with("/workspace/") => PathBuf::from(root).join(p.trim_start_matches("/workspace").trim_start_matches('/')),
+        _ => PathBuf::from(p),
+    }
+}
+
+/// Where the panel's attachments are saved (stashFile); claude reads them with --add-dir.
+fn stash_dir() -> Option<PathBuf> {
+    let dir = std::env::temp_dir().join(format!("lizard-studio-files-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).ok()?;
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+    }
+    Some(dir)
+}
 
 fn merge(target: &mut Value, extra: Value) {
     if let (Some(t), Value::Object(e)) = (target.as_object_mut(), extra) {
@@ -1043,37 +1190,52 @@ async fn clone_repo(url: &str) -> Value {
     }
 }
 
-async fn probe_models(cwd: String) -> Option<Value> {
-    let mut child = Command::new("claude")
-        .args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+async fn probe_models(cwd: PathBuf) -> Result<Value, String> {
+    let mut cmd = Command::new("claude");
+    cmd.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                "--no-session-persistence", "--strict-mcp-config", "--mcp-config", r#"{"mcpServers":{}}"#,
-               "--settings", r#"{"disableAllHooks":true}"#])
-        .current_dir(cwd).env("IS_SANDBOX", "1")
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn().ok()?;
-    let mut stdin = child.stdin.take()?;
+               "--settings", r#"{"disableAllHooks":true}"#]).current_dir(cwd);
+    crate::briefing::apply_env(&mut cmd);
+    let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn()
+        .map_err(|_| "Couldn’t start Claude Code to load models.".to_owned())?;
+    let mut stdin = child.stdin.take().ok_or("Couldn’t request the Claude Code model list. Try again.")?;
     let req = json!({ "type": "control_request", "request_id": "model-catalog", "request": { "subtype": "initialize" } });
-    stdin.write_all((req.to_string() + "\n").as_bytes()).await.ok()?;
-    let mut lines = BufReader::new(child.stdout.take()?).lines();
+    stdin.write_all((req.to_string() + "\n").as_bytes()).await.map_err(|_| "Couldn’t request the Claude Code model list. Try again.".to_owned())?;
+    let mut lines = BufReader::new(child.stdout.take().ok_or("Couldn’t start Claude Code to load models.")?).lines();
     while let Ok(Some(line)) = lines.next_line().await {
         let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
         if str_of(&v, "type") != Some("control_response") || v.pointer("/response/request_id").and_then(Value::as_str) != Some("model-catalog") {
             continue;
         }
         let _ = child.kill().await;
-        let rows = v.pointer("/response/response/models").and_then(Value::as_array).cloned().unwrap_or_default();
-        let models: Vec<Value> = rows.iter().filter_map(|r| {
-            let id = str_of(r, "value")?.trim();
-            let label = str_of(r, "displayName")?.trim();
-            (!id.is_empty() && !label.is_empty()).then(|| json!({ "id": id, "label": label,
-                "resolvedModel": str_of(r, "resolvedModel").unwrap_or(""), "description": str_of(r, "description").unwrap_or("") }))
-        }).collect();
-        if models.is_empty() {
-            return None;
+        let fail = || "Claude Code did not return a model list. Update Claude Code and try again.".to_owned();
+        if v.pointer("/response/subtype").and_then(Value::as_str) != Some("success") {
+            return Err(fail());
         }
-        let default = if models.iter().any(|m| m["id"] == "default") { json!("default") } else { models[0]["id"].clone() };
-        return Some(json!({ "type": "models", "agent": "claude", "models": models, "defaultModel": default }));
+        return models_frame(v.pointer("/response/response").unwrap_or(&Value::Null)).ok_or_else(fail);
     }
-    None
+    Err("Claude Code stopped before returning its model list. Try again.".into())
+}
+
+/// claude's `initialize` answer as the panel's `models` frame (claude-host.mjs normalizeClaudeModels).
+fn models_frame(payload: &Value) -> Option<Value> {
+    let mut seen = std::collections::HashSet::new();
+    let mut models = Vec::new();
+    for r in payload.get("models").and_then(Value::as_array).cloned().unwrap_or_default() {
+        let (Some(id), Some(label)) = (str_of(&r, "value").map(str::trim), str_of(&r, "displayName").map(str::trim)) else { continue };
+        if id.is_empty() || label.is_empty() || !seen.insert(id.to_owned()) { continue; }
+        let resolved = str_of(&r, "resolvedModel").unwrap_or("");
+        let mut m = json!({ "id": id, "label": label, "resolvedModel": resolved, "description": str_of(&r, "description").unwrap_or("") });
+        if id.to_lowercase().ends_with("[1m]") || resolved.to_lowercase().ends_with("[1m]") {
+            m["contextLimit"] = json!(1_000_000);
+        }
+        models.push(m);
+    }
+    if models.is_empty() {
+        return None;
+    }
+    let default = if models.iter().any(|m| m["id"] == "default") { json!("default") } else { models[0]["id"].clone() };
+    Some(json!({ "type": "models", "agent": "claude", "models": models, "defaultModel": default }))
 }
 
 /// The sandbox's own Lizard key (created with withSessionKey): it may pause the sandbox and

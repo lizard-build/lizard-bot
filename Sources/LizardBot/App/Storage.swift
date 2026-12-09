@@ -4,7 +4,15 @@ import StudioCore
 
 /// Files in ~/Library/Application Support/Lizard Bot, and the Lizard sign-in in the Keychain.
 enum Storage {
+    /// LIZARD_BOT_STORAGE_DIR: another folder, and no Keychain (the in-app panel test).
+    static let isTest = ProcessInfo.processInfo.environment["LIZARD_BOT_STORAGE_DIR"] != nil
+
     static let folder: URL = {
+        if let dir = ProcessInfo.processInfo.environment["LIZARD_BOT_STORAGE_DIR"] {
+            let url = URL(fileURLWithPath: dir, isDirectory: true)
+            try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            return url
+        }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         let url = base.appendingPathComponent("Lizard Bot", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)

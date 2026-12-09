@@ -1,0 +1,51 @@
+// What the panel test does (run.mjs): each scenario drives the page and checks it.
+export default {
+  // The page runs in-app.mjs's steps itself; this waits for its testDone.
+  async inapp({ step, evaluate, waitFor, screenshot }) {
+    await step("in-app steps", async () => {
+      await waitFor(`window.__botNative.calls.some(c => c[0] === "testDone")`, 120000);
+      const done = await evaluate(`JSON.stringify(window.__botNative.calls.find(c => c[0] === "testDone")[1])`);
+      await screenshot("end");
+      if (JSON.parse(done).failed) throw new Error(done);
+      return done;
+    });
+  },
+  async debug({ step, evaluate, waitFor, screenshot, sleep }) {
+    await waitFor(`document.getElementById("panel-startup")?.hidden`, 20000);
+    await sleep(4000);
+    await step("state", async () => evaluate(`JSON.stringify({ session: window.__botNative.storage.session,
+      status: (window.__botNative.calls.filter(c => c[0] === "cloudState").pop() || [])[1]?.status,
+      chats: window.__botNative.storage.local.rkChatV2,
+      starts: window.__botNative.calls.length })`));
+  },
+  async chat({ step, evaluate, waitFor, screenshot, sleep, type, key }) {
+    await step("panel opens", async () => {
+      await waitFor(`!document.getElementById("panel-startup") || document.getElementById("panel-startup").hidden`, 20000);
+      return await screenshot("opened");
+    });
+    await step("connects to the host", async () => {
+      await sleep(3000);
+      await screenshot("connected");
+      return await evaluate(`window.__botNative.calls.map(c => c[0]).join(",")`);
+    });
+    await step("sends a prompt and streams the reply", async () => {
+      await evaluate(`document.querySelector("textarea, [contenteditable=true]").focus()`);
+      await type("hello from the test");
+      await key("Enter");
+      await waitFor(`document.body.innerText.includes("test reply from the fake Claude")`, 30000);
+      await sleep(800);
+      return await screenshot("replied");
+    });
+    await step("asks before a tool and runs it when allowed", async () => {
+      await type("please run it");
+      await key("Enter");
+      const yes = `[...document.querySelectorAll("*")].filter(e => /(^|[^0-9])1\\.\\s*Yes\\s*$/.test(e.textContent.trim())).pop()`;
+      await waitFor(yes, 30000);
+      await screenshot("asked");
+      await evaluate(`${yes}.click()`);
+      await waitFor(`document.body.innerText.includes("The command printed hello")`, 30000);
+      await sleep(800);
+      return await screenshot("tool-ran");
+    });
+  },
+};

@@ -1,0 +1,58 @@
+// What the panel tests put in the page before Lizard Bot's scripts: Lizard's API answered in the
+// page, and the sandbox's address pointed at a local lizard-bot-host. The panel then believes it
+// is signed in and its sandbox runs. Used by run.mjs (Chrome) and in-app.mjs (the real app).
+
+export function seed(key) {
+  return {
+    studioCloudAuth: { accessToken: "test-token" },
+    studioCloud: { mode: "cloud", size: "medium", user: { id: "u1", username: "yura-build" }, workspaceId: "w1", workspaceSlug: "lizard-bot",
+      projectId: "p1", projectSlug: "lizard-bot", sandboxId: "test-box", bridgeKey: key, host: { hostname: "test-box-8790.local", token: "t" },
+      hostVersion: "dev", idleMinutes: 30, plan: { tier: "enterprise", account: "enterprise", label: "Enterprise", blocked: {}, at: Date.now() + 864e5 } },
+  };
+}
+
+export function lizardMock(hostPort) {
+  return `
+(() => {
+  const realFetch = window.fetch.bind(window);
+  const json = (v, status = 200) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
+  window.fetch = async (url, opts) => {
+    const u = new URL(String(url), location.href);
+    if (u.host !== "lizard.build") return realFetch(url, opts);
+    const p = u.pathname;
+    if (p === "/api/sandboxes/test-box") return json({ id: "test-box", status: "running", exposedPorts: [{ port: 8790 }], accessToken: "t" });
+    if (p === "/api/sandboxes/limits") return json({ tier: "enterprise", limits: null });
+    if (p === "/api/billing/subscription") return json({ plan: "enterprise", status: "active" });
+    if (p === "/api/auth/me") return json({ id: "u1", username: "yura-build" });
+    return json({});
+  };
+  const RealWS = window.WebSocket;
+  window.WebSocket = class extends RealWS {
+    constructor(url, protocols) {
+      const u = new URL(url);
+      if (u.hostname === "test-box-8790.local") url = "ws://127.0.0.1:${hostPort}" + u.pathname + u.search;
+      super(url, protocols);
+    }
+  };
+})();`;
+}
+
+// A stand-in for the app's bridge (Chrome only; the real app has its own).
+export function nativeMock(key) {
+  return `
+(() => {
+  const calls = [];
+  window.__botOAuthPort = 47789;
+  window.__botVersion = "dev";
+  window.__botNative = {
+    storage: { local: ${JSON.stringify(seed(key))}, session: {} },
+    calls,
+    async call(op, payload) {
+      calls.push([op, payload]);
+      if (op === "browserOp") return { ok: true, data: { echo: payload.op } };
+      if (op === "chromeTabs") return [];
+      return {};
+    },
+  };
+})();`;
+}

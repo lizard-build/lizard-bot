@@ -30,9 +30,10 @@ for s in 16 32 128 256 512; do
 done
 iconutil -c icns "$SET" -o "$APP/Contents/Resources/AppIcon.icns"
 
-# Geist (SIL OFL, the brand face) and the lizard mark the views draw.
-cp -R Resources/Fonts "$APP/Contents/Resources/Fonts"
-cp Resources/LizardLogo.png "$APP/Contents/Resources/LizardLogo.png"
+# The window shows Lizard Studio's own chat panel (Web/studio, synced by scripts/sync-studio.sh)
+# with Lizard Bot's worker and chrome.* (Web/bot). Web/test stays out.
+mkdir -p "$APP/Contents/Resources/Web"
+cp -R Web/bot Web/studio "$APP/Contents/Resources/Web/"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

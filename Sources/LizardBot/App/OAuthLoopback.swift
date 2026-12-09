@@ -9,58 +9,53 @@ import StudioCore
 enum OAuthLoopback {
     static let ports: [UInt16] = [47789, 47790, 47791]
 
-    static func signIn() async throws -> LizardCredentials {
-        let verifier = PKCE.randomText()
-        let state = PKCE.randomText(bytes: 16)
-        let (listener, port) = try await listen()
-        defer { listener.cancel() }
-        let redirect = "http://127.0.0.1:\(port)/callback"
-        let url = PKCE.authorizeURL(redirect: redirect, state: state, challenge: PKCE.challenge(for: verifier))
-        await MainActor.run { _ = NSWorkspace.shared.open(url) }
-
-        let query = try await waitForCallback(listener)
-        if let error = query["error"] {
-            throw LizardError(error == "access_denied" ? "Sign-in was cancelled." : (query["error_description"] ?? error), code: "SIGNED_OUT")
-        }
-        guard query["state"] == state, let code = query["code"] else {
-            throw LizardError("The sign-in answer did not match. Try again.", code: "SIGNED_OUT")
-        }
-        let token = try await LizardAuth.tokenRequest([
-            "grant_type": "authorization_code", "code": code, "redirect_uri": redirect,
-            "client_id": LizardAuth.clientId, "code_verifier": verifier,
-        ])
-        return LizardCredentials(kind: .oauth, accessToken: token.accessToken, refreshToken: token.refreshToken,
-                                 expiresAt: Date().addingTimeInterval(token.expiresIn))
-    }
-
-    private static func listen() async throws -> (NWListener, UInt16) {
+    /// The first of the registered ports nothing listens on now.
+    static func freePort() -> UInt16? {
         for port in ports {
-            let params = NWParameters.tcp
-            params.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!)
-            params.allowLocalEndpointReuse = true
-            guard let listener = try? NWListener(using: params) else { continue }
-            let ready: Bool = await withCheckedContinuation { cont in
-                let once = Once()
-                listener.stateUpdateHandler = { state in
-                    switch state {
-                    case .ready: if once.claim() { cont.resume(returning: true) }
-                    case .failed, .cancelled: if once.claim() { cont.resume(returning: false) }
-                    default: break
-                    }
-                }
-                listener.newConnectionHandler = { $0.cancel() }
-                listener.start(queue: .global())
-            }
-            if ready { return (listener, port) }
-            listener.cancel()
+            let fd = socket(AF_INET, SOCK_STREAM, 0)
+            guard fd >= 0 else { continue }
+            defer { close(fd) }
+            var addr = sockaddr_in()
+            addr.sin_family = sa_family_t(AF_INET)
+            addr.sin_port = port.bigEndian
+            addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+            let ok = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+            if ok == 0 { return port }
         }
-        throw LizardError("Ports \(ports.map(String.init).joined(separator: ", ")) are busy; close what uses them and try again.", code: "SIGNED_OUT")
+        return nil
     }
 
-    /// The first GET /callback: its query, after a page that says the tab can close.
-    private static func waitForCallback(_ listener: NWListener) async throws -> [String: String] {
+    /// A listener on 127.0.0.1:port, ready.
+    static func listen(port: UInt16) async throws -> NWListener {
+        let params = NWParameters.tcp
+        params.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!)
+        params.allowLocalEndpointReuse = true
+        guard let listener = try? NWListener(using: params) else {
+            throw LizardError("Port \(port) is busy; close what uses it and try again.", code: "SIGNED_OUT")
+        }
+        let ready: Bool = await withCheckedContinuation { cont in
+            let once = Once()
+            listener.stateUpdateHandler = { state in
+                switch state {
+                case .ready: if once.claim() { cont.resume(returning: true) }
+                case .failed, .cancelled: if once.claim() { cont.resume(returning: false) }
+                default: break
+                }
+            }
+            listener.newConnectionHandler = { $0.cancel() }
+            listener.start(queue: .global())
+        }
+        guard ready else {
+            listener.cancel()
+            throw LizardError("Port \(port) is busy; close what uses it and try again.", code: "SIGNED_OUT")
+        }
+        return listener
+    }
+
+    /// The first GET /callback: its path and query, after a page that says the tab can close.
+    static func waitForCallback(_ listener: NWListener) async throws -> String {
         let once = Once()
-        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<[String: String], Error>) in
+        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<String, Error>) in
             DispatchQueue.global().asyncAfter(deadline: .now() + 300) {
                 if once.claim() { cont.resume(throwing: LizardError("Sign-in took too long. Try again.", code: "SIGNED_OUT")) }
             }
@@ -79,9 +74,7 @@ enum OAuthLoopback {
                     let body = "<!doctype html><meta charset=utf-8><title>Lizard Bot</title><body style=\"font:16px -apple-system;padding:48px;text-align:center\"><h2>Signed in</h2><p>You can close this tab and go back to Lizard Bot.</p>"
                     let response = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n" + body
                     conn.send(content: Data(response.utf8), completion: .contentProcessed { _ in conn.cancel() })
-                    var query: [String: String] = [:]
-                    for item in URLComponents(string: "http://127.0.0.1" + target)?.queryItems ?? [] { query[item.name] = item.value ?? "" }
-                    if once.claim() { cont.resume(returning: query) }
+                    if once.claim() { cont.resume(returning: target) }
                 }
             }
         }

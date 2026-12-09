@@ -289,6 +289,8 @@ public final class CloudSetup: @unchecked Sendable {
         }
         for d in .claude .config .ssh .local; do keep "$d" dir; done
         for f in .claude.json .gitconfig; do keep "$f" file; done
+        # Kept only once the volume has them (moved in from Lizard Studio, say): toolchains, npm, shell history.
+        for x in .cargo .rustup .npm .npmrc .bash_history .codex; do if [ -e "$B/home/$x" ]; then keep "$x" dir; fi; done
         node -e 'const fs=require("fs"),f=process.argv[1];let j={};try{j=JSON.parse(fs.readFileSync(f,"utf8")||"{}")}catch{}
           j.hasCompletedOnboarding=true;j.bypassPermissionsModeAccepted=true;j.projects=j.projects||{};
           j.projects["/workspace"]={...(j.projects["/workspace"]||{}),hasTrustDialogAccepted:true};

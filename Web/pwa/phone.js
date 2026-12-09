@@ -133,6 +133,54 @@
   }
   window.__botPhone = { openChat, toast };
 
+  // The header's right side, as ChatGPT's: one glass pill with new chat and ⋯. ⋯ opens the chat's
+  // settings: the panel's own permission mode, model, effort and usage controls, moved there
+  // from the composer (moving keeps chat.js's hold on them), each on a labelled row.
+  const MORE = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>';
+  function settingsSheet() {
+    const newChat = document.getElementById("new-chat-btn");
+    const mode = document.getElementById("mode-btn");
+    const model = document.querySelector(".composer-toolbar > .model-picker:not(.effort-picker)");
+    const effort = document.getElementById("effort-picker");
+    const usage = document.querySelector(".usage-picker");
+    if (!newChat || !mode || !model || !effort || !usage || document.querySelector(".phone-sheet")) return;
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "phone-more";
+    more.innerHTML = MORE;
+    more.setAttribute("aria-label", "Chat settings");
+    const pill = document.createElement("div");
+    pill.className = "phone-pill";
+    newChat.replaceWith(pill);
+    pill.append(newChat, more);
+
+    const sheet = document.createElement("div");
+    sheet.className = "phone-sheet";
+    sheet.hidden = true;
+    sheet.setAttribute("role", "dialog");
+    sheet.setAttribute("aria-label", "Chat settings");
+    const row = (label, ...nodes) => {
+      const r = document.createElement("div");
+      r.className = "phone-sheet-row";
+      const l = document.createElement("span");
+      l.className = "phone-sheet-label";
+      l.textContent = label;
+      r.append(l, ...nodes);
+      sheet.appendChild(r);
+    };
+    row("Permissions", mode, document.getElementById("mode-menu") || "");
+    row("Model", model);
+    row("Effort", effort);
+    row("Usage", usage);
+    document.body.appendChild(sheet);
+    const close = () => { sheet.hidden = true; };
+    more.addEventListener("click", (e) => { e.stopPropagation(); sheet.hidden = !sheet.hidden; });
+    document.addEventListener("pointerdown", (e) => {
+      if (!sheet.hidden && !sheet.contains(e.target) && !more.contains(e.target)) close();
+    }, true);
+    addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+  }
+
   // What this phone does with the page's size, measured twice per launch and sent to /pwa/diag
   // (the server keeps those requests in a file only DIAG_TOKEN reads, Web/pwa/Caddyfile): iOS
   // changes how Home Screen apps are sized, and nobody here holds the phone. Sizes, the status
@@ -169,8 +217,8 @@
   // chat.js builds the panel after load: dress it once its parts are there.
   const watch = new MutationObserver(() => dress());
   function dress() {
-    headerIcons(); newChatRow(); notifyRow();
-    if (document.querySelector(".phone-new-chat") && document.querySelector(".phone-notify") && document.getElementById("new-chat-btn")?.dataset.phone) watch.disconnect();
+    headerIcons(); newChatRow(); notifyRow(); settingsSheet();
+    if (document.querySelector(".phone-new-chat") && document.querySelector(".phone-notify") && document.getElementById("new-chat-btn")?.dataset.phone && document.querySelector(".phone-sheet")) watch.disconnect();
   }
   watch.observe(document.body, { childList: true, subtree: true });
   addEventListener("load", () => { dress(); installHint(); });

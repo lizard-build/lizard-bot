@@ -9,10 +9,11 @@
     <meta name="color-scheme" content="dark light" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <!-- "default", never "black-translucent": under a translucent status bar iOS 26 blurs the top
-         of the app (its Liquid Glass edge effect) and starts it a status bar short. iOS keeps the
-         value from when the icon was added: an icon added before needs adding again. -->
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <!-- Translucent, as the ChatGPT app: the chat runs under the status bar, which iOS 26 blurs
+         (its Liquid Glass edge effect), and the round buttons float over it. phone.css grows the
+         root by the status bar, which iOS otherwise leaves off the bottom. iOS keeps this value
+         from when the icon was added. -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Lizard Bot" />
     <meta name="format-detection" content="telephone=no" />
     <link rel="manifest" href="/manifest.webmanifest" />

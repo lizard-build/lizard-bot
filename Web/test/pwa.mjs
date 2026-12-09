@@ -144,11 +144,11 @@ ws.onmessage = (e) => {
 await new Promise((r) => (ws.onopen = r));
 await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Log.enable");
 // An iPhone 15/16 Pro with the app's opaque status bar: the page starts under it (852 - 54 pt).
-const W = Number(flag("--width", 393)), H = Number(flag("--height", 798));
+const W = Number(flag("--width", 390)), H = Number(flag("--height", 844));
 await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 3, mobile: true });
 await cdp("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
 await cdp("Emulation.setUserAgentOverride", { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1", platform: "iPhone" });
-await cdp("Emulation.setSafeAreaInsetsOverride", { insets: { top: 0, bottom: 34, left: 0, right: 0 } }).catch(() => log.push("[note] no safe-area override in this Chrome"));
+await cdp("Emulation.setSafeAreaInsetsOverride", { insets: { top: 47, bottom: 34, left: 0, right: 0 } }).catch(() => log.push("[note] no safe-area override in this Chrome"));
 await cdp("Fetch.enable", { patterns: [{ urlPattern: "https://lizard.build/oauth/authorize*", requestStage: "Request" }] });
 await cdp("Page.addScriptToEvaluateOnNewDocument", { source: pageScript });
 // A fresh origin each run: no storage left from the last one.
@@ -292,6 +292,18 @@ const scenarios = {
       await waitFor(`document.body.innerText.includes("hello")`, 15000);
       await sleep(800);
       return await screenshot("tool-ran");
+    });
+    await step("⋯ holds the chat's settings, and the model menu opens from it", async () => {
+      await tap(`document.querySelector(".phone-more")`);
+      await waitFor(`!document.querySelector(".phone-sheet").hidden`, 5000);
+      const rows = await evaluate(`[...document.querySelectorAll(".phone-sheet-label")].map((e) => e.textContent).join(", ")`);
+      await tap(`document.getElementById("model-btn")`);
+      await waitFor(`!document.getElementById("model-menu").classList.contains("hidden")`, 5000);
+      await sleep(400);
+      await screenshot("settings-sheet");
+      await tap(`document.querySelector(".composer-input")`);
+      await waitFor(`document.querySelector(".phone-sheet").hidden`, 5000);
+      return rows;
     });
     await step("the chat list opens over the chat", async () => {
       await tap(`document.getElementById("menu-btn")`);

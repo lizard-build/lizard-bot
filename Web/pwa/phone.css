@@ -44,16 +44,34 @@ body.lizard-phone {
 .lizard-phone textarea,
 .lizard-phone select { font-size: 16px; }
 
-/* ---- header: menu, the chat's title, new chat ------------------------------------------- */
+/* ---- header: two round buttons floating over the chat ------------------------------------
+   As ChatGPT's: no bar and no title, the chat scrolls under the buttons and the status bar. */
+body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its own on :root */
 .lizard-phone .chat-subbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 6;
+  justify-content: space-between;
   align-items: center;
-  gap: 4px;
   min-height: 48px;
-  padding: calc(var(--phone-top) + 8px) 6px 6px;
-  background: var(--bg-primary);
+  padding: calc(var(--phone-top) + 6px) 14px 6px;
+  background: none;
   box-shadow: none;
+  pointer-events: none;
 }
-.lizard-phone .chat-subbar { padding-left: 12px; padding-right: 12px; }
+.lizard-phone .chat-subbar .subbar-actions { pointer-events: auto; }
+/* A soft fade behind the buttons, so text passing under them stays out of their way. */
+.lizard-phone .chat-subbar::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 -18px 0;
+  z-index: -1;
+  background: linear-gradient(#000 calc(var(--phone-top) * 0.6), rgba(0, 0, 0, 0.75) 60%, rgba(0, 0, 0, 0));
+  pointer-events: none;
+}
+.lizard-phone .chat-tabs { display: none; }
 /* Round buttons that float on the black, as ChatGPT's. */
 .lizard-phone .subbar-actions .icon-btn {
   width: 44px;
@@ -89,7 +107,7 @@ body.lizard-phone {
 
 /* ---- the chat ---------------------------------------------------------------------------- */
 .lizard-phone .chat-messages {
-  padding: 12px 16px 28px;
+  padding: calc(var(--phone-top) + 70px) 16px 28px;
   gap: 20px;
 }
 .lizard-phone .md { font-size: 16px; line-height: 1.6; }
@@ -353,3 +371,150 @@ body.lizard-phone {
 }
 .lizard-phone .cloud-ob-actions .cloud-btn svg { width: 20px; height: 20px; }
 .lizard-phone .cloud-ob-actions .cloud-link { font-size: 15px; padding: 10px; }
+
+/* ---- Liquid Glass, as the ChatGPT app -------------------------------------------------------
+   The header's buttons and the composer are glass over the chat: the chat runs under them and
+   shows through, blurred. The composer floats on the chat's bottom edge instead of below it. */
+.lizard-phone {
+  --glass: rgba(38, 38, 40, 0.55);
+  --glass-line: rgba(255, 255, 255, 0.12);
+  --glass-shine: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.lizard-phone .subbar-actions .icon-btn,
+.lizard-phone .phone-pill,
+.lizard-phone .composer-box {
+  border: 1px solid var(--glass-line);
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(22px) saturate(170%);
+  backdrop-filter: blur(22px) saturate(170%);
+  box-shadow: var(--glass-shine);
+}
+/* No fade bands at the chat's edges: the glass and the status bar's own blur do that. */
+.lizard-phone .chat-stack::before,
+.lizard-phone .chat-stack::after { display: none; }
+.lizard-phone .chat-subbar::before { display: none; }
+/* New chat and the chat's settings (⋯) share one pill on the right. */
+.lizard-phone .phone-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 44px;
+  padding: 0 4px;
+  border-radius: 22px;
+}
+.lizard-phone .phone-pill .icon-btn,
+.lizard-phone .phone-pill .phone-more {
+  width: 42px;
+  height: 42px;
+  border: 0 !important;
+  border-radius: 21px;
+  background: none !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  color: var(--text-primary);
+}
+.lizard-phone .phone-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  appearance: none;
+}
+.lizard-phone .phone-more svg { width: 22px; height: 22px; }
+
+.lizard-phone .chat-shell { position: relative; }
+.lizard-phone .composer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
+  background: none;
+}
+.lizard-phone .chat-messages { padding-bottom: calc(var(--phone-bottom) + 120px); }
+/* One row, as ChatGPT's: + | the text | send. The chat's settings live behind ⋯. */
+.lizard-phone .composer-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 6px;
+  border-radius: 28px;
+}
+.lizard-phone .composer-box > .context-chips,
+.lizard-phone .composer-box > .attach-thumbs { flex: 0 0 100%; order: -1; }
+.lizard-phone .composer-toolbar { display: contents; }
+.lizard-phone .composer-spacer { display: none; }
+.lizard-phone .attach-file-btn { order: 1; width: 42px !important; height: 42px !important; border-radius: 21px !important; }
+.lizard-phone .composer-input-wrap { order: 2; flex: 1 1 0; min-width: 0; width: auto; }
+.lizard-phone .composer-input { padding: 10px 6px; }
+.lizard-phone .send-btn { order: 3; width: 38px; height: 38px; margin: 2px; }
+.lizard-phone .composer-box > .mode-btn,
+.lizard-phone .composer-toolbar > .mode-btn,
+.lizard-phone .composer-toolbar > .model-picker,
+.lizard-phone .composer-toolbar > .usage-picker { display: none; }
+.lizard-phone .chat-setup > button {
+  border: 1px solid var(--glass-line);
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(22px);
+  backdrop-filter: blur(22px);
+}
+
+/* ---- ⋯: the chat's settings (permission mode, model, effort, usage) -------------------------
+   The panel's own controls, moved here: their menus open below them. */
+.phone-sheet {
+  position: fixed;
+  top: calc(var(--phone-top) + 58px);
+  right: 12px;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: min(300px, calc(100vw - 24px));
+  padding: 8px;
+  border: 1px solid var(--glass-line);
+  border-radius: 22px;
+  background: rgba(30, 30, 32, 0.78);
+  -webkit-backdrop-filter: blur(28px) saturate(170%);
+  backdrop-filter: blur(28px) saturate(170%);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  transform-origin: top right;
+  animation: menu-in 0.25s cubic-bezier(0.22, 1.12, 0.36, 1);
+}
+.phone-sheet[hidden] { display: none; }
+.phone-sheet-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 46px;
+  padding: 0 6px 0 12px;
+  border-radius: 14px;
+  color: var(--text-primary);
+  font-size: 16px;
+}
+.phone-sheet-row > .phone-sheet-label { color: var(--text-secondary); }
+.phone-sheet .mode-btn,
+.phone-sheet .model-btn,
+.phone-sheet .usage-btn { min-height: 36px; font-size: 15px; }
+.phone-sheet { max-height: calc(100% - var(--phone-top) - 80px); overflow-y: auto; }
+.phone-sheet-row { flex-wrap: wrap; }
+/* A control's menu opens in place, under its row, and pushes the rows below down. */
+.phone-sheet .model-picker,
+.phone-sheet .usage-picker { display: contents; }
+.phone-sheet .model-menu,
+.phone-sheet .effort-menu,
+.phone-sheet .usage-menu,
+.phone-sheet .mode-menu {
+  position: static;
+  flex: 0 0 100%;
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  margin: 4px 0 8px;
+  transform: none;
+  box-shadow: none;
+}
+.phone-sheet .pop::before,
+.phone-sheet .pop::after { display: none; }

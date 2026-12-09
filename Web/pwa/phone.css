@@ -556,3 +556,20 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
+
+/* ---- no hover on a phone ---------------------------------------------------------------------
+   iOS spends a first tap on :hover when hover changes what shows, so a chat in the list took two
+   taps to open. A row stays as it is under a finger: the time on the others, rename and close on
+   the open one. What a mouse reveals by hovering (a reply's copy and its other buttons, a code
+   block's copy) always shows. */
+.lizard-phone .chat-menu-item:not(.active):is(:hover, :focus-within) .chat-menu-time { display: inline; }
+.lizard-phone .chat-menu-item:not(.active):is(:hover, :focus-within) .chat-menu-del,
+.lizard-phone .chat-menu-item:not(.active):is(:hover, :focus-within) .chat-menu-rename { display: none; }
+.lizard-phone .chat-menu-item:hover { background: none; }
+.lizard-phone .chat-menu-item.active,
+.lizard-phone .chat-menu-item.active:hover { background: rgba(255, 255, 255, 0.07); }
+.lizard-phone .chat-menu-item:active { background: rgba(255, 255, 255, 0.07); }
+.lizard-phone .msg-footer { opacity: 1; pointer-events: auto; margin-top: 0; gap: 6px; }
+.lizard-phone .msg-action { width: 34px; height: 34px; border-radius: 10px; }
+.lizard-phone .msg-action svg { width: 17px; height: 17px; }
+.lizard-phone .code-copy { opacity: 1; }

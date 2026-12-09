@@ -305,6 +305,13 @@ const scenarios = {
       await waitFor(`document.querySelector(".phone-sheet").hidden`, 5000);
       return rows;
     });
+    await step("a reply's copy button shows without hover", async () => {
+      // The fake claude's replies get no footer: check the rule on one put in a reply.
+      const o = await evaluate(`(() => { const m = document.querySelector(".msg-assistant"); const f = document.createElement("div"); f.className = "msg-footer";
+        m.appendChild(f); const v = getComputedStyle(f).opacity; f.remove(); return v; })()`);
+      if (o !== "1") throw new Error("opacity " + o);
+      return o;
+    });
     await step("the chat list opens over the chat", async () => {
       await tap(`document.getElementById("menu-btn")`);
       await sleep(500);

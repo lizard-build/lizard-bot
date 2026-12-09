@@ -371,10 +371,10 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
    what is under the edge (refraction) needs an SVG filter in backdrop-filter, which Safari does
    not run, so there is none here. The composer floats on the chat's bottom edge. */
 .lizard-phone {
-  --glass: rgba(24, 24, 26, 0.38);
+  --glass: rgba(60, 60, 64, 0.55);
   --glass-blur: blur(1.5px) saturate(160%);
   --glass-line: rgba(255, 255, 255, 0.12);
-  --glass-rim: linear-gradient(150deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.1) 28%, rgba(255, 255, 255, 0.05) 62%, rgba(255, 255, 255, 0.3));
+  --glass-rim: linear-gradient(150deg, rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0.07) 28%, rgba(255, 255, 255, 0.035) 62%, rgba(255, 255, 255, 0.2));
   --glass-shine: inset 0 1px 1px rgba(255, 255, 255, 0.14), inset 0 -1px 1px rgba(255, 255, 255, 0.06), inset 0 0 10px rgba(255, 255, 255, 0.06), 0 6px 22px rgba(0, 0, 0, 0.28);
 }
 .lizard-phone .subbar-actions .icon-btn,

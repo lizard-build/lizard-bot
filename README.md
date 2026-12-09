@@ -4,15 +4,16 @@
 
 A Mac app for Claude Code chats that run in your own sandbox on Lizard (lizard.build), with tools that act on your Mac and its Chrome. Claude keeps working while the laptop sleeps; when you let it, it runs shell commands and AppleScript, sees the screen, clicks and types, copies files both ways and drives Chrome.
 
-- One window for chats, plus quick ask: press ⌥Space anywhere for a floating prompt.
-- Nothing runs on your Mac but the app, and nothing listens there: the app dials out to the sandbox.
+- The window is Lizard Studio's own chat panel: the same chats, history, rewind, slash commands, bash mode, git, settings and cloud screens as the Chrome extension.
+- ⌥Space anywhere brings the window up.
+- Nothing runs on your Mac but the app, and nothing listens there except the sign-in redirect on 127.0.0.1 while you sign in: the app dials out to the sandbox.
 
 ## First run
 
 1. Unzip and move **Lizard Bot** to Applications. The app is signed ad hoc, not notarized, so macOS blocks the first launch: open it once, then go to System Settings → Privacy & Security and click **Open Anyway**. Or run `xattr -dr com.apple.quarantine "/Applications/Lizard Bot.app"`.
-2. Sign in with Lizard, or with an API key from lizard.build → Settings → API keys.
-3. The app finds or creates your sandbox (workspace and project "Lizard Bot", a Medium sandbox with a 50 GB volume), installs the host and connects. A sandbox it has to wake takes about 10 seconds.
-4. The first chat asks you to sign in to Claude in the sandbox, once.
+2. Sign in with Lizard in the window, then pick a sandbox size.
+3. The app finds or creates your sandbox (workspace and project "Lizard Bot", a 50 GB volume), installs the host and connects; the window shows each step. A sandbox it has to wake takes about 10 seconds.
+4. Claude in the sandbox signs in with the login you connect on the "Lizard Bot" project's Agents page on lizard.build. Or sign in from the card the first chat shows, once.
 5. For Chrome: View → Developer → **Allow JavaScript from Apple Events**, once.
 
 macOS asks for Accessibility (mouse and keyboard), Screen Recording (screenshots) and Automation (AppleScript) the first time a tool needs them.
@@ -20,19 +21,20 @@ macOS asks for Accessibility (mouse and keyboard), Screen Recording (screenshots
 ## How it works
 
 ```
-Lizard Bot.app (Swift) ──wss /bot──► lizard-bot-host serve (Rust, port 8790)
-  runs mac_* and browser_*                │            │
-  ops on this Mac                         ▼            ▼
-                                 claude (one per chat)  unix socket
-                                         │                 ▲
-                                         └─ starts ── lizard-bot-host mcp --toolset mac|browser
+Lizard Bot.app ─ web view: Lizard Studio's panel ──wss /bot──► lizard-bot-host serve (Rust, port 8790)
+  (Swift)        + Web/bot (chrome.*, worker)                     │            │
+  runs mac_* and browser_* ops on this Mac                         ▼            ▼
+                                                          claude (one per chat)  unix socket
+                                                                  │                 ▲
+                                                                  └─ starts ── lizard-bot-host mcp --toolset mac|browser
 ```
 
-Two halves, both in this repository:
+Three parts, all in this repository:
 
-- **The app** (`Sources/`, Swift with SwiftUI and AppKit). `StudioCore` holds the protocol, the chat model and the Lizard API and builds on Linux too; `LizardBot` is the Mac app.
-- **The host** (`host/`, Rust with tokio and axum). One static binary, about 1.5 MB, that the app installs in the sandbox (`/workspace/.lizard-bot`) from the release of its own version:
-  - `serve`: the WebSocket for the app (`/bot?k=<key>`, one client at a time), one `claude` process per chat driven with stream-json, Claude's permission asks, a replay of the running turn for an app that reconnects, history from Claude's session files, Claude sign-in, the model list, cloud folders and git clone. It pauses the sandbox after 30 idle minutes and keeps a two-hour "pause, never delete" lifetime.
+- **The panel** (`Web/`). `Web/studio` is Lizard Studio's own chat panel and its worker scripts (`cloud.js`, `session-runtime.js`, `prefs-sync.js`), copied from lizard-build/lizard-studio by `scripts/sync-studio.sh` (`STUDIO_COMMIT` says which commit). `Web/bot` gives them what Chrome gives an extension: `shim.js` (the `chrome.*` calls), `worker.js` (what the extension's background script does for a chat) and `config.js` (the Lizard Bot cloud for `cloud.js`: its project, volume, image, host and port).
+- **The app** (`Sources/`, Swift). `LizardBot/Web` shows the panel (`lizard-bot://app/`) and answers it: storage (the Lizard sign-in in the Keychain), links, the sign-in redirect, and the Mac and Chrome tools (`LizardBot/Device`). `StudioCore` keeps the setup script and builds on Linux too.
+- **The host** (`host/`, Rust with tokio and axum). One static binary that the app installs in the sandbox (`/workspace/.lizard-bot`) from the release of its own version. It speaks Lizard Studio's host protocol:
+  - `serve`: the WebSocket for the app (`/bot?k=<key>`, one client at a time); one `claude` per chat with stream-json and Studio's arguments; permission asks; every chat's frames since its last prompt replayed to an app that reconnects; history in pages; rewind; slash commands, skills and plugins; bash mode and background shells; git branches and diffs; CLAUDE.md, hooks, MCP and plugin settings; the cloud's folders, files and stats; Remote Control; Claude sign-in and the agent logins from the Lizard project's Agents page. It pauses the sandbox after 30 idle minutes and keeps a two-hour "pause, never delete" lifetime.
   - `mcp`: the MCP servers `mac` and `browser` that Claude starts for each chat. A tool call goes to the daemon over a Unix socket, then to the app as a `browser` frame (`mac_<tool>` or a browser op); file copies move in chunks.
 
 The sandbox starts from the `lizard-bot` template where the region has it: Chrome, Node, Python with uv, Rust, Claude Code, Codex, Gemini CLI, Grok and the host come with it, and the app copies that host instead of downloading it when the versions match. Until then the app uses a snapshot named `lizard-bot` from your account, if you made one, else the `claude` template.
@@ -56,8 +58,8 @@ When the app is not connected, these tools fail at once with a clear error and C
 
 ## Safety
 
-- Settings → Mac picks the rule: ask every time (default), ask only before actions, allow everything, or off.
-- An ask in the chat shows what will run: Allow, Allow for this chat, or Deny. When you already allowed the call in Claude's own ask, the app does not ask again. Copying a file from the Mac to the cloud always asks.
+- Claude's own permission card in the chat asks before a Mac tool runs. In modes where Claude does not ask (Auto, bypass), the app asks instead, as Lizard Bot → Settings (⌘,) → Mac says: ask every time (default), ask only before actions, allow everything, or off.
+- The app's ask offers Allow, Allow for this chat, or Don't allow. A call you already allowed in Claude's card runs without a second ask.
 - An ask with no answer is refused after about three minutes.
 - The sandbox sits in a workspace of its own, so no teammate can run commands in the box that reaches your Mac. The host's port needs Lizard's port token and the host's key; the MCP socket needs a token only Claude's MCP servers get.
 
@@ -66,7 +68,8 @@ When the app is not connected, these tools fail at once with a clear error and C
 The app, on macOS 14 or later with Xcode 16:
 
 ```sh
-swift test                    # StudioCore: protocol, transcript, PKCE, setup script
+bash scripts/sync-studio.sh ../lizard-studio   # after a change in Lizard Studio's panel
+swift test                    # StudioCore: setup script and the rest
 bash scripts/bundle.sh 0.1.0  # dist/Lizard Bot.app and dist/Lizard-Bot.zip
 ```
 
@@ -78,14 +81,19 @@ cargo test
 cargo build --release --target x86_64-unknown-linux-musl
 ```
 
-Try a host by hand: put a key in a folder, run `lizard-bot-host serve --port 8790 --state <folder>`, and point `LiveBridgeTests` at it with `STUDIO_TEST_BRIDGE=ws://127.0.0.1:8790/bot?k=<key>` and `STUDIO_TEST_CWD=<folder for the chat>`: it runs a real chat with Claude and a Mac tool, then reads the history back.
+The panel test runs Lizard Studio's panel with Lizard Bot's worker against a local host and a fake `claude` (`Web/test/fake-claude.mjs`): it opens the panel, sends a prompt, opens the folder menu and the slash menu, runs a bash command, answers a permission ask and reloads in the middle of a reply. In Chrome (any Chrome with `--remote-debugging-port=9333`):
 
-The Build workflow does all of this on every push, takes screenshots of the app on the macOS runner (the `screenshot` artifact; `--demo` shows sample chats without signing in), and a push to `main` publishes release `v0.1.<run>` with both halves.
+```sh
+(cd host && cargo build)
+node Web/test/run.mjs chat      # also: reload, inapp
+```
+
+On a Mac the same steps run inside the app (`Web/test/in-app.mjs`, `LIZARD_BOT_PANEL_TEST`). The Build workflow runs both on every push (artifacts `panel-chrome` and `panel-mac`, with pictures), and a push to `main` publishes release `v0.1.<run>` with the app and the host.
 
 ## Not built yet
 
 - Developer ID signing, notarization and auto-update.
-- Console and network logs, dialogs and file uploads in Chrome.
+- Console and network logs, dialogs and file uploads in Chrome (the app drives Chrome through AppleScript).
 - More than one Mac connected at once (the newer one takes over).
 
 ## License

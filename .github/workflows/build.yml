@@ -68,8 +68,10 @@ jobs:
       # Lizard Studio's panel with Lizard Bot's worker, against lizard-bot-host and the fake claude.
       - name: Panel test
         run: |
+          node Web/test/run.mjs signedout --out dist/web-signedout
           node Web/test/run.mjs chat --out dist/web-chat
           node Web/test/run.mjs reload --out dist/web-reload
+          node Web/test/run.mjs claudemd --out dist/web-claudemd
           node Web/test/run.mjs chatgpt --out dist/web-chatgpt
           node Web/test/run.mjs inapp --out dist/web-inapp
 

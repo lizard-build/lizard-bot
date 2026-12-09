@@ -14,6 +14,8 @@
     client: "mac",
     cloudOnly: true,
     hostLabel: "Lizard Bot host",
+    browserLabel: "Cloud chats can use Chrome on this Mac",
+    signInText: "Sign in with Lizard to run your chats. A Lizard sandbox runs the agent; it works on this Mac and in its Chrome when you let it, and keeps working while your laptop sleeps.",
     // lizardStudio=host lets Lizard write the project's agent logins into it (POST /api/studio/agent-env):
     // Claude in the sandbox is signed in from the project's Agents page, as in Lizard Studio.
     metadata: { lizardStudio: "host", lizardBot: "host" },

@@ -56,7 +56,7 @@ for (let i = 0; i < 50; i++) { try { if ((await fetch(`http://127.0.0.1:${HOST_P
 
 // ---- what the app gives the page (window.__botNative), and Lizard's API --------------------
 const { nativeMock, lizardMock } = await import("./mock.mjs");
-let pageScript = nativeMock(KEY) + "\n" + lizardMock(HOST_PORT);
+let pageScript = nativeMock(KEY, { signedOut: scenario === "signedout" }) + "\n" + lizardMock(HOST_PORT);
 // --live <setup script> <key file>: the real Lizard. cloud.js signs in with the key in the file,
 // sets up a sandbox in project "Lizard Bot" on a volume of its own (bot-test, so the user's
 // bot-data stays free) and connects to the host the setup script installs. The script is
@@ -64,12 +64,18 @@ let pageScript = nativeMock(KEY) + "\n" + lizardMock(HOST_PORT);
 const live = flag("--live", null);
 if (live) {
   const script = readFileSync(live, "utf8");
-  const token = readFileSync(flag("--key-file"), "utf8").trim();
+  // --key-file: an API key, or an OAuth answer ({access_token, refresh_token}) of Studio's client;
+  // agent-env takes only a sign-in, so the OAuth one is the app's real case.
+  const keyText = readFileSync(flag("--key-file"), "utf8").trim();
+  const oauth = keyText.startsWith("{") ? JSON.parse(keyText) : null;
+  const auth = oauth ? { accessToken: oauth.access_token, refreshToken: oauth.refresh_token, expiresAt: Date.now() + (oauth.expires_in || 3600) * 1000 }
+    : { accessToken: keyText };
+  const extra = flag("--state", null) ? JSON.parse(flag("--state")) : {};
   pageScript = `
 (() => {
   const script = ${JSON.stringify(script)};
   const store = (() => { try { return JSON.parse(sessionStorage.getItem("__bot_live")); } catch (_) { return null; } })()
-    || { studioCloudAuth: { accessToken: ${JSON.stringify(token)} }, studioCloud: { mode: "cloud", size: "small" } };
+    || { studioCloudAuth: ${JSON.stringify(auth)}, studioCloud: { mode: "cloud", size: "small", ...${JSON.stringify(extra)} } };
   const calls = [];
   window.__botOAuthPort = 47789;
   window.__botVersion = "live";

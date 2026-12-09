@@ -1,5 +1,59 @@
 // What the panel test does (run.mjs): each scenario drives the page and checks it.
 export default {
+  // Settings → Claude reads and writes the sandbox's CLAUDE.md through the host.
+  async claudemd({ step, evaluate, waitFor, screenshot, sleep }) {
+    await step("CLAUDE.md loads and saves", async () => {
+      await waitFor(`document.getElementById("panel-startup")?.hidden`, 20000);
+      await sleep(2500);
+      await evaluate(`document.getElementById("settings-btn").click()`);
+      await sleep(600);
+      await evaluate(`[...document.querySelectorAll("[role=tab], .settings-nav button, .settings-tabs button")].find((b) => b.textContent.trim() === "Claude").click()`);
+      await waitFor(`!document.querySelector(".settings-body, .settings")?.innerText.includes("Loading")`, 15000);
+      await screenshot("claude-md");
+      return await evaluate(`(document.querySelector("textarea.settings-editor, .settings textarea, textarea[spellcheck=false]") || {}).value ?? "no editor"`);
+    });
+  },
+  // A look at the chat list and every settings section, signed in (pictures for a person to check).
+  async tour({ step, evaluate, waitFor, screenshot, sleep }) {
+    await step("chat list", async () => {
+      await waitFor(`document.getElementById("panel-startup")?.hidden`, 20000);
+      await sleep(2500);
+      await evaluate(`document.querySelector(".chat-menu-btn, #chat-menu-btn, [title*='chats' i], [aria-label*='chats' i]")?.click()`);
+      await sleep(800);
+      return await screenshot("menu");
+    });
+    await step("settings", async () => {
+      await evaluate(`document.getElementById("settings-btn").click()`);
+      await sleep(1200);
+      await screenshot("settings");
+      const tabs = await evaluate(`[...document.querySelectorAll(".settings-nav button, .settings-tabs button, [role=tab]")].map((b) => b.textContent.trim()).filter(Boolean)`);
+      for (let i = 0; i < tabs.length; i++) {
+        await evaluate(`[...document.querySelectorAll(".settings-nav button, .settings-tabs button, [role=tab]")][${i}].click()`);
+        await sleep(700);
+        await screenshot("settings-" + tabs[i].replace(/\W+/g, "-").toLowerCase());
+      }
+      return tabs.join(", ");
+    });
+  },
+  // A first start, not signed in to Lizard: the cloud's sign-in, never the extension's install steps.
+  async signedout({ step, evaluate, waitFor, screenshot, sleep }) {
+    await step("the first screen is the cloud's sign-in", async () => {
+      await waitFor(`document.getElementById("panel-startup")?.hidden`, 20000);
+      await waitFor(`document.body.innerText.includes("Sign in with Lizard")`, 15000);
+      await sleep(1500);
+      await screenshot("signed-out");
+      const text = await evaluate(`document.body.innerText`);
+      for (const bad of ["Install extension", "Install agent", "lizard-studio-host", "Connect your agent", "this browser"]) {
+        if (text.includes(bad)) throw new Error("shows " + JSON.stringify(bad));
+      }
+      return "ok";
+    });
+    await step("Sign in with Lizard opens Lizard's sign-in page", async () => {
+      await evaluate(`[...document.querySelectorAll("button")].find((b) => b.textContent.includes("Sign in with Lizard")).click()`);
+      await waitFor(`window.__botNative.calls.some((c) => c[0] === "openURL" && String(c[1].url).startsWith("https://lizard.build/oauth/authorize"))`, 15000);
+      return await evaluate(`new URL(window.__botNative.calls.find((c) => c[0] === "openURL")[1].url).searchParams.get("redirect_uri")`);
+    });
+  },
   // The real Lizard (run.mjs --live): sign-in, sandbox, host, a chat.
   async live({ step, evaluate, waitFor, screenshot, sleep, type, key }) {
     await step("the cloud comes up", async () => {

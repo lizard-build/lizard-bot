@@ -38,7 +38,7 @@ export function lizardMock(hostPort) {
 }
 
 // A stand-in for the app's bridge (Chrome only; the real app has its own).
-export function nativeMock(key) {
+export function nativeMock(key, { signedOut = false } = {}) {
   return `
 (() => {
   const calls = [];
@@ -46,7 +46,7 @@ export function nativeMock(key) {
   window.__botVersion = "dev";
   // Kept across reloads in the page's own storage, as the app keeps it in a file.
   const saved = (area) => { try { return JSON.parse(sessionStorage.getItem("__bot_" + area)); } catch (_) { return null; } };
-  const store = { local: saved("local") || ${JSON.stringify(seed(key))}, session: saved("session") || {} };
+  const store = { local: saved("local") || ${JSON.stringify(signedOut ? {} : seed(key))}, session: saved("session") || {} };
   window.__botNative = {
     storage: JSON.parse(JSON.stringify(store)),
     calls,

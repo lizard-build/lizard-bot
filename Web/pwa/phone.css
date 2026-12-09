@@ -3,9 +3,8 @@
    chat's title and a new chat, your messages sit in bubbles on the right, Claude's reply runs
    full width, and the composer is a round box on the keyboard. Only this page loads this file.
 
-   The page fills the screen by its edges, never by a height: on a Home Screen app iOS gives
-   100vh, 100dvh and innerHeight without the status bar, and a page that size stops short of the
-   bottom. --kb is the keyboard's height (phone.js); the page's bottom edge sits on it.
+   The body fills the screen by its edges; --kb is the keyboard's height (phone.js), and the
+   body's bottom edge sits on it.
    env(safe-area-inset-*) keeps the header off the notch and the composer off the home bar. */
 
 :root {
@@ -23,6 +22,12 @@ html {
   height: 100%;
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
+}
+/* A Home Screen app added with a translucent status bar starts a status bar short of the screen
+   on iOS 26 (WebKit 301108), and draws nothing below that edge. iOS sizes the app to the root
+   element: 100vh is the whole screen, so the app grows to it (in about half a second). */
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  html { height: 100vh; }
 }
 body.lizard-phone {
   position: fixed;

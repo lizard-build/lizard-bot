@@ -125,6 +125,35 @@
   }
   window.__botPhone = { openChat, toast };
 
+  // What this phone does with the page's size, sent twice per launch to /pwa/diag (the server
+  // logs that path alone, Web/pwa/Caddyfile): iOS changes how Home Screen apps are sized, and
+  // nobody here holds the phone. Sizes and the iOS version only.
+  async function diag(at) {
+    const probe = document.createElement("div");
+    probe.style.cssText = "position:fixed;left:0;top:0;width:1px;visibility:hidden;pointer-events:none;" +
+      "height:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)";
+    document.body.appendChild(probe);
+    const h = (css) => { probe.style.height = css; return Math.round(probe.getBoundingClientRect().height); };
+    const safeTop = h("env(safe-area-inset-top)"), safeBottom = Math.round(parseFloat(getComputedStyle(probe).paddingBottom) || 0);
+    const info = {
+      at, build: (await caches?.keys?.().catch(() => []) || []).join(","),
+      bar: document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]')?.content || "",
+      standalone: matchMedia("(display-mode: standalone)").matches || !!navigator.standalone,
+      os: (/OS (\d+[_\d]*)/.exec(navigator.userAgent) || [])[1] || "",
+      screen: [screen.width, screen.height], inner: [innerWidth, innerHeight], dpr: devicePixelRatio,
+      vv: vv ? [Math.round(vv.width), Math.round(vv.height), Math.round(vv.offsetTop)] : null,
+      root: document.documentElement.clientHeight, safe: [safeTop, safeBottom],
+      vh: h("100vh"), dvh: h("100dvh"), lvh: h("100lvh"), svh: h("100svh"),
+      body: Math.round(document.body.getBoundingClientRect().bottom),
+      composer: Math.round(document.querySelector(".composer")?.getBoundingClientRect().bottom || 0),
+      kb: getComputedStyle(root).getPropertyValue("--kb").trim(),
+    };
+    probe.remove();
+    fetch("/pwa/diag?d=" + encodeURIComponent(JSON.stringify(info)), { cache: "no-store" }).catch(() => {});
+  }
+  addEventListener("load", () => { setTimeout(() => diag("0.4s"), 400); setTimeout(() => diag("2s"), 2000); });
+  if (document.readyState === "complete") { setTimeout(() => diag("0.4s"), 400); setTimeout(() => diag("2s"), 2000); }
+
   // chat.js builds the panel after load: dress it once its parts are there.
   const watch = new MutationObserver(() => dress());
   function dress() {

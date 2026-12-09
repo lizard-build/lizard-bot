@@ -9,9 +9,10 @@
     <meta name="color-scheme" content="dark light" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <!-- An opaque status bar: under a translucent one iOS starts the page behind it, gives its
-         height without it (a gap at the bottom), and blurs what sits just under it. -->
-    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+    <!-- "default", never "black-translucent": under a translucent status bar iOS 26 blurs the top
+         of the app (its Liquid Glass edge effect) and starts it a status bar short. iOS keeps the
+         value from when the icon was added: an icon added before needs adding again. -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Lizard Bot" />
     <meta name="format-detection" content="telephone=no" />
     <link rel="manifest" href="/manifest.webmanifest" />

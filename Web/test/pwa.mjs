@@ -363,6 +363,15 @@ const scenarios = {
       if (focused === "composer-input") throw new Error("the composer kept focus");
       return "last message " + gap + " px above the composer; a scroll keeps the keyboard, a tap puts it away";
     });
+    await step("a queued message keeps its text on one line; Steer and cancel sit under it", async () => {
+      const r = await evaluate(`(() => { const m = document.querySelector(".chat-messages:not(.hidden)"); const d = document.createElement("div");
+        d.className = "msg msg-user queued has-steer phone-test"; d.innerHTML = '<div class="bubble"><div class="md"><p>queued one</p></div></div><div class="queued-tag"><button class="queued-steer"><span class="queued-steer-label">Steer</span></button><button class="queued-cancel">x</button></div>';
+        m.appendChild(d); const b = d.querySelector(".bubble").getBoundingClientRect(), t = d.querySelector(".queued-tag").getBoundingClientRect(), p = d.querySelector("p").getBoundingClientRect();
+        const lineH = parseFloat(getComputedStyle(d.querySelector("p")).lineHeight); d.remove();
+        return { lines: Math.round(p.height / lineH), under: t.top >= b.bottom - 1, shown: true }; })()`);
+      if (r.lines !== 1 || !r.under) throw new Error(JSON.stringify(r));
+      return JSON.stringify(r);
+    });
     await step("a reply's copy button shows without hover", async () => {
       // The fake claude's replies get no footer: check the rule on one put in a reply.
       const o = await evaluate(`(() => { const m = [...document.querySelectorAll(".msg-assistant .assistant-body")].pop(); const f = document.createElement("div"); f.className = "msg-footer";

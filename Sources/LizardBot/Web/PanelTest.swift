@@ -43,6 +43,11 @@ final class PanelTest {
     }
 
     func finish(_ results: [String: Any]) {
+        var results = results
+        // The windows the user would see: a run can pass in a web view no window shows.
+        results["windows"] = NSApp.windows.filter(\.isVisible).map { w -> [String: Any] in
+            ["title": w.title, "width": Int(w.frame.width), "height": Int(w.frame.height), "key": w.isKeyWindow]
+        }
         if let data = try? JSONSerialization.data(withJSONObject: results, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: out.appendingPathComponent("results.json"))
         }

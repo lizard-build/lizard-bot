@@ -5,7 +5,10 @@
 //!   lizard-bot-host version
 
 mod briefing;
+mod claude_config;
+mod commands;
 mod daemon;
+mod git;
 mod mcp;
 mod transcript;
 mod util;

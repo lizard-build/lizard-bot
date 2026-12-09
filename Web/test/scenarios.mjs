@@ -57,6 +57,14 @@ export default {
       await sleep(800);
       return await screenshot("replied");
     });
+    await step("slash commands come from the host", async () => {
+      await evaluate(`document.querySelector("textarea").focus()`);
+      await type("/");
+      await waitFor(`!document.getElementById("slash-menu").classList.contains("hidden") && document.getElementById("slash-menu").innerText.includes("review")`, 15000);
+      await screenshot("slash");
+      await key("Backspace");
+      await evaluate(`(() => { const t = document.querySelector("textarea"); t.value = ""; t.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    });
     await step("asks before a tool and runs it when allowed", async () => {
       await type("please run it");
       await key("Enter");

@@ -44,6 +44,10 @@ enum Ev {
     Claude { id: String, gen: u64, line: Value },
     Stderr { id: String, gen: u64, text: String },
     Exit { id: String, gen: u64, code: Option<i32> },
+    /// A claude we killed has exited (a rewind waits for this before it cuts the file).
+    Killed { id: String, gen: u64 },
+    /// The session file was cut back for a rewind: resume it, or start fresh when nothing is left.
+    RewindCut { id: String, resume: bool },
     Relay { req: Value, reply: oneshot::Sender<Value> },
     OpTimeout { bid: u64 },
     /// A finished background job's message for the client (history, folders, models, sign-in).
@@ -53,6 +57,8 @@ enum Ev {
     ModelsDone(Result<Value, String>),
     /// A control request we sent claude (Remote Control) got no answer in time.
     CtrlTimeout { id: String, rid: String },
+    /// A folder's slash commands, skills and plugins came back from a throwaway claude.
+    CommandsDone { cwd: String, found: Option<crate::commands::Commands> },
     Tick,
 }
 
@@ -125,6 +131,11 @@ struct Hub {
     models_running: bool,
     /// Folders the user opened as a chat this run: the only ones settings files may be written in.
     opened_cwds: std::collections::HashSet<String>,
+    /// Each chat's last folder, kept after its claude stops (the settings it may edit).
+    cwd_by_id: HashMap<String, String>,
+    commands: crate::commands::Cache,
+    /// Rewinds waiting for the chat's old claude to exit: its generation, the turn, the prompt.
+    rewinds: HashMap<String, (u64, u64, Value)>,
     /// The bundled lizard skill's folder (--plugin-dir), when it could be written.
     skill_dir: Option<PathBuf>,
     /// When each chat's last turn ended, kept across host restarts (chats.json) for cloudHello.
@@ -184,6 +195,9 @@ pub async fn serve(opts: Options) -> Result<()> {
         models: None,
         models_running: false,
         opened_cwds: Default::default(),
+        cwd_by_id: HashMap::new(),
+        commands: Default::default(),
+        rewinds: HashMap::new(),
         skill_dir,
         last_results,
         next_ctrl: 1,
@@ -331,6 +345,12 @@ impl Hub {
                     }
                 }
                 Ev::Exit { id, gen, code } => self.claude_exit(&id, gen, code),
+                Ev::Killed { id, gen } => {
+                    if self.rewinds.get(&id).map(|r| r.0) == Some(gen) {
+                        self.rewind_cut(&id);
+                    }
+                }
+                Ev::RewindCut { id, resume } => self.rewind_resume(&id, resume),
                 Ev::Relay { req, reply } => self.relay_call(req, reply),
                 Ev::OpTimeout { bid } => {
                     if let Some(p) = self.ops.remove(&bid) {
@@ -345,6 +365,11 @@ impl Hub {
                     match result {
                         Ok(m) => { self.models = Some(m.clone()); self.send(m); }
                         Err(error) => self.send(json!({ "type": "modelsError", "agent": "claude", "error": error })),
+                    }
+                }
+                Ev::CommandsDone { cwd, found } => {
+                    for frame in self.commands.finish(&cwd, found) {
+                        self.send(frame);
                     }
                 }
                 Ev::CtrlTimeout { id, rid } => {
@@ -441,6 +466,18 @@ impl Hub {
                 self.sessions.remove(&id);
             }
             "remoteControl" => self.remote_control(&id, &msg),
+            "listSkills" => self.ensure_commands(&id, string_of(&msg, "cwd"), None),
+            "rewind" => self.rewind(&id, &msg),
+            "gitBranches" | "checkoutBranch" | "gitDiff" => {
+                let (tx, id, msg) = (self.tx.clone(), id.clone(), msg.clone());
+                tokio::spawn(async move {
+                    for frame in crate::git::reply(&id, &msg).await {
+                        let _ = tx.send(Ev::Send(frame));
+                    }
+                });
+            }
+            "configRead" => self.config_file(&id, &msg, false),
+            "configWrite" => self.config_file(&id, &msg, true),
             "permissionResult" => self.permission_result(&id, &msg),
             "browserResult" => {
                 if let Some(bid) = msg.get("bid").and_then(Value::as_u64) {
@@ -545,6 +582,7 @@ impl Hub {
             return;
         }
         self.opened_cwds.insert(cwd.clone());
+        self.cwd_by_id.insert(id.to_owned(), cwd.clone());
         let s = Session {
             id: id.to_owned(), cwd, model: string_of(msg, "model"), effort: string_of(msg, "effort"), mode,
             submitted: resume.is_some(), session_id: resume, gen: 0, stdin: None, kill: None, started: false, running: false,
@@ -685,11 +723,45 @@ impl Hub {
         tokio::spawn(async move {
             let code = tokio::select! {
                 status = child.wait() => status.ok().and_then(|s| s.code()),
-                _ = kill_rx => { let _ = child.kill().await; return; }
+                _ = kill_rx => {
+                    let _ = child.kill().await;
+                    let _ = tx.send(Ev::Killed { id: sid, gen });
+                    return;
+                }
             };
             let _ = tx.send(Ev::Exit { id: sid, gen, code });
         });
+        let (cwd, model) = (s.cwd.clone(), s.model.clone());
         self.send_chat(id, started);
+        self.ensure_commands(id, Some(cwd), model);
+    }
+
+    /// The `commands` frame for a chat's folder: cached, or found by a throwaway claude.
+    fn ensure_commands(&mut self, id: &str, cwd: Option<String>, model: Option<String>) {
+        let cwd = crate::commands::folder(cwd.as_deref(), &home());
+        match self.commands.request(id, &cwd) {
+            crate::commands::Next::Send(frame) => self.send(frame),
+            crate::commands::Next::Wait => {}
+            crate::commands::Next::Probe => {
+                let mut probe = crate::commands::Probe::new(&real_path(&cwd).to_string_lossy(), model);
+                probe.env = crate::briefing::child_env();
+                probe.plugin_dir = self.skill_dir.clone();
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    let found = probe.run().await;
+                    let _ = tx.send(Ev::CommandsDone { cwd, found });
+                });
+            }
+        }
+    }
+
+    /// The settings files the panel edits (CLAUDE.md, hooks, MCP servers, plugins).
+    fn config_file(&mut self, id: &str, msg: &Value, write: bool) {
+        let home = home();
+        let own = self.sessions.get(id).map(|s| s.cwd.clone()).or_else(|| self.cwd_by_id.get(id).cloned());
+        let folders = crate::claude_config::Folders { home: &home, own: own.as_deref(), opened: &self.opened_cwds };
+        let reply = if write { crate::claude_config::write(id, msg, &folders) } else { crate::claude_config::read(id, msg, &folders) };
+        self.send(reply);
     }
 
     fn write_child(&mut self, id: &str, line: Value) -> bool {
@@ -929,29 +1001,60 @@ impl Hub {
 
     // ---- history, models, sign-in -------------------------------------------------------
 
+    /// A chat's history from its session file, a page at a time (transcript.rs).
     fn load_transcript(&mut self, id: &str, msg: &Value) {
-        let (tx, id) = (self.tx.clone(), id.to_owned());
-        let req = msg.get("requestId").cloned().unwrap_or(Value::Null);
-        let session = string_of(msg, "sessionId").unwrap_or_default();
-        let cwd = string_of(msg, "cwd");
+        let mut req = transcript::HistoryRequest::from_msg(id, msg);
+        req.cwd = req.cwd.map(|c| real_path(&c).to_string_lossy().into_owned());
+        let tx = self.tx.clone();
         tokio::task::spawn_blocking(move || {
-            let Some(path) = transcript::find(&session, cwd.as_deref()) else {
-                let _ = tx.send(Ev::Send(json!({ "type": "transcript", "id": id, "requestId": req, "events": [], "done": true, "missing": true })));
-                return;
-            };
-            match transcript::read_batches(&path, 700_000) {
-                Ok(batches) => {
-                    let n = batches.len();
-                    for (i, events) in batches.into_iter().enumerate() {
-                        let _ = tx.send(Ev::Send(json!({ "type": "transcript", "id": id, "requestId": req, "events": events, "done": i + 1 == n })));
-                    }
-                }
-                Err(e) => {
-                    log!("transcript {}: {e}", path.display());
-                    let _ = tx.send(Ev::Send(json!({ "type": "transcript", "id": id, "requestId": req, "events": [], "done": true, "error": e.to_string() })));
-                }
+            for frame in transcript::history_page(&req) {
+                let _ = tx.send(Ev::Send(frame));
             }
         });
+    }
+
+    // ---- rewind ------------------------------------------------------------------------------
+
+    /// Back to a turn: stop claude, cut the session file before that turn, then resume (or
+    /// start fresh when nothing is left) and send the edited prompt (claude-host.mjs rewindSession).
+    fn rewind(&mut self, id: &str, msg: &Value) {
+        let Some(s) = self.sessions.get(id) else { return };
+        if s.session_id.is_none() {
+            return;
+        }
+        let running = s.stdin.is_some();
+        let gen = s.gen;
+        let turn = msg.get("turnIndex").and_then(Value::as_u64).unwrap_or(0);
+        let prompt = json!({ "text": msg.get("text").cloned().unwrap_or(json!("")), "images": msg.get("images").cloned().unwrap_or(json!([])) });
+        self.rewinds.insert(id.to_owned(), (gen, turn, prompt));
+        self.kill(id);
+        if let Some(s) = self.sessions.get_mut(id) {
+            s.running = false;
+        }
+        if !running {
+            self.rewind_cut(id);
+        }
+    }
+
+    fn rewind_cut(&mut self, id: &str) {
+        let (Some(&(_, turn, _)), Some(s)) = (self.rewinds.get(id), self.sessions.get(id)) else { return };
+        let (sid, cwd) = (s.session_id.clone().unwrap_or_default(), real_path(&s.cwd).to_string_lossy().into_owned());
+        let (tx, id) = (self.tx.clone(), id.to_owned());
+        tokio::task::spawn_blocking(move || {
+            let resume = transcript::rewind(&sid, Some(&cwd), turn);
+            let _ = tx.send(Ev::RewindCut { id, resume });
+        });
+    }
+
+    fn rewind_resume(&mut self, id: &str, resume: bool) {
+        let Some((_, _, prompt)) = self.rewinds.remove(id) else { return };
+        let Some(s) = self.sessions.get_mut(id) else { return };
+        if !resume {
+            s.session_id = None;
+        }
+        s.journal.clear();
+        self.spawn(id);
+        self.prompt(id, &prompt);
     }
 
     /// Claude's own model picker, from an `initialize` request to a throwaway process. Asked

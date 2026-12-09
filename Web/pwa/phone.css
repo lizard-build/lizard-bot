@@ -418,7 +418,14 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   z-index: 5;
   background: none;
 }
-.lizard-phone .chat-messages { padding-bottom: calc(var(--composer-h, 120px) + 16px); }
+/* Room under the last message for the floating composer. A spacer, not padding-bottom: Safari
+   leaves a flex scroller's bottom padding out of what it scrolls (Chrome counts it). */
+.lizard-phone .chat-messages { padding-bottom: 0; }
+.lizard-phone .chat-messages::after {
+  content: "";
+  flex: 0 0 auto;
+  height: calc(var(--composer-h, 120px) - 4px);
+}
 /* One row, as ChatGPT's: + | the text | send. The chat's settings live behind ⋯. */
 .lizard-phone .composer-box {
   display: flex;

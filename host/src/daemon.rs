@@ -54,6 +54,8 @@ enum Ev {
     Send(Value),
     /// A frame of a chat's own (a bash run's output): sent and kept for a client that connects.
     Chat(Value),
+    /// A frame from the Codex harness (ChatGPT chats); its router keeps the journal.
+    Codex(Value),
     AuthOutput(u64, String),
     AuthExit(u64, Option<i32>),
     ModelsDone(Result<Value, String>),
@@ -144,6 +146,9 @@ struct Hub {
     client_conn: Arc<std::sync::atomic::AtomicU64>,
     /// The composer's `!` commands.
     bash: crate::bash::BashRuns,
+    /// ChatGPT chats: one `codex app-server` for all of them (codex/), and what to replay of them.
+    codex: crate::codex::Codex,
+    codex_router: crate::codex::Router,
     /// Claude pids killed moments ago (killShell must not walk through them).
     recent_claudes: crate::shells::RecentPids,
     /// Rewinds waiting for the chat's old claude to exit: its generation, the turn, the prompt.
@@ -193,6 +198,22 @@ pub async fn serve(opts: Options) -> Result<()> {
     }
     let skill_dir = crate::briefing::install_skill(&opts.state);
     let uploads_dir = opts.state.join("incoming");
+    // Codex chats reach the Mac and the browser through the same relay as claude's.
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("lizard-bot-host"));
+    let (codex_tx, mut codex_rx) = mpsc::unbounded_channel::<Value>();
+    let codex = crate::codex::Codex::new(crate::codex::Options {
+        relay: Some(crate::codex::Relay { exe: exe.clone(), socket: relay_socket.clone(), token: relay_token.clone() }),
+        skill_root: skill_dir.as_deref().and_then(std::path::Path::parent).map(std::path::Path::to_path_buf),
+        ..Default::default()
+    }, codex_tx);
+    {
+        let tx = tx.clone();
+        tokio::spawn(async move {
+            while let Some(frame) = codex_rx.recv().await {
+                if tx.send(Ev::Codex(frame)).is_err() { break; }
+            }
+        });
+    }
     // Bash runs report through a channel of their own; their frames join their chat's journal.
     let (bash_tx, mut bash_rx) = mpsc::unbounded_channel::<Value>();
     {
@@ -205,7 +226,7 @@ pub async fn serve(opts: Options) -> Result<()> {
     }
     let last_results = read_json(&opts.state.join("chats.json")).as_object().cloned().unwrap_or_default();
     let hub = Hub {
-        exe: std::env::current_exe().unwrap_or_else(|_| PathBuf::from("lizard-bot-host")),
+        exe,
         opts,
         tx: tx.clone(),
         relay_socket,
@@ -222,6 +243,8 @@ pub async fn serve(opts: Options) -> Result<()> {
         commands: Default::default(),
         rewinds: HashMap::new(),
         bash: crate::bash::BashRuns::new(bash_tx),
+        codex,
+        codex_router: crate::codex::Router::new(),
         uploads: crate::cloud_move::Uploads::new(uploads_dir),
         client_conn: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         recent_claudes: Default::default(),
@@ -386,6 +409,19 @@ impl Hub {
                     }
                 }
                 Ev::Send(msg) => self.send(msg),
+                Ev::Codex(frame) => {
+                    if str_of(&frame, "type") == Some("event") && frame.pointer("/data/type").and_then(Value::as_str) == Some("result") {
+                        self.last_activity = now_ms();
+                        if let Some(id) = string_of(&frame, "id") {
+                            self.last_results.insert(id, json!(now_ms()));
+                            let _ = write_private(&self.opts.state.join("chats.json"), Value::Object(self.last_results.clone()).to_string().as_bytes());
+                        }
+                    }
+                    let text = self.codex_router.record(&frame);
+                    if let Some((_, tx)) = &self.client {
+                        let _ = tx.send(Out::Text(text));
+                    }
+                }
                 Ev::Chat(msg) => match string_of(&msg, "id") {
                     Some(id) if self.sessions.contains_key(&id) => self.send_chat(&id, msg),
                     _ => self.send(msg),
@@ -448,11 +484,19 @@ impl Hub {
         if !matches!(kind.as_str(), "cloudPing" | "cloudStats") {
             self.last_activity = now_ms();
         }
+        // A ChatGPT chat's messages (by `agent`, or the chat's binding) go to the Codex harness.
+        if self.codex_router.claims(&msg) {
+            self.codex.handle(&msg);
+            return;
+        }
         match kind.as_str() {
             "cloudPing" => self.send(json!({ "type": "cloudPong", "at": now_ms() })),
             "cloudHello" => {
                 let mut chats: serde_json::Map<String, Value> = self.last_results.iter()
                     .map(|(id, at)| (id.clone(), json!({ "running": false, "waiting": false, "lastResultAt": at, "failed": false }))).collect();
+                for (id, c) in self.codex.chats() {
+                    chats.insert(id, c);
+                }
                 for s in self.sessions.values() {
                     chats.insert(s.id.clone(), json!({ "running": s.running, "waiting": !s.perm_pending.is_empty(),
                         "lastResultAt": s.last_result_at.max(self.last_results.get(&s.id).and_then(Value::as_u64).unwrap_or(0)), "failed": s.failed }));
@@ -606,6 +650,8 @@ impl Hub {
             "started": s.started, "running": s.running, "submitted": s.submitted, "sessionId": s.session_id,
             "turnIds": [], "turnStartedAt": s.turn_started_at, "failed": s.failed,
         })).collect();
+        let mut sessions = sessions;
+        sessions.extend(self.codex_router.snapshot());
         self.send(json!({ "type": "daemonSnapshot", "sessions": sessions }));
         let claude = which("claude");
         self.send(json!({ "type": "ready", "version": PROTOCOL, "build": BUILD, "home": home(), "claudePath": claude,
@@ -613,7 +659,9 @@ impl Hub {
         if let Some(m) = self.models.clone() {
             self.send(m);
         }
-        let replay: Vec<String> = self.sessions.values().flat_map(|s| s.journal.clone()).collect();
+        let mut replay: Vec<String> = self.codex_router.ready();
+        replay.extend(self.sessions.values().flat_map(|s| s.journal.clone()));
+        replay.extend(self.codex_router.journals());
         if let Some((_, tx)) = &self.client {
             for text in replay {
                 let _ = tx.send(Out::Text(text));
@@ -1062,11 +1110,21 @@ impl Hub {
             let _ = reply.send(json!({ "ok": false, "error": "Lizard Bot is not connected right now (the Mac may be asleep or the app closed). Continue with work that does not need the Mac or its browser, and say what you could not do." }));
             return;
         }
+        let mut session = req.get("session").cloned().unwrap_or(Value::Null);
+        if let Some(name) = session.as_str().filter(|s| s.starts_with("codex-")).map(str::to_owned) {
+            match self.codex.browser_owner(&name) {
+                Some(chat) => session = json!(chat),
+                None => {
+                    let _ = reply.send(json!({ "ok": false, "error": "This browser session is no longer open." }));
+                    return;
+                }
+            }
+        }
         let bid = self.next_bid;
         self.next_bid += 1;
         self.ops.insert(bid, Pending { reply });
         self.last_activity = now_ms();
-        let frame = json!({ "type": "browser", "bid": bid, "op": op, "args": args, "session": req.get("session") });
+        let frame = json!({ "type": "browser", "bid": bid, "op": op, "args": args, "session": session });
         self.send(frame);
         let (tx, wait) = (self.tx.clone(), op_timeout_ms(&op, &args));
         tokio::spawn(async move {
@@ -1267,7 +1325,8 @@ impl Hub {
         if self.bash.live() > 0 {
             return;
         }
-        if now.saturating_sub(self.last_activity.max(self.client_gone_at).max(self.bash.last_activity())) < idle * 60_000 {
+        let since = self.last_activity.max(self.client_gone_at).max(self.bash.last_activity()).max(self.codex.last_busy_at());
+        if now.saturating_sub(since) < idle * 60_000 {
             return;
         }
         // A turn waiting for an answer nobody can give is stopped; its question stays in the chat.
@@ -1276,7 +1335,8 @@ impl Hub {
             log!("stopping a turn that waits for an answer: {id}");
             self.respawn(&id, None, None, None);
         }
-        if self.sessions.values().any(|s| s.running) {
+        self.codex.interrupt_waiting();
+        if self.sessions.values().any(|s| s.running) || self.codex.running() || self.codex_router.running() {
             return;
         }
         self.pause(&format!("idle for {idle} min"));

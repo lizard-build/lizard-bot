@@ -8,6 +8,7 @@ mod briefing;
 mod claude_config;
 mod cloud_files;
 mod cloud_move;
+mod codex;
 mod commands;
 mod daemon;
 mod git;

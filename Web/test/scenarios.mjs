@@ -1,5 +1,37 @@
 // What the panel test does (run.mjs): each scenario drives the page and checks it.
 export default {
+  // ChatGPT (Codex) as the chat's agent, against the fake codex app-server.
+  async chatgpt({ step, evaluate, waitFor, screenshot, sleep, type, key }) {
+    await step("panel opens", async () => {
+      await waitFor(`document.getElementById("panel-startup")?.hidden`, 20000);
+      await sleep(2500);
+    });
+    await step("the agent picker switches the chat to ChatGPT", async () => {
+      await evaluate(`document.getElementById("harness-btn").click()`);
+      await waitFor(`[...document.querySelectorAll("#harness-menu *")].some(e => e.textContent.trim() === "ChatGPT")`, 10000);
+      await screenshot("agents");
+      await evaluate(`[...document.querySelectorAll("#harness-menu button, #harness-menu [role=menuitem], #harness-menu .branch-item")].find(e => e.textContent.includes("ChatGPT")).click()`);
+      await waitFor(`document.getElementById("harness-btn").textContent.includes("ChatGPT")`, 10000);
+    });
+    await step("ChatGPT answers", async () => {
+      await evaluate(`document.querySelector("textarea").focus()`);
+      await type("hello codex");
+      await key("Enter");
+      await waitFor(`document.body.innerText.includes("Hello!")`, 30000);
+      await sleep(800);
+      return await screenshot("chatgpt-replied");
+    });
+    await step("ChatGPT asks before a command and runs it when allowed", async () => {
+      await type("run something");
+      await key("Enter");
+      const yes = `[...document.querySelectorAll("*")].filter(e => /(^|[^0-9])1\\.\\s*Yes/.test(e.textContent.trim()) && e.children.length < 4).pop()`;
+      await waitFor(yes, 30000);
+      await screenshot("chatgpt-asked");
+      await evaluate(`${yes}.click()`);
+      await sleep(2000);
+      return await screenshot("chatgpt-ran");
+    });
+  },
   // A reload in the middle of a turn: the host replays the turn so far and the rest follows.
   async reload({ step, evaluate, waitFor, screenshot, sleep, type, key, cdp }) {
     await step("panel opens", async () => {

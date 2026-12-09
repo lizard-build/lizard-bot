@@ -1,0 +1,317 @@
+//! What Lizard Studio's router.mjs keeps for Codex chats, for the daemon to own: which agent a
+//! chat id belongs to, each Codex chat's frames since its last prompt (replayed to a client
+//! that attaches mid-turn), and the host-wide frames a new client needs first.
+//!
+//! The daemon calls [`Router::claims`] on every client message and [`Router::record`] on every
+//! frame [`super::Codex`] sends, in the same loop step it forwards the frame, so a replay can
+//! never repeat or miss one.
+
+use crate::util::now_ms;
+use serde_json::{json, Value};
+use std::collections::{HashMap, VecDeque};
+
+/// Messages that have nothing to do with which agent runs a chat; the daemon answers them.
+const SHARED_OPS: [&str; 15] = [
+    "pickFolder", "openPath", "stashFile", "gitBranches", "checkoutBranch", "gitDiff", "bashExec", "bashKill",
+    "killShell", "probeShellPort", "probeShells", "selfUpdate", "exportChat", "exportChatRead", "exportChatDone",
+];
+
+const MAX_JOURNAL_BYTES: usize = 32 * 1024 * 1024;
+
+/// One Codex chat as the router sees it.
+struct Chat {
+    id: String,
+    spec: Value,
+    started: bool,
+    running: bool,
+    turn_started_at: u64,
+    failed: bool,
+    submitted: bool,
+    session_id: Option<String>,
+    turn_ids: Vec<String>,
+    journal: VecDeque<String>,
+    journal_bytes: usize,
+    /// The journalled prompt for each promptRequestId, removed if Codex turns the prompt down.
+    prompts: HashMap<String, String>,
+}
+
+#[derive(Default)]
+pub struct Router {
+    agents: HashMap<String, String>,
+    chats: Vec<Chat>,
+    ready: Vec<(String, String)>,
+}
+
+fn id_of(v: &Value) -> Option<String> {
+    match v.get("id") {
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(Value::Number(n)) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+impl Chat {
+    fn journal(&mut self, body: String) {
+        if body.len() > MAX_JOURNAL_BYTES {
+            return;
+        }
+        while !self.journal.is_empty() && self.journal_bytes + body.len() > MAX_JOURNAL_BYTES {
+            if let Some(old) = self.journal.pop_front() {
+                self.journal_bytes -= old.len();
+            }
+        }
+        self.journal_bytes += body.len();
+        self.journal.push_back(body);
+    }
+}
+
+impl Router {
+    pub fn new() -> Router {
+        Router::default()
+    }
+
+    /// True when the message is a Codex chat's: its `agent` field says so, or its chat was
+    /// started (or prewarmed) as one. Shared ops, the relay's browserResults and the daemon's
+    /// own messages never are. A claimed message is also recorded for replay.
+    pub fn claims(&mut self, msg: &Value) -> bool {
+        let kind = msg.get("type").and_then(Value::as_str).unwrap_or("");
+        if kind == "browserResult" || kind == "runtimeAttach" || kind.starts_with("cloud") || SHARED_OPS.contains(&kind) {
+            return false;
+        }
+        let id = id_of(msg);
+        let agent = match msg.get("agent").and_then(Value::as_str) {
+            Some(a @ ("claude" | "codex")) => a.to_owned(),
+            _ => id.as_ref().and_then(|i| self.agents.get(i)).cloned().unwrap_or_else(|| "claude".into()),
+        };
+        if let Some(i) = &id {
+            // `start` and `prewarm` bind a chat to its agent; later messages may omit `agent`.
+            if kind == "start" || kind == "prewarm" {
+                self.agents.insert(i.clone(), agent.clone());
+            }
+        }
+        let mine = agent == "codex";
+        if mine {
+            self.record_client(msg);
+        }
+        if kind == "close" {
+            if let Some(i) = &id {
+                self.agents.remove(i);
+            }
+        }
+        mine
+    }
+
+    fn chat(&mut self, id: &str) -> Option<&mut Chat> {
+        self.chats.iter_mut().find(|c| c.id == id)
+    }
+
+    fn record_client(&mut self, msg: &Value) {
+        let Some(id) = id_of(msg) else { return };
+        let kind = msg.get("type").and_then(Value::as_str).unwrap_or("");
+        match kind {
+            "close" | "stop" => self.chats.retain(|c| c.id != id),
+            "start" | "restartSession" => {
+                let mut spec = msg.clone();
+                // A restart names no folder; the chat's is still the one it had.
+                if spec.get("cwd").is_none() {
+                    if let Some(old) = self.chat(&id).and_then(|c| c.spec.get("cwd").cloned()) {
+                        spec["cwd"] = old;
+                    }
+                }
+                let resume = msg.get("resume").and_then(Value::as_str).filter(|r| !r.is_empty()).map(str::to_owned);
+                self.chats.retain(|c| c.id != id);
+                self.chats.push(Chat { id, spec, started: true, running: false, turn_started_at: 0, failed: false,
+                    submitted: resume.is_some(), session_id: resume, turn_ids: Vec::new(), journal: VecDeque::new(),
+                    journal_bytes: 0, prompts: HashMap::new() });
+            }
+            "prompt" => {
+                let Some(chat) = self.chat(&id) else { return };
+                if !chat.running {
+                    chat.journal.clear();
+                    chat.journal_bytes = 0;
+                    chat.turn_ids.clear();
+                    chat.prompts.clear();
+                    chat.turn_started_at = now_ms();
+                }
+                chat.running = true;
+                chat.failed = false;
+                chat.submitted = true;
+                // The host never echoes a prompt, so the journal would replay the turn without
+                // its question; a Codex panel rebuilds the turn from this.
+                let mut body = json!({ "type": "backgroundPrompt", "id": msg["id"] });
+                for k in ["text", "images", "questionReplyId"] {
+                    if let Some(v) = msg.get(k) {
+                        body[k] = v.clone();
+                    }
+                }
+                let body = body.to_string();
+                chat.journal(body.clone());
+                if let Some(rid) = msg.get("promptRequestId").filter(|r| !r.is_null()) {
+                    chat.prompts.insert(rid.to_string(), body);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Notes a frame Codex sent and returns its text for the client.
+    pub fn record(&mut self, frame: &Value) -> String {
+        let text = frame.to_string();
+        let kind = frame.get("type").and_then(Value::as_str).unwrap_or("");
+        if ["ready", "agentReady", "models", "planUsage"].contains(&kind) {
+            let key = format!("{kind}{}", frame.get("agent").and_then(Value::as_str).unwrap_or(""));
+            match self.ready.iter_mut().find(|(k, _)| *k == key) {
+                Some(slot) => slot.1 = text.clone(),
+                None => self.ready.push((key, text.clone())),
+            }
+        }
+        let Some(id) = id_of(frame) else { return text };
+        let Some(chat) = self.chat(&id) else { return text };
+        let data = frame.get("data");
+        if kind == "started" {
+            chat.started = true;
+        }
+        if kind == "event" && data.and_then(|d| d.get("subtype")).and_then(Value::as_str) == Some("init") {
+            chat.started = true;
+            if let Some(sid) = data.and_then(|d| d.get("session_id")).and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                chat.session_id = Some(sid.to_owned());
+            }
+        }
+        if kind == "turnStarted" {
+            if !chat.running {
+                chat.turn_started_at = now_ms();
+            }
+            chat.running = true;
+            if let Some(t) = frame.get("turnId").and_then(Value::as_str) {
+                if !chat.turn_ids.iter().any(|x| x == t) {
+                    chat.turn_ids.push(t.to_owned());
+                }
+            }
+        }
+        let result = kind == "event" && data.and_then(|d| d.get("type")).and_then(Value::as_str) == Some("result");
+        if result || kind == "interrupted" || kind == "exit" {
+            chat.running = false;
+            chat.failed = data.and_then(|d| d.get("is_error")).and_then(Value::as_bool).unwrap_or(false) || kind != "event";
+            if kind == "exit" {
+                chat.started = false;
+            }
+        }
+        if kind == "promptResult" {
+            if let Some(prompt) = frame.get("requestId").and_then(|r| chat.prompts.remove(&r.to_string())) {
+                // A prompt Codex turned down never started a turn: don't replay it.
+                if frame.get("ok").and_then(Value::as_bool) != Some(true) {
+                    if let Some(i) = chat.journal.iter().position(|b| *b == prompt) {
+                        chat.journal.remove(i);
+                        chat.journal_bytes -= prompt.len();
+                    }
+                }
+            }
+        }
+        if !["browser", "transcript", "transcriptPart"].contains(&kind) {
+            chat.journal(text.clone());
+        }
+        text
+    }
+
+    /// The Codex chats for the daemonSnapshot frame.
+    pub fn snapshot(&self) -> Vec<Value> {
+        self.chats.iter().map(|c| json!({
+            "id": c.id, "agent": "codex",
+            "spec": { "cwd": c.spec.get("cwd"), "model": c.spec.get("model"), "effort": c.spec.get("effort"),
+                      "permissionMode": c.spec.get("permissionMode") },
+            "started": c.started, "running": c.running, "submitted": c.submitted, "sessionId": c.session_id,
+            "turnIds": c.turn_ids, "turnStartedAt": c.turn_started_at, "failed": c.failed,
+        })).collect()
+    }
+
+    /// The host-wide frames (agentReady, models, planUsage), newest of each. An attaching client
+    /// gets every host's ready frames before any chat's journal.
+    pub fn ready(&self) -> Vec<String> {
+        self.ready.iter().map(|(_, t)| t.clone()).collect()
+    }
+
+    /// Every Codex chat's frames since its last prompt, the prompt first.
+    pub fn journals(&self) -> Vec<String> {
+        self.chats.iter().flat_map(|c| c.journal.iter().cloned()).collect()
+    }
+
+    /// `ready` then `journals`.
+    pub fn replay(&self) -> Vec<String> {
+        let mut all = self.ready();
+        all.extend(self.journals());
+        all
+    }
+
+    /// A Codex chat's turn is running, as the client was last told.
+    pub fn running(&self) -> bool {
+        self.chats.iter().any(|c| c.running)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn routes_by_agent_then_binding() {
+        let mut r = Router::new();
+        assert!(!r.claims(&json!({ "type": "prompt", "id": "a", "text": "hi" })));
+        assert!(r.claims(&json!({ "type": "start", "id": "a", "agent": "codex", "cwd": "/w" })));
+        // Bound at start: later messages may leave `agent` out.
+        assert!(r.claims(&json!({ "type": "interrupt", "id": "a" })));
+        // An explicit agent wins over the binding.
+        assert!(!r.claims(&json!({ "type": "prompt", "id": "a", "agent": "claude" })));
+        assert!(!r.claims(&json!({ "type": "gitDiff", "id": "a", "agent": "codex" })));
+        assert!(!r.claims(&json!({ "type": "browserResult", "bid": 1_000_000_001u64 })));
+        assert!(r.claims(&json!({ "type": "prewarm", "agent": "codex", "cwd": "/w" })));
+        assert!(r.claims(&json!({ "type": "close", "id": "a" })));
+        assert!(!r.claims(&json!({ "type": "prompt", "id": "a" })));
+    }
+
+    #[test]
+    fn journals_a_turn_and_replays_it() {
+        let mut r = Router::new();
+        r.record(&json!({ "type": "agentReady", "agent": "codex", "ok": true }));
+        r.record(&json!({ "type": "planUsage", "agent": "codex", "limits": [] }));
+        r.record(&json!({ "type": "planUsage", "agent": "codex", "limits": [1] }));
+        r.claims(&json!({ "type": "start", "id": "c", "agent": "codex", "cwd": "/w", "model": "m", "permissionMode": "default" }));
+        r.record(&json!({ "type": "started", "id": "c" }));
+        r.record(&json!({ "type": "event", "id": "c", "data": { "type": "system", "subtype": "init", "session_id": "thr" } }));
+        r.claims(&json!({ "type": "prompt", "id": "c", "agent": "codex", "text": "hi", "promptRequestId": "p1" }));
+        r.record(&json!({ "type": "turnStarted", "id": "c", "turnId": "t1" }));
+        r.record(&json!({ "type": "promptResult", "id": "c", "requestId": "p1", "ok": true }));
+        r.record(&json!({ "type": "transcript", "id": "c", "events": [] }));
+        r.record(&json!({ "type": "event", "id": "c", "turnId": "t1", "data": { "type": "result", "is_error": false } }));
+        let snap = r.snapshot();
+        assert_eq!(snap[0]["sessionId"], "thr");
+        assert_eq!(snap[0]["turnIds"], json!(["t1"]));
+        assert_eq!(snap[0]["running"], false);
+        assert_eq!(snap[0]["submitted"], true);
+        assert_eq!(snap[0]["spec"]["model"], "m");
+        let replay = r.replay();
+        // Two ready frames (the newer planUsage), then the turn: the prompt first, no transcript.
+        assert_eq!(replay.len(), 2 + 4);
+        assert!(replay[1].contains("[1]"));
+        assert!(replay[2].contains("backgroundPrompt"));
+        assert!(!replay.iter().any(|t| t.contains("\"transcript\"")));
+        // The next prompt starts a fresh journal.
+        r.claims(&json!({ "type": "prompt", "id": "c", "text": "again", "promptRequestId": "p2" }));
+        assert!(r.running());
+        r.record(&json!({ "type": "promptResult", "id": "c", "requestId": "p2", "ok": false, "error": "no" }));
+        let replay = r.replay();
+        assert!(!replay.iter().any(|t| t.contains("again")));
+        r.record(&json!({ "type": "exit", "id": "c", "agent": "codex", "code": 1 }));
+        assert_eq!(r.snapshot()[0]["failed"], true);
+        assert_eq!(r.snapshot()[0]["started"], false);
+    }
+
+    #[test]
+    fn restart_keeps_the_folder() {
+        let mut r = Router::new();
+        r.claims(&json!({ "type": "start", "id": "c", "agent": "codex", "cwd": "/w" }));
+        r.claims(&json!({ "type": "restartSession", "id": "c", "agent": "codex", "model": "x" }));
+        assert_eq!(r.snapshot()[0]["spec"]["cwd"], "/w");
+        r.claims(&json!({ "type": "stop", "id": "c", "agent": "codex" }));
+        assert!(r.snapshot().is_empty());
+    }
+}

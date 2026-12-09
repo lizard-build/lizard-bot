@@ -25,9 +25,10 @@ html {
 }
 /* A Home Screen app added with a translucent status bar starts a status bar short of the screen
    on iOS 26 (WebKit 301108), and draws nothing below that edge. iOS sizes the app to the root
-   element: 100vh is the whole screen, so the app grows to it (in about half a second). */
+   element: one status bar taller (capped at the whole screen) and the app grows to the screen
+   in about half a second. Without that inset (an opaque status bar) it changes nothing. */
 @media (display-mode: standalone), (display-mode: fullscreen) {
-  html { height: 100vh; }
+  html { height: auto; min-height: min(100lvh, calc(100% + env(safe-area-inset-top))); }
 }
 body.lizard-phone {
   position: fixed;
@@ -305,3 +306,50 @@ body.lizard-phone {
   color: var(--text-secondary);
   font-size: 18px;
 }
+
+/* ---- starting and signing in ------------------------------------------------------------
+   As the ChatGPT app: the app starts on its mark alone (the words only when it is slow), and a
+   screen that wants the user (sign in, a size, an error, a paused sandbox) takes the whole
+   screen, its button a pill at the bottom. Connecting and setting up stay in the chat. */
+.lizard-phone .panel-startup { background: #000; gap: 16px; }
+.lizard-phone .panel-startup-title,
+.lizard-phone #panel-startup-message { display: none; }
+.lizard-phone .panel-startup:has(#panel-startup-retry:not([hidden])) #panel-startup-message { display: block; }
+.phone-mark {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border: 1px solid #2e2e2e;
+  border-radius: 16px;
+  background: #141414;
+  transform: translateY(-90px);
+}
+.phone-mark::before {
+  content: "";
+  width: 36px;
+  height: 36px;
+  background: #10b981;
+  -webkit-mask: url("/icons/lizard.svg") center / contain no-repeat;
+  mask: url("/icons/lizard.svg") center / contain no-repeat;
+}
+.lizard-phone .chat-shell:has(.cloud-gate:not(.hidden) .cloud-ob-actions .cloud-btn) .chat-subbar,
+.lizard-phone .chat-shell:has(.cloud-gate:not(.hidden) .cloud-ob-actions .cloud-btn) .composer { display: none; }
+.lizard-phone .cloud-gate,
+.lizard-phone .chat-onboarding.cloud-mode { padding: 0 20px; background: #000; }
+.lizard-phone .cloud-gate .cloud-ob,
+.lizard-phone .chat-onboarding.cloud-mode .cloud-ob {
+  max-width: 420px;
+  padding: 24px 0 max(16px, var(--phone-bottom));
+}
+.lizard-phone .cloud-ob-card .onboarding-logo { width: 64px; height: 64px; border-radius: 16px; }
+.lizard-phone .cloud-ob-card .onboarding-logo svg { width: 36px; height: 36px; }
+.lizard-phone .cloud-ob-card h2 { margin-top: 8px; font-size: 22px; line-height: 28px; font-weight: 700; }
+.lizard-phone .cloud-ob-card p { max-width: 330px; margin: 8px auto 0; font-size: 16px; line-height: 23px; }
+.lizard-phone .cloud-ob-actions .cloud-btn {
+  height: 54px;
+  border-radius: 27px;
+  font-size: 17px;
+}
+.lizard-phone .cloud-ob-actions .cloud-btn svg { width: 20px; height: 20px; }
+.lizard-phone .cloud-ob-actions .cloud-link { font-size: 15px; padding: 10px; }

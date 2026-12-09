@@ -27,5 +27,25 @@
 	}
 	header /manifest.webmanifest Content-Type "application/manifest+json"
 
+	# The app's size reports (phone.js): answered empty and kept in a file, which only a request
+	# that carries the DIAG_TOKEN secret reads (GET /pwa/diag-log). No other request is logged.
+	handle /pwa/diag {
+		respond 204
+	}
+	@diaglog expression path('/pwa/diag-log') && {header.X-Diag-Token} == "{$DIAG_TOKEN}" && size("{$DIAG_TOKEN}") >= 24
+	handle @diaglog {
+		root * /tmp/caddy-diag
+		rewrite * /diag.log
+		file_server
+	}
+	log {
+		output file /tmp/caddy-diag/diag.log {
+			roll_disabled
+		}
+		format json
+	}
+	@quiet not path /pwa/diag
+	log_skip @quiet
+
 	file_server
 }

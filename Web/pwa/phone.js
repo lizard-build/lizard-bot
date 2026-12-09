@@ -11,14 +11,22 @@
 (function () {
   const root = document.documentElement;
   const vv = window.visualViewport;
-  // innerHeight and the visual viewport share iOS's idea of the page's height (both leave out
-  // the status bar on some iOS versions): their difference is the keyboard either way.
+  // The keyboard is what the visible height lost while a field has focus, against the height it
+  // had without one (per orientation): innerHeight is no measure, as iOS 26 Home Screen apps can
+  // report it apart from the visible height with no keyboard at all.
+  const full = { portrait: 0, landscape: 0 };
+  const typing = () => { const e = document.activeElement; return !!e && (/^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName) || e.isContentEditable); };
   function fit() {
     if (scrollY || vv?.offsetTop) scrollTo(0, 0);
-    const kb = vv ? Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop)) : 0;
-    root.style.setProperty("--kb", kb + "px");
-    document.body.classList.toggle("keyboard-open", kb > 120);
+    const side = innerWidth > innerHeight ? "landscape" : "portrait";
+    const h = vv ? vv.height : innerHeight;
+    if (!typing() || h > full[side]) full[side] = h;
+    const kb = typing() ? Math.max(0, Math.round(full[side] - h)) : 0;
+    root.style.setProperty("--kb", (kb > 80 ? kb : 0) + "px");
+    document.body.classList.toggle("keyboard-open", kb > 80);
   }
+  addEventListener("focusin", () => setTimeout(fit, 50));
+  addEventListener("focusout", () => setTimeout(fit, 50));
   vv?.addEventListener("resize", fit);
   vv?.addEventListener("scroll", fit);
   addEventListener("resize", fit);
@@ -125,11 +133,10 @@
   }
   window.__botPhone = { openChat, toast };
 
-  // What this phone does with the page's size, measured twice per launch and written to the
-  // user's own sandbox (/workspace/.lizard-bot/state/phone-sizes.log, through Lizard's exec API
-  // with the app's sign-in): iOS changes how Home Screen apps are sized, and nobody here holds
-  // the phone. Sizes and the iOS version only.
-  const sizes = [];
+  // What this phone does with the page's size, measured twice per launch and sent to /pwa/diag
+  // (the server keeps those requests in a file only DIAG_TOKEN reads, Web/pwa/Caddyfile): iOS
+  // changes how Home Screen apps are sized, and nobody here holds the phone. Sizes, the status
+  // bar setting and the iOS version only.
   async function diag(at) {
     const probe = document.createElement("div");
     probe.style.cssText = "position:fixed;left:0;top:0;width:1px;visibility:hidden;pointer-events:none;" +
@@ -151,23 +158,11 @@
       kb: getComputedStyle(root).getPropertyValue("--kb").trim(),
     };
     probe.remove();
-    sizes.push(info);
-  }
-  async function report(tries) {
-    const d = await new Promise((r) => chrome.storage.local.get(["studioCloud", "studioCloudAuth"], r)).catch(() => null);
-    const id = d?.studioCloud?.sandboxId, token = d?.studioCloudAuth?.accessToken;
-    const line = JSON.stringify({ t: new Date().toISOString(), sizes });
-    const ok = id && token && await fetch(`https://lizard.build/api/sandboxes/${encodeURIComponent(id)}/exec`, {
-      method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ cmd: ["bash", "-c", 'mkdir -p /workspace/.lizard-bot/state && printf "%s\\n" "$1" >> /workspace/.lizard-bot/state/phone-sizes.log', "sizes", line], timeoutMs: 10000 }),
-    }).then((r) => r.ok, () => false);
-    if (!ok && tries > 0) setTimeout(() => report(tries - 1), 30000);
+    fetch("/pwa/diag?d=" + encodeURIComponent(JSON.stringify(info)), { cache: "no-store" }).catch(() => {});
   }
   function measure() {
     setTimeout(() => diag("0.4s"), 400);
     setTimeout(() => diag("2s"), 2000);
-    // Sent once the sandbox is likely awake and connected.
-    setTimeout(() => report(2), 12000);
   }
   if (document.readyState === "complete") measure(); else addEventListener("load", measure, { once: true });
 

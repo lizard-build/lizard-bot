@@ -1,6 +1,6 @@
 "use strict";
 // Lizard Bot's service worker (served at /sw.js). It keeps this build's files, so the app opens
-// at once and without a network, and it shows the host's pushes (host/src/push.rs): a turn that
+// without a network, and it shows the host's pushes (host/src/push.rs): a turn that
 // ended, or Claude asking for a tool, while the app was off screen. build.sh writes the build's
 // name in BUILD and its file list in /pwa/files.json.
 const BUILD = "__BUILD__";
@@ -23,16 +23,29 @@ self.addEventListener("activate", (event) => {
   })());
 });
 
+// The network first, so a launch always gets the newest page (iOS also reads the page's tags when
+// the icon is added: a stale page there sticks); the kept build when the network is gone or slow.
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   const url = new URL(req.url);
   if (req.method !== "GET" || url.origin !== location.origin) return;
-  // The sign-in's way back and the bare site go to the server, which sends them on.
-  if (url.pathname === "/callback" || url.pathname === "/") return;
+  // The sign-in's way back, the bare site and the size report go to the server as they are.
+  if (url.pathname === "/callback" || url.pathname === "/" || url.pathname === "/pwa/diag") return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
-    const hit = url.pathname === PAGE ? await cache.match(PAGE, { ignoreSearch: true }) : await cache.match(req);
-    return hit || fetch(req);
+    const kept = () => (url.pathname === PAGE ? cache.match(PAGE, { ignoreSearch: true }) : cache.match(req));
+    const fresh = fetch(req.mode === "navigate" ? url.href : req, { cache: "no-cache" }).then((res) => {
+      if (res.ok && res.type === "basic") cache.put(url.pathname === PAGE ? PAGE : req, res.clone()).catch(() => {});
+      return res;
+    });
+    const slow = new Promise((resolve) => setTimeout(resolve, 4000));
+    try {
+      const first = await Promise.race([fresh, slow.then(() => null)]);
+      if (first) return first;
+      return (await kept()) || (await fresh);
+    } catch (_) {
+      return (await kept()) || Response.error();
+    }
   })());
 });
 

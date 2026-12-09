@@ -9,4 +9,5 @@ RUN Web/pwa/build.sh /site
 FROM caddy:2-alpine
 COPY Web/pwa/Caddyfile /etc/caddy/Caddyfile
 COPY --from=site /site /srv
+RUN mkdir -p /tmp/caddy-diag
 EXPOSE 8080

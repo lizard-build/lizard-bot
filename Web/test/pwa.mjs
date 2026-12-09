@@ -312,6 +312,7 @@ const scenarios = {
       await waitFor(`document.getElementById("panel-startup")?.hidden`, 20000);
       await waitFor(`document.body.innerText.includes("Sign in with Lizard")`, 15000);
       await sleep(800);
+      writeFileSync(join(OUT, "signed-out.html"), await evaluate("document.documentElement.outerHTML"));
       return await screenshot("signed-out");
     });
     await step("Sign in with Lizard goes to Lizard and comes back signed in", async () => {

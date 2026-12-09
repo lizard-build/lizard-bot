@@ -317,6 +317,21 @@ const scenarios = {
       await waitFor(`document.querySelector(".phone-sheet").hidden`, 5000);
       return rows;
     });
+    await step("a sent message goes to the top, the reply starts under it", async () => {
+      await evaluate(`document.querySelector("textarea").focus()`);
+      await type("hello again");
+      await key("Enter");
+      await waitFor(`document.querySelectorAll(".chat-messages:not(.hidden) .msg-user:not(.queued)").length >= 2`, 10000);
+      await waitFor(`!document.getElementById("send-btn").classList.contains("busy")`, 20000);
+      await sleep(500);
+      const at = await evaluate(`(() => { const m = document.querySelector(".chat-messages:not(.hidden)");
+        const u = [...m.querySelectorAll(".msg-user:not(.queued)")].pop();
+        const bar = [...document.querySelectorAll(".chat-subbar")].find((b) => b.offsetParent);
+        return Math.round(u.getBoundingClientRect().top - bar.getBoundingClientRect().bottom); })()`);
+      if (Math.abs(at - 16) > 4) throw new Error("the sent message is " + at + " px under the header");
+      await screenshot("pinned");
+      return "sent message " + at + " px under the header";
+    });
     await step("Enter makes a new line; the arrow sends", async () => {
       await evaluate(`document.querySelector("textarea").focus()`);
       await type("line one");

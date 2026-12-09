@@ -425,7 +425,7 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   content: "";
   flex: 0 0 auto;
   /* The flex gap (20 px) plus this leaves 32 px between the last message and the composer. */
-  height: calc(var(--composer-h, 120px) + 12px);
+  height: calc(var(--composer-h, 120px) + 12px + var(--phone-tail, 0px));
 }
 /* One row, as ChatGPT's: + | the text | send. The chat's settings live behind ⋯. */
 .lizard-phone .composer-box {

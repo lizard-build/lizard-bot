@@ -209,6 +209,63 @@
     setTimeout(markDraft, 0);
   }, true);
 
+  // A sent message goes to the top of the screen, under the header, and Claude's answer starts
+  // right below it, as in the ChatGPT app. Until the answer fills the screen, room under it
+  // (--phone-tail on the spacer) keeps the message there; the room shrinks as the answer grows,
+  // so the panel's "follow the bottom" leaves the view where it is.
+  let sentAt = 0;
+  let pin = null; // { box, row }
+  function headerBottom(box) {
+    const bar = [...document.querySelectorAll(".chat-subbar")].find((b) => b.offsetParent);
+    const top = box.getBoundingClientRect().top;
+    return Math.max(0, (bar ? bar.getBoundingClientRect().bottom : top) - top) + 16;
+  }
+  function fitTail() {
+    if (!pin) return;
+    const { box, row } = pin;
+    if (!row.isConnected || !box.isConnected || box.classList.contains("hidden")) {
+      box.style.removeProperty("--phone-tail");
+      pin = null;
+      return;
+    }
+    const old = parseFloat(box.style.getPropertyValue("--phone-tail")) || 0;
+    const want = row.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - headerBottom(box);
+    const tail = Math.max(0, Math.ceil(want - (box.scrollHeight - old - box.clientHeight)));
+    if (tail !== old) box.style.setProperty("--phone-tail", tail + "px");
+    return want;
+  }
+  function pinMessage(box, row) {
+    if (pin && pin.box !== box) pin.box.style.removeProperty("--phone-tail");
+    pin = { box, row };
+    const want = fitTail();
+    box.scrollTop = want;
+    requestAnimationFrame(() => { if (pin?.row === row) box.scrollTop = fitTail(); });
+  }
+  new MutationObserver((records) => {
+    if (sentAt && Date.now() - sentAt < 5000) {
+      for (const r of records) {
+        for (const n of r.addedNodes) {
+          if (n.nodeType !== 1 || !n.matches(".msg.msg-user:not(.queued)") || n.hidden) continue;
+          const box = n.parentElement;
+          if (!box?.classList.contains("chat-messages") || box.classList.contains("hidden")) continue;
+          sentAt = 0;
+          pinMessage(box, n);
+          return;
+        }
+      }
+    }
+    // Now, before the frame is drawn: the panel may already have scrolled to the new bottom,
+    // and a shorter tail pulls the view back to the message.
+    if (pin) fitTail();
+  }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  addEventListener("resize", () => fitTail());
+  document.addEventListener("click", (e) => {
+    if (e.target?.closest?.("#send-btn") && draft()) sentAt = Date.now();
+  }, true);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !matchMedia("(pointer: coarse)").matches && e.target?.id === "composer-input" && draft()) sentAt = Date.now();
+  }, true);
+
   // On a touch screen Enter starts a new line, as in the ChatGPT app; the arrow sends. The panel
   // sends on Enter: its handler never sees this one (capture, before it). The slash menu keeps
   // Enter to pick a command.

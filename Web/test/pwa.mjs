@@ -10,6 +10,7 @@
 //   phone   signed in: chats, the chat list, a tool ask, settings, push's frames
 //   signin  signed out: Lizard's sign-in and back, then the account's sandbox is taken over
 //   chat    the Mac app's chat scenario (scenarios.mjs), on the phone
+//   site    a deployed site (--origin https://…): the service worker keeps the build, no CSP errors
 import { spawn, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, statSync } from "node:fs";
@@ -61,7 +62,7 @@ for (let i = 0; i < 50; i++) { try { if ((await fetch(`http://127.0.0.1:${HOST_P
 
 // ---- Lizard's API, and the signed-in start ----------------------------------------------------
 const { seed } = await import("./mock.mjs");
-const signedIn = scenario !== "signin";
+const signedIn = !["signin", "site"].includes(scenario);
 const pageScript = `
 (() => {
   ${signedIn ? `window.__botTestSeed = ${JSON.stringify(seed(KEY))};` : ""}
@@ -255,6 +256,23 @@ const scenarios = {
       if (st.sandboxId !== "test-box") throw new Error("sandbox " + st.sandboxId);
       if (made) throw new Error("made a sandbox");
       return `${st.sandboxId}, ${st.size}, host ${st.hostVersion}`;
+    });
+  },
+  async site() {
+    await step("opens on the cloud's sign-in", async () => {
+      await waitFor(`document.body.innerText.includes("Sign in with Lizard")`, 30000);
+      await sleep(800);
+      return await screenshot("site");
+    });
+    await step("the service worker keeps this build", async () => {
+      await waitFor(`navigator.serviceWorker.getRegistration("/").then((r) => !!r?.active)`, 30000);
+      return await evaluate(`(async () => { const names = await caches.keys(); const files = await (await caches.open(names[0])).keys();
+        return names.join(",") + ": " + files.length + " files"; })()`);
+    });
+    await step("no CSP errors", async () => {
+      const bad = log.filter((l) => /Content Security Policy/.test(l));
+      if (bad.length) throw new Error(bad.join("\n"));
+      return "none";
     });
   },
   async chat() {

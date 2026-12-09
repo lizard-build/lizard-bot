@@ -1,6 +1,6 @@
 # Lizard Bot
 
-**[Download for Mac →](https://github.com/lizard-build/lizard-bot/releases/latest/download/Lizard-Bot.zip)** (macOS 14 or later, Apple silicon and Intel)
+**[Download for Mac →](https://github.com/lizard-build/lizard-bot/releases/latest/download/Lizard-Bot.zip)** (macOS 14 or later, Apple silicon and Intel) · **[On a phone →](https://lizard-bot-os711.onlizard.com)** (a web app: iPhone with iOS 16.4 or later, Android)
 
 A Mac app for Claude Code chats that run in your own sandbox on Lizard (lizard.build), with tools that act on your Mac and its Chrome. Claude keeps working while the laptop sleeps; when you let it, it runs shell commands and AppleScript, sees the screen, clicks and types, copies files both ways and drives Chrome.
 
@@ -56,6 +56,25 @@ The `browser_*` tools run in Chrome through AppleScript: tabs, page text, snapsh
 
 When the app is not connected, these tools fail at once with a clear error and Claude goes on with what it can do in the sandbox.
 
+## On a phone
+
+Open https://lizard-bot-os711.onlizard.com in Safari, tap Share, then **Add to Home Screen**. It opens full screen from there, laid out like the ChatGPT app: one chat on screen, the chat list slides in from the left (☰), your messages sit in bubbles, the composer rides on the keyboard, and settings fill the screen. In the chat list, **Notifications** turns on a push when Claude finishes or asks for your OK while the app is closed.
+
+It is the same panel and the same sandbox as the Mac app: sign in with the same Lizard account and the phone takes over the sandbox the Mac made, with its chats. One app holds the sandbox at a time, so opening it on the phone shows "In Lizard Bot" on the Mac, and the other way round. A phone has no Mac tools: while it holds the sandbox, Claude works in the sandbox, which has its own Chrome.
+
+How it is made (`Web/pwa`):
+
+- `panel.html` is the Mac app's page plus the web app's manifest and icons. `app.js` answers what the Swift app answers on the Mac (`window.__botNative`): storage in IndexedDB, Lizard's sign-in by a redirect back to `/callback`, the setup script (`setup-script.js`, which installs the newest host release and never replaces a newer one), and the account's existing Lizard Bot sandbox before `cloud.js` would make a second one on the same volume. `phone.css` and `phone.js` fit the panel to a phone.
+- `sw.js` keeps each build's files (the app opens at once and offline) and shows the host's pushes. The host (`host/src/push.rs`) makes its own VAPID key on the volume, keeps the phones' subscriptions and sends Web Push (RFC 8291 and 8292) through curl when a turn ends or Claude asks while no app watches. The phone tells the host when it leaves the screen.
+- `Dockerfile` and `Caddyfile`: `build.sh` puts the site together, Caddy serves it with the two redirects (`/` and `/callback`) and a strict CSP. Lizard builds it from this repository: workspace Lizard Internal Tools, project `lizard-bot-web`, service `lizard-bot`; a push to `main` that touches `Web/` deploys it.
+- Sign-in uses Lizard Studio's OAuth client, so `/callback` on this site must be in its redirect URIs (`public/studio/oauth/client.json` in lizard-build/lizard-client).
+
+Test it as an iPhone in Chrome (390 × 844, touch, the notch's safe areas):
+
+```sh
+node Web/test/pwa.mjs phone     # also: signin, chat; site --origin https://lizard-bot-os711.onlizard.com
+```
+
 ## Safety
 
 - Claude's own permission card in the chat asks before a Mac tool runs. In modes where Claude does not ask (Auto, bypass), the app asks instead, as Lizard Bot → Settings (⌘,) → Mac says: ask every time (default), ask only before actions, allow everything, or off.
@@ -94,7 +113,8 @@ On a Mac the same steps run inside the app (`Web/test/in-app.mjs`, `LIZARD_BOT_P
 
 - Developer ID signing, notarization and auto-update.
 - Console and network logs, dialogs and file uploads in Chrome (the app drives Chrome through AppleScript).
-- More than one Mac connected at once (the newer one takes over).
+- More than one app connected at once: the newer one takes over, so the Mac and a phone can't both hold the sandbox, and Mac tools can't be used from the phone.
+- Tools on the phone itself (photos, location, files): a web app can't reach them in the background.
 
 ## License
 

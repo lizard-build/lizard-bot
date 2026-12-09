@@ -349,13 +349,19 @@ const scenarios = {
         const last = [...m.children].filter((e) => e.offsetParent).pop(); const c = document.querySelector(".composer-box");
         return Math.round(c.getBoundingClientRect().top - last.getBoundingClientRect().bottom); })()`);
       if (gap < 0) throw new Error("the last message ends " + -gap + " px under the composer");
+      // A scroll keeps the keyboard; a tap puts it away.
+      await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 200, y: 400 }] });
+      await cdp("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 200, y: 300 }] });
+      await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await sleep(200);
+      if (await evaluate(`document.activeElement?.id || ""`) !== "composer-input") throw new Error("a scroll put the keyboard away");
       await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 200, y: 300 }] });
       await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
       await sleep(200);
       const focused = await evaluate(`document.activeElement?.id || ""`);
       await evaluate(`document.getElementById("composer-input").value = ""; document.getElementById("composer-input").dispatchEvent(new Event("input", { bubbles: true }))`);
       if (focused === "composer-input") throw new Error("the composer kept focus");
-      return "last message " + gap + " px above the composer, keyboard away";
+      return "last message " + gap + " px above the composer; a scroll keeps the keyboard, a tap puts it away";
     });
     await step("a reply's copy button shows without hover", async () => {
       // The fake claude's replies get no footer: check the rule on one put in a reply.

@@ -168,13 +168,26 @@
   watchComposer();
 
   // One tap on the chat (or anywhere off the composer) puts the keyboard away, as in the ChatGPT
-  // app; iOS keeps it up for a tap on text that is not a field.
+  // app; iOS keeps it up for a tap on text that is not a field. A tap, not a scroll: the finger
+  // comes up where it went down (under 10 px), so the chat scrolls with the keyboard up.
+  let touch = null;
   document.addEventListener("touchstart", (e) => {
     const input = document.activeElement;
-    if (!input || !/^(TEXTAREA|INPUT)$/.test(input.tagName)) return;
+    const t = e.touches[0];
+    touch = null;
+    if (!t || e.touches.length > 1 || !input || !/^(TEXTAREA|INPUT)$/.test(input.tagName)) return;
     if (e.target.closest?.(".composer, .phone-sheet, .phone-search-bar, input, textarea, select, [contenteditable]")) return;
-    input.blur();
+    touch = { x: t.clientX, y: t.clientY, input };
   }, { passive: true, capture: true });
+  document.addEventListener("touchmove", (e) => {
+    const t = e.touches[0];
+    if (touch && t && Math.hypot(t.clientX - touch.x, t.clientY - touch.y) > 10) touch = null;
+  }, { passive: true, capture: true });
+  document.addEventListener("touchend", () => {
+    if (touch && document.activeElement === touch.input) touch.input.blur();
+    touch = null;
+  }, { passive: true, capture: true });
+  document.addEventListener("touchcancel", () => { touch = null; }, { passive: true, capture: true });
   new MutationObserver(markDraft).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ["class"], childList: true });
   let sending = false;
   document.addEventListener("click", (e) => {

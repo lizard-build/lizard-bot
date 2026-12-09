@@ -348,7 +348,7 @@ const scenarios = {
       const gap = await evaluate(`(() => { const m = document.querySelector(".chat-messages:not(.hidden)"); m.scrollTop = m.scrollHeight;
         const last = [...m.children].filter((e) => e.offsetParent).pop(); const c = document.querySelector(".composer-box");
         return Math.round(c.getBoundingClientRect().top - last.getBoundingClientRect().bottom); })()`);
-      if (gap < 0) throw new Error("the last message ends " + -gap + " px under the composer");
+      if (gap < 28) throw new Error("the last message ends " + gap + " px from the composer");
       // A scroll keeps the keyboard; a tap puts it away.
       await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 200, y: 400 }] });
       await cdp("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 200, y: 300 }] });

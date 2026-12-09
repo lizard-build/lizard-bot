@@ -23,7 +23,8 @@ final class WebPanel: NSObject, ObservableObject {
     private override init() {
         let config = WKWebViewConfiguration()
         config.setURLSchemeHandler(PanelScheme(), forURLScheme: PanelScheme.scheme)
-        config.websiteDataStore = .nonPersistent()
+        // The panel keeps a few view settings of its own in localStorage (the chat list's width).
+        config.websiteDataStore = .default()
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
         webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 1080, height: 760), configuration: config)
         super.init()

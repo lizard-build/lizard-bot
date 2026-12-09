@@ -159,7 +159,8 @@ async function step(name, fn) {
   }
 }
 
-await cdp("Page.navigate", { url: `http://127.0.0.1:${WEB_PORT}/src/panel/panel.html` });
+// The app opens the panel as Studio opens it in a tab: the chat list on the left (window-mode.js).
+await cdp("Page.navigate", { url: `http://127.0.0.1:${WEB_PORT}/src/panel/panel.html?mode=tab&sourceWindowId=1` });
 const scenarios = (await import("./scenarios.mjs")).default;
 try {
   await (scenarios[scenario] || scenarios.chat)({ step, evaluate, waitFor, screenshot, sleep, type, key, cdp, work });

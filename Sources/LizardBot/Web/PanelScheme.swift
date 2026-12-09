@@ -6,7 +6,8 @@ import WebKit
 /// Web/studio/. Read from the app's Resources, or LIZARD_BOT_WEB (a checkout's Web folder).
 final class PanelScheme: NSObject, WKURLSchemeHandler {
     static let scheme = "lizard-bot"
-    static let home = URL(string: "lizard-bot://app/src/panel/panel.html")!
+    /// As Lizard Studio opens in a Chrome tab (window-mode.js): the chat list stays open on the left.
+    static let home = URL(string: "lizard-bot://app/src/panel/panel.html?mode=tab&sourceWindowId=1")!
 
     let root: URL = {
         if let dev = ProcessInfo.processInfo.environment["LIZARD_BOT_WEB"] { return URL(fileURLWithPath: dev, isDirectory: true) }

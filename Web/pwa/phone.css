@@ -362,23 +362,46 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
 .lizard-phone .cloud-ob-actions .cloud-btn svg { width: 20px; height: 20px; }
 .lizard-phone .cloud-ob-actions .cloud-link { padding: 10px; }
 
-/* ---- Liquid Glass, as the ChatGPT app -------------------------------------------------------
+/* ---- Liquid Glass, as the ChatGPT app and iOS 26 -------------------------------------------
    The header's buttons and the composer are glass over the chat: the chat runs under them and
-   shows through, blurred. The composer floats on the chat's bottom edge instead of below it. */
+   shows through, only a little blurred and dimmed, so the words under the glass stay readable.
+   The edge is light, not a line: brighter where light would catch it (top left, bottom right),
+   faint along the sides, drawn by ::after as a 1 px gradient ring (a mask cuts out the middle).
+   The composer floats on the chat's bottom edge instead of below it. */
 .lizard-phone {
-  --glass: rgba(38, 38, 40, 0.55);
+  --glass: rgba(60, 60, 64, 0.52);
+  --glass-blur: blur(7px) saturate(190%) brightness(0.92);
   --glass-line: rgba(255, 255, 255, 0.12);
-  --glass-shine: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 8px 24px rgba(0, 0, 0, 0.35);
+  --glass-rim: linear-gradient(150deg, rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0.08) 30%, rgba(255, 255, 255, 0.04) 60%, rgba(255, 255, 255, 0.24));
+  --glass-shine: inset 0 1px 1px rgba(255, 255, 255, 0.10), inset 0 -1px 1px rgba(255, 255, 255, 0.04), inset 0 0 18px rgba(255, 255, 255, 0.035), 0 8px 28px rgba(0, 0, 0, 0.32);
 }
 .lizard-phone .subbar-actions .icon-btn,
 .lizard-phone .phone-pill,
 .lizard-phone .composer-box {
-  border: 1px solid var(--glass-line);
+  position: relative;
+  border: 1px solid transparent;
   background: var(--glass);
-  -webkit-backdrop-filter: blur(22px) saturate(170%);
-  backdrop-filter: blur(22px) saturate(170%);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
   box-shadow: var(--glass-shine);
 }
+.lizard-phone .subbar-actions .icon-btn::after,
+.lizard-phone .phone-pill::after,
+.lizard-phone .composer-box::after,
+.phone-row-menu-list::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  background: var(--glass-rim);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  pointer-events: none;
+}
+/* The buttons inside the right pill are not glass of their own. */
+.lizard-phone .phone-pill .icon-btn::after { display: none; }
 /* No fade bands at the chat's edges: the glass and the status bar's own blur do that. */
 .lizard-phone .chat-stack::before,
 .lizard-phone .chat-stack::after { display: none; }
@@ -1023,7 +1046,7 @@ body.lizard-phone { font-size: var(--fs-body); }
   flex-direction: column;
   width: 250px;
   padding: 6px;
-  border: 1px solid var(--glass-line);
+  border: 1px solid transparent;
   border-radius: 22px;
   background: rgba(44, 44, 46, 0.82);
   -webkit-backdrop-filter: blur(28px) saturate(170%);

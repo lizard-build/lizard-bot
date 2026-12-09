@@ -49,6 +49,14 @@ export default {
       await screenshot("connected");
       return await evaluate(`window.__botNative.calls.map(c => c[0]).join(",")`);
     });
+    await step("the folder menu lists the cloud's folders", async () => {
+      await evaluate(`document.getElementById("folder-btn").click()`);
+      await waitFor(`document.body.innerText.includes("demo-app")`, 15000);
+      await screenshot("folders");
+      await key("Escape");
+      await evaluate(`document.body.click()`);
+      await sleep(300);
+    });
     await step("sends a prompt and streams the reply", async () => {
       await evaluate(`document.querySelector("textarea, [contenteditable=true]").focus()`);
       await type("hello from the test");
@@ -64,6 +72,17 @@ export default {
       await screenshot("slash");
       await key("Backspace");
       await evaluate(`(() => { const t = document.querySelector("textarea"); t.value = ""; t.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    });
+    await step("bash mode runs a command in the sandbox", async () => {
+      await evaluate(`document.querySelector("textarea").focus()`);
+      await type("!");
+      await waitFor(`!document.getElementById("bash-pill").classList.contains("hidden")`, 10000);
+      await type("echo bash-$((40+2))");
+      await key("Enter");
+      await waitFor(`document.body.innerText.includes("bash-42")`, 20000);
+      await sleep(500);
+      await screenshot("bash");
+      await evaluate(`document.getElementById("bash-pill").click()`);
     });
     await step("asks before a tool and runs it when allowed", async () => {
       await type("please run it");

@@ -6,9 +6,13 @@
 
 mod briefing;
 mod claude_config;
+mod cloud_files;
+mod cloud_move;
 mod commands;
 mod daemon;
 mod git;
+mod bash;
+mod shells;
 mod mcp;
 mod transcript;
 mod util;

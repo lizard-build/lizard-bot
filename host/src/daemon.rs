@@ -17,7 +17,7 @@ use axum::routing::get;
 use axum::Router;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
@@ -52,6 +52,8 @@ enum Ev {
     OpTimeout { bid: u64 },
     /// A finished background job's message for the client (history, folders, models, sign-in).
     Send(Value),
+    /// A frame of a chat's own (a bash run's output): sent and kept for a client that connects.
+    Chat(Value),
     AuthOutput(u64, String),
     AuthExit(u64, Option<i32>),
     ModelsDone(Result<Value, String>),
@@ -79,6 +81,8 @@ struct Session {
     mode: String,
     session_id: Option<String>,
     gen: u64,
+    /// The live claude's pid: kept away from killShell's reach.
+    pid: Option<u32>,
     stdin: Option<mpsc::UnboundedSender<String>>,
     kill: Option<oneshot::Sender<()>>,
     started: bool,
@@ -134,6 +138,14 @@ struct Hub {
     /// Each chat's last folder, kept after its claude stops (the settings it may edit).
     cwd_by_id: HashMap<String, String>,
     commands: crate::commands::Cache,
+    /// Chats moved in from the user's computer, while their archives arrive.
+    uploads: crate::cloud_move::Uploads,
+    /// The connection now served, for long downloads to stop when it changes.
+    client_conn: Arc<std::sync::atomic::AtomicU64>,
+    /// The composer's `!` commands.
+    bash: crate::bash::BashRuns,
+    /// Claude pids killed moments ago (killShell must not walk through them).
+    recent_claudes: crate::shells::RecentPids,
     /// Rewinds waiting for the chat's old claude to exit: its generation, the turn, the prompt.
     rewinds: HashMap<String, (u64, u64, Value)>,
     /// The bundled lizard skill's folder (--plugin-dir), when it could be written.
@@ -180,6 +192,17 @@ pub async fn serve(opts: Options) -> Result<()> {
         }
     }
     let skill_dir = crate::briefing::install_skill(&opts.state);
+    let uploads_dir = opts.state.join("incoming");
+    // Bash runs report through a channel of their own; their frames join their chat's journal.
+    let (bash_tx, mut bash_rx) = mpsc::unbounded_channel::<Value>();
+    {
+        let tx = tx.clone();
+        tokio::spawn(async move {
+            while let Some(frame) = bash_rx.recv().await {
+                if tx.send(Ev::Chat(frame)).is_err() { break; }
+            }
+        });
+    }
     let last_results = read_json(&opts.state.join("chats.json")).as_object().cloned().unwrap_or_default();
     let hub = Hub {
         exe: std::env::current_exe().unwrap_or_else(|_| PathBuf::from("lizard-bot-host")),
@@ -198,6 +221,10 @@ pub async fn serve(opts: Options) -> Result<()> {
         cwd_by_id: HashMap::new(),
         commands: Default::default(),
         rewinds: HashMap::new(),
+        bash: crate::bash::BashRuns::new(bash_tx),
+        uploads: crate::cloud_move::Uploads::new(uploads_dir),
+        client_conn: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        recent_claudes: Default::default(),
         skill_dir,
         last_results,
         next_ctrl: 1,
@@ -325,6 +352,7 @@ impl Hub {
                 Ev::Closed { conn } => {
                     if self.client.as_ref().map(|c| c.0) == Some(conn) {
                         self.client = None;
+                        self.client_conn.store(0, std::sync::atomic::Ordering::Relaxed);
                         self.client_gone_at = now_ms();
                         // Nobody can answer the calls in flight now.
                         for (_, p) in self.ops.drain() {
@@ -358,6 +386,10 @@ impl Hub {
                     }
                 }
                 Ev::Send(msg) => self.send(msg),
+                Ev::Chat(msg) => match string_of(&msg, "id") {
+                    Some(id) if self.sessions.contains_key(&id) => self.send_chat(&id, msg),
+                    _ => self.send(msg),
+                },
                 Ev::AuthOutput(gen, text) => if self.auth.as_ref().map(|a| a.gen) == Some(gen) { self.auth_output(text) },
                 Ev::AuthExit(gen, code) => if self.auth.as_ref().map(|a| a.gen) == Some(gen) { self.auth_exit(code) },
                 Ev::ModelsDone(result) => {
@@ -405,6 +437,7 @@ impl Hub {
             let _ = old_tx.send(Out::Close(4009, "Lizard Bot opened on another Mac".into()));
         }
         self.client = Some((conn, tx));
+        self.client_conn.store(conn, std::sync::atomic::Ordering::Relaxed);
         self.last_activity = now_ms();
         log!("client {conn} connected");
     }
@@ -462,12 +495,38 @@ impl Hub {
                 self.start(&id, &m, true);
             }
             "stop" | "close" => {
+                self.bash.kill_chat(&id);
                 self.kill(&id);
                 self.sessions.remove(&id);
             }
             "remoteControl" => self.remote_control(&id, &msg),
             "listSkills" => self.ensure_commands(&id, string_of(&msg, "cwd"), None),
             "rewind" => self.rewind(&id, &msg),
+            "bashExec" => self.bash.exec(&id, &msg),
+            "bashKill" => self.bash.kill(&msg),
+            "probeShells" | "probeShellPort" | "killShell" => {
+                let scope = crate::shells::Scope {
+                    own: self.sessions.get(&id).and_then(|s| s.pid),
+                    others: self.sessions.values().filter(|s| s.id != id).filter_map(|s| s.pid).collect(),
+                    recent: self.recent_claudes.list(),
+                };
+                let (tx, id, msg, kind) = (self.tx.clone(), id.clone(), msg.clone(), kind.clone());
+                tokio::spawn(async move {
+                    let frame = match kind.as_str() {
+                        "probeShells" => crate::shells::probe_shells(&id, &msg, scope).await,
+                        "probeShellPort" => crate::shells::probe_shell_port(&id, &msg, scope).await,
+                        _ => crate::shells::kill_shell(&id, &msg, scope).await,
+                    };
+                    let _ = tx.send(Ev::Send(frame));
+                });
+            }
+            // The sandbox has no desktop: the panel asks for a folder path itself.
+            "pickFolder" => self.send(json!({ "type": "folder", "id": id, "path": Value::Null, "manual": true })),
+            "openPath" => {
+                let path = str_of(&msg, "path").unwrap_or("").trim().to_owned();
+                let error = if path.is_empty() { "there's no path to open." } else { "this cloud sandbox has no desktop to open it in." };
+                self.send(json!({ "type": "openPath", "id": id, "path": path, "ok": false, "error": error }));
+            }
             "gitBranches" | "checkoutBranch" | "gitDiff" => {
                 let (tx, id, msg) = (self.tx.clone(), id.clone(), msg.clone());
                 tokio::spawn(async move {
@@ -504,24 +563,36 @@ impl Hub {
                     let _ = kill.send(());
                 }
             }
-            "cloudListDirs" => {
-                let req = msg.get("reqId").cloned();
-                self.send(json!({ "type": "cloudDirs", "reqId": req, "root": "/workspace", "dirs": list_dirs() }));
-            }
-            "cloudMkdir" => {
-                let req = msg.get("reqId").cloned();
-                let reply = make_dir(str_of(&msg, "name").unwrap_or(""));
-                let mut out = json!({ "type": "cloudDone", "reqId": req });
-                merge(&mut out, reply);
-                self.send(out);
-            }
+            "cloudListDirs" => self.send(crate::cloud_files::list_dirs(&msg)),
+            "cloudMkdir" => self.send(crate::cloud_files::make_dir(&msg)),
             "cloudClone" => {
-                let (tx, req, url) = (self.tx.clone(), msg.get("reqId").cloned(), string_of(&msg, "url").unwrap_or_default());
-                tokio::spawn(async move {
-                    let mut out = json!({ "type": "cloudDone", "reqId": req });
-                    merge(&mut out, clone_repo(&url).await);
-                    let _ = tx.send(Ev::Send(out));
+                let (tx, msg) = (self.tx.clone(), msg.clone());
+                tokio::spawn(async move { let _ = tx.send(Ev::Send(crate::cloud_files::clone_repo(&msg).await)); });
+            }
+            "cloudStats" => {
+                let (tx, msg) = (self.tx.clone(), msg.clone());
+                tokio::spawn(async move { let _ = tx.send(Ev::Send(crate::cloud_files::stats(&msg).await)); });
+            }
+            "cloudReadFile" => {
+                // A download goes out in 512 KB pieces; it stops when the app that asked is gone.
+                let (tx, frames, conn) = (self.tx.clone(), crate::cloud_files::read_file(&msg), self.client.as_ref().map(|c| c.0));
+                let live = self.client_conn.clone();
+                tokio::task::spawn_blocking(move || {
+                    for frame in frames {
+                        if live.load(std::sync::atomic::Ordering::Relaxed) != conn.unwrap_or(0) || tx.send(Ev::Send(frame)).is_err() { break; }
+                    }
                 });
+            }
+            "stashFile" => {
+                let (tx, msg) = (self.tx.clone(), msg.clone());
+                tokio::task::spawn_blocking(move || { let _ = tx.send(Ev::Send(crate::cloud_files::stash_file(&msg))); });
+            }
+            "cloudUploadStart" => { let r = self.uploads.start(&msg); self.send(r); }
+            "cloudUploadPart" => { let r = self.uploads.part(&msg); self.send(r); }
+            "cloudUploadCancel" => self.uploads.cancel(&msg),
+            "cloudMoveIn" => {
+                let (tx, job) = (self.tx.clone(), self.uploads.move_in(&msg));
+                tokio::spawn(async move { let _ = tx.send(Ev::Send(job.run().await)); });
             }
             _ => {}
         }
@@ -576,7 +647,7 @@ impl Hub {
         let rc_on = self.sessions.get(id).and_then(|s| s.rc_on.clone());
         self.kill(id);
         // No silent fallback to $HOME: a chat runs in a real folder the user chose.
-        if cwd.is_empty() || !real_path(&cwd).is_dir() {
+        if cwd.is_empty() || !crate::cloud_files::real_path(&cwd).is_dir() {
             self.sessions.remove(id);
             self.send(json!({ "type": "needsFolder", "id": id, "message": "Choose a project folder to start a session." }));
             return;
@@ -585,7 +656,7 @@ impl Hub {
         self.cwd_by_id.insert(id.to_owned(), cwd.clone());
         let s = Session {
             id: id.to_owned(), cwd, model: string_of(msg, "model"), effort: string_of(msg, "effort"), mode,
-            submitted: resume.is_some(), session_id: resume, gen: 0, stdin: None, kill: None, started: false, running: false,
+            submitted: resume.is_some(), session_id: resume, gen: 0, pid: None, stdin: None, kill: None, started: false, running: false,
             failed: false, saw_init: false, resumed: false, pending_prompt: None, perm_pending: HashMap::new(),
             ctrl_pending: HashMap::new(), rc_on, rc_rearm: false,
             journal: Vec::new(), turn_started_at: 0, last_result_at: 0, stderr: String::new(),
@@ -611,6 +682,9 @@ impl Hub {
     /// user is withdrawn, or its card would wait on a process that can't hear the answer.
     fn kill(&mut self, id: &str) {
         let mut withdrawn = Vec::new();
+        if let Some(pid) = self.sessions.get_mut(id).and_then(|s| s.pid.take()) {
+            self.recent_claudes.add(pid);
+        }
         if let Some(s) = self.sessions.get_mut(id) {
             s.gen = 0;
             s.stdin = None;
@@ -660,14 +734,14 @@ impl Hub {
         }
         if let Some(r) = &s.session_id { args.extend(["--resume".into(), r.clone()]); }
         // Attachments the user picked in the panel: claude may read them without an ask.
-        if let Some(dir) = stash_dir() { args.extend(["--add-dir".into(), dir.to_string_lossy().into_owned()]); }
+        if let Ok(dir) = crate::cloud_files::make_stash_dir() { args.extend(["--add-dir".into(), dir.to_string_lossy().into_owned()]); }
         if let Some(dir) = &self.skill_dir { args.extend(["--plugin-dir".into(), dir.to_string_lossy().into_owned()]); }
         args.extend(["--mcp-config".into(), mcp_path.to_string_lossy().into_owned()]);
         if let Some(tools) = crate::briefing::allowed_tools(&s.mode) { args.extend(["--allowedTools".into(), tools]); }
         args.extend(["--append-system-prompt".into(), crate::briefing::system_prompt(self.skill_dir.is_some())]);
 
         let mut cmd = Command::new("claude");
-        cmd.args(&args).current_dir(real_path(&s.cwd));
+        cmd.args(&args).current_dir(crate::cloud_files::real_path(&s.cwd));
         crate::briefing::apply_env(&mut cmd);
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
         let mut child: Child = match cmd.spawn() {
@@ -679,6 +753,7 @@ impl Hub {
             }
         };
         s.gen = gen;
+        s.pid = child.id();
         s.saw_init = false;
         s.started = true;
         s.rc_rearm = s.rc_on.is_some();
@@ -743,7 +818,7 @@ impl Hub {
             crate::commands::Next::Send(frame) => self.send(frame),
             crate::commands::Next::Wait => {}
             crate::commands::Next::Probe => {
-                let mut probe = crate::commands::Probe::new(&real_path(&cwd).to_string_lossy(), model);
+                let mut probe = crate::commands::Probe::new(&crate::cloud_files::real_path(&cwd).to_string_lossy(), model);
                 probe.env = crate::briefing::child_env();
                 probe.plugin_dir = self.skill_dir.clone();
                 let tx = self.tx.clone();
@@ -895,6 +970,7 @@ impl Hub {
             return;
         }
         s.gen = 0;
+        s.pid = None;
         s.stdin = None;
         s.kill = None;
         s.started = false;
@@ -1004,7 +1080,7 @@ impl Hub {
     /// A chat's history from its session file, a page at a time (transcript.rs).
     fn load_transcript(&mut self, id: &str, msg: &Value) {
         let mut req = transcript::HistoryRequest::from_msg(id, msg);
-        req.cwd = req.cwd.map(|c| real_path(&c).to_string_lossy().into_owned());
+        req.cwd = req.cwd.map(|c| crate::cloud_files::real_path(&c).to_string_lossy().into_owned());
         let tx = self.tx.clone();
         tokio::task::spawn_blocking(move || {
             for frame in transcript::history_page(&req) {
@@ -1038,7 +1114,7 @@ impl Hub {
 
     fn rewind_cut(&mut self, id: &str) {
         let (Some(&(_, turn, _)), Some(s)) = (self.rewinds.get(id), self.sessions.get(id)) else { return };
-        let (sid, cwd) = (s.session_id.clone().unwrap_or_default(), real_path(&s.cwd).to_string_lossy().into_owned());
+        let (sid, cwd) = (s.session_id.clone().unwrap_or_default(), crate::cloud_files::real_path(&s.cwd).to_string_lossy().into_owned());
         let (tx, id) = (self.tx.clone(), id.to_owned());
         tokio::task::spawn_blocking(move || {
             let resume = transcript::rewind(&sid, Some(&cwd), turn);
@@ -1068,7 +1144,7 @@ impl Hub {
         }
         self.models_running = true;
         let tx = self.tx.clone();
-        let cwd = cwd.map(|c| real_path(&c)).filter(|c| c.is_dir()).unwrap_or_else(home);
+        let cwd = cwd.map(|c| crate::cloud_files::real_path(&c)).filter(|c| c.is_dir()).unwrap_or_else(home);
         tokio::spawn(async move {
             let result = tokio::time::timeout(Duration::from_secs(35), probe_models(cwd)).await
                 .unwrap_or_else(|_| Err("Claude Code model refresh timed out. Try again.".into()));
@@ -1174,6 +1250,7 @@ impl Hub {
     /// delete" lifetime two hours ahead so a stuck box still stops.
     fn tick(&mut self) {
         let now = now_ms();
+        self.uploads.sweep();
         if now.saturating_sub(self.lifetime_at) > 3_600_000 {
             self.lifetime_at = now;
             let cfg = self.config();
@@ -1187,7 +1264,10 @@ impl Hub {
         if idle == 0 || self.client.is_some() || self.pausing {
             return;
         }
-        if now.saturating_sub(self.last_activity.max(self.client_gone_at)) < idle * 60_000 {
+        if self.bash.live() > 0 {
+            return;
+        }
+        if now.saturating_sub(self.last_activity.max(self.client_gone_at).max(self.bash.last_activity())) < idle * 60_000 {
             return;
         }
         // A turn waiting for an answer nobody can give is stopped; its question stays in the chat.
@@ -1219,78 +1299,10 @@ impl Hub {
 
 // ---- helpers ----------------------------------------------------------------------------------
 
-/// A chat's folder as the panel names it (/workspace/...) on this machine. LIZARD_BOT_ROOT
-/// stands in for /workspace where there is none (the app's tests on a Mac).
-fn real_path(p: &str) -> PathBuf {
-    match std::env::var_os("LIZARD_BOT_ROOT") {
-        Some(root) if p == "/workspace" || p.starts_with("/workspace/") => PathBuf::from(root).join(p.trim_start_matches("/workspace").trim_start_matches('/')),
-        _ => PathBuf::from(p),
-    }
-}
 
-/// Where the panel's attachments are saved (stashFile); claude reads them with --add-dir.
-fn stash_dir() -> Option<PathBuf> {
-    let dir = std::env::temp_dir().join(format!("lizard-studio-files-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).ok()?;
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
-    }
-    Some(dir)
-}
-
-fn merge(target: &mut Value, extra: Value) {
-    if let (Some(t), Value::Object(e)) = (target.as_object_mut(), extra) {
-        for (k, v) in e { t.insert(k, v); }
-    }
-}
 
 fn which(name: &str) -> Option<PathBuf> {
     std::env::var_os("PATH").and_then(|paths| std::env::split_paths(&paths).map(|p| p.join(name)).find(|p| p.is_file()))
-}
-
-fn list_dirs() -> Vec<Value> {
-    let mut dirs: Vec<String> = std::fs::read_dir("/workspace").map(|rd| rd.flatten()
-        .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| !n.starts_with('.') && n != "lost+found")
-        .map(|n| format!("/workspace/{n}")).collect()).unwrap_or_default();
-    dirs.sort();
-    dirs.into_iter().map(Value::String).collect()
-}
-
-fn make_dir(name: &str) -> Value {
-    let name = name.trim();
-    if name.is_empty() || name.contains('/') || name.starts_with('.') {
-        return json!({ "ok": false, "error": "Use a plain folder name." });
-    }
-    let path = format!("/workspace/{name}");
-    match std::fs::create_dir_all(&path) {
-        Ok(()) => json!({ "ok": true, "path": path }),
-        Err(e) => json!({ "ok": false, "error": e.to_string() }),
-    }
-}
-
-async fn clone_repo(url: &str) -> Value {
-    let url = url.trim();
-    if !(url.starts_with("https://") || url.starts_with("git@")) {
-        return json!({ "ok": false, "error": "Use an https:// or git@ address." });
-    }
-    let base = url.trim_end_matches('/').rsplit(['/', ':']).next().unwrap_or("repo").trim_end_matches(".git").to_owned();
-    let base: String = base.chars().filter(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c)).collect();
-    let base = if base.is_empty() || base.starts_with('.') { "repo".to_owned() } else { base };
-    let mut path = format!("/workspace/{base}");
-    let mut n = 2;
-    while Path::new(&path).exists() {
-        path = format!("/workspace/{base}-{n}");
-        n += 1;
-    }
-    let out = Command::new("git").args(["clone", "--", url, &path]).env("GIT_TERMINAL_PROMPT", "0").output().await;
-    match out {
-        Ok(o) if o.status.success() => json!({ "ok": true, "path": path }),
-        Ok(o) => json!({ "ok": false, "error": String::from_utf8_lossy(&o.stderr).trim().lines().last().unwrap_or("git clone failed").to_owned() }),
-        Err(e) => json!({ "ok": false, "error": e.to_string() }),
-    }
 }
 
 async fn probe_models(cwd: PathBuf) -> Result<Value, String> {

@@ -133,6 +133,24 @@
   }
   window.__botPhone = { openChat, toast };
 
+  // The cloud's waiting screens (waking, setting up, connecting) stay off the chat on a phone
+  // (phone.css); this pill says what is going on until the chat's cloud is up.
+  const status = document.createElement("div");
+  status.className = "phone-status";
+  status.hidden = true;
+  status.setAttribute("role", "status");
+  function watchCloud() {
+    if (!status.isConnected) document.body.appendChild(status);
+    const gate = [...document.querySelectorAll(".cloud-gate")].find((g) => !g.classList.contains("hidden") && g.closest(".chat-shell"));
+    const waiting = gate && !gate.querySelector(".cloud-ob-actions .cloud-btn");
+    const title = waiting ? gate.querySelector("h2")?.textContent || "" : "";
+    const text = /wak/i.test(title) ? "Waking up" : /set/i.test(title) ? "Starting" : "Connecting";
+    // Only real changes: this runs from a MutationObserver, which its own writes would wake.
+    if (waiting && status.textContent !== text) status.textContent = text;
+    if (status.hidden === !!waiting) status.hidden = !waiting;
+  }
+  new MutationObserver(watchCloud).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+
   // The header's right side, as ChatGPT's: one glass pill with new chat and ⋯. ⋯ opens the chat's
   // settings: the panel's own permission mode, model, effort and usage controls, moved there
   // from the composer (moving keeps chat.js's hold on them), each on a labelled row.

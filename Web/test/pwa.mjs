@@ -315,6 +315,17 @@ const scenarios = {
       await sleep(900);
       return await screenshot("settings");
     });
+    await step("a waiting cloud screen stays off the chat, a pill says it instead", async () => {
+      await evaluate(`(() => { const g = document.querySelector(".chat-shell .cloud-gate"); g.dataset.was = g.innerHTML; g.classList.remove("hidden");
+        g.innerHTML = '<div class="cloud-ob"><div class="cloud-ob-content"><h2>Waking your sandbox</h2></div><div class="cloud-ob-actions"></div></div>'; })()`);
+      await waitFor(`!document.querySelector(".phone-status").hidden && getComputedStyle(document.querySelector(".chat-shell .cloud-gate")).display === "none"`, 5000);
+      await sleep(300);
+      await screenshot("waking");
+      const text = await evaluate(`document.querySelector(".phone-status").textContent`);
+      await evaluate(`(() => { const g = document.querySelector(".chat-shell .cloud-gate"); g.classList.add("hidden"); g.innerHTML = g.dataset.was; })()`);
+      await waitFor(`document.querySelector(".phone-status").hidden`, 5000);
+      return text;
+    });
     await step("a phone gets no Mac tools", async () => {
       return await evaluate(`window.__botNative.call("browserOp", { op: "mac_shell" }).then((r) => r.error)`);
     });

@@ -518,3 +518,41 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
 }
 .phone-sheet .pop::before,
 .phone-sheet .pop::after { display: none; }
+
+/* ---- connecting in the background -----------------------------------------------------------
+   Waking the sandbox, setting it up and connecting need nothing from the user: the chat stays on
+   screen and a small glass pill between the header's buttons says what is going on (phone.js).
+   Only a cloud screen with a button (sign in, a size, an error) covers the chat. */
+.lizard-phone .cloud-gate:not(.hidden):not(:has(.cloud-ob-actions .cloud-btn)) { display: none; }
+.phone-status {
+  position: fixed;
+  top: calc(var(--phone-top) + 14px);
+  left: 50%;
+  z-index: 7;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 14px 0 11px;
+  border: 1px solid var(--glass-line);
+  border-radius: 17px;
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(22px) saturate(170%);
+  backdrop-filter: blur(22px) saturate(170%);
+  box-shadow: var(--glass-shine);
+  color: var(--text-secondary);
+  font-size: 14px;
+  transform: translateX(-50%);
+  transition: opacity 0.25s ease;
+  pointer-events: none;
+}
+.phone-status[hidden] { display: inline-flex; opacity: 0; }
+.phone-status::before {
+  content: "";
+  width: 13px;
+  height: 13px;
+  border: 2px solid rgba(255, 255, 255, 0.18);
+  border-top-color: var(--control-primary);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}

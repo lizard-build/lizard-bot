@@ -979,3 +979,11 @@ body.lizard-phone { font-size: var(--fs-body); }
 }
 .lizard-phone .queued-cancel { width: 32px; }
 .lizard-phone .queued-steer { padding: 0 12px; font-size: var(--fs-sub); }
+
+/* The chat list is one list, as ChatGPT's: no Active / History headings, every title white, no
+   bookmarks. */
+.lizard-phone .chat-menu-group { display: none; }
+.lizard-phone .chat-menu-item .chat-menu-row-title,
+.lizard-phone .chat-menu-item:not(.is-open) .chat-menu-row-title { color: var(--text-primary); }
+.lizard-phone .chat-menu-bookmark,
+.lizard-phone .chat-menu-bookmark-filter { display: none; }

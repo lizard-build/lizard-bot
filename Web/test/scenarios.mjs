@@ -178,6 +178,11 @@ export default {
       return JSON.parse(studioState()).sharedWithMac ? "bridge knows Lizard Bot uses this cloud" : "";
     });
     await step("a new chat gets the Mac tools", async () => {
+      // A folder first: with no /workspace (CI) the panel would ask for one.
+      await evaluate(`document.getElementById("folder-btn").click()`);
+      await waitFor(`document.body.innerText.includes("demo-app")`, 15000);
+      await evaluate(`[...document.querySelectorAll("*")].filter((e) => e.textContent.trim() === "demo-app").pop().click()`);
+      await sleep(500);
       await evaluate(`document.querySelector("textarea").focus()`);
       await type("hello from the test");
       await key("Enter");

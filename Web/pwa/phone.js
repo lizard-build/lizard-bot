@@ -236,29 +236,49 @@
   }
   function pinMessage(box, row) {
     if (pin && pin.box !== box) pin.box.style.removeProperty("--phone-tail");
-    pin = { box, row };
+    pin = { box, row, stay: true };
     const want = fitTail();
     box.scrollTop = want;
     requestAnimationFrame(() => { if (pin?.row === row) box.scrollTop = fitTail(); });
   }
+  // Which user message to pin: one that went in at the end of the chat on its own, not a page
+  // of history (that arrives as many nodes at once, above what is there). It is the user's when
+  // they pressed send (a cloud that wakes up may take a while to take it) or when the chat had
+  // messages already: a queued message that goes out, an edit, a message sent from the Mac.
+  const LIVE = ".msg-user:not(.queued), .msg-assistant";
+  function toPin(record, n) {
+    if (n.nodeType !== 1 || !n.matches(".msg.msg-user:not(.queued)") || n.hidden) return false;
+    if (record.addedNodes.length !== 1) return false;
+    const box = n.parentElement;
+    if (!box?.classList.contains("chat-messages") || box.classList.contains("hidden")) return false;
+    for (let x = n.nextElementSibling; x; x = x.nextElementSibling) if (x.matches(LIVE)) return false;
+    const before = [...box.querySelectorAll(LIVE)].some((m) => m !== n);
+    return before || Date.now() - sentAt < 120000;
+  }
   new MutationObserver((records) => {
-    if (sentAt && Date.now() - sentAt < 5000) {
-      for (const r of records) {
-        for (const n of r.addedNodes) {
-          if (n.nodeType !== 1 || !n.matches(".msg.msg-user:not(.queued)") || n.hidden) continue;
-          const box = n.parentElement;
-          if (!box?.classList.contains("chat-messages") || box.classList.contains("hidden")) continue;
-          sentAt = 0;
-          pinMessage(box, n);
-          return;
-        }
+    for (const r of records) {
+      for (const n of r.addedNodes) {
+        if (!toPin(r, n)) continue;
+        sentAt = 0;
+        pinMessage(n.parentElement, n);
+        return;
       }
     }
     // Now, before the frame is drawn: the panel may already have scrolled to the new bottom,
     // and a shorter tail pulls the view back to the message.
     if (pin) fitTail();
   }).observe(document.body, { childList: true, subtree: true, characterData: true });
-  addEventListener("resize", () => fitTail());
+  // The keyboard going down (or up) changes the chat's height: keep the message where it is
+  // until the reader scrolls the chat themselves.
+  addEventListener("resize", () => {
+    const want = fitTail();
+    if (pin?.stay && want != null) pin.box.scrollTop = want;
+  });
+  visualViewport?.addEventListener("resize", () => {
+    const want = fitTail();
+    if (pin?.stay && want != null) pin.box.scrollTop = want;
+  });
+  document.addEventListener("touchmove", (e) => { if (pin && pin.box.contains(e.target)) pin.stay = false; }, { passive: true, capture: true });
   document.addEventListener("click", (e) => {
     if (e.target?.closest?.("#send-btn") && draft()) sentAt = Date.now();
   }, true);

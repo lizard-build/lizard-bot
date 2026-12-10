@@ -356,6 +356,16 @@ const scenarios = {
       await waitFor(`document.body.innerText.includes("You said: and then this")`, 30000);
       return "arrow opacity " + look + ", turn kept, draft sent";
     });
+    await step("a queued message that goes out later goes to the top too", async () => {
+      await waitFor(`!document.querySelector(".chat-messages:not(.hidden) .msg-user.queued") && !document.getElementById("send-btn").classList.contains("busy")`, 30000);
+      await sleep(600);
+      const at = await evaluate(`(() => { const m = document.querySelector(".chat-messages:not(.hidden)");
+        const u = [...m.querySelectorAll(".msg-user:not(.queued)")].pop();
+        const bar = [...document.querySelectorAll(".chat-subbar")].find((b) => b.offsetParent);
+        return Math.round(u.getBoundingClientRect().top - bar.getBoundingClientRect().bottom); })()`);
+      if (Math.abs(at - 16) > 4) throw new Error("the message is " + at + " px under the header");
+      return "sent message " + at + " px under the header";
+    });
     await step("the chat scrolls past a tall composer; a tap on the chat puts the keyboard away", async () => {
       await evaluate(`document.querySelector("textarea").focus()`);
       await type("one\ntwo\nthree\nfour\nfive");

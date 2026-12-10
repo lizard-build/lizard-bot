@@ -327,6 +327,8 @@ const scenarios = {
       return rows;
     });
     await step("a sent message goes to the top, the reply starts under it", async () => {
+      await evaluate(`window.__arrived = []; new MutationObserver((rs) => { for (const r of rs) { const c = r.target.className; if (/phone-in/.test(c) && !/phone-in/.test(r.oldValue || "")) window.__arrived.push(c); } })
+        .observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class"], attributeOldValue: true })`);
       await evaluate(`document.querySelector("textarea").focus()`);
       await type("hello again");
       await key("Enter");
@@ -339,7 +341,9 @@ const scenarios = {
         return Math.round(u.getBoundingClientRect().top - bar.getBoundingClientRect().bottom); })()`);
       if (Math.abs(at - 16) > 4) throw new Error("the sent message is " + at + " px under the header");
       await screenshot("pinned");
-      return "sent message " + at + " px under the header";
+      const came = await evaluate(`window.__arrived.join(" | ")`);
+      if (!/msg-user.*phone-in-user/.test(came) || !/msg-assistant.*phone-in\b/.test(came)) throw new Error("no arrival animation: " + came);
+      return "sent message " + at + " px under the header; came in: " + came;
     });
     await step("Enter makes a new line; the arrow sends", async () => {
       await evaluate(`document.querySelector("textarea").focus()`);

@@ -306,6 +306,49 @@
     const want = fitTail();
     if (pin?.stay && want != null) pin.box.scrollTop = want;
   });
+  // New things at the end of an open chat come in rather than appear: a sent message rises from
+  // the composer, Claude's answer, a tool card or a permission card fades up a few pixels. Only
+  // one or two at a time: a page of history, a chat being drawn again or a reconnect's replay
+  // arrives as many nodes at once and stays still, and so does the turn's status line, which
+  // the panel moves to the end again and again.
+  const ENTER = ".msg, .tool-group, .perm-card, .sys-note, .session-failure";
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  let burst = 0, burstAt = 0;
+  new MutationObserver((records) => {
+    if (still.matches) return;
+    const fresh = [];
+    for (const r of records) for (const n of r.addedNodes) {
+      if (n.nodeType !== 1 || !n.matches(ENTER) || n.hidden) continue;
+      const box = n.parentElement;
+      if (!box?.classList.contains("chat-messages") || box.classList.contains("hidden") || box.classList.contains("pane-in")) continue;
+      fresh.push(n);
+    }
+    if (!fresh.length) return;
+    const now = performance.now();
+    if (now - burstAt > 300) burst = 0;
+    burstAt = now;
+    burst += fresh.length;
+    if (fresh.length > 2 || burst > 4) return;
+    for (const n of fresh) {
+      let later = false;
+      for (let x = n.nextElementSibling; x && !later; x = x.nextElementSibling) later = x.matches(ENTER) && !fresh.includes(x);
+      if (later) continue;
+      const cls = n.matches(".msg-user") ? "phone-in-user" : "phone-in";
+      n.classList.add(cls);
+      n.addEventListener("animationend", function done(e) {
+        if (e.target !== n) return;
+        n.classList.remove(cls);
+        n.removeEventListener("animationend", done);
+      });
+    }
+  }).observe(document.body, { childList: true, subtree: true });
+  // A picture in the chat fades in when it has loaded instead of popping in.
+  document.addEventListener("load", (e) => {
+    const img = e.target;
+    if (img?.tagName !== "IMG" || still.matches || !img.closest(".chat-messages, .phone-viewer")) return;
+    img.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: "ease-out" });
+  }, true);
+
   document.addEventListener("touchmove", (e) => { if (pin && pin.box.contains(e.target)) pin.stay = false; }, { passive: true, capture: true });
   document.addEventListener("click", (e) => {
     if (e.target?.closest?.("#send-btn") && draft()) sentAt = Date.now();

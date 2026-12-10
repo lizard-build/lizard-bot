@@ -1133,3 +1133,21 @@ body.lizard-phone { font-size: var(--fs-body); }
 @media (prefers-reduced-motion: reduce) {
   .phone-viewer:not([hidden]), .phone-search:not([hidden]) { animation: none; }
 }
+
+/* ---- arrivals in the chat ---------------------------------------------------------------------
+   phone.js puts these on one or two new nodes at the end of an open chat. Transform and opacity
+   only, so the pinned message's place and the scroll never move. */
+.lizard-phone .chat-messages > .phone-in-user {
+  transform-origin: 100% 100%;
+  animation: phone-in-user 0.32s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+@keyframes phone-in-user {
+  from { opacity: 0; transform: translateY(18px) scale(0.96); }
+  40% { opacity: 1; }
+}
+.lizard-phone .chat-messages > .phone-in { animation: phone-in 0.24s cubic-bezier(0.2, 0.8, 0.2, 1); }
+@keyframes phone-in { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) {
+  .lizard-phone .chat-messages > .phone-in-user,
+  .lizard-phone .chat-messages > .phone-in { animation: none; }
+}

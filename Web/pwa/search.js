@@ -41,6 +41,8 @@
         if (done && (done.exitCode != null || p.status === "done" || p.status === "failed")) { r = done; break; }
       }
     }
+    // Lizard's exec keeps the first 512 KB of what a command prints and says so.
+    if (r?.truncated) throw new Error("The sandbox sent back only part of the file.");
     return r?.stdout || "";
   }
 
@@ -212,17 +214,18 @@ case "$p" in *.mp4|*.m4v|*.mov|*.webm|*.mp3|*.m4a|*.wav|*.aac|*.ogg) exit 0 ;; e
 case "$mime" in
   video/*|audio/*) ;;
   image/svg*) head -c 400000 -- "$p" | base64 -w0 ;;
-  image/*) [ "$size" -le 4000000 ] && base64 -w0 -- "$p" ;;
+  image/*) [ "$size" -le 320000 ] && base64 -w0 -- "$p" ;;
   text/*|application/json|application/javascript|application/xml|application/x-sh*|inode/x-empty|application/x-empty) head -c 300000 -- "$p" ;;
   *) if LC_ALL=C grep -Iq . -- "$p" 2>/dev/null; then head -c 300000 -- "$p"; fi ;;
 esac
 true`;
-  // A video or a sound: its bytes through exec, MEDIA_CHUNK MiB of base64 at a time (three at
-  // once), put together on the phone and played from a blob, as iOS plays any mp4 it holds.
-  const MEDIA_CHUNK = 3;
+  // A video, a sound or a big picture: its bytes through exec, 320 KB at a time (exec keeps
+  // 512 KB of output; 320 KB is 437 KB of base64), six at once, put together on the phone and
+  // shown from a blob, as iOS plays any mp4 it holds.
+  const PIECE = 5; // × 64 KB
   const MEDIA_MAX = 400 * 1024 * 1024;
   const CHUNK = `p="$1"; case "$p" in "~/"*) p="$HOME/\${p:2}" ;; esac
-dd if="$p" bs=1048576 skip="$2" count="$3" status=none | base64 -w0`;
+dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
   const MEDIA_TYPES = { mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm",
     mp3: "audio/mpeg", m4a: "audio/mp4", wav: "audio/wav", aac: "audio/aac", ogg: "audio/ogg" };
   const mediaType = (path, mime) => (/^(video|audio)\//.test(mime || "") ? mime : MEDIA_TYPES[(path.split(".").pop() || "").toLowerCase()] || "");
@@ -232,35 +235,48 @@ dd if="$p" bs=1048576 skip="$2" count="$3" status=none | base64 -w0`;
     for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
     return out;
   }
-  async function playMedia(path, size, type, body, token) {
-    const n = Math.max(1, Math.ceil(size / (MEDIA_CHUNK * 1048576)));
+  async function fetchBlob(path, size, type, token, progress) {
+    const n = Math.max(1, Math.ceil(size / (PIECE * 65536)));
     const parts = new Array(n);
     let done = 0, next = 0;
-    const note = document.createElement("div");
-    note.className = "phone-viewer-progress";
-    const say = () => { note.textContent = `Loading ${type.startsWith("audio") ? "sound" : "video"}… ${Math.round((done / n) * 100)}%`; };
-    say();
-    body.appendChild(note);
     const worker = async () => {
       while (next < n) {
         const i = next++;
-        const out = await run(CHUNK, [path, String(i * MEDIA_CHUNK), String(MEDIA_CHUNK)], 60);
+        const out = await run(CHUNK, [path, String(i * PIECE), String(PIECE)], 60);
         if (viewer._token !== token) throw new Error("closed");
         parts[i] = bytes(out);
-        done++;
-        say();
+        progress(++done / n);
       }
     };
-    await Promise.all([worker(), worker(), worker()]);
-    const url = URL.createObjectURL(new Blob(parts, { type }));
+    await Promise.all(Array.from({ length: Math.min(6, n) }, worker));
+    const blob = new Blob(parts, { type });
+    if (blob.size !== size) throw new Error(`got ${blob.size} of ${size} bytes`);
+    return URL.createObjectURL(blob);
+  }
+  async function playMedia(path, size, type, body, token) {
+    const note = document.createElement("div");
+    note.className = "phone-viewer-progress";
+    const what = type.startsWith("audio") ? "sound" : type.startsWith("image") ? "picture" : "video";
+    const say = (f) => { note.textContent = `Loading ${what}… ${Math.round(f * 100)}%`; };
+    say(0);
+    body.appendChild(note);
+    const url = await fetchBlob(path, size, type, token, say);
     viewer._url = url;
+    note.remove();
+    if (type.startsWith("image")) {
+      const img = document.createElement("img");
+      img.alt = path.split("/").pop();
+      img.src = url;
+      body.classList.add("image");
+      body.appendChild(img);
+      return;
+    }
     const media = document.createElement(type.startsWith("audio") ? "audio" : "video");
     media.controls = true;
     media.playsInline = true;
     media.setAttribute("playsinline", "");
     media.preload = "metadata";
     media.src = url;
-    note.remove();
     body.classList.add("media");
     body.appendChild(media);
   }
@@ -327,6 +343,11 @@ dd if="$p" bs=1048576 skip="$2" count="$3" status=none | base64 -w0`;
         body.className = "phone-viewer-body note";
         body.textContent = "Could not load it: " + (e?.message || e);
       }
+      return;
+    }
+    if (mime.startsWith("image/") && !mime.startsWith("image/svg") && !rest && Number(size) > 0 && Number(size) <= MEDIA_MAX) {
+      try { await playMedia(path, Number(size), mime, body, token); }
+      catch (e) { if (viewer._token === token) { body.className = "phone-viewer-body note"; body.textContent = "Could not load it: " + (e?.message || e); } }
       return;
     }
     if (mime.startsWith("image/") && rest) {

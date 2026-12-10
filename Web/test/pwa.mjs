@@ -37,13 +37,18 @@ const SITE = join(tmp, "site");
 execFileSync(join(ROOT, "Web/pwa/build.sh"), [SITE], { stdio: "inherit" });
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml",
   ".woff2": "font/woff2", ".json": "application/json", ".webmanifest": "application/manifest+json" };
+// The site's own Content-Security-Policy (Caddyfile), so the test sees what it blocks (a video
+// from a blob, say). Only the local host's port is added for the bridge's WebSocket.
+const CSP = readFileSync(join(ROOT, "Web/pwa/Caddyfile"), "utf8").match(/Content-Security-Policy "([^"]+)"/)[1]
+  .replace("connect-src 'self'", "connect-src 'self' ws://127.0.0.1:* http://127.0.0.1:*");
 const server = createServer((req, res) => {
   const u = new URL(req.url, "http://x");
   if (u.pathname === "/") { res.writeHead(302, { Location: "/src/panel/panel.html" }); res.end(); return; }
   if (u.pathname === "/callback") { res.writeHead(302, { Location: "/src/panel/panel.html?signin=1&" + u.searchParams }); res.end(); return; }
   const file = join(SITE, decodeURIComponent(u.pathname));
   if (!file.startsWith(SITE) || !existsSync(file) || statSync(file).isDirectory()) { res.writeHead(404); res.end(); return; }
-  res.writeHead(200, { "Content-Type": TYPES[extname(file)] || "application/octet-stream", "Cache-Control": "no-cache" });
+  res.writeHead(200, { "Content-Type": TYPES[extname(file)] || "application/octet-stream", "Cache-Control": "no-cache",
+    ...(extname(file) === ".html" ? { "Content-Security-Policy": CSP } : {}) });
   res.end(readFileSync(file));
 });
 const ORIGIN = flag("--origin", `http://127.0.0.1:${WEB_PORT}`).replace(/\/$/, "");

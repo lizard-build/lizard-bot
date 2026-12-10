@@ -46,6 +46,7 @@
     const port = connectHost.apply(this, arguments);
     const asks = new Map();
     port.onMessage.addListener((msg) => {
+      if (msg?.type === "cloudSessions") nameTabs(msg.sessions);
       if (msg?.type === "permission" && String(msg.toolName || "").startsWith("mcp__mac__")) {
         asks.set(msg.requestId, { tool: msg.toolName, input: msg.input || {} });
       } else if (msg?.type === "permissionCancel") {
@@ -80,6 +81,27 @@
   }
 
   const prefsStore = StudioPrefsSync.createStore(chrome);
+
+  // A chat started in another app on the same host (the phone, the Mac) opens here as a tab when
+  // this app connects, but the panel names a tab only after a prompt sent from this app, so it
+  // read "New chat". The host's list of past chats (cloudSessions) has each chat's first words:
+  // an unnamed tab with that session takes them. A name the user gave stays.
+  function nameTabs(list) {
+    if (!Array.isArray(list) || !list.length) return;
+    const titles = new Map(list.filter((s) => s?.sessionId && s.title).map((s) => [s.sessionId, String(s.title)]));
+    if (!titles.size) return;
+    const unnamed = (t) => t?.sessionId && titles.has(t.sessionId) && !t.titleEdited && (!t.title || t.title === "New chat");
+    const apply = () => chrome.storage.local.get([StudioCloud.storeKey?.() || "rkChatV2"], (d) => {
+      const prefs = Object.values(d || {})[0];
+      if (!(prefs?.tabs || []).some(unnamed)) return;
+      prefsStore.update((p) => ({ ...p, tabs: (p.tabs || []).map((t) => unnamed(t) ? { ...t, title: titles.get(t.sessionId) } : t) }))
+        .catch((e) => console.error("[Lizard Bot] Chat names", e));
+    });
+    // The tabs for the host's chats are saved a moment after it connects.
+    apply();
+    setTimeout(apply, 3000);
+    setTimeout(apply, 10000);
+  }
   const sessions = createStudioSessions({ chrome, prefsStore, createBrowser: createBotBrowser, resultStatus,
     activity(count) { running = count; publishActivity(); } });
 

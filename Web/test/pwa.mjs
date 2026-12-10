@@ -650,6 +650,24 @@ const scenarios = {
       if (!/ gives .* to /.test(log)) throw new Error("two claudes on one conversation");
       return log.split("\n").find((l) => / gives .* to /.test(l)).replace(/^\d+ /, "");
     });
+    await step("a chat the phone started has its name on a Mac that connects later", async () => {
+      await evaluate(`document.getElementById("new-chat-btn").click()`);
+      await sleep(800);
+      await evaluate(`document.querySelector("textarea").focus()`);
+      await type("a chat for the Mac");
+      await key("Enter");
+      await waitFor(`document.body.innerText.includes("You said: a chat for the Mac")`, 20000);
+      await mac.evaluate(`location.reload()`).catch(() => {});
+      await sleep(1500);
+      await mac.waitFor(`document.getElementById("panel-startup")?.hidden && !!document.querySelector("textarea")`, 20000);
+      const prefs = `new Promise((r) => chrome.storage.local.get("rkChatV2", (d) => r(d.rkChatV2 || {})))`;
+      await mac.waitFor(`${prefs}.then((p) => [...(p.tabs || []), ...(p.history || [])].some((t) => t.title === "a chat for the Mac"))`, 20000)
+        .catch(async () => { throw new Error(JSON.stringify((await mac.evaluate(prefs)).tabs?.map((t) => [t.title, t.sessionId]))); });
+      const unnamed = await mac.evaluate(`${prefs}.then((p) => (p.tabs || []).filter((t) => t.sessionId && (!t.title || t.title === "New chat")).length)`);
+      if (unnamed) throw new Error(unnamed + " Mac tabs with a conversation are still \"New chat\"");
+      await mac.screenshot("mac-names");
+      return await mac.evaluate(`${prefs}.then((p) => (p.tabs || []).map((t) => t.title || "?").join(" | "))`);
+    });
     await mac.close();
   },
   async chat() {

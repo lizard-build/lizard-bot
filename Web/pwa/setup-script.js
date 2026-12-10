@@ -40,7 +40,9 @@ want=$(curl -fsSIL --retry 2 -m 30 -o /dev/null -w '%{url_effective}' '${RELEASE
 [ -n "$want" ] || want=dev
 # The Mac app and the phone's web app share this host: never go back to an older one.
 older() { [ -z "$1" ] || [ "$1" = dev ] || { [ "$1" != "$2" ] && [ "$(printf '%s\\n%s\\n' "$1" "$2" | sort -V | head -1)" = "$1" ]; }; }
-if [ ! -x "$B/bin/lizard-bot-host" ] || older "$have" "$want"; then
+# A host with turns running stays as it is: replacing it would stop them. A later connect updates it.
+busy() { curl -fsS -m 2 http://127.0.0.1:${PORT}/health 2>/dev/null | grep -q '"busy":[1-9]'; }
+if [ ! -x "$B/bin/lizard-bot-host" ] || { older "$have" "$want" && ! busy; }; then
   # The lizard-bot template carries a host; use it when it is this version.
   if [ "$want" != dev ] && [ "$(cat /usr/local/share/lizard-bot-host.version 2>/dev/null)" = "$want" ]; then
     cp /usr/local/bin/lizard-bot-host "$B/bin/lizard-bot-host.new"

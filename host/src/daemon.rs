@@ -9,6 +9,10 @@ use crate::mcp::op_timeout_ms;
 use crate::transcript;
 use crate::util::{home, now_ms, obj, read_json, same_secret, str_of, string_of, write_private};
 use crate::log;
+
+/// Turns running now, for /health: the apps' setup script leaves a busy host as it is instead of
+/// replacing it with a newer release, which would stop those turns (it updates on a later connect).
+static BUSY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 use anyhow::{Context, Result};
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Query, State};
@@ -305,7 +309,8 @@ pub async fn serve(opts: Options) -> Result<()> {
 
     let state = Arc::new((tx, key));
     let app = Router::new()
-        .route("/health", get(|| async { axum::Json(json!({ "ok": true, "protocol": PROTOCOL, "build": BUILD })) }))
+        .route("/health", get(|| async { axum::Json(json!({ "ok": true, "protocol": PROTOCOL, "build": BUILD,
+            "busy": BUSY.load(std::sync::atomic::Ordering::Relaxed) })) }))
         .route("/bot", get(ws_upgrade))
         .with_state(state);
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await.with_context(|| format!("bind port {port}"))?;
@@ -498,6 +503,9 @@ impl Hub {
                 Ev::PushGone(endpoint) => self.push.unsubscribe(&endpoint),
                 Ev::Tick => self.tick(),
             }
+            let busy = self.sessions.values().filter(|s| s.running).count()
+                + usize::from(self.codex.running() || self.codex_router.running());
+            BUSY.store(busy, std::sync::atomic::Ordering::Relaxed);
         }
     }
 

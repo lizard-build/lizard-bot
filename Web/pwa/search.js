@@ -203,18 +203,68 @@ true`;
 
   // ---- the viewer: a file (text with what was found marked, or an image) or a folder ----------
   let viewer = null;
-  const VIEW = `p="$1"
+  const VIEW = `p="$1"; case "$p" in "~/"*) p="$HOME/\${p:2}" ;; esac
 if [ -d "$p" ]; then echo "dir"; ls -1Ap -- "$p" 2>/dev/null | head -400; exit 0; fi
 [ -f "$p" ] || { echo "gone"; exit 0; }
 size=$(stat -c %s -- "$p"); mime=$(file -b --mime-type -- "$p" 2>/dev/null || echo application/octet-stream)
 echo "file	$size	$mime"
+case "$p" in *.mp4|*.m4v|*.mov|*.webm|*.mp3|*.m4a|*.wav|*.aac|*.ogg) exit 0 ;; esac
 case "$mime" in
+  video/*|audio/*) ;;
   image/svg*) head -c 400000 -- "$p" | base64 -w0 ;;
   image/*) [ "$size" -le 4000000 ] && base64 -w0 -- "$p" ;;
   text/*|application/json|application/javascript|application/xml|application/x-sh*|inode/x-empty|application/x-empty) head -c 300000 -- "$p" ;;
   *) if LC_ALL=C grep -Iq . -- "$p" 2>/dev/null; then head -c 300000 -- "$p"; fi ;;
 esac
 true`;
+  // A video or a sound: its bytes through exec, MEDIA_CHUNK MiB of base64 at a time (three at
+  // once), put together on the phone and played from a blob, as iOS plays any mp4 it holds.
+  const MEDIA_CHUNK = 3;
+  const MEDIA_MAX = 400 * 1024 * 1024;
+  const CHUNK = `p="$1"; case "$p" in "~/"*) p="$HOME/\${p:2}" ;; esac
+dd if="$p" bs=1048576 skip="$2" count="$3" status=none | base64 -w0`;
+  const MEDIA_TYPES = { mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm",
+    mp3: "audio/mpeg", m4a: "audio/mp4", wav: "audio/wav", aac: "audio/aac", ogg: "audio/ogg" };
+  const mediaType = (path, mime) => (/^(video|audio)\//.test(mime || "") ? mime : MEDIA_TYPES[(path.split(".").pop() || "").toLowerCase()] || "");
+  function bytes(b64) {
+    const bin = atob(b64.trim());
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  async function playMedia(path, size, type, body, token) {
+    const n = Math.max(1, Math.ceil(size / (MEDIA_CHUNK * 1048576)));
+    const parts = new Array(n);
+    let done = 0, next = 0;
+    const note = document.createElement("div");
+    note.className = "phone-viewer-progress";
+    const say = () => { note.textContent = `Loading ${type.startsWith("audio") ? "sound" : "video"}… ${Math.round((done / n) * 100)}%`; };
+    say();
+    body.appendChild(note);
+    const worker = async () => {
+      while (next < n) {
+        const i = next++;
+        const out = await run(CHUNK, [path, String(i * MEDIA_CHUNK), String(MEDIA_CHUNK)], 60);
+        if (viewer._token !== token) throw new Error("closed");
+        parts[i] = bytes(out);
+        done++;
+        say();
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    const url = URL.createObjectURL(new Blob(parts, { type }));
+    viewer._url = url;
+    const media = document.createElement(type.startsWith("audio") ? "audio" : "video");
+    media.controls = true;
+    media.playsInline = true;
+    media.setAttribute("playsinline", "");
+    media.preload = "metadata";
+    media.src = url;
+    note.remove();
+    body.classList.add("media");
+    body.appendChild(media);
+  }
+
   async function view(path, dir, q) {
     if (!viewer) {
       viewer = document.createElement("div");
@@ -226,7 +276,13 @@ true`;
         const stack = viewer._stack || [];
         stack.pop();
         const prev = stack.pop();
-        if (prev) view(prev.path, prev.dir, prev.q); else viewer.hidden = true;
+        if (prev) view(prev.path, prev.dir, prev.q);
+        else {
+          viewer.hidden = true;
+          viewer._token = null;
+          if (viewer._url) { URL.revokeObjectURL(viewer._url); viewer._url = null; }
+          viewer.querySelector(".phone-viewer-body").textContent = "";
+        }
       });
     }
     viewer._stack = [...(viewer._stack && !viewer.hidden ? viewer._stack : []), { path, dir, q }];
@@ -234,6 +290,8 @@ true`;
     const name = path.split("/").pop() || path;
     viewer.querySelector(".phone-viewer-title b").textContent = name;
     viewer.querySelector(".phone-viewer-title span").textContent = path.startsWith(ROOT) ? path.slice(ROOT.length + 1, -name.length - 1) || "workspace" : path;
+    if (viewer._url) { URL.revokeObjectURL(viewer._url); viewer._url = null; }
+    const token = viewer._token = {};
     const body = viewer.querySelector(".phone-viewer-body");
     body.className = "phone-viewer-body loading";
     body.textContent = "";
@@ -256,6 +314,21 @@ true`;
       return;
     }
     const [, size, mime] = head;
+    const media = mediaType(path, mime);
+    if (media) {
+      if (Number(size) > MEDIA_MAX) {
+        body.className += " note";
+        body.textContent = `This file is too big to play here (${(Number(size) / 1048576).toFixed(0)} MB).`;
+        return;
+      }
+      try { await playMedia(path, Number(size), media, body, token); }
+      catch (e) {
+        if (viewer._token !== token) return;
+        body.className = "phone-viewer-body note";
+        body.textContent = "Could not load it: " + (e?.message || e);
+      }
+      return;
+    }
     if (mime.startsWith("image/") && rest) {
       const img = document.createElement("img");
       img.alt = name;
@@ -280,6 +353,61 @@ true`;
     body.appendChild(pre);
     pre.querySelector("mark")?.scrollIntoView({ block: "center" });
   }
+
+  // ---- paths in Claude's replies open in the viewer ------------------------------------------
+  // A path in inline code (\`/workspace/out/film.mp4\`) or in the text (/workspace/…) is a link:
+  // a tap opens the file, folder, picture, video or sound here, as a search result does.
+  const PATH_CODE = /^(?:\/workspace\/|\/tmp\/|\/root\/|~\/)[^\s]*[^\s.,;:!?)]$/;
+  const PATH_TEXT = /\/workspace\/[^\s`'"<>()]*[^\s`'"<>().,;:!?]/g;
+  function linkPaths(root) {
+    for (const code of root.querySelectorAll(".msg-assistant code:not(.phone-path), .msg-user code:not(.phone-path)")) {
+      if (code.closest("pre, a")) continue;
+      const text = code.textContent.trim();
+      if (!PATH_CODE.test(text)) continue;
+      code.classList.add("phone-path");
+      code.setAttribute("role", "link");
+      code.dataset.path = text;
+    }
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (t) =>
+      t.nodeValue.includes("/workspace/") && t.parentElement?.closest(".msg-assistant, .msg-user") && !t.parentElement.closest("pre, code, a, textarea, .phone-path")
+        ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT });
+    const found = [];
+    while (walker.nextNode()) found.push(walker.currentNode);
+    for (const t of found) {
+      const v = t.nodeValue;
+      PATH_TEXT.lastIndex = 0;
+      if (!PATH_TEXT.test(v)) continue;
+      PATH_TEXT.lastIndex = 0;
+      const frag = document.createDocumentFragment();
+      let at = 0, m;
+      while ((m = PATH_TEXT.exec(v))) {
+        frag.append(v.slice(at, m.index));
+        const a = document.createElement("span");
+        a.className = "phone-path";
+        a.setAttribute("role", "link");
+        a.dataset.path = m[0];
+        a.textContent = m[0];
+        frag.append(a);
+        at = m.index + m[0].length;
+      }
+      frag.append(v.slice(at));
+      t.replaceWith(frag);
+    }
+  }
+  let linkQueued = false;
+  new MutationObserver(() => {
+    if (linkQueued) return;
+    linkQueued = true;
+    requestAnimationFrame(() => { linkQueued = false; for (const box of document.querySelectorAll(".chat-messages:not(.hidden)")) linkPaths(box); });
+  }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  document.addEventListener("click", (e) => {
+    const link = e.target.closest?.(".phone-path");
+    if (!link) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (viewer) viewer._stack = [];
+    view(link.dataset.path, false, "");
+  }, true);
 
   // ---- the chat list's search button ----------------------------------------------------------
   function button() {

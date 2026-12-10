@@ -58,6 +58,8 @@ writeFileSync(join(home, ".claude/projects/-workspace-demo-app/0b7e3c1a-past.jso
   JSON.stringify({ type: "user", cwd: join(work, "demo-app"), sessionId: "0b7e3c1a-past", message: { role: "user", content: "Old chat from the Mac" } }) + "\n");
 // A key of this run's own: a tab left open by an earlier run can't join this host.
 const KEY = "test-key-" + Math.random().toString(36).slice(2, 10);
+// A one-second video on the "sandbox", for the viewer's player.
+const FILM = readFileSync(join(ROOT, "Web/test/fixtures/tiny.mp4")).toString("base64");
 writeFileSync(join(state, "key"), KEY);
 const host = spawn(HOST_BIN, ["serve", "--port", String(HOST_PORT), "--state", state], {
   env: { ...process.env, HOME: home, LIZARD_BOT_ROOT: work, PATH: join(ROOT, "Web/test/bin") + ":" + process.env.PATH },
@@ -97,6 +99,8 @@ const pageScript = `
       const cmd = JSON.parse(opts?.body || "{}").cmd || [];
       if (cmd[3] === "search" && /-iname/.test(cmd[2])) return json({ exitCode: 0, stdout: "name\\tf\\t/workspace/demo-app/phone-plan.md\\nchat\\tf\\t/root/.claude/projects/-workspace-demo-app/0b7e3c1a-past.jsonl\\n" });
       if (cmd[3] === "search" && / rg /.test(cmd[2])) return json({ exitCode: 0, stdout: "text\\tf\\t/workspace/demo-app/notes.txt\\n" });
+      if (cmd[3] === "search" && /dd if=/.test(cmd[2])) return json({ exitCode: 0, stdout: cmd[5] === "0" ? "${FILM}" : "" });
+      if (cmd[3] === "search" && /\\.mp4$/.test(cmd[4] || "")) return json({ exitCode: 0, stdout: "file\\t${Buffer.from(FILM, "base64").length}\\tvideo/mp4\\n" });
       if (cmd[3] === "search") return json({ exitCode: 0, stdout: "file\\t24\\ttext/plain\\nhello phone search world\\n" });
       return json({ exitCode: 0, stdout: "@@HOST@@0.1.41\\n@@KEY@@${KEY}\\n" });
     }
@@ -442,6 +446,25 @@ const scenarios = {
       await tap(`document.querySelector(".phone-viewer-back")`);
       await tap(`document.querySelector(".phone-search-close")`);
       return rows;
+    });
+    await step("a path in a reply opens the file; a video plays", async () => {
+      if (await evaluate(`document.body.classList.contains("chat-menu-open")`)) await tap(`document.getElementById("menu-btn")`);
+      await sleep(400);
+      await evaluate(`(() => { const m = document.querySelector(".chat-messages:not(.hidden)");
+        const row = document.createElement("div"); row.className = "msg msg-assistant test-path";
+        row.innerHTML = "<p>The file is at <code>/workspace/out/film.mp4</code> and notes in /workspace/demo-app/notes.txt.</p>";
+        m.appendChild(row); })()`);
+      await waitFor(`document.querySelectorAll(".test-path .phone-path").length === 2`, 3000);
+      const links = await evaluate(`[...document.querySelectorAll(".test-path .phone-path")].map((e) => e.dataset.path).join(" | ")`);
+      await tap(`document.querySelector(".test-path code.phone-path")`);
+      await waitFor(`document.querySelector(".phone-viewer:not([hidden]) video")?.readyState >= 1`, 15000);
+      const v = await evaluate(`(() => { const v = document.querySelector(".phone-viewer video"); return v.videoWidth + "x" + v.videoHeight + ", " + v.duration.toFixed(1) + " s"; })()`);
+      const shot = await screenshot("video");
+      await tap(`document.querySelector(".phone-viewer-back")`);
+      await evaluate(`document.querySelector(".test-path").remove()`);
+      await tap(`document.getElementById("menu-btn")`);
+      await sleep(500);
+      return links + " → " + v;
     });
     await step("a long press on a chat opens Rename and Delete; rows show no time", async () => {
       const shown = await evaluate(`[...document.querySelectorAll(".chat-menu-item .chat-menu-time, .chat-menu-item .chat-menu-del, .chat-menu-item .chat-menu-rename")].filter((e) => e.offsetParent).length`);

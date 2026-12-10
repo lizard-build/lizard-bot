@@ -1075,3 +1075,17 @@ body.lizard-phone { font-size: var(--fs-body); }
 .phone-row-menu-item svg { width: 22px; height: 22px; flex: none; }
 .phone-row-menu-item:active { background: rgba(255, 255, 255, 0.08); }
 .phone-row-menu-item.danger { color: #ff6b6b; }
+
+/* A path in a reply opens in the viewer (search.js). */
+.lizard-phone .phone-path {
+  color: var(--accent-link, #4c9eff);
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: rgba(76, 158, 255, 0.4);
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+.lizard-phone .phone-viewer-body.media { display: flex; align-items: center; justify-content: center; padding: 0 0 var(--phone-bottom); overflow: hidden; }
+.lizard-phone .phone-viewer-body.media video { display: block; width: 100%; height: auto; max-height: 100%; margin: 0; object-fit: contain; background: #000; }
+.lizard-phone .phone-viewer-body.media audio { width: calc(100% - 32px); }
+.phone-viewer-progress { margin: auto; color: var(--text-secondary); font-size: var(--fs-sub); text-align: center; padding: 40px 16px; }

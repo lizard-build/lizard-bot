@@ -589,6 +589,11 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
 .lizard-phone .chat-menu-item:active { background: rgba(255, 255, 255, 0.07); }
 /* A reply's buttons: grey, a size up, close under the text, the time beside them. */
 .lizard-phone .msg-footer { opacity: 1; pointer-events: auto; margin: -8px 0 0 -8px; gap: 6px; }
+/* Not while the turn runs: a reply is done when the whole turn is. The panel adds the footer
+   only then, but a turn replayed after the app comes back (iOS drops the connection in the
+   background) gets footers on its messages so far, with a time that reads as the end. The turn
+   that runs is the messages after the last sent one while the status line spins. */
+.lizard-phone .chat-messages:has(> .turn-status.running) .msg-assistant:not(:has(~ .msg-user:not(.queued))) .msg-footer { display: none; }
 .lizard-phone .msg-action { width: 36px; height: 36px; border-radius: 10px; color: var(--text-secondary); }
 .lizard-phone .msg-action svg { width: 20px; height: 20px; }
 /* The composer's + as ChatGPT's: white and bold, bare (no button face), close to the text. */

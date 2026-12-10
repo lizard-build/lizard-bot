@@ -357,6 +357,13 @@ const scenarios = {
       await type("slow");
       await key("Enter");
       await waitFor(`document.getElementById("send-btn").classList.contains("busy")`, 10000);
+      // A footer on the running turn's reply (as a replay leaves one) stays hidden until it ends.
+      await waitFor(`(() => { const m = document.querySelector(".chat-messages:not(.hidden)"); const a = [...m.querySelectorAll(".msg-assistant")].pop();
+        return a && [...m.querySelectorAll(".msg-user:not(.queued)")].pop().compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING; })()`, 10000);
+      const early = await evaluate(`(() => { const a = [...document.querySelectorAll(".chat-messages:not(.hidden) .msg-assistant")].pop();
+        const f = document.createElement("div"); f.className = "msg-footer test-footer"; f.textContent = "now"; a.appendChild(f);
+        const shown = getComputedStyle(f).display !== "none"; const old = [...document.querySelectorAll(".chat-messages:not(.hidden) .msg-footer:not(.test-footer)")].some((e) => getComputedStyle(e).display === "none"); f.remove(); return shown ? "shown" : old ? "older footers hidden" : ""; })()`);
+      if (early) throw new Error("a footer on the running turn: " + early);
       await type("and then this");
       await waitFor(`document.getElementById("send-btn").classList.contains("phone-draft")`, 5000);
       const look = await evaluate(`getComputedStyle(document.querySelector("#send-btn .morph-send")).opacity`);

@@ -411,6 +411,9 @@ const scenarios = {
     await step("the chat list opens over the chat", async () => {
       await tap(`document.getElementById("menu-btn")`);
       await sleep(500);
+      // Newest activity first: the chat just used is on top, the Mac's old past chat under it.
+      const order = await evaluate(`[...document.querySelectorAll(".chat-menu-item .chat-menu-row-title")].map((t) => t.textContent)`);
+      if (typeof (await evaluate(`typeof window.__botChatOrder`)) !== "string" || order[0] !== "hello from the phone" || order.indexOf("Old chat from the Mac") < 1) throw new Error("order: " + JSON.stringify(order));
       return await screenshot("chat-list");
     });
     await step("search finds chats and files on the volume, and opens a file", async () => {

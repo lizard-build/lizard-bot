@@ -400,6 +400,10 @@
   }
   if (document.readyState === "complete") measure(); else addEventListener("load", measure, { once: true });
 
+  // The chat list: newest activity first, open and past chats together (build.sh's hook in
+  // chat.js). A stable sort, so chats with the same time keep the panel's order.
+  window.__botChatOrder = (rows) => rows.slice().sort((a, b) => (b.ts || 0) - (a.ts || 0));
+
   // A long press on a chat in the list opens its menu, as in the ChatGPT app: the row lifts over
   // a blurred list, Rename and Delete under it. The row's own buttons (rename, close, delete)
   // and its time don't show on a phone (phone.css); the menu clicks those hidden buttons.

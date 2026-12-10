@@ -17,6 +17,13 @@ rm -f "$OUT/bot/panel.html"
 for f in app.js phone.js search.js phone.css config.js setup-script.js; do cp "$WEB/pwa/$f" "$OUT/pwa/"; done
 cp -R "$WEB/pwa/icons" "$OUT/pwa/icons"
 cp "$WEB/pwa/panel.html" "$OUT/src/panel/panel.html"
+
+# The chat list on a phone is one list by last activity, newest first, as in the ChatGPT app; the
+# Mac app's lists open tabs first, in tab order. chat.js stays Lizard Studio's: one hook, which
+# phone.js fills (window.__botChatOrder). Fail here when a new chat.js no longer has the line.
+PANEL_JS="$OUT/src/panel/chat.js"
+grep -q '^  function chatMenuEntries() {$' "$PANEL_JS" || { echo "build.sh: chatMenuEntries() not found in chat.js" >&2; exit 1; }
+sed -i 's/^  function chatMenuEntries() {$/  function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; }\n  function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
 cp "$WEB/pwa/manifest.webmanifest" "$OUT/manifest.webmanifest"
 
 # Every file the app may load, for the service worker to keep.

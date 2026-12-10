@@ -404,6 +404,25 @@ const scenarios = {
       if (focused === "composer-input") throw new Error("the composer kept focus");
       return "last message " + gap + " px above the composer; a scroll keeps the keyboard, a tap puts it away";
     });
+    await step("with the keyboard up, a drag past the chat's end does not move the page", async () => {
+      // No keyboard in headless Chrome: the class phone.js sets for one.
+      await evaluate(`document.body.classList.add("keyboard-open"); window.__moves = [];
+        document.addEventListener("touchmove", (e) => window.__moves.push(e.defaultPrevented), { passive: true });
+        const m = document.querySelector(".chat-messages:not(.hidden)"); m.scrollTop = m.scrollHeight;`);
+      const drag = async (y0, y1) => {
+        await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 200, y: y0 }] });
+        for (let i = 1; i <= 4; i++) await cdp("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 200, y: y0 + ((y1 - y0) * i) / 4 }] });
+        await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        await sleep(150);
+        return await evaluate(`window.__moves.splice(0).some(Boolean)`);
+      };
+      const pastEnd = await drag(500, 300); // finger up: further down than the end
+      const back = await drag(300, 500); // finger down: back up the chat, which has room
+      await evaluate(`document.body.classList.remove("keyboard-open")`);
+      if (!pastEnd) throw new Error("a drag past the end was let through to the page");
+      if (back) throw new Error("a drag the chat could take was stopped");
+      return "past the end stopped, up the chat scrolls";
+    });
     await step("a queued message keeps its text on one line; Steer and cancel sit under it", async () => {
       const r = await evaluate(`(() => { const m = document.querySelector(".chat-messages:not(.hidden)"); const d = document.createElement("div");
         d.className = "msg msg-user queued has-steer phone-test"; d.innerHTML = '<div class="bubble"><div class="md"><p>queued one</p></div></div><div class="queued-tag"><button class="queued-steer"><span class="queued-steer-label">Steer</span></button><button class="queued-cancel">x</button></div>';

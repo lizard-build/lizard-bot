@@ -1094,3 +1094,42 @@ body.lizard-phone { font-size: var(--fs-body); }
 .lizard-phone .phone-viewer-body.media video { display: block; width: 100%; height: auto; max-height: 100%; margin: 0; object-fit: contain; background: #000; }
 .lizard-phone .phone-viewer-body.media audio { width: calc(100% - 32px); }
 .phone-viewer-progress { margin: auto; color: var(--text-secondary); font-size: var(--fs-sub); text-align: center; padding: 40px 16px; }
+
+/* ---- feel ------------------------------------------------------------------------------------
+   A tap answers at once (no double-tap zoom wait) and a button gives under the finger, as iOS
+   controls do. The viewer comes in from the right, search fades in. */
+.lizard-phone button,
+.lizard-phone [role="button"],
+.lizard-phone .chat-menu-item,
+.lizard-phone .phone-path { touch-action: manipulation; }
+.lizard-phone .subbar-actions .icon-btn,
+.lizard-phone .phone-pill .icon-btn,
+.lizard-phone .phone-pill .phone-more,
+.lizard-phone .send-btn,
+.lizard-phone .attach-file-btn,
+.lizard-phone .phone-new-chat,
+.lizard-phone .phone-search-btn,
+.lizard-phone .phone-viewer-back,
+.lizard-phone .msg-action,
+.lizard-phone .queued-steer,
+.lizard-phone .queued-cancel,
+.lizard-phone .perm-opt { transition: transform 0.12s ease, background-color 0.12s ease, opacity 0.12s ease; }
+.lizard-phone .subbar-actions .icon-btn:active,
+.lizard-phone .phone-pill .icon-btn:active,
+.lizard-phone .phone-pill .phone-more:active,
+.lizard-phone .send-btn:active,
+.lizard-phone .attach-file-btn:active,
+.lizard-phone .phone-new-chat:active,
+.lizard-phone .phone-search-btn:active,
+.lizard-phone .phone-viewer-back:active,
+.lizard-phone .msg-action:active,
+.lizard-phone .queued-steer:active,
+.lizard-phone .queued-cancel:active { transform: scale(0.92); }
+.lizard-phone .perm-opt:active { transform: scale(0.98); }
+.phone-viewer:not([hidden]) { animation: phone-push 0.24s cubic-bezier(0.2, 0.8, 0.2, 1); }
+@keyframes phone-push { from { transform: translateX(30%); opacity: 0; } }
+.phone-search:not([hidden]) { animation: phone-fade 0.18s ease-out; }
+@keyframes phone-fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .phone-viewer:not([hidden]), .phone-search:not([hidden]) { animation: none; }
+}

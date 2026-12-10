@@ -317,8 +317,9 @@
     };
     navigator.serviceWorker.addEventListener("controllerchange", () => {
       if (fresh) { fresh = false; return; }
-      if (!document.hidden && !busy()) { location.reload(); return; }
-      document.addEventListener("visibilitychange", () => { if (document.hidden || !busy()) location.reload(); });
+      // Never under the user's eyes: the new build loads when the app goes to the background.
+      if (document.hidden) { location.reload(); return; }
+      document.addEventListener("visibilitychange", () => { if (document.hidden) location.reload(); });
     });
   }
 })().catch((e) => {

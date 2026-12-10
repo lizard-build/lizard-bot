@@ -25,6 +25,34 @@
     root.style.setProperty("--kb", (kb > 80 ? kb : 0) + "px");
     document.body.classList.toggle("keyboard-open", kb > 80);
   }
+  // With the keyboard up, iOS lets a drag move the whole page (the part behind the keyboard is
+  // still page): past the end of the chat, on the header or the composer. fit() then puts the page
+  // back at once, and the screen jerks. So such a drag is stopped: a scroller that can still
+  // scroll that way takes it, anything else does not move. A long press in the composer (picking
+  // text) is left alone.
+  const SCROLLERS = ".chat-messages, .chat-menu-list, .phone-sheet, .phone-viewer-body, .phone-search-list, .phone-viewer-text, .slash-menu, .model-menu, .effort-menu, .usage-menu, .mode-menu, textarea";
+  let drag = null;
+  document.addEventListener("touchstart", (e) => {
+    const t = e.touches[0];
+    drag = t && e.touches.length === 1 ? { x: t.clientX, y: t.clientY, at: Date.now(), target: e.target } : null;
+  }, { passive: true, capture: true });
+  document.addEventListener("touchmove", (e) => {
+    if (!drag || !document.body.classList.contains("keyboard-open") || !e.cancelable) return;
+    const t = e.touches[0];
+    if (!t) return;
+    const dy = t.clientY - drag.y;
+    // Sideways (a wide code block) is not the page's.
+    if (Math.abs(t.clientX - drag.x) > Math.abs(dy)) return;
+    let el = drag.target.closest?.(SCROLLERS);
+    if (el?.tagName === "TEXTAREA" && Date.now() - drag.at > 400) return;
+    // The nearest scroller that can move this way; none means the page would.
+    while (el) {
+      const room = dy > 0 ? el.scrollTop > 0 : el.scrollTop + el.clientHeight < el.scrollHeight - 1;
+      if (room && getComputedStyle(el).overflowY !== "hidden") return;
+      el = el.parentElement?.closest(SCROLLERS);
+    }
+    e.preventDefault();
+  }, { passive: false, capture: true });
   addEventListener("focusin", () => setTimeout(fit, 50));
   addEventListener("focusout", () => setTimeout(fit, 50));
   vv?.addEventListener("resize", fit);

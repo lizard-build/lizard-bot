@@ -116,14 +116,20 @@ impl Push {
 
     /// Sends the note to every subscription, each in its own task. `gone` gets the endpoints
     /// the push service no longer knows (404, 410), to drop.
-    pub fn send_all(&mut self, note: &Note, gone: impl Fn(String) + Send + Sync + Clone + 'static) {
+    /// The subscriptions a push goes to: all but `skip`.
+    fn targets(&self, skip: &[String]) -> Vec<Sub> {
+        self.subs.iter().filter(|s| !skip.contains(&s.endpoint)).cloned().collect()
+    }
+
+    /// To every subscription but `skip` (devices whose app is on screen).
+    pub fn send_all(&mut self, note: &Note, skip: &[String], gone: impl Fn(String) + Send + Sync + Clone + 'static) {
         if self.subs.is_empty() {
             return;
         }
         let key = self.public_key();
         let secret = self.secret.clone().unwrap();
         let payload = json!({ "title": note.title, "body": note.body, "chat": note.chat, "at": now_ms() }).to_string();
-        for sub in self.subs.clone() {
+        for sub in self.targets(skip) {
             let (secret, key, payload, gone) = (secret.clone(), key.clone(), payload.clone(), gone.clone());
             tokio::spawn(async move {
                 match send(&sub, &secret, &key, payload.as_bytes(), &note_tag(&payload)).await {
@@ -333,6 +339,22 @@ mod tests {
         assert_eq!(again.public_key(), key);
         again.unsubscribe("https://web.push.apple.com/abc");
         assert!(!Push::load(&dir).any());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn skips_devices_on_screen() {
+        let dir = std::env::temp_dir().join(format!("push-test-{}", crate::daemon::random_hex(4)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut p = Push::load(&dir);
+        let ua = SecretKey::random(&mut OsRng);
+        for e in ["https://web.push.apple.com/phone", "https://fcm.googleapis.com/computer"] {
+            p.subscribe(&json!({ "endpoint": e,
+                "keys": { "p256dh": B64.encode(ua.public_key().to_encoded_point(false).as_bytes()), "auth": B64.encode([1u8; 16]) } })).unwrap();
+        }
+        let to = |skip: &[String]| p.targets(skip).into_iter().map(|s| s.endpoint).collect::<Vec<_>>();
+        assert_eq!(to(&[]).len(), 2);
+        assert_eq!(to(&["https://fcm.googleapis.com/computer".into()]), vec!["https://web.push.apple.com/phone"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

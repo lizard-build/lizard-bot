@@ -136,6 +136,8 @@ struct Client {
     kind: String,
     /// The app left the screen (the phone's web app says so): it sleeps soon after.
     hidden: bool,
+    /// Its push subscription (pushConfig, pushSubscribe), if notifications are on there.
+    endpoint: String,
     /// When it last sent anything: Mac tools go to the Mac used last.
     seen: u64,
 }
@@ -545,14 +547,17 @@ impl Hub {
         self.broadcast(text, None);
     }
 
-    /// A push to the phones that turned notifications on, when nobody watches the chats: no app
-    /// connected, or only phones whose app is off screen (it sleeps soon after and misses frames).
+    /// A push to every device that turned notifications on, except one whose app is on screen
+    /// now: it shows the chat itself. The Mac app or a computer's browser being open does not
+    /// keep the phone quiet (the Mac never says it left the screen, so it used to stop them all).
     fn notify(&mut self, note: crate::push::Note) {
-        if !self.push.any() || self.clients.values().any(|c| !c.hidden) {
+        if !self.push.any() {
             return;
         }
+        let watching: Vec<String> = self.clients.values()
+            .filter(|c| !c.hidden && !c.endpoint.is_empty()).map(|c| c.endpoint.clone()).collect();
         let tx = self.tx.clone();
-        self.push.send_all(&note, move |endpoint| { let _ = tx.send(Ev::PushGone(endpoint)); });
+        self.push.send_all(&note, &watching, move |endpoint| { let _ = tx.send(Ev::PushGone(endpoint)); });
     }
 
     /// Apps no longer take the host from each other: the Mac and a phone stay connected together.
@@ -567,7 +572,7 @@ impl Hub {
             }
         }
         log!("client {conn} connected ({kind}), {} in all", self.clients.len() + 1);
-        self.clients.insert(conn, Client { tx, kind, hidden: false, seen: now_ms() });
+        self.clients.insert(conn, Client { tx, kind, hidden: false, endpoint: String::new(), seen: now_ms() });
         self.live.lock().unwrap().insert(conn);
         self.last_activity = now_ms();
     }
@@ -597,11 +602,19 @@ impl Hub {
             }
             "pushConfig" => {
                 let endpoint = str_of(&msg, "endpoint").unwrap_or("");
+                if let Some(c) = self.origin.and_then(|o| self.clients.get_mut(&o)) {
+                    c.endpoint = endpoint.to_owned();
+                }
                 let frame = json!({ "type": "pushConfig", "key": self.push.public_key(), "subscribed": self.push.has(endpoint) });
                 self.send(frame);
             }
             "pushSubscribe" => {
                 let ok = msg.get("subscription").map(|s| self.push.subscribe(s));
+                if let (Some(Ok(())), Some(e)) = (&ok, msg.pointer("/subscription/endpoint").and_then(Value::as_str)) {
+                    if let Some(c) = self.origin.and_then(|o| self.clients.get_mut(&o)) {
+                        c.endpoint = e.to_owned();
+                    }
+                }
                 let frame = match ok {
                     Some(Ok(())) => json!({ "type": "pushSubscribed", "ok": true }),
                     Some(Err(e)) => json!({ "type": "pushSubscribed", "ok": false, "error": e.to_string() }),

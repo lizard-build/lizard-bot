@@ -468,25 +468,6 @@ const scenarios = {
       await sleep(600);
       return await screenshot("replied");
     });
-    await step("/login signs Claude in on the project's Agents page and gives it to the sandbox", async () => {
-      await evaluate(`document.querySelector("textarea").focus()`);
-      await type("/login");
-      await key("Enter");
-      // The first Enter may pick /login in the slash menu: then it sends on the second.
-      await sleep(400);
-      if (await evaluate(`document.querySelector("textarea").value.trim() === "/login"`)) await key("Enter");
-      await waitFor(`!!document.querySelector(".login-row:not(.hidden) .login-input")`, 15000);
-      const text = await evaluate(`document.querySelector(".login-card, .chat-login, [class*=login]")?.closest("section, div")?.innerText || ""`);
-      await evaluate(`(() => { const i = document.querySelector(".login-input"); i.value = "good-code-123"; document.querySelector(".login-submit").click(); })()`);
-      await waitFor(`document.body.innerText.includes("Signed in.")`, 15000);
-      const calls = await evaluate(`window.__lizardCalls.join("\\n")`);
-      for (const c of ["POST /api/projects/p1/agents/credentials/claude/login", "POST /api/projects/p1/agents/credentials/claude/login/login-1", "POST /api/studio/agent-env"]) {
-        if (!calls.includes(c)) throw new Error("no " + c);
-      }
-      if (/auth", *"login|"authLogin"/.test(readFileSync(join(state, "host.log"), "utf8"))) throw new Error("the host ran its own sign-in");
-      await screenshot("signed-in-agents");
-      return text.includes("paste the code") ? "the code field at once" : "signed in";
-    });
     await step("asks before a tool and runs it when allowed", async () => {
       await type("please run it");
       await key("Enter");
@@ -722,6 +703,28 @@ const scenarios = {
       await sleep(300);
       if (await evaluate(`[...document.querySelectorAll(".chat-menu-row-title")].some((t) => t.textContent === "Renamed on the phone")`)) throw new Error("the open chat stayed in the list");
       return shot;
+    });
+    await step("/login signs Claude in on the project's Agents page and gives it to the sandbox", async () => {
+      // Late in the chat: the card makes it longer, and the steps above measure where things sit in it.
+      if (await evaluate(`document.body.classList.contains("chat-menu-open")`)) await tap(`document.getElementById("menu-btn")`);
+      await sleep(400);
+      await evaluate(`document.querySelector("textarea").focus()`);
+      await type("/login");
+      await key("Enter");
+      // The first Enter may pick /login in the slash menu: then it sends on the second.
+      await sleep(400);
+      if (await evaluate(`document.querySelector("textarea").value.trim() === "/login"`)) await key("Enter");
+      await waitFor(`!!document.querySelector(".login-row:not(.hidden) .login-input")`, 15000);
+      const text = await evaluate(`document.querySelector(".login-card, .chat-login, [class*=login]")?.closest("section, div")?.innerText || ""`);
+      await evaluate(`(() => { const i = document.querySelector(".login-input"); i.value = "good-code-123"; document.querySelector(".login-submit").click(); })()`);
+      await waitFor(`document.body.innerText.includes("Signed in.")`, 15000);
+      const calls = await evaluate(`window.__lizardCalls.join("\\n")`);
+      for (const c of ["POST /api/projects/p1/agents/credentials/claude/login", "POST /api/projects/p1/agents/credentials/claude/login/login-1", "POST /api/studio/agent-env"]) {
+        if (!calls.includes(c)) throw new Error("no " + c);
+      }
+      if (/auth", *"login|"authLogin"/.test(readFileSync(join(state, "host.log"), "utf8"))) throw new Error("the host ran its own sign-in");
+      await screenshot("signed-in-agents");
+      return text.includes("paste the code") ? "the code field at once" : "signed in";
     });
     await step("settings", async () => {
       if (await evaluate(`!!document.querySelector(".chat-menu-foot .phone-notify")`)) throw new Error("the bell is still in the chat list");

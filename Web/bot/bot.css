@@ -2,3 +2,6 @@
 
 /* "Open in a Chrome tab": the panel already has its own window here. */
 #window-mode-btn { display: none !important; }
+
+/* Settings → Sandbox → Proxy (cloud-browser.js): room for host and port. */
+.bot-proxy-input { width: 280px; max-width: 100%; text-overflow: ellipsis; }

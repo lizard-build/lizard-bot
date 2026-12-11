@@ -61,7 +61,7 @@ impl Ack {
 
 fn developer_instructions(st: &State) -> String {
     let skill = st.skill_root.as_ref().map(|r| r.join("lizard").join("SKILL.md").exists()).unwrap_or(false);
-    crate::briefing::system_prompt(skill)
+    crate::briefing::system_prompt(skill, false)
 }
 
 /// The Mac and browser tools for one relay session: the daemon's own MCP server, as claude has

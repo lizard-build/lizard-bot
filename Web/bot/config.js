@@ -6,6 +6,9 @@
   const native = window.__botNative;
   const REGION = "us-east-1";
   const IMAGE = "lizard-bot";
+  // The cloud browser's template (Camoufox on a desktop; /bot/cloud-browser.js, the host's
+  // cloud_browser.rs). The setup script adds Claude Code, which it lacks.
+  const BROWSER_IMAGE = "desktop-camoufox";
   globalThis.__STUDIO_CLOUD__ = {
     name: "Lizard Bot",
     volume: "bot-data",
@@ -19,18 +22,21 @@
     // lizardStudio=host lets Lizard write the project's agent logins into it (POST /api/studio/agent-env):
     // Claude in the sandbox is signed in from the project's Agents page, as in Lizard Studio.
     metadata: { lizardStudio: "host", lizardBot: "host" },
-    // The lizard-bot template (Chrome, Node, Python, Rust, the coding agents, the host) where the
-    // region has it; else a ready snapshot named lizard-bot in the account; else claude.
+    // desktop-camoufox where the region has it; else the lizard-bot template (Chrome, Node,
+    // Python, Rust, the coding agents, the host); else a ready snapshot named lizard-bot in the
+    // account; else claude.
     async image(api) {
       const templates = await api("GET", `/api/sandbox-templates?region=${REGION}`).catch(() => []);
+      if ((Array.isArray(templates) ? templates : []).includes(BROWSER_IMAGE)) return { template: BROWSER_IMAGE };
       if ((Array.isArray(templates) ? templates : []).includes(IMAGE)) return { template: IMAGE };
       const snaps = await api("GET", "/api/sandbox-snapshots").catch(() => []);
       const mine = (Array.isArray(snaps) ? snaps : []).filter((s) => s?.name === IMAGE && s.region === REGION && ["ready", "warming"].includes(s.status));
       const pick = mine.find((s) => s.accountWide) || mine[0];
       return pick ? { snapshotId: pick.id } : { template: "claude" };
     },
-    // The app's own script (CloudSetup.setupScript): installs lizard-bot-host of this app's
-    // version on the volume, starts it, prints @@HOST@@ and @@KEY@@.
-    setupScript: (id, api) => native.call("setupScript", { sandbox: id, api }),
+    // The site's script (/pwa/setup-script.js, the same on the Mac and a phone): installs the
+    // newest lizard-bot-host on the volume, starts it, prints @@HOST@@ and @@KEY@@. The app's
+    // own (CloudSetup.setupScript) where the page has no such script.
+    setupScript: (id, api) => (globalThis.__botSetupScript ? globalThis.__botSetupScript(id, api) : native.call("setupScript", { sandbox: id, api })),
   };
 })();

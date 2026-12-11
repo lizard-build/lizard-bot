@@ -6,6 +6,7 @@
 
 mod briefing;
 mod claude_config;
+mod cloud_browser;
 mod cloud_files;
 mod cloud_move;
 mod codex;

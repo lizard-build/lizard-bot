@@ -16,11 +16,27 @@ export function lizardMock(hostPort) {
 (() => {
   const realFetch = window.fetch.bind(window);
   const json = (v, status = 200) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
+  // Every call to Lizard, for the tests to check (method and path).
+  const calls = window.__lizardCalls = [];
+  let proxy = null;
   window.fetch = async (url, opts) => {
     const u = new URL(String(url), location.href);
     if (u.host !== "lizard.build") return realFetch(url, opts);
-    const p = u.pathname;
-    if (p === "/api/sandboxes/test-box") return json({ id: "test-box", status: "running", exposedPorts: [{ port: 8790 }], accessToken: "t" });
+    const p = u.pathname, method = (opts?.method || "GET").toUpperCase();
+    calls.push(method + " " + p);
+    if (p === "/api/sandboxes/test-box/proxy") {
+      if (method === "PUT") {
+        const v = JSON.parse(opts.body).proxy;
+        if (!v.includes("://") || !/:[0-9]+$/.test(v)) return json({ code: "INVALID_PROXY", error: "proxy URL needs a port" }, 400);
+        proxy = v.replace(/:[^:@/]*@/, "@");
+      } else proxy = null;
+      return json({ id: "test-box", proxy });
+    }
+    // run.mjs move: a sandbox from an older image (window.__mockTemplate), which moves once.
+    if (p === "/api/sandbox-templates") return json(["base", "claude", "desktop-camoufox"]);
+    if (p === "/api/sandboxes/test-box" && method === "DELETE") { sessionStorage.setItem("__moved", "1"); return json({ ok: true }); }
+    if (p === "/api/sandboxes/test-box") return json({ id: "test-box", status: "running", exposedPorts: [{ port: 8790 }], accessToken: "t",
+      template: sessionStorage.getItem("__moved") ? "desktop-camoufox" : window.__mockTemplate || "desktop-camoufox", proxy });
     if (p === "/api/sandboxes/limits") return json({ tier: "enterprise", limits: null });
     if (p === "/api/billing/subscription") return json({ plan: "enterprise", status: "active" });
     if (p === "/api/auth/me") return json({ id: "u1", username: "yura-build" });

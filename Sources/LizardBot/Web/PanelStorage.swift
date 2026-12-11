@@ -11,7 +11,8 @@ final class PanelStorage {
     private let file: URL
     private let useKeychain: Bool
     private var saving = false
-    static let secretKeys: Set<String> = ["studioCloudAuth"]
+    /// The Lizard sign-in, and the sandbox proxy with its password (Web/bot/cloud-browser.js).
+    static let secretKeys: Set<String> = ["studioCloudAuth", "lizardBotProxy"]
 
     init(folder: URL = Storage.folder, keychain: Bool = !Storage.isTest) {
         file = folder.appendingPathComponent("panel-storage.json")

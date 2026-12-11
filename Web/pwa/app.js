@@ -287,7 +287,7 @@
     document.body.appendChild(s);
   });
   // /pwa/config.js tells the host it is a phone (no Mac tools): not in the Mac app.
-  for (const src of ["/bot/shim.js", "/bot/config.js", ...(mac ? [] : ["/pwa/config.js"]), "../cloud.js", "../prefs-sync.js", "../session-runtime.js", "/bot/worker.js", "/bot/sandbox.js", "/pwa/phone.js", "/pwa/search.js", "startup.js"]) {
+  for (const src of ["/bot/shim.js", "/bot/config.js", ...(mac ? [] : ["/pwa/config.js"]), "../cloud.js", "../prefs-sync.js", "../session-runtime.js", "/bot/worker.js", "/bot/sandbox.js", "/bot/cloud-browser.js", "/pwa/phone.js", "/pwa/search.js", "startup.js"]) {
     await load(src);
   }
 

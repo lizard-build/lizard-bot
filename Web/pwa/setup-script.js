@@ -28,6 +28,9 @@ keep() {
 }
 for d in .claude .config .ssh .local; do keep "$d" dir; done
 for f in .claude.json .gitconfig; do keep "$f" file; done
+# The lizard CLI's sign-in (the user signs in once when Claude asks): on the volume too, unless
+# Lizard put this sandbox's own key there when it made it.
+if [ -L "$HOME/.lizard" ] || ! grep -q '"accessToken"' "$HOME/.lizard/config.json" 2>/dev/null; then keep .lizard dir; fi
 # Kept only once the volume has them (moved in from Lizard Studio, say): toolchains, npm, shell history.
 for x in .cargo .rustup .npm .npmrc .bash_history .codex; do if [ -e "$B/home/$x" ]; then keep "$x" dir; fi; done
 node -e 'const fs=require("fs"),f=process.argv[1];let j={};try{j=JSON.parse(fs.readFileSync(f,"utf8")||"{}")}catch{}

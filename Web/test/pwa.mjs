@@ -311,7 +311,7 @@ const scenarios = {
           mid: Math.round((box.left + box.right) / 2 - (menu.right + innerWidth) / 2), bubbleRight: Math.round(box.right - bubble.right),
           replyLeft: Math.round(reply.left - box.left), bubbleW: Math.round(bubble.width) };
       })()`);
-      if (m.groups || m.nav !== "New chat/Search chats" || m.phone || m.menu < 200 || m.box > 800 || Math.abs(m.mid) > 2 || m.bubbleRight > 2 || Math.abs(m.replyLeft) > 2 || m.bubbleW > 400) throw new Error(JSON.stringify(m));
+      if (m.groups || m.nav !== "New chat" || m.phone || m.menu < 200 || m.box > 800 || Math.abs(m.mid) > 2 || m.bubbleRight > 2 || Math.abs(m.replyLeft) > 2 || m.bubbleW > 400) throw new Error(JSON.stringify(m));
       return JSON.stringify(m);
     });
     await step("a cloud that stops answering keeps the chats on screen, and comes back", async () => {

@@ -59,6 +59,29 @@ export default {
       return "off";
     });
   },
+  // The list's top: search left of close, then the Lizard Bot workspace's routines and apps
+  // (only that workspace's), then New chat.
+  async desklists({ step, evaluate, waitFor, screenshot, sleep }) {
+    await step("search sits left of the close button", async () => {
+      await waitFor(`document.getElementById("panel-startup")?.hidden && !!document.querySelector(".chat-menu-head .desk-search")`, 20000);
+      const order = await evaluate(`[...document.querySelector(".chat-menu-head").children].filter((e) => getComputedStyle(e).display !== "none").map((e) => e.className.split(" ").pop())`);
+      if (order.slice(-2).join() !== "desk-search,desk-close") throw new Error(order.join());
+      await evaluate(`document.querySelector(".desk-search").click()`);
+      await waitFor(`!!document.querySelector(".phone-search") && !document.querySelector(".phone-search").hidden`, 5000);
+      await evaluate(`document.querySelector(".phone-search-close").click()`);
+      return order.join(" ");
+    });
+    await step("routines and apps above New chat", async () => {
+      await waitFor(`document.querySelectorAll(".desk-list-item").length === 2`, 20000);
+      await sleep(300);
+      await screenshot("desk-lists");
+      const nav = await evaluate(`[...document.querySelectorAll(".desk-nav .desk-list-label, .desk-nav .desk-list-title, .desk-nav > .desk-nav-item span")].map((e) => e.textContent).join("|")`);
+      if (nav !== "Routines|Morning digest|Apps|todo-app|New chat") throw new Error(nav);
+      const sub = await evaluate(`[...document.querySelectorAll(".desk-list-sub")].map((e) => e.textContent).join("|")`);
+      if (!sub.startsWith("daily 9:00")) throw new Error(sub);
+      return nav + " / " + sub;
+    });
+  },
   // A sandbox from another image moves to desktop-camoufox once no chat runs: deleted, and the
   // app forgets it (cloud.js then makes the new one on the same volume).
   async move({ step, waitFor, evaluate }) {

@@ -76,11 +76,16 @@ const CLOUD_BROWSER: &str = "The mcp__camoufox__* tools drive a browser in this 
 Use it for ordinary web work: reading pages, searching, filling forms, sites that block bots. Use Chrome on the Mac (mcp__browser__*) only when the task needs the user's own sign-ins there or the user asks for their Chrome. \
 navigate, click, type and the other actions answer with the page's snapshot, whose elements carry refs (ref=e12): pass ref to click, type, hover and select; take a new snapshot when a ref no longer works. Its profile keeps sign-ins and cookies between chats.";
 
+/// What the agent builds on Lizard goes in the user's Lizard Bot workspace, where the app lists it
+/// (Web/pwa/desk-lists.js: Routines and Apps). Part of every chat's system prompt, so a user
+/// can't lose it by editing CLAUDE.md.
+const LIZARD_WORK: &str = include_str!("hints/lizard-work.txt");
+
 const SANDBOX: &str = include_str!("hints/sandbox.txt");
 const A2UI: &str = include_str!("hints/a2ui.txt");
 
 pub fn system_prompt(with_skill: bool, cloud_browser: bool) -> String {
-    let mut parts = vec![MAC_AND_BROWSER];
+    let mut parts = vec![MAC_AND_BROWSER, LIZARD_WORK];
     if cloud_browser {
         parts.push(CLOUD_BROWSER);
     }
@@ -147,7 +152,7 @@ mod tests {
     fn briefing_and_tools() {
         let p = system_prompt(true, false);
         assert!(!p.contains("mcp__camoufox__") && system_prompt(false, true).contains("mcp__camoufox__"));
-        assert!(p.contains("mcp__mac__") && p.contains("Lizard Sandboxes") && p.contains("A2UI"));
+        assert!(p.contains("mcp__mac__") && p.contains("Lizard Sandboxes") && p.contains("A2UI") && p.contains("--schedule-name"));
         assert!(!system_prompt(false, false).contains("Lizard Sandboxes"));
         assert!(allowed_tools("default", true).is_none());
         assert_eq!(allowed_tools("auto", false).unwrap().split(',').count(), 4);

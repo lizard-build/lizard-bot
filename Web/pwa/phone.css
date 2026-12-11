@@ -1394,7 +1394,8 @@ body.lizard-desk.chat-menu-docked .chat-subbar {
 }
 .desk-side-btn:hover { background: rgba(255, 255, 255, 0.07); color: var(--text-primary); }
 .desk-side-btn svg { width: 20px; height: 20px; }
-.lizard-desk .chat-menu-head .desk-close { margin-left: auto; }
+.lizard-desk .chat-menu-head .desk-search { margin-left: auto; }
+.lizard-desk .chat-menu-head .desk-close { margin-left: 2px; }
 .lizard-desk .chat-subbar .desk-open,
 .lizard-desk .chat-subbar .desk-new { display: none; }
 body.lizard-desk.desk-collapsed .chat-subbar .desk-open,
@@ -1422,3 +1423,19 @@ body.lizard-desk.desk-collapsed .phone-status { --desk-side: 0px; }
 .lizard-phone .msg-user .bubble.editing { width: 82%; }
 .lizard-desk .msg-user .bubble.editing { width: 75%; }
 .lizard-desk .msg-edit { line-height: 1.5; }
+
+/* ---- the workspace's routines and apps above New chat (desk-lists.js) ------------------------ */
+.desk-lists { display: flex; flex-direction: column; gap: 10px; margin-bottom: 10px; }
+.desk-list { display: flex; flex-direction: column; }
+.desk-list-label { padding: 2px 10px 4px; color: var(--text-secondary); font-size: 13px; }
+.desk-list-item { min-width: 0; }
+.desk-list-item svg { color: var(--text-secondary); }
+.desk-list-title { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.desk-list-sub { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-secondary); font-size: 12px; text-align: right; }
+.desk-list-dot { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: #6b7280; }
+.desk-list-dot[data-status="ok"] { background: #10b981; }
+.desk-list-dot[data-status="running"] { background: #10b981; box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.25); }
+.desk-list-dot[data-status="failed"] { background: #ef4444; }
+.desk-list-dot[data-status="waiting"] { background: #f59e0b; }
+.desk-list-more { align-self: flex-start; margin: 2px 0 0 38px; padding: 2px 0; border: 0; background: none; color: var(--text-secondary); font: 400 12px var(--font-family); cursor: pointer; }
+.desk-list-more:hover { color: var(--text-primary); }

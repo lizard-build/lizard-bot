@@ -32,6 +32,14 @@ export function lizardMock(hostPort) {
       } else proxy = null;
       return json({ id: "test-box", proxy });
     }
+    // The Lizard Bot workspace: one project with a routine, and an app's project.
+    if (p === "/api/projects") return json([
+      { id: "p1", slug: "lizard-bot", name: "Lizard Bot", workspaceId: "w1", workspaceSlug: "lizard-bot" },
+      { id: "p2", slug: "todo-app", name: "todo-app", workspaceId: "w1", workspaceSlug: "lizard-bot" },
+      { id: "p9", slug: "other", name: "other", workspaceId: "w9", workspaceSlug: "elsewhere" }]);
+    if (p === "/api/sandbox-schedules") return json({ schedules: u.searchParams.get("projectId") === "p1" ? [
+      { id: "s1", name: "Morning digest", every: null, cron: "0 9 * * *", timezone: "Europe/Istanbul", prompt: "Summarize my inbox", enabled: true, lastRunAt: "2026-12-11T06:00:00Z", lastStatus: "succeeded", createdAt: "2026-12-10T00:00:00Z" }] : [] });
+    if (p.startsWith("/api/projects/p") && p.endsWith("/services")) return json({ addons: [], apps: p.includes("p2") ? [{ id: "a1", name: "todo-app", domain: "todo-app-x1.onlizard.com", status: "running" }] : p.includes("p9") ? [{ id: "a9", name: "not-mine", domain: "x.onlizard.com", status: "running" }] : [] });
     // run.mjs move: a sandbox from an older image (window.__mockTemplate), which moves once.
     if (p === "/api/sandbox-templates") return json(["base", "claude", "desktop-camoufox"]);
     if (p === "/api/sandboxes/test-box" && method === "DELETE") { sessionStorage.setItem("__moved", "1"); return json({ ok: true }); }

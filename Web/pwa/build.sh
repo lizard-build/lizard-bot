@@ -33,7 +33,11 @@ grep -q '^  function chatMenuEntries() {$' "$PANEL_JS" || { echo "build.sh: chat
 for f in historySeen historyBashSeen emittedToolIds streamedMsgIds previewServer transcriptAgentId 'function maybeReplay' 'function renderTurnStatus'; do
   grep -q "$f" "$PANEL_JS" || { echo "build.sh: '$f' not found in chat.js (Web/pwa/chat-sync.inc.js)" >&2; exit 1; }
 done
-awk -v inc="$WEB/pwa/chat-sync.inc.js" '/^  function chatMenuEntries\(\) \{$/ { while ((getline l < inc) > 0) print l } { print }' "$PANEL_JS" > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
+# chat.js holds a NUL byte (labels.join("\0")): macOS awk cut that line and the panel would not
+# start. head and tail copy it as it is.
+at=$(grep -an '^  function chatMenuEntries() {$' "$PANEL_JS" | cut -d: -f1)
+[ "$(printf '%s\n' "$at" | wc -l | tr -d ' ')" = 1 ] || { echo "build.sh: chatMenuEntries() is not in chat.js exactly once" >&2; exit 1; }
+{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/chat-sync.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
 sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => renderChatMenuList(); function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; } function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
 
 # A cloud chat whose claude ended while no turn ran (the host restarted for an update, the bridge
@@ -69,6 +73,10 @@ WS_LINE='      || all.find((w) => w.name === NAME && (!state.user?.id || w.owner
 grep -qF "$WS_LINE" "$CLOUD_JS" || { echo "build.sh: ensureWorkspace's find not found in cloud.js" >&2; exit 1; }
 sedi 's/      || all.find((w) => w.name === NAME \&\& (!state.user?.id || w.ownerId === state.user.id || w.owner_id === state.user.id));/      || globalThis.__botSandbox.home(all);/' "$CLOUD_JS"
 grep -qF '|| globalThis.__botSandbox.home(all);' "$CLOUD_JS" || { echo "build.sh: ensureWorkspace patch did not apply" >&2; exit 1; }
+# A patch that breaks a script stops the page from starting ("Couldn't open chats"): fail here.
+if command -v node >/dev/null; then
+  for f in "$PANEL_JS" "$CLOUD_JS"; do node --check "$f" || { echo "build.sh: $f no longer parses" >&2; exit 1; }; done
+fi
 cp "$WEB/pwa/manifest.webmanifest" "$OUT/manifest.webmanifest"
 
 # Every file the app may load, for the service worker to keep.

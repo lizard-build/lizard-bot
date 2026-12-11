@@ -47,9 +47,9 @@ export default {
       if (kept !== "http://user:secret@proxy.example.com:8080") throw new Error("kept " + kept);
       return "kept for the next sandbox";
     });
-    await step("a new sandbox gets the template and the proxy", async () => {
+    await step("a new sandbox gets the template, a workspace key and the proxy", async () => {
       const body = await evaluate(`globalThis.__STUDIO_CLOUD__.image(async () => ["desktop-camoufox", "lizard-bot"]).then((b) => JSON.stringify(b))`);
-      if (body !== JSON.stringify({ template: "desktop-camoufox", proxy: "http://user:secret@proxy.example.com:8080" })) throw new Error(body);
+      if (body !== JSON.stringify({ template: "desktop-camoufox", sessionKeyScope: "workspace", proxy: "http://user:secret@proxy.example.com:8080" })) throw new Error(body);
       return body;
     });
     await step("empty turns it off", async () => {

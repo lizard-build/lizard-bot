@@ -400,7 +400,6 @@
   status.hidden = true;
   status.setAttribute("role", "status");
   function watchCloud() {
-    if (desk) return;
     if (!status.isConnected) document.body.appendChild(status);
     const gate = [...document.querySelectorAll(".chat-shell .cloud-gate, #chat-onboarding.cloud-mode")].find((g) => !g.classList.contains("hidden") && g.querySelector(".cloud-ob"));
     const connecting = gate && !gate.querySelector(".cloud-ob-actions .cloud-btn");
@@ -415,6 +414,33 @@
     if (document.body.classList.contains("phone-connecting") !== !!connecting) document.body.classList.toggle("phone-connecting", !!connecting);
   }
   new MutationObserver(watchCloud).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+
+  // A connection that does not come back by itself. Chrome slows or freezes a tab left in the
+  // background, and the app could come back to "Connecting…" for good, until a reload. On screen,
+  // still connecting after 20 s: connect again; after 75 s: start the page again, as the user
+  // would (once in 5 minutes at most). Back on screen and not connected: connect again at once.
+  let waitedMs = 0, nudged = false, lastTick = Date.now();
+  const RELOAD_KEY = "lizardBot.stuckReloadAt";
+  setInterval(() => {
+    const now = Date.now(), step = Math.min(now - lastTick, 5000);
+    lastTick = now;
+    // Only plain connecting: waking a paused sandbox or setting one up may rightly take minutes.
+    if (document.hidden || !document.body.classList.contains("phone-connecting") || status.textContent !== "Connecting") { waitedMs = 0; nudged = false; return; }
+    waitedMs += step;
+    if (waitedMs >= 20000 && !nudged) { nudged = true; globalThis.StudioCloud?.reconnectCloud?.(); return; }
+    if (waitedMs < 75000) return;
+    let last = 0;
+    try { last = Number(sessionStorage.getItem(RELOAD_KEY)) || 0; } catch (_) {}
+    if (now - last < 5 * 60000) return;
+    try { sessionStorage.setItem(RELOAD_KEY, String(now)); } catch (_) {}
+    location.reload();
+  }, 1000);
+  let hiddenAt = 0;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    if (hiddenAt && Date.now() - hiddenAt > 30000 && document.body.classList.contains("phone-connecting")) globalThis.StudioCloud?.reconnectCloud?.();
+    hiddenAt = 0;
+  });
 
   // The header's right side, as ChatGPT's: one glass pill with new chat and ⋯. ⋯ opens the chat's
   // settings: the panel's own permission mode, model, effort and usage controls, moved there

@@ -545,7 +545,8 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
    Waking the sandbox, setting it up and connecting need nothing from the user: the chat stays on
    screen and a small glass pill between the header's buttons says what is going on (phone.js).
    Only a cloud screen with a button (sign in, a size, an error) covers the chat. */
-.lizard-phone .cloud-gate:not(.hidden):not(:has(.cloud-ob-actions .cloud-btn)) { display: none; }
+.lizard-phone .cloud-gate:not(.hidden):not(:has(.cloud-ob-actions .cloud-btn)),
+.lizard-desk .cloud-gate:not(.hidden):not(:has(.cloud-ob-actions .cloud-btn)) { display: none; }
 .phone-status {
   position: fixed;
   top: calc(var(--phone-top) + 14px);
@@ -610,7 +611,8 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
 .lizard-phone .composer-input { padding-left: 4px; }
 .lizard-phone .code-copy { opacity: 1; }
 /* The same for the panel's startup overlay, which shows the cloud's screens before the chat. */
-.lizard-phone #chat-onboarding.cloud-mode:not(.hidden):not(:has(.cloud-ob-actions .cloud-btn)) { display: none; }
+.lizard-phone #chat-onboarding.cloud-mode:not(.hidden):not(:has(.cloud-ob-actions .cloud-btn)),
+.lizard-desk #chat-onboarding.cloud-mode:not(.hidden):not(:has(.cloud-ob-actions .cloud-btn)) { display: none; }
 
 /* A chat's history loading shows in the same pill (phone.js), not as its own line. */
 .lizard-phone .history-more:disabled { display: none; }
@@ -740,7 +742,8 @@ body.lizard-phone { font-size: var(--fs-body); }
 .lizard-phone .send-btn.busy.phone-draft .morph-stop { opacity: 0; transform: rotate(-90deg) scale(0.8); }
 
 /* While the cloud connects, a chat's "couldn't connect" card says what the pill already says. */
-.lizard-phone.phone-connecting .session-failure { display: none; }
+.lizard-phone.phone-connecting .session-failure,
+.lizard-desk.phone-connecting .session-failure { display: none; }
 
 /* ---- search, as the ChatGPT app's (search.js) -------------------------------------------------
    A round button in the chat list opens it. The field is a glass pill over the keyboard with a
@@ -1371,3 +1374,7 @@ body.lizard-desk.chat-menu-docked .chat-subbar { gap: 4px; padding-left: 10px; }
 .lizard-desk .phone-viewer { box-shadow: none; border-color: rgba(255, 255, 255, 0.12); }
 .lizard-desk .phone-search-tabs button:focus { outline: none; }
 .lizard-desk .phone-search-tabs button:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.3); outline-offset: 2px; }
+
+/* On a computer the pill sits at the top of the chat column, beside the title. */
+.lizard-desk .phone-status { top: 9px; left: calc(50% + var(--desk-side, 130px)); font-size: 13px; height: 32px; }
+body.lizard-desk.desk-collapsed .phone-status { --desk-side: 0px; }

@@ -24,6 +24,17 @@ cp "$WEB/pwa/panel.html" "$OUT/src/panel/panel.html"
 PANEL_JS="$OUT/src/panel/chat.js"
 grep -q '^  function chatMenuEntries() {$' "$PANEL_JS" || { echo "build.sh: chatMenuEntries() not found in chat.js" >&2; exit 1; }
 sed -i 's/^  function chatMenuEntries() {$/  function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; }\n  function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
+
+# A tab in the background runs its timers once a minute (Chrome's intensive throttling), so
+# cloud.js's "no answer for 45 s" fired on a connection that was fine and dropped it again and
+# again while the tab was away. Count pings that got no answer instead: four in a row is gone.
+CLOUD_JS="$OUT/src/cloud.js"
+for line in 'let opened = false, pongs = false, lastPong = 0;' 'if (pongs && Date.now() - lastPong > PING_MS \* 2 + 5000)' '        if (msg.type === "cloudPong") return;'; do
+  grep -q "$line" "$CLOUD_JS" || { echo "build.sh: '$line' not found in cloud.js" >&2; exit 1; }
+done
+sed -i 's/let opened = false, pongs = false, lastPong = 0;/let opened = false, pongs = false, lastPong = 0, unanswered = 0;/' "$CLOUD_JS"
+sed -i 's/if (pongs \&\& Date.now() - lastPong > PING_MS \* 2 + 5000)/if (pongs \&\& ++unanswered > 3)/' "$CLOUD_JS"
+sed -i 's/^        if (msg.type === "cloudPong") return;$/        unanswered = 0;\n        if (msg.type === "cloudPong") return;/' "$CLOUD_JS"
 cp "$WEB/pwa/manifest.webmanifest" "$OUT/manifest.webmanifest"
 
 # Every file the app may load, for the service worker to keep.

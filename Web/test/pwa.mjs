@@ -320,6 +320,23 @@ const scenarios = {
       if (m.groups || m.nav !== "New chat/Search chats" || m.phone || m.menu < 200 || m.box > 800 || Math.abs(m.mid) > 2 || m.bubbleRight > 2 || Math.abs(m.replyLeft) > 2 || m.bubbleW > 400) throw new Error(JSON.stringify(m));
       return JSON.stringify(m);
     });
+    await step("a cloud that stops answering keeps the chats on screen, and comes back", async () => {
+      const look = () => evaluate(`({ cover: [...document.querySelectorAll(".cloud-gate, #chat-onboarding, .session-failure")].some((g) => g.offsetParent),
+        list: !!document.getElementById("chat-menu").offsetWidth, chat: document.body.innerText.includes("hello from the computer"),
+        pill: !document.querySelector(".phone-status")?.hidden && document.querySelector(".phone-status")?.textContent })`);
+      host.kill("SIGSTOP");
+      let during = null;
+      try {
+        const until = Date.now() + 150000;
+        while (Date.now() < until) { await sleep(3000); const l = await look(); if (l.pill) { during = l; break; } }
+        await screenshot("desk-dropped");
+      } finally { host.kill("SIGCONT"); }
+      if (!during || during.cover || !during.list || !during.chat) throw new Error("while away: " + JSON.stringify(during));
+      await waitFor(`document.querySelector(".phone-status").hidden`, 90000);
+      const after = await look();
+      if (after.cover || !after.chat) throw new Error("after: " + JSON.stringify(after));
+      return "while away " + JSON.stringify(during);
+    }, 300000);
     await step("one row per session in the chat list", async () => {
       const n = await evaluate(`window.__botChatOrder([
         { open: true, chat: { sessionId: "s1" }, ts: 5 }, { open: false, item: { sessionId: "s1" }, ts: 4 },

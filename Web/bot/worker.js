@@ -141,9 +141,13 @@
   // reconnect that replays a turn stamped it "now". Kept in storage for the next start.
   const TIMES_KEY = "lizardBotChatTimes";
   const chatTimes = globalThis.__botChatTimes = new Map();
+  // An error thrown here while the panel starts would end it on "Couldn't open chats": these
+  // hooks into the panel never throw, and reading a chat again waits until the panel is up.
+  const quietly = (what, fn) => { try { fn(); } catch (e) { console.warn("[Lizard Bot] " + what, e); } };
+  const panelUp = () => globalThis.RKPanelStartup?.snapshot?.().finished !== false;
   chrome.storage.local.get([TIMES_KEY], (d) => {
     for (const [sid, t] of Object.entries(d?.[TIMES_KEY] || {})) if (!(chatTimes.get(sid) >= t)) chatTimes.set(sid, t);
-    globalThis.__botRenderChats?.();
+    quietly("chat list", () => globalThis.__botRenderChats?.());
   });
   let timesSave = 0;
   // A conversation that moved on elsewhere is read again in its tab here (__botReloadChat,
@@ -154,7 +158,11 @@
   function reloadSoon(sid, tab) {
     clearTimeout(reloads.get(sid));
     // A moment later: claude writes the prompt it just got, and the reply's last lines.
-    reloads.set(sid, setTimeout(() => { reloads.delete(sid); globalThis.__botReloadChat?.(sid, tab); }, 1500));
+    reloads.set(sid, setTimeout(() => {
+      if (!panelUp()) { reloadSoon(sid, tab); return; }
+      reloads.delete(sid);
+      quietly("reading a chat again", () => globalThis.__botReloadChat?.(sid, tab));
+    }, 1500));
   }
   function noteChatTimes(list, live) {
     if (!Array.isArray(list)) return;
@@ -169,7 +177,7 @@
       if (reload && (live || known)) reloadSoon(s.sessionId, live ? s.tab : null);
     }
     if (!changed) return;
-    globalThis.__botRenderChats?.();
+    quietly("chat list", () => globalThis.__botRenderChats?.());
     clearTimeout(timesSave);
     timesSave = setTimeout(() => {
       const newest = [...chatTimes].sort((a, b) => b[1] - a[1]).slice(0, 1000);

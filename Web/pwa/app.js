@@ -18,6 +18,36 @@
 // notifications and the Dock badge. Then the page keeps the computer layout and leaves the
 // phone's parts (push, the service worker) out.
 (async function () {
+  // Why the panel did not start: Studio's startup screen says only "Couldn't open chats" and puts
+  // the reason in the console, which nobody sees. Keep the last errors (localStorage
+  // lizardBot.errors) and show the reason under the message, small, so a screenshot carries it.
+  const ERRORS = "lizardBot.errors";
+  const keepError = (e) => {
+    try {
+      const list = JSON.parse(localStorage.getItem(ERRORS) || "[]");
+      list.push({ at: new Date().toISOString(), ...e });
+      localStorage.setItem(ERRORS, JSON.stringify(list.slice(-10)));
+    } catch (_) {}
+  };
+  addEventListener("error", (e) => keepError({ kind: "error", message: String(e.message || ""), where: e.filename ? `${e.filename}:${e.lineno}:${e.colno}` : "",
+    stack: String(e.error?.stack || "").slice(0, 2000) }));
+  addEventListener("unhandledrejection", (e) => keepError({ kind: "rejection", message: String(e.reason?.message || e.reason || ""), stack: String(e.reason?.stack || "").slice(0, 2000) }));
+  const warn = console.warn.bind(console);
+  console.warn = (...args) => {
+    const line = args.map(String).join(" ");
+    if (line.startsWith("[Lizard Studio] Panel startup failed")) {
+      keepError({ kind: "startup", message: line.slice(0, 600) });
+      const message = document.getElementById("panel-startup-message");
+      if (message && !document.getElementById("panel-startup-why")) {
+        const why = document.createElement("span");
+        why.id = "panel-startup-why";
+        why.style.cssText = "display:block;max-width:560px;margin-top:8px;font-size:12px;color:#7b8494;text-align:center;overflow-wrap:anywhere";
+        why.textContent = line.replace("[Lizard Studio] Panel startup failed", "Failed");
+        message.after(why);
+      }
+    }
+    warn(...args);
+  };
   const mac = window.__botMac || null;
   const PAGE = "/src/panel/panel.html";
   const REDIRECT = location.origin + "/callback";

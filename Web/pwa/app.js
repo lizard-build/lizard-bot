@@ -277,7 +277,9 @@
   const bearer = (token) => (method, path) => fetch("https://lizard.build" + path, { method, headers: { Authorization: `Bearer ${token}` } })
     .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`${path} answered ${r.status}`))));
 
-  // ---- Studio's scripts, in the order panel.html of the Mac app has them --------------------
+  // ---- one workspace for every app: /bot/sandbox.js ------------------------------------------
+  // Before cloud.js starts: an app that saved another "Lizard Bot" workspace moves to the
+  // account's one, where the Mac app and the other apps keep the volume with the chats.
   const load = (src) => new Promise((resolve, reject) => {
     const s = document.createElement("script");
     s.src = src;
@@ -286,8 +288,20 @@
     s.onerror = () => reject(new Error("Could not load " + src));
     document.body.appendChild(s);
   });
+  await load("/bot/sandbox.js");
+  const token = local.studioCloudAuth?.accessToken;
+  if (token && local.studioCloud) try {
+    const moved = await window.__botSandbox.pin(bearer(token), local.studioCloud);
+    if (moved) {
+      console.info("[Lizard Bot] moving to the account's Lizard Bot workspace", local.studioCloud.workspaceId, "->", moved.workspaceId);
+      local.studioCloud = moved;
+      await writeLocal({ studioCloud: moved }, []);
+    }
+  } catch (e) { console.warn("[Lizard Bot] workspace check", e); }
+
+  // ---- Studio's scripts, in the order panel.html of the Mac app has them --------------------
   // /pwa/config.js tells the host it is a phone (no Mac tools): not in the Mac app.
-  for (const src of ["/bot/shim.js", "/bot/config.js", ...(mac ? [] : ["/pwa/config.js"]), "../cloud.js", "../prefs-sync.js", "../session-runtime.js", "/bot/worker.js", "/bot/sandbox.js", "/bot/cloud-browser.js", "/pwa/phone.js", "/pwa/desk-lists.js", "/pwa/search.js", "startup.js"]) {
+  for (const src of ["/bot/shim.js", "/bot/config.js", ...(mac ? [] : ["/pwa/config.js"]), "../cloud.js", "../prefs-sync.js", "../session-runtime.js", "/bot/worker.js", "/bot/cloud-browser.js", "/pwa/phone.js", "/pwa/desk-lists.js", "/pwa/search.js", "startup.js"]) {
     await load(src);
   }
 

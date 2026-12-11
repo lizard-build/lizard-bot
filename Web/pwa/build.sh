@@ -39,6 +39,13 @@ done
 sedi 's/let opened = false, pongs = false, lastPong = 0;/let opened = false, pongs = false, lastPong = 0, unanswered = 0;/' "$CLOUD_JS"
 sedi 's/if (pongs \&\& Date.now() - lastPong > PING_MS \* 2 + 5000)/if (pongs \&\& ++unanswered > 3)/' "$CLOUD_JS"
 sedi 's/^        if (msg.type === "cloudPong") return;$/        unanswered = 0; if (msg.type === "cloudPong") return;/' "$CLOUD_JS"
+# cloud.js picks a saved workspace, else one "named Lizard Bot and mine" by ownerId, which the API
+# does not give: so it made a new "Lizard Bot" workspace (a new volume, no chats) whenever an app
+# started without one saved. Take the account's one (Web/bot/sandbox.js home(), oldest owned).
+WS_LINE='      || all.find((w) => w.name === NAME && (!state.user?.id || w.ownerId === state.user.id || w.owner_id === state.user.id));'
+grep -qF "$WS_LINE" "$CLOUD_JS" || { echo "build.sh: ensureWorkspace's find not found in cloud.js" >&2; exit 1; }
+sedi 's/      || all.find((w) => w.name === NAME \&\& (!state.user?.id || w.ownerId === state.user.id || w.owner_id === state.user.id));/      || globalThis.__botSandbox.home(all);/' "$CLOUD_JS"
+grep -qF '|| globalThis.__botSandbox.home(all);' "$CLOUD_JS" || { echo "build.sh: ensureWorkspace patch did not apply" >&2; exit 1; }
 cp "$WEB/pwa/manifest.webmanifest" "$OUT/manifest.webmanifest"
 
 # Every file the app may load, for the service worker to keep.

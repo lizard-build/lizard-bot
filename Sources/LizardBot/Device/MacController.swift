@@ -164,7 +164,7 @@ final class MacController: @unchecked Sendable {
     ].joined(separator: "|"))
 
     private static let riskyScript = try! NSRegularExpression(pattern:
-        #"(delete|send|empty\s+(the\s+)?trash|do\s+shell\s+script|erase|purchase|buy|pay|log\s*out|shut\s*down|restart|move\s+.+\s+to\s+(the\s+)?trash)"#,
+        #"\b(delete|send|empty\s+(the\s+)?trash|do\s+shell\s+script|erase|purchase|buy|pay|log\s*out|shut\s*down|restart|move\s+.+\s+to\s+(the\s+)?trash)\b"#,
         options: [.caseInsensitive])
 
     private static func matches(_ text: String, _ re: NSRegularExpression) -> Bool {

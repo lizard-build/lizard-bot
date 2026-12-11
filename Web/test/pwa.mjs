@@ -320,6 +320,32 @@ const scenarios = {
       if (m.groups || m.nav !== "New chat/Search chats" || m.phone || m.menu < 200 || m.box > 800 || Math.abs(m.mid) > 2 || m.bubbleRight > 2 || Math.abs(m.replyLeft) > 2 || m.bubbleW > 400) throw new Error(JSON.stringify(m));
       return JSON.stringify(m);
     });
+    await step("one row per session in the chat list", async () => {
+      const n = await evaluate(`window.__botChatOrder([
+        { open: true, chat: { sessionId: "s1" }, ts: 5 }, { open: false, item: { sessionId: "s1" }, ts: 4 },
+        { open: false, item: { sessionId: "s2" }, ts: 3 }, { open: false, item: { sessionId: "s2" }, ts: 2 },
+        { open: true, chat: {}, ts: 1 }, { open: false, item: {}, ts: 0 }]).length`);
+      if (n !== 4) throw new Error(n + " rows, want 4");
+      return n + " rows of 6";
+    });
+    await step("the model says Default, not Default (recommended)", async () => {
+      await evaluate(`(() => { const b = document.getElementById("model-btn"); const s = document.createElement("span"); s.className = "t-rec"; s.textContent = "Default (recommended)"; b.appendChild(s); })()`);
+      await waitFor(`document.querySelector("#model-btn .t-rec").textContent === "Default"`, 3000);
+      await evaluate(`document.querySelector("#model-btn .t-rec").remove()`);
+      return "Default";
+    });
+    await step("the chat list closes and opens again", async () => {
+      await evaluate(`document.querySelector(".chat-menu-head .desk-close").click()`);
+      await sleep(300);
+      const shut = await evaluate(`({ menu: document.getElementById("chat-menu").offsetWidth, open: !!document.querySelector(".chat-subbar .desk-open").offsetParent,
+        box: Math.round(document.querySelector(".composer-box").getBoundingClientRect().left + document.querySelector(".composer-box").offsetWidth / 2) })`);
+      await screenshot("desk-collapsed");
+      await evaluate(`document.querySelector(".chat-subbar .desk-open").click()`);
+      await sleep(300);
+      const back = await evaluate(`document.getElementById("chat-menu").offsetWidth`);
+      if (shut.menu || !shut.open || Math.abs(shut.box - W / 2) > 2 || back < 200) throw new Error(JSON.stringify({ shut, back }));
+      return JSON.stringify({ shut, back });
+    });
     await step("search opens as a window over the page; Escape closes it", async () => {
       await evaluate(`document.querySelector(".phone-search-btn").click()`);
       await waitFor(`document.querySelector(".phone-search") && !document.querySelector(".phone-search").hidden`, 5000);

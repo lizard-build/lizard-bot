@@ -499,7 +499,28 @@
 
   // The chat list: newest activity first, open and past chats together (build.sh's hook in
   // chat.js). A stable sort, so chats with the same time keep the panel's order.
-  window.__botChatOrder = (rows) => rows.slice().sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  // One row per Claude session: a past chat whose session is open in a tab, or listed twice (the
+  // host's list of chats can add one before the open tab has saved its session), shows once.
+  window.__botChatOrder = (rows) => {
+    const seen = new Set(rows.filter((r) => r.open && r.chat?.sessionId).map((r) => r.chat.sessionId));
+    const out = rows.filter((r) => {
+      const id = !r.open && r.item?.sessionId;
+      if (!id) return true;
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+    return out.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  };
+  // Claude Code calls its default model "Default (recommended)": the button and menu say Default.
+  function plainModel() {
+    for (const root of document.querySelectorAll("#model-btn, #model-menu")) {
+      if (!/\(recommended\)/i.test(root.textContent)) continue;
+      const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let t = walk.nextNode(); t; t = walk.nextNode()) if (/\s*\(recommended\)/i.test(t.nodeValue)) t.nodeValue = t.nodeValue.replace(/\s*\(recommended\)/gi, "");
+    }
+  }
+  new MutationObserver(plainModel).observe(document.body, { subtree: true, childList: true, characterData: true });
 
   // A long press on a chat in the list opens its menu, as in the ChatGPT app: the row lifts over
   // a blurred list, Rename and Delete under it. The row's own buttons (rename, close, delete)
@@ -627,7 +648,33 @@
     item(ICON.compose, "New chat", () => document.getElementById("new-chat-btn")?.click());
     item(SEARCH, "Search chats", () => window.__botSearch?.open());
     head.after(nav);
+    // Close the list (the button on its top right, or Ctrl/⌘ ⇧ S, as ChatGPT); the chat's top
+    // bar then has open and new chat on its left. Remembered in this browser.
+    const side = (cls) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "desk-side-btn " + cls;
+      b.title = cls === "desk-new" ? "New chat" : "Toggle the chat list (Ctrl ⇧ S)";
+      b.setAttribute("aria-label", cls === "desk-new" ? "New chat" : "Toggle the chat list");
+      b.innerHTML = cls === "desk-new" ? ICON.compose : SIDE;
+      b.addEventListener("click", cls === "desk-new" ? () => document.getElementById("new-chat-btn")?.click() : () => collapse(!document.body.classList.contains("desk-collapsed")));
+      return b;
+    };
+    head.appendChild(side("desk-close"));
+    const bar = document.querySelector(".chat-subbar");
+    if (bar) bar.prepend(side("desk-open"), side("desk-new"));
     return true;
+  }
+  const SIDE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9.5 4.5v15"/></svg>';
+  function collapse(on) {
+    document.body.classList.toggle("desk-collapsed", on);
+    try { localStorage.setItem("lizardBot.deskCollapsed", on ? "1" : ""); } catch (_) {}
+  }
+  if (desk) {
+    try { if (localStorage.getItem("lizardBot.deskCollapsed")) document.body.classList.add("desk-collapsed"); } catch (_) {}
+    addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.code === "KeyS") { e.preventDefault(); collapse(!document.body.classList.contains("desk-collapsed")); }
+    }, true);
   }
   function dress() {
     if (desk) { if (deskNav()) watch.disconnect(); return; }

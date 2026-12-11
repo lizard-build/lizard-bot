@@ -29,7 +29,7 @@ cp "$WEB/pwa/panel.html" "$OUT/src/panel/panel.html"
 PANEL_JS="$OUT/src/panel/chat.js"
 grep -q '^  function chatMenuEntries() {$' "$PANEL_JS" || { echo "build.sh: chatMenuEntries() not found in chat.js" >&2; exit 1; }
 # Before it, at the same scope: __botReloadChat (Web/pwa/chat-sync.inc.js), which reads a chat
-# again when another app moved it on. Fail when a field it resets is gone from chat.js.
+# again when another app moved it on, and __botPasteLogin. Fail when a field it resets is gone from chat.js.
 for f in historySeen historyBashSeen emittedToolIds streamedMsgIds previewServer transcriptAgentId 'function maybeReplay' 'function renderTurnStatus'; do
   grep -q "$f" "$PANEL_JS" || { echo "build.sh: '$f' not found in chat.js (Web/pwa/chat-sync.inc.js)" >&2; exit 1; }
 done
@@ -44,6 +44,13 @@ EXIT_LINE='          if (chat.suppressExitNote || chat.sessionFailure || msg.qui
 grep -qF "$EXIT_LINE" "$PANEL_JS" || { echo "build.sh: the exit card's condition not found in chat.js" >&2; exit 1; }
 sedi 's/^          if (chat.suppressExitNote || chat.sessionFailure || msg.quiet) {$/          if (chat.suppressExitNote || chat.sessionFailure || msg.quiet || (msg.where === "cloud" \&\& !chat.turnRunning)) {/' "$PANEL_JS"
 grep -qF '|| msg.quiet || (msg.where === "cloud" && !chat.turnRunning)) {' "$PANEL_JS" || { echo "build.sh: the exit card patch did not apply" >&2; exit 1; }
+
+# Claude's sign-in on the project's Agents page (Web/bot/worker.js) sends authUrl with paste:
+# the card shows the code field at once (__botPasteLogin, Web/pwa/chat-sync.inc.js).
+AUTH_LINE='        if (chat) loginShowUrl(chat, msg.url, msg.code);'
+grep -qF "$AUTH_LINE" "$PANEL_JS" || { echo "build.sh: authUrl's line not found in chat.js" >&2; exit 1; }
+sedi 's/^        if (chat) loginShowUrl(chat, msg.url, msg.code);$/        if (chat) { loginShowUrl(chat, msg.url, msg.code); if (msg.paste) globalThis.__botPasteLogin?.(chat); }/' "$PANEL_JS"
+grep -qF 'if (msg.paste) globalThis.__botPasteLogin?.(chat); }' "$PANEL_JS" || { echo "build.sh: the authUrl patch did not apply" >&2; exit 1; }
 
 # A tab in the background runs its timers once a minute (Chrome's intensive throttling), so
 # cloud.js's "no answer for 45 s" fired on a connection that was fine and dropped it again and

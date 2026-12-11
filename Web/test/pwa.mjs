@@ -112,6 +112,11 @@ const pageScript = `
     if (p === "/api/sandboxes/limits") return json({ tier: "enterprise", limits: null });
     if (p === "/api/billing/subscription") return json({ plan: "enterprise", status: "active" });
     if (p === "/api/sandboxes" && m === "POST") return json({ error: "the test never makes a sandbox" }, 500);
+    // Claude's sign-in on the project's Agents page (Web/bot/worker.js).
+    if (p === "/api/projects/p1/agents/credentials/claude/login" && m === "POST") return json({ loginId: "login-1", url: "https://claude.ai/oauth/authorize?test=1" });
+    if (p === "/api/projects/p1/agents/credentials/claude/login/login-1" && m === "POST")
+      return JSON.parse(opts?.body || "{}").code === "good-code-123" ? json({ connected: true, account: "me@example.com" }) : json({ error: "Invalid code" }, 400);
+    if (p === "/api/studio/agent-env" && m === "POST") return json({ written: ["CLAUDE_CODE_OAUTH_TOKEN"] });
     return json({});
   };
   // The ops the page asks of app.js, as mock.mjs logs them for the Mac app's scenarios.
@@ -462,6 +467,25 @@ const scenarios = {
       await waitFor(`document.body.innerText.includes("This is a test reply")`, 20000);
       await sleep(600);
       return await screenshot("replied");
+    });
+    await step("/login signs Claude in on the project's Agents page and gives it to the sandbox", async () => {
+      await evaluate(`document.querySelector("textarea").focus()`);
+      await type("/login");
+      await key("Enter");
+      // The first Enter may pick /login in the slash menu: then it sends on the second.
+      await sleep(400);
+      if (await evaluate(`document.querySelector("textarea").value.trim() === "/login"`)) await key("Enter");
+      await waitFor(`!!document.querySelector(".login-row:not(.hidden) .login-input")`, 15000);
+      const text = await evaluate(`document.querySelector(".login-card, .chat-login, [class*=login]")?.closest("section, div")?.innerText || ""`);
+      await evaluate(`(() => { const i = document.querySelector(".login-input"); i.value = "good-code-123"; document.querySelector(".login-submit").click(); })()`);
+      await waitFor(`document.body.innerText.includes("Signed in.")`, 15000);
+      const calls = await evaluate(`window.__lizardCalls.join("\\n")`);
+      for (const c of ["POST /api/projects/p1/agents/credentials/claude/login", "POST /api/projects/p1/agents/credentials/claude/login/login-1", "POST /api/studio/agent-env"]) {
+        if (!calls.includes(c)) throw new Error("no " + c);
+      }
+      if (/auth", *"login|"authLogin"/.test(readFileSync(join(state, "host.log"), "utf8"))) throw new Error("the host ran its own sign-in");
+      await screenshot("signed-in-agents");
+      return text.includes("paste the code") ? "the code field at once" : "signed in";
     });
     await step("asks before a tool and runs it when allowed", async () => {
       await type("please run it");

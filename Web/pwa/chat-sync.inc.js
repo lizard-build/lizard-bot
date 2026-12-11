@@ -45,3 +45,13 @@
     }
   };
 
+  // Claude's sign-in on the project's Agents page (Web/bot/worker.js): nothing opens a tab or
+  // finishes it by itself, so the card says to open the page and shows the field for the code.
+  globalThis.__botPasteLogin = (chat) => {
+    const card = chat.loginCard;
+    if (!card) return;
+    card._status.textContent = "Open the sign-in page, click Authorize, then paste the code it shows here. The project's sandboxes keep this login.";
+    card.querySelector(".login-fallback")?.classList.add("hidden");
+    card.querySelector(".login-row")?.classList.remove("hidden");
+  };
+

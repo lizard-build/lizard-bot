@@ -58,7 +58,59 @@
       }
     });
     const post = port.postMessage.bind(port);
+    // Claude's sign-in (/login, and the card a dead token brings up) on the project's Agents page
+    // instead of inside the sandbox: Lizard runs `claude setup-token`, keeps the login with the
+    // project, and /api/studio/agent-env gives it to this sandbox (CLAUDE_CODE_OAUTH_TOKEN, read
+    // at each claude start), so every sandbox and device of the project has it. The panel's
+    // messages stay the host's (authLogin, authUrl, authCode, authDone). Where Lizard refuses the
+    // sign-in, the host's own one runs, as before.
+    const listeners = [];
+    const addListener = port.onMessage.addListener.bind(port.onMessage);
+    port.onMessage.addListener = (fn) => { listeners.push(fn); return addListener(fn); };
+    const emit = (m) => { for (const fn of listeners) { try { fn({ ...m, where: "cloud" }); } catch (e) { console.error("[Lizard Bot] sign-in", e); } } };
+    const logins = new Map();
+    async function agentsLogin(msg) {
+      const cloud = globalThis.StudioCloud?._test;
+      const st = cloud?.state || {};
+      if (!cloud?.api || !st.projectId) return post(msg);
+      try {
+        const r = await cloud.api("POST", `/api/projects/${st.projectId}/agents/credentials/claude/login`, {});
+        if (!r?.loginId || !r?.url) throw new Error("Lizard gave no sign-in link");
+        logins.set(msg.id, { loginId: r.loginId, projectId: st.projectId });
+        emit({ type: "authUrl", id: msg.id, url: r.url, paste: true });
+      } catch (e) {
+        console.warn("[Lizard Bot] Agents sign-in refused, signing in in the sandbox", e?.message || e);
+        post(msg);
+      }
+    }
+    async function agentsCode(msg, login) {
+      const cloud = globalThis.StudioCloud._test;
+      try {
+        await cloud.api("POST", `/api/projects/${login.projectId}/agents/credentials/claude/login/${encodeURIComponent(login.loginId)}`,
+          { code: String(msg.code || "").trim() }, { timeoutMs: 120000 });
+      } catch (e) {
+        emit({ type: "authDone", id: msg.id, ok: false, message: e?.message || String(e) });
+        return;
+      }
+      logins.delete(msg.id);
+      const sandboxId = cloud.state?.sandboxId;
+      try {
+        if (!sandboxId) throw new Error("no sandbox");
+        await cloud.api("POST", "/api/studio/agent-env", { sandboxId }, { timeoutMs: 30000 });
+        emit({ type: "authDone", id: msg.id, ok: true });
+      } catch (e) {
+        emit({ type: "authDone", id: msg.id, ok: false,
+          message: `signed in on the project's Agents page, but this sandbox could not take it (${e?.message || e}). A new sandbox of the project will` });
+      }
+    }
     port.postMessage = (msg) => {
+      if (msg?.type === "authLogin" && msg.id) { agentsLogin(msg); return; }
+      if (msg?.type === "authCode" && logins.has(msg.id)) { agentsCode(msg, logins.get(msg.id)); return; }
+      if (msg?.type === "authCancel" && logins.has(msg.id)) {
+        logins.delete(msg.id);
+        emit({ type: "authDone", id: msg.id, ok: false, message: "Sign-in cancelled" });
+        return;
+      }
       if (msg?.type === "permissionResult" && asks.has(msg.requestId)) {
         const ask = asks.get(msg.requestId);
         asks.delete(msg.requestId);

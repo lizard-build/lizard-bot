@@ -325,22 +325,44 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
    screen that wants the user (sign in, a size, an error, a paused sandbox) takes the whole
    screen, its button a pill at the bottom. Connecting and setting up stay in the chat. */
 .lizard-phone .panel-startup { background: #000; gap: 16px; }
-.lizard-phone .panel-startup-title,
-.lizard-phone #panel-startup-message { display: none; }
-.lizard-phone .panel-startup:has(#panel-startup-retry:not([hidden])) #panel-startup-message { display: block; }
+/* Every layout starts on the mark and a spinner, no words. The words and Retry come only when it
+   is slow or failed; until then the message stays for screen readers alone. */
+.panel-startup .panel-startup-title { display: none; }
+.panel-startup:not(:has(#panel-startup-retry:not([hidden]))) #panel-startup-message {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.panel-startup:has(#panel-startup-retry:not([hidden])) .panel-startup-spinner { display: none; }
 .phone-mark {
-  /* As lizard-client's FullScreenLoader: the bare mark, breathing (logo-pulse), dead centre. */
+  /* lizard-client's mark (FullScreenLoader), held still: the spinner under it moves. */
   width: 40px;
   height: 40px;
   background: #10b981;
   -webkit-mask: url("/icons/lizard.svg") center / contain no-repeat;
   mask: url("/icons/lizard.svg") center / contain no-repeat;
-  animation: logo-pulse 1.8s ease-in-out infinite;
 }
+/* lizard-client's spinner: a faint ring with a lighter arc. */
+.panel-startup-spinner {
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  margin-top: 8px; /* + the screen's 12 px gap */
+  border: 2px solid rgba(255, 255, 255, 0.1);
+  border-top-color: rgba(255, 255, 255, 0.6);
+  border-radius: 50%;
+  animation: startup-spin 0.8s linear infinite;
+}
+.lizard-phone .panel-startup-spinner { margin-top: 20px; } /* the phone's screen has no gap */
+@keyframes startup-spin { to { transform: rotate(360deg); } }
 @keyframes logo-pulse {
   0%, 100% { opacity: 0.7; transform: scale(1.08); }
   50% { opacity: 0.3; transform: scale(1); }
 }
+@media (prefers-reduced-motion: reduce) { .panel-startup-spinner { animation-duration: 2.4s; } }
 .lizard-phone .panel-startup { gap: 0; padding: 0; }
 .lizard-phone .chat-shell:has(.cloud-gate:not(.hidden) .cloud-ob-actions .cloud-btn) .chat-subbar,
 .lizard-phone .chat-shell:has(.cloud-gate:not(.hidden) .cloud-ob-actions .cloud-btn) .composer { display: none; }

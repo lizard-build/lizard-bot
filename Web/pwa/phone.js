@@ -585,7 +585,8 @@
     while (i < before.length && titleOf(after[i]) === before[i]) i++;
     if (after.length === before.length + 1 && titleOf(after[i]) === title) after[i].querySelector(".chat-menu-del")?.click();
   }
-  function openRowMenu(row) {
+  // at: the pointer of a right click (a computer): the menu opens there, the page untouched.
+  function openRowMenu(row, at) {
     closeRowMenu();
     const r = row.getBoundingClientRect();
     const box = document.createElement("div");
@@ -611,6 +612,14 @@
     document.body.appendChild(box);
     // The card where the row was, the menu under it; both move up when the menu would run off
     // the bottom.
+    if (at) {
+      const m = list.getBoundingClientRect();
+      list.style.cssText = `top:${Math.max(4, Math.min(at.y, innerHeight - m.height - 4))}px;left:${Math.max(4, Math.min(at.x, innerWidth - m.width - 4))}px`;
+      // Any other click, right click, Escape, scroll or leaving the window closes it.
+      box.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopPropagation(); closeRowMenu(); });
+      rowMenu = box;
+      return;
+    }
     const menuH = list.getBoundingClientRect().height;
     const bottom = innerHeight - 50;
     const top = Math.max(r.top, 0) - Math.max(0, r.top + r.height + 8 + menuH - bottom);
@@ -655,8 +664,14 @@
     const row = e.target.closest?.(".chat-menu-item");
     if (!row) return;
     e.preventDefault();
-    openRowMenu(row);
+    if (row.classList.contains("editing")) return;
+    openRowMenu(row, desk ? { x: e.clientX, y: e.clientY } : null);
   }, true);
+  if (desk) {
+    addEventListener("keydown", (e) => { if (e.key === "Escape" && rowMenu) { e.preventDefault(); closeRowMenu(); } }, true);
+    addEventListener("blur", closeRowMenu);
+    document.addEventListener("scroll", closeRowMenu, true);
+  }
 
   // chat.js builds the panel after load: dress it once its parts are there.
   const watch = new MutationObserver(() => dress());

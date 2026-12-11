@@ -357,6 +357,31 @@ const scenarios = {
       if (n !== 4) throw new Error(n + " rows, want 4");
       return n + " rows of 6";
     });
+    await step("a right click on a chat: Rename and Delete at the pointer, no blur, no icons on the row", async () => {
+      const icons = await evaluate(`[...document.querySelectorAll(".chat-menu-item .chat-menu-rename, .chat-menu-item .chat-menu-del")].filter((b) => b.offsetParent).length`);
+      const at = await evaluate(`(() => { const r = document.querySelector(".chat-menu-item").getBoundingClientRect(); return { x: Math.round(r.left + 40), y: Math.round(r.top + r.height / 2) }; })()`);
+      await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: at.x, y: at.y });
+      await cdp("Input.dispatchMouseEvent", { type: "mousePressed", x: at.x, y: at.y, button: "right", clickCount: 1 });
+      await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x: at.x, y: at.y, button: "right", clickCount: 1 });
+      await waitFor(`!!document.querySelector(".phone-row-menu")`, 3000);
+      const m = await evaluate(`(() => { const box = document.querySelector(".phone-row-menu"), list = box.querySelector(".phone-row-menu-list").getBoundingClientRect();
+        return { items: [...box.querySelectorAll(".phone-row-menu-item")].map((b) => b.textContent).join(", "), blur: getComputedStyle(box).backdropFilter,
+          bg: getComputedStyle(box).backgroundColor, card: !!box.querySelector(".phone-row-menu-card").offsetParent, dx: Math.round(list.left), dy: Math.round(list.top) }; })()`);
+      await screenshot("desk-row-menu");
+      if (icons || m.items !== "Rename, Delete" || (m.blur && m.blur !== "none") || !/rgba\(0, 0, 0, 0\)|transparent/.test(m.bg) || m.card
+        || Math.abs(m.dx - at.x) > 2 || Math.abs(m.dy - at.y) > 2) throw new Error(JSON.stringify({ icons, at, m }));
+      await key("Escape");
+      await waitFor(`!document.querySelector(".phone-row-menu")`, 2000);
+      // Rename from the menu: the row's own field opens.
+      await cdp("Input.dispatchMouseEvent", { type: "mousePressed", x: at.x, y: at.y, button: "right", clickCount: 1 });
+      await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x: at.x, y: at.y, button: "right", clickCount: 1 });
+      await waitFor(`!!document.querySelector(".phone-row-menu")`, 3000);
+      await evaluate(`[...document.querySelectorAll(".phone-row-menu-item")].find((b) => b.textContent === "Rename").click()`);
+      await waitFor(`!!document.querySelector(".chat-menu-rename-input")`, 3000);
+      await evaluate(`(() => { const i = document.querySelector(".chat-menu-rename-input"); i.value = "Renamed on the computer"; i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); })()`);
+      await waitFor(`[...document.querySelectorAll(".chat-menu-row-title")].some((t) => t.textContent === "Renamed on the computer")`, 3000);
+      return JSON.stringify(m);
+    });
     await step("the model says Default, not Default (recommended)", async () => {
       await evaluate(`(() => { const b = document.getElementById("model-btn"); const s = document.createElement("span"); s.className = "t-rec"; s.textContent = "Default (recommended)"; b.appendChild(s); })()`);
       await waitFor(`document.querySelector("#model-btn .t-rec").textContent === "Default"`, 3000);

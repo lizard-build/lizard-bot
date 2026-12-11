@@ -1083,6 +1083,25 @@ body.lizard-phone { font-size: var(--fs-body); }
 .phone-row-menu-item svg { width: 22px; height: 22px; flex: none; }
 .phone-row-menu-item:active { background: rgba(255, 255, 255, 0.08); }
 .phone-row-menu-item.danger { color: #ff6b6b; }
+/* On a computer: a small menu at the pointer, as a right click gives anywhere; the page stays
+   as it is (no blur, no lifted row). */
+.lizard-desk .phone-row-menu { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; animation: none; }
+.lizard-desk .phone-row-menu-card { display: none; }
+.lizard-desk .phone-row-menu-list {
+  width: 180px;
+  padding: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  background: #2a2a2c;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  animation: none;
+}
+.lizard-desk .phone-row-menu-list::after { content: none; }
+.lizard-desk .phone-row-menu-item { min-height: 34px; gap: 10px; padding: 0 10px; border-radius: 8px; font-size: 14px; cursor: default; }
+.lizard-desk .phone-row-menu-item svg { width: 16px; height: 16px; }
+.lizard-desk .phone-row-menu-item:hover { background: rgba(255, 255, 255, 0.08); }
 
 /* A path in a reply opens in the viewer (search.js). */
 .lizard-phone .phone-path {
@@ -1289,8 +1308,9 @@ body.lizard-desk.chat-menu-docked .view { --chat-menu-w: 260px; }
 .lizard-desk .chat-menu-item .chat-menu-time { display: none !important; }
 .lizard-desk .chat-menu-item .chat-menu-dot { order: 5; }
 .lizard-desk .chat-menu-item:not(.dot-wait):not(.dot-run):not(.dot-unseen) .chat-menu-dot { display: none; }
+/* Rename and Delete are in the row's right-click menu (phone.js), not on the row. */
 .lizard-desk .chat-menu-item .chat-menu-rename,
-.lizard-desk .chat-menu-item .chat-menu-del { order: 6; }
+.lizard-desk .chat-menu-item .chat-menu-del { display: none !important; }
 .lizard-desk .chat-menu-foot { border-top: 0; padding: 8px; }
 
 /* The chat's top bar: its title on the left, as ChatGPT's (the panel hides its tab bar beside a

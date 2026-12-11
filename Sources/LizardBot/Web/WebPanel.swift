@@ -26,6 +26,9 @@ final class WebPanel: NSObject, ObservableObject {
         // The panel keeps a few view settings of its own in localStorage (the chat list's width).
         config.websiteDataStore = .default()
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        // The page holds the connection to the cloud and answers Claude's Mac tools: it keeps
+        // running at full speed with the window closed (Background).
+        config.preferences.inactiveSchedulingPolicy = .none
         webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 1080, height: 760), configuration: config)
         super.init()
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "bot")
@@ -55,6 +58,13 @@ final class WebPanel: NSObject, ObservableObject {
         if let extra = test?.script {
             controller.addUserScript(WKUserScript(source: extra, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
+    }
+
+    /// Tells the host whether the user sees this window (the page's clientState, Web/bot/mac.js):
+    /// a reply that lands while it is closed or behind other apps goes to the phone as a push.
+    func visibilityChanged() {
+        let on = NSApp.isActive && (MainWindow.window?.isVisible ?? false)
+        webView.evaluateJavaScript("window.__botMacVisible?.(\(on))", completionHandler: nil)
     }
 
     func newChat() {
@@ -200,6 +210,10 @@ extension WebPanel: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         download.delegate = self
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        visibilityChanged()
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

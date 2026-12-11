@@ -3,10 +3,10 @@
 #
 #   bash scripts/bundle.sh [version]
 #
-# Needs Xcode (or its command line tools) on macOS 14 or later. The app is signed ad hoc:
-# macOS blocks its first launch (System Settings → Privacy & Security → Open Anyway), and the
-# privacy permissions you grant are tied to this build. A Developer ID signature and
-# notarization would remove both.
+# Needs Xcode (or its command line tools) on macOS 14 or later. The app is signed with
+# MAC_SIGN_IDENTITY when set (CI: a self-signed certificate, the same for every build), else ad
+# hoc. Neither is Apple's: macOS blocks the first launch (System Settings → Privacy & Security →
+# Open Anyway). A Developer ID signature and notarization would remove that.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -31,9 +31,9 @@ done
 iconutil -c icns "$SET" -o "$APP/Contents/Resources/AppIcon.icns"
 
 # The window shows Lizard Studio's own chat panel (Web/studio, synced by scripts/sync-studio.sh)
-# with Lizard Bot's worker and chrome.* (Web/bot). Web/test stays out.
-mkdir -p "$APP/Contents/Resources/Web"
-cp -R Web/bot Web/studio "$APP/Contents/Resources/Web/"
+# with Lizard Bot's worker and chrome.* (Web/bot) and the web app's computer layout (Web/pwa):
+# the site Web/pwa/build.sh --mac puts together, as the web app's. Web/test stays out.
+bash Web/pwa/build.sh "$APP/Contents/Resources/Web" --mac
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -60,8 +60,38 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-codesign --force --deep --sign - "$APP"
+# The background service (Sources/LizardBot/App/Background.swift): launchd starts the app with
+# --background at login and after a crash (not after a quit: SuccessfulExit). The app registers
+# it with SMAppService, which looks for it here.
+mkdir -p "$APP/Contents/Library/LaunchAgents"
+cat > "$APP/Contents/Library/LaunchAgents/build.lizard.bot.agent.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>build.lizard.bot.agent</string>
+  <key>BundleProgram</key><string>Contents/MacOS/LizardBot</string>
+  <key>ProgramArguments</key>
+  <array><string>Contents/MacOS/LizardBot</string><string>--background</string></array>
+  <key>AssociatedBundleIdentifiers</key><array><string>build.lizard.bot</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>LimitLoadToSessionType</key><string>Aqua</string>
+  <key>ProcessType</key><string>Interactive</string>
+</dict>
+</plist>
+PLIST
+plutil -lint "$APP/Contents/Library/LaunchAgents/build.lizard.bot.agent.plist"
+
+# MAC_SIGN_IDENTITY (CI: the "Lizard Bot" certificate from the repository's secrets) keeps the
+# app's designated requirement the same from build to build, so macOS keeps the privacy
+# permissions (Accessibility, Screen Recording, Automation) across updates. Without it: ad hoc,
+# and every build asks again.
+IDENTITY=${MAC_SIGN_IDENTITY:--}
+codesign --force --deep --sign "$IDENTITY" "$APP"
 codesign --verify --verbose "$APP"
+codesign -d -r- "$APP" 2>&1 | tail -1
 
 (cd dist && rm -f "Lizard-Bot.zip" && ditto -c -k --keepParent "Lizard Bot.app" "Lizard-Bot.zip")
 echo "Built $APP ($VERSION, build $BUILD)"

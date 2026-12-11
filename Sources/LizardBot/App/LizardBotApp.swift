@@ -20,6 +20,15 @@ struct LizardBotApp: App {
             CommandGroup(after: .toolbar) {
                 Button("Reload") { panel.reload() }.keyboardShortcut("r")
             }
+            // ⌘Q closes the window and keeps Mac access (Background); the menu bar's
+            // "Quit Lizard Bot completely" ends it.
+            CommandGroup(replacing: .appTermination) {
+                Button(panel.settings.keepRunning ? "Close Lizard Bot (stays in the menu bar)" : "Quit Lizard Bot") { NSApp.terminate(nil) }
+                    .keyboardShortcut("q")
+                if panel.settings.keepRunning {
+                    Button("Quit Lizard Bot completely") { MainWindow.quitCompletely() }
+                }
+            }
         }
 
         Settings {
@@ -27,9 +36,9 @@ struct LizardBotApp: App {
         }
 
         MenuBarExtra {
-            MenuBarContent(panel: panel)
+            MenuBarContent(panel: panel, access: panel.device.access)
         } label: {
-            Image(systemName: panel.running > 0 ? "bolt.horizontal.circle.fill" : "bolt.horizontal.circle")
+            MenuBarIcon(panel: panel, access: panel.device.access)
         }
     }
 }
@@ -44,24 +53,76 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Lizard's palette is dark only.
         NSApp.appearance = NSAppearance(named: .darkAqua)
+        if SelfTest.requested() == nil, Background.serviceCheckRequested() == nil {
+            MainActor.assumeIsolated { Background.leaveIfAlreadyRunning() }
+        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.regular)
         if let test = SelfTest.requested() {
+            NSApp.setActivationPolicy(.regular)
             Task { @MainActor in await SelfTest.run(out: test.out, form: test.form) }
             return
         }
-        Task { @MainActor in
-            _ = WebPanel.shared
+        if let out = Background.serviceCheckRequested() {
+            Task { @MainActor in await Background.runServiceCheck(out) }
+            return
+        }
+        MainActor.assumeIsolated {
+            let panel = WebPanel.shared
             HotKey.shared.register { MainWindow.toggle() }
+            Background.stayResponsive()
+            Background.enableIfWanted(panel.settings)
+            if Background.launchedInBackground {
+                // Started at login or after a crash: the menu bar only. SwiftUI opens its window
+                // on launch; it closes once it is there.
+                Background.windowOpen(false)
+                DispatchQueue.main.async { MainActor.assumeIsolated { MainWindow.window?.close() } }
+            } else {
+                Background.windowOpen(true)
+            }
+            let center = NotificationCenter.default
+            center.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
+                let closing = note.object as? NSWindow
+                MainActor.assumeIsolated {
+                    guard let closing, closing == MainWindow.window else { return }
+                    if WebPanel.shared.settings.keepRunning { Background.windowOpen(false) }
+                    DispatchQueue.main.async { MainActor.assumeIsolated { WebPanel.shared.visibilityChanged() } }
+                }
+            }
+            for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification, NSWindow.didBecomeKeyNotification] {
+                center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                    MainActor.assumeIsolated { WebPanel.shared.visibilityChanged() }
+                }
+            }
+            // Another copy that was opened while this one ran (Background.leaveIfAlreadyRunning).
+            DistributedNotificationCenter.default().addObserver(forName: Background.showNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { MainWindow.show() }
+            }
+            // Logout, restart, shutdown: the app ends with the session.
+            NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willPowerOffNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { Background.quitting = true }
+            }
         }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
+    /// ⌘Q from the user closes the window and keeps Mac access, while "keep running" is on.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MainActor.assumeIsolated {
+            if Background.quitting || !WebPanel.shared.settings.keepRunning || Background.systemIsQuitting()
+                || SelfTest.requested() != nil || Background.serviceCheckRequested() != nil {
+                return .terminateNow
+            }
+            MainWindow.window?.close()
+            Background.windowOpen(false)
+            return .terminateCancel
+        }
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if !hasVisibleWindows { MainWindow.show() }
+        if !hasVisibleWindows { MainActor.assumeIsolated { MainWindow.show() } }
         return true
     }
 }
@@ -72,6 +133,7 @@ enum MainWindow {
     static var window: NSWindow? { NSApp.windows.first { $0.identifier?.rawValue == "main" || $0.title == "Lizard Bot" } }
 
     static func show() {
+        Background.windowOpen(true)
         NSApp.activate(ignoringOtherApps: true)
         if let window { window.makeKeyAndOrderFront(nil) }
         else { NSApp.sendAction(Selector(("newWindowForTab:")), to: nil, from: nil) }
@@ -81,23 +143,50 @@ enum MainWindow {
     static func toggle() {
         if NSApp.isActive, window?.isKeyWindow == true { NSApp.hide(nil) } else { show() }
     }
+
+    /// The menu bar's "Quit Lizard Bot completely": Mac access stops until the next login.
+    static func quitCompletely() {
+        Background.quitting = true
+        NSApp.terminate(nil)
+    }
+}
+
+/// The menu bar icon: working, waiting, or paused.
+struct MenuBarIcon: View {
+    @ObservedObject var panel: WebPanel
+    @ObservedObject var access: MacAccess
+
+    var body: some View {
+        Image(systemName: access.paused ? "pause.circle" : panel.running > 0 ? "bolt.horizontal.circle.fill" : "bolt.horizontal.circle")
+    }
 }
 
 struct MenuBarContent: View {
     @ObservedObject var panel: WebPanel
+    @ObservedObject var access: MacAccess
 
     var body: some View {
         Text(statusText)
+        Text(access.statusText)
+        Divider()
+        if access.paused {
+            Button("Resume Mac access") { access.resume(for: nil) }
+            Button("Resume for 2 hours, then pause") { access.resume(for: 2 * 3600) }
+        } else {
+            Button("Pause Mac access for 1 hour") { access.pause(for: 3600) }
+            Button("Pause Mac access until I resume") { access.pause(for: nil) }
+        }
         Divider()
         Button("New chat") {
             MainWindow.show()
             panel.newChat()
         }
         Button("Open Lizard Bot  ⌥Space") { MainWindow.show() }
+        Button("Activity log") { ActionLog.show() }
         Divider()
         SettingsLink { Text("Settings…") }
         Divider()
-        Button("Quit Lizard Bot") { NSApp.terminate(nil) }.keyboardShortcut("q")
+        Button(panel.settings.keepRunning ? "Quit Lizard Bot completely" : "Quit Lizard Bot") { MainWindow.quitCompletely() }
     }
 
     private var statusText: String {
@@ -116,6 +205,8 @@ struct MenuBarContent: View {
 /// panel itself (its Settings).
 struct SettingsView: View {
     @ObservedObject var settings: AppSettings
+    @State private var serviceStatus = ""
+    @State private var serviceError: String?
 
     var body: some View {
         Form {
@@ -132,12 +223,21 @@ struct SettingsView: View {
                 Text("Chrome: View → Developer → Allow JavaScript from Apple Events, once.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section("Background") {
+                Toggle("Keep running in the menu bar and start at login", isOn: $settings.keepRunning)
+                    .onChange(of: settings.keepRunning) { _, on in serviceError = Background.setEnabled(on); serviceStatus = Background.statusText }
+                Text(serviceError ?? serviceStatus)
+                    .font(.caption).foregroundStyle(serviceError == nil ? Color.secondary : Color.red)
+                Text("Claude reaches this Mac only while Lizard Bot runs. With this on, closing the window or ⌘Q keeps it in the menu bar; pause Mac access or quit it there.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("App") {
                 Toggle("⌥Space opens Lizard Bot", isOn: $settings.quickPanelHotKey)
                 Toggle("Notify me when Claude finishes", isOn: $settings.notifyWhenDone)
             }
         }
         .formStyle(.grouped)
+        .onAppear { serviceStatus = Background.statusText }
         .frame(width: 480)
         .padding(.vertical, 8)
     }

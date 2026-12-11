@@ -92,6 +92,8 @@ final class AppSettings: ObservableObject {
     @Published var defaultFolder: String { didSet { d.set(defaultFolder, forKey: "defaultFolder") } }
     @Published var idleMinutes: Int { didSet { d.set(idleMinutes, forKey: "idleMinutes") } }
     @Published var notifyWhenDone: Bool { didSet { d.set(notifyWhenDone, forKey: "notifyWhenDone") } }
+    /// Runs in the menu bar without its window, starts at login and after a crash (Background).
+    @Published var keepRunning: Bool { didSet { d.set(keepRunning, forKey: "keepRunning") } }
 
     init() {
         macControl = MacControl(rawValue: d.string(forKey: "macControl") ?? "") ?? .ask
@@ -103,5 +105,6 @@ final class AppSettings: ObservableObject {
         defaultFolder = d.string(forKey: "defaultFolder") ?? "/workspace"
         idleMinutes = d.object(forKey: "idleMinutes") as? Int ?? 30
         notifyWhenDone = d.object(forKey: "notifyWhenDone") as? Bool ?? true
+        keepRunning = d.object(forKey: "keepRunning") as? Bool ?? true
     }
 }

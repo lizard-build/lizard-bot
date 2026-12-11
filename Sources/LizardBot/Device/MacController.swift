@@ -141,6 +141,36 @@ final class MacController: @unchecked Sendable {
         nonEmpty(args.argString("app")).map { " in \($0)" } ?? ""
     }
 
+    /// Actions that always get an ask (DeviceGate), whatever Settings → Mac says and even in a
+    /// chat the user trusts: deleting, sudo, system settings, sending, killing processes,
+    /// running a downloaded script. Only a yes for this very call (Claude's own ask, on any
+    /// device) lets one through without it.
+    static func isRisky(op: String, args: JSONValue) -> Bool {
+        switch op {
+        case "mac_shell": return matches(args.argString("command") ?? "", riskyShell)
+        case "mac_applescript": return matches(args.argString("script") ?? "", riskyScript)
+        default: return false
+        }
+    }
+
+    private static let riskyShell = try! NSRegularExpression(pattern: [
+        #"(^|[\s;&|(`$'"])(sudo|su|rm|rmdir|srm|shred|unlink|dd|mkfs|newfs_\w+|diskutil|tmutil|launchctl|systemsetup|networksetup|scutil|pmset|nvram|csrutil|spctl|security|dscl|sysadminctl|chmod|chown|chflags|kill|killall|pkill|shutdown|reboot|halt|crontab|osascript|trash|truncate)(\s|$|;|&|\|)"#,
+        #"\bdefaults\s+(write|delete|import)\b"#,
+        #"\bgit\s+(push|reset\s+--hard|clean\s+-\w*f)"#,
+        #"\b(curl|wget)\b[^|;&]*\|\s*(sudo\s+)?(ba|z|da|k)?sh\b"#,
+        #"\bmv\b[^;&|]*(\.Trash|/dev/null)"#,
+        #">\s*/(etc|System|Library|usr)/"#,
+        #"\bfind\b[^;&|]*-(delete|exec\s+rm)\b"#,
+    ].joined(separator: "|"))
+
+    private static let riskyScript = try! NSRegularExpression(pattern:
+        #"(delete|send|empty\s+(the\s+)?trash|do\s+shell\s+script|erase|purchase|buy|pay|log\s*out|shut\s*down|restart|move\s+.+\s+to\s+(the\s+)?trash)"#,
+        options: [.caseInsensitive])
+
+    private static func matches(_ text: String, _ re: NSRegularExpression) -> Bool {
+        re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    }
+
     static func isReadOnly(op: String, args: JSONValue) -> Bool {
         switch op {
         case "mac_screenshot", "mac_apps": return true

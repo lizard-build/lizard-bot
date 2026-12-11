@@ -1321,11 +1321,11 @@ body.lizard-desk.chat-menu-docked .chat-subbar {
 .lizard-desk .chat-tab.active::before,
 .lizard-desk .chat-tab.active::after { display: none; }
 
-/* Messages: ChatGPT's 16 px text on 28 px lines. */
+/* Messages: 14 px text on 23 px lines. */
 .lizard-desk .chat-messages { padding-top: 12px; gap: 24px; }
 .lizard-desk .md,
-.lizard-desk .msg-user .bubble { font-size: 16px; line-height: 1.75; }
-.lizard-desk .msg-user .bubble { line-height: 1.5; padding: 10px 18px; border-radius: 24px; }
+.lizard-desk .msg-user .bubble { font-size: 14px; line-height: 1.65; }
+.lizard-desk .msg-user .bubble { line-height: 1.5; padding: 8px 16px; border-radius: 20px; }
 /* The composer: one round #303030 box, no rim. */
 .lizard-desk .composer { background: #212121; }
 .lizard-desk .composer-box {
@@ -1334,7 +1334,7 @@ body.lizard-desk.chat-menu-docked .chat-subbar {
   background: #303030;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.04), 0 8px 24px rgba(0, 0, 0, 0.18);
 }
-.lizard-desk .composer-input { font-size: 16px; padding: 14px 10px 4px; }
+.lizard-desk .composer-input { font-size: 14px; padding: 14px 10px 4px; }
 .lizard-desk .chat-menu-list .chat-menu-item .chat-menu-row-title { font-size: 14px; font-weight: 400; color: var(--text-primary); }
 .lizard-desk .chat-menu-foot .chat-menu-foot-btn { font-size: 14px; border-radius: 10px; }
 

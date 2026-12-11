@@ -1,21 +1,16 @@
 #!/usr/bin/env bash
 # Puts the web app's site together in one folder (default: Web/pwa/site):
 #   /src/...                Lizard Studio's panel and worker scripts (Web/studio/src)
-#   /src/panel/panel.html   the web app's page (Web/pwa/panel.html) in place of the Mac app's
+#   /src/panel/panel.html   the web app's page (Web/pwa/panel.html) in place of Studio's
 #   /icons/, /bot/, /pwa/   Studio's icons, Lizard Bot's shim and worker, the web app's own files
 #   /sw.js, /manifest.webmanifest
-# and names the build after its files, so a new build is a new service worker.
+# and names the build after its files, so a new build is a new service worker. The Mac app's
+# window shows this same site (Sources/LizardBot/Web/WebPanel.swift).
 #
-#   build.sh [out] [--mac]
-#
-# --mac: the Mac app's site (scripts/bundle.sh puts it in the app's Resources/Web): the same
-# files and changes to Studio's, with the Mac app's page (Web/bot/panel.html) and no service worker.
+#   build.sh [out]
 set -euo pipefail
 WEB=$(cd "$(dirname "$0")/.." && pwd)
-MAC=0
-ARGS=()
-for a in "$@"; do if [ "$a" = "--mac" ]; then MAC=1; else ARGS+=("$a"); fi; done
-OUT=${ARGS[0]:-$WEB/pwa/site}
+OUT=${1:-$WEB/pwa/site}
 # sed in place, the same with GNU sed (Linux, the Docker image) and BSD sed (macOS, bundle.sh).
 sedi() { sed -e "$1" "$2" > "$2.sedi" && mv "$2.sedi" "$2"; }
 rm -rf "$OUT"
@@ -23,10 +18,9 @@ mkdir -p "$OUT/pwa"
 cp -R "$WEB/studio/src" "$OUT/src"
 cp -R "$WEB/studio/icons" "$OUT/icons"
 cp -R "$WEB/bot" "$OUT/bot"
-rm -f "$OUT/bot/panel.html"
 for f in app.js phone.js search.js phone.css config.js setup-script.js; do cp "$WEB/pwa/$f" "$OUT/pwa/"; done
 cp -R "$WEB/pwa/icons" "$OUT/pwa/icons"
-if [ "$MAC" = 1 ]; then cp "$WEB/bot/panel.html" "$OUT/src/panel/panel.html"; else cp "$WEB/pwa/panel.html" "$OUT/src/panel/panel.html"; fi
+cp "$WEB/pwa/panel.html" "$OUT/src/panel/panel.html"
 
 # The chat list on a phone is one list by last activity, newest first, as in the ChatGPT app; the
 # Mac app's lists open tabs first, in tab order. chat.js stays Lizard Studio's: one hook, which
@@ -45,7 +39,6 @@ done
 sedi 's/let opened = false, pongs = false, lastPong = 0;/let opened = false, pongs = false, lastPong = 0, unanswered = 0;/' "$CLOUD_JS"
 sedi 's/if (pongs \&\& Date.now() - lastPong > PING_MS \* 2 + 5000)/if (pongs \&\& ++unanswered > 3)/' "$CLOUD_JS"
 sedi 's/^        if (msg.type === "cloudPong") return;$/        unanswered = 0; if (msg.type === "cloudPong") return;/' "$CLOUD_JS"
-if [ "$MAC" = 1 ]; then echo "Mac site $OUT"; exit 0; fi
 cp "$WEB/pwa/manifest.webmanifest" "$OUT/manifest.webmanifest"
 
 # Every file the app may load, for the service worker to keep.

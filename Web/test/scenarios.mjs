@@ -50,15 +50,15 @@ export default {
     });
     await step("Sign in with Lizard opens Lizard's sign-in page", async () => {
       await evaluate(`[...document.querySelectorAll("button")].find((b) => b.textContent.includes("Sign in with Lizard")).click()`);
-      await waitFor(`window.__botNative.calls.some((c) => c[0] === "openURL" && String(c[1].url).startsWith("https://lizard.build/oauth/authorize"))`, 15000);
-      return await evaluate(`new URL(window.__botNative.calls.find((c) => c[0] === "openURL")[1].url).searchParams.get("redirect_uri")`);
+      await waitFor(`(window.__botMac || window.__botNative).calls.some((c) => c[0] === "openURL" && String(c[1].url).startsWith("https://lizard.build/oauth/authorize"))`, 15000);
+      return await evaluate(`new URL((window.__botMac || window.__botNative).calls.find((c) => c[0] === "openURL")[1].url).searchParams.get("redirect_uri")`);
     });
   },
   // The real Lizard (run.mjs --live): sign-in, sandbox, host, a chat.
   async live({ step, evaluate, waitFor, screenshot, sleep, type, key }) {
     await step("the cloud comes up", async () => {
       await waitFor(`document.getElementById("panel-startup")?.hidden`, 30000);
-      await waitFor(`(window.__botNative.storage && true) && JSON.stringify(window.__botNative.calls).includes("setupScript") || document.body.innerText.includes("Choose")`, 240000);
+      await waitFor(`((window.__botMac || window.__botNative).storage && true) && JSON.stringify((window.__botMac || window.__botNative).calls).includes("setupScript") || document.body.innerText.includes("Choose")`, 240000);
       await screenshot("setup");
       await waitFor(`(() => { try { return JSON.parse(sessionStorage.getItem("__bot_live")).studioCloud.hostVersion; } catch (_) { return false; } })()`, 300000);
       await sleep(8000);
@@ -140,8 +140,8 @@ export default {
   // The page runs in-app.mjs's steps itself; this waits for its testDone.
   async inapp({ step, evaluate, waitFor, screenshot }) {
     await step("in-app steps", async () => {
-      await waitFor(`window.__botNative.calls.some(c => c[0] === "testDone")`, 120000);
-      const done = await evaluate(`JSON.stringify(window.__botNative.calls.find(c => c[0] === "testDone")[1])`);
+      await waitFor(`(window.__botMac || window.__botNative).calls.some(c => c[0] === "testDone")`, 120000);
+      const done = await evaluate(`JSON.stringify((window.__botMac || window.__botNative).calls.find(c => c[0] === "testDone")[1])`);
       await screenshot("end");
       if (JSON.parse(done).failed) throw new Error(done);
       return done;
@@ -150,10 +150,10 @@ export default {
   async debug({ step, evaluate, waitFor, screenshot, sleep }) {
     await waitFor(`document.getElementById("panel-startup")?.hidden`, 20000);
     await sleep(4000);
-    await step("state", async () => evaluate(`JSON.stringify({ session: window.__botNative.storage.session,
-      status: (window.__botNative.calls.filter(c => c[0] === "cloudState").pop() || [])[1]?.status,
-      chats: window.__botNative.storage.local.rkChatV2,
-      starts: window.__botNative.calls.length })`));
+    await step("state", async () => evaluate(`JSON.stringify({ session: (window.__botMac || window.__botNative).storage.session,
+      status: ((window.__botMac || window.__botNative).calls.filter(c => c[0] === "cloudState").pop() || [])[1]?.status,
+      chats: (window.__botMac || window.__botNative).storage.local.rkChatV2,
+      starts: (window.__botMac || window.__botNative).calls.length })`));
   },
   async chat({ step, evaluate, waitFor, screenshot, sleep, type, key }) {
     await step("panel opens", async () => {
@@ -163,7 +163,7 @@ export default {
     await step("connects to the host", async () => {
       await sleep(3000);
       await screenshot("connected");
-      return await evaluate(`window.__botNative.calls.map(c => c[0]).join(",")`);
+      return await evaluate(`(window.__botMac || window.__botNative).calls.map(c => c[0]).join(",")`);
     });
     await step("the folder menu lists the cloud's folders", async () => {
       await evaluate(`document.getElementById("folder-btn").click()`);

@@ -37,17 +37,18 @@ export function lizardMock(hostPort) {
 })();`;
 }
 
-// A stand-in for the app's bridge (Chrome only; the real app has its own).
+// A stand-in for the Mac app's bridge, window.__botMac (Chrome only; the real app has its own,
+// Sources/LizardBot/Web/WebPanel.swift). calls lists every op the page sent.
 export function nativeMock(key, { signedOut = false } = {}) {
   return `
 (() => {
   const calls = [];
-  window.__botOAuthPort = 47789;
-  window.__botVersion = "dev";
   // Kept across reloads in the page's own storage, as the app keeps it in a file.
   const saved = (area) => { try { return JSON.parse(sessionStorage.getItem("__bot_" + area)); } catch (_) { return null; } };
   const store = { local: saved("local") || ${JSON.stringify(signedOut ? {} : seed(key))}, session: saved("session") || {} };
-  window.__botNative = {
+  window.__botMac = {
+    version: "dev",
+    oauthPort: 47789,
     storage: JSON.parse(JSON.stringify(store)),
     calls,
     async call(op, payload) {

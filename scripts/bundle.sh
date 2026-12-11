@@ -30,10 +30,7 @@ for s in 16 32 128 256 512; do
 done
 iconutil -c icns "$SET" -o "$APP/Contents/Resources/AppIcon.icns"
 
-# The window shows Lizard Studio's own chat panel (Web/studio, synced by scripts/sync-studio.sh)
-# with Lizard Bot's worker and chrome.* (Web/bot) and the web app's computer layout (Web/pwa):
-# the site Web/pwa/build.sh --mac puts together, as the web app's. Web/test stays out.
-bash Web/pwa/build.sh "$APP/Contents/Resources/Web" --mac
+# The window shows the web app's site (Web/pwa, served by Lizard): the app carries no copy of it.
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -51,6 +48,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
   <key>NSHighResolutionCapable</key><true/>
+  <!-- 127.0.0.1: the sign-in's way back, and the CI test's local copy of the site. -->
+  <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
   <key>NSHumanReadableCopyright</key><string>© Dragon Labs LLC</string>
   <key>NSAppleEventsUsageDescription</key><string>Claude drives Chrome and other apps on this Mac through AppleScript when you allow it.</string>
   <key>NSDesktopFolderUsageDescription</key><string>Claude reads and writes files on your Desktop when you allow it.</string>

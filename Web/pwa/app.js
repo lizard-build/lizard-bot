@@ -11,7 +11,14 @@
 //   push       the host's Web Push (host/src/push.rs): its key, this phone's subscription, and
 //              whether the app is on screen (a turn that ends while it is not gets a push)
 // The panel itself is Studio's; phone.css and phone.js make it fit a phone.
+//
+// The Mac app shows this same site in its window (Sources/LizardBot/Web/WebPanel.swift) and gives
+// this page window.__botMac, on this site's address only: storage (a file and the Keychain), the
+// sign-in through the default browser, the Mac and Chrome tools (each asked, logged, pausable),
+// notifications and the Dock badge. Then the page keeps the computer layout and leaves the
+// phone's parts (push, the service worker) out.
 (async function () {
+  const mac = window.__botMac || null;
   const PAGE = "/src/panel/panel.html";
   const REDIRECT = location.origin + "/callback";
   const params = new URLSearchParams(location.search);
@@ -30,7 +37,7 @@
   // The panel picks its layout once, at start: a window that crosses the line starts again.
   const DESK_W = 900;
   const wide = () => innerWidth >= DESK_W && Math.min(screen.width, screen.height) >= 600;
-  const desk = wide();
+  const desk = mac ? true : wide();
   document.body.classList.toggle("lizard-desk", desk);
   document.body.classList.toggle("lizard-phone", !desk);
   if (desk) history.replaceState(null, "", PAGE + "?mode=tab&sourceWindowId=1");
@@ -38,13 +45,13 @@
   let resized = 0;
   addEventListener("resize", () => {
     clearTimeout(resized);
-    resized = setTimeout(() => { if (wide() !== desk) location.reload(); }, 500);
+    resized = setTimeout(() => { if (!mac && wide() !== desk) location.reload(); }, 500);
   });
 
   // ---- storage ------------------------------------------------------------------------------
   const STORE = "local";
   let db = null;
-  try {
+  if (!mac) try {
     db = await new Promise((resolve, reject) => {
       const r = indexedDB.open("lizard-bot", 1);
       r.onupgradeneeded = () => r.result.createObjectStore(STORE);
@@ -59,14 +66,16 @@
     req.onsuccess = () => { const c = req.result; if (c) { out[c.key] = c.value; c.continue(); } else resolve(out); };
     req.onerror = () => resolve(out);
   });
-  const local = await readLocal();
+  const local = mac ? mac.storage.local : await readLocal();
   // Web/test/pwa.mjs starts the page signed in, as mock.mjs does for the Mac app's tests.
-  if (window.__botTestSeed && !Object.keys(local).length) {
+  if (!mac && window.__botTestSeed && !Object.keys(local).length) {
     Object.assign(local, JSON.parse(JSON.stringify(window.__botTestSeed)));
     if (db) await new Promise((r) => { const tx = db.transaction(STORE, "readwrite"); for (const [k, v] of Object.entries(local)) tx.objectStore(STORE).put(v, k); tx.oncomplete = r; tx.onerror = r; });
   }
   let localMirror = db ? null : local;
   function writeLocal(values, removed) {
+    // The app answers a write after the ones before it: all are saved when the page starts again.
+    if (mac) return mac.call("storageSet", { area: "local", values, removed }).catch(() => {});
     if (!db) {
       for (const k of removed) delete localMirror[k];
       for (const [k, v] of Object.entries(values)) if (v === null) delete localMirror[k]; else localMirror[k] = v;
@@ -84,7 +93,8 @@
   }
   const SESSION = "lizardBot.session", RESCUE = "lizardBot.signIn";
   let session = {};
-  try { session = JSON.parse(sessionStorage.getItem(SESSION)) || {}; } catch (_) {}
+  if (mac) session = mac.storage.session;
+  else try { session = JSON.parse(sessionStorage.getItem(SESSION)) || {}; } catch (_) {}
   // Lizard's sign-in page and the way back keep this window, so sessionStorage holds the
   // sign-in's verifier; a copy in localStorage covers a browser that dropped it.
   if (back && !session.studioCloudSignIn) {
@@ -150,18 +160,32 @@
     testShot: async () => true,
     testDone: async () => true,
   };
-  window.__botVersion = "web";
-  window.__botOS = /Android/i.test(navigator.userAgent) ? "android" : /iPhone|iPad|iPod/i.test(navigator.userAgent) ? "ios" : "web";
-  window.__botRedirectURL = REDIRECT;
-  window.__botNative = {
-    storage: { local, session },
-    call(op, payload) {
-      const fn = ops[op];
-      return fn ? fn(payload || {}) : Promise.reject(new Error("Unknown op " + op));
-    },
-  };
+  if (mac) {
+    // Every op is the app's. The sign-in comes back to a one-shot listener on 127.0.0.1 there
+    // (shim.js's redirect URL without __botRedirectURL), which hands it to cloud.js.
+    window.__botVersion = mac.version;
+    window.__botOS = "mac";
+    window.__botOAuthPort = mac.oauthPort;
+    window.__botNative = { storage: { local, session }, call: (op, payload) => mac.call(op, payload) };
+  } else {
+    window.__botVersion = "web";
+    window.__botOS = /Android/i.test(navigator.userAgent) ? "android" : /iPhone|iPad|iPod/i.test(navigator.userAgent) ? "ios" : "web";
+    window.__botRedirectURL = REDIRECT;
+    window.__botNative = {
+      storage: { local, session },
+      call(op, payload) {
+        const fn = ops[op];
+        return fn ? fn(payload || {}) : Promise.reject(new Error("Unknown op " + op));
+      },
+    };
+  }
 
   // ---- the host's socket: on screen or not, and Web Push ------------------------------------
+  // On a Mac the app says when its window is on screen (window.__botMacVisible): a page in a
+  // closed window is not hidden to the browser, and a reply that lands then goes to the phone.
+  let macHidden = false;
+  const hidden = () => (mac ? macHidden : document.hidden);
+  window.__botMacVisible = (on) => { macHidden = !on; sendBridge({ type: "clientState", hidden: hidden() }); };
   const push = { key: null, endpoint: null, subscribed: false, listeners: new Set() };
   let bridge = null;
   const sendBridge = (msg) => { try { if (bridge?.readyState === 1) bridge.send(JSON.stringify(msg)); } catch (_) {} };
@@ -172,8 +196,8 @@
       if (!/\/bot\?/.test(String(url))) return;
       bridge = this;
       this.addEventListener("open", () => {
-        sendBridge({ type: "clientState", hidden: document.hidden });
-        sendBridge({ type: "pushConfig", endpoint: push.endpoint || "" });
+        sendBridge({ type: "clientState", hidden: hidden() });
+        if (!mac) sendBridge({ type: "pushConfig", endpoint: push.endpoint || "" });
       });
       this.addEventListener("message", (e) => {
         let m;
@@ -192,8 +216,10 @@
     }
   };
   const changed = () => { for (const fn of push.listeners) { try { fn(push); } catch (_) {} } };
-  document.addEventListener("visibilitychange", () => sendBridge({ type: "clientState", hidden: document.hidden }));
-  window.addEventListener("pagehide", () => sendBridge({ type: "clientState", hidden: true }));
+  if (!mac) {
+    document.addEventListener("visibilitychange", () => sendBridge({ type: "clientState", hidden: document.hidden }));
+    window.addEventListener("pagehide", () => sendBridge({ type: "clientState", hidden: true }));
+  }
 
   const b64 = (text) => {
     const s = atob(text.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((text.length + 3) % 4));
@@ -214,7 +240,7 @@
     if (!sameKey(sub.options?.applicationServerKey, b64(push.key))) return; // another host's key: needs the user's tap
     sendBridge({ type: "pushSubscribe", subscription: sub.toJSON() });
   }
-  window.__botPush = {
+  if (!mac) window.__botPush = {
     state: push,
     supported: () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window,
     onChange: (fn) => { push.listeners.add(fn); return () => push.listeners.delete(fn); },
@@ -239,7 +265,7 @@
       changed();
     },
   };
-  try { push.endpoint = (await currentSubscription())?.endpoint || null; } catch (_) {}
+  if (!mac) try { push.endpoint = (await currentSubscription())?.endpoint || null; } catch (_) {}
 
   // ---- the sandbox the Mac app made: /bot/sandbox.js ----------------------------------------
   async function adopt(pick) {
@@ -260,7 +286,8 @@
     s.onerror = () => reject(new Error("Could not load " + src));
     document.body.appendChild(s);
   });
-  for (const src of ["/bot/shim.js", "/bot/config.js", "/pwa/config.js", "../cloud.js", "../prefs-sync.js", "../session-runtime.js", "/bot/worker.js", "/bot/sandbox.js", "/pwa/phone.js", "/pwa/search.js", "startup.js"]) {
+  // /pwa/config.js tells the host it is a phone (no Mac tools): not in the Mac app.
+  for (const src of ["/bot/shim.js", "/bot/config.js", ...(mac ? [] : ["/pwa/config.js"]), "../cloud.js", "../prefs-sync.js", "../session-runtime.js", "/bot/worker.js", "/bot/sandbox.js", "/pwa/phone.js", "/pwa/search.js", "startup.js"]) {
     await load(src);
   }
 
@@ -268,7 +295,7 @@
 
   // Back from Lizard's sign-in: hand the address to cloud.js as its sign-in tab's, wait for the
   // sign-in to land, take the Mac app's sandbox if there is one, and start again signed in.
-  if (back && session.studioCloudSignIn) {
+  if (!mac && back && session.studioCloudSignIn) {
     const flow = session.studioCloudSignIn;
     const auth = new Promise((resolve) => {
       const seen = (changes, area) => {
@@ -288,10 +315,10 @@
   }
 
   if (openChat) window.__botPhone?.openChat(openChat);
-  navigator.serviceWorker?.addEventListener("message", (e) => { if (e.data?.type === "openChat") window.__botPhone?.openChat(e.data.chat); });
+  if (!mac) navigator.serviceWorker?.addEventListener("message", (e) => { if (e.data?.type === "openChat") window.__botPhone?.openChat(e.data.chat); });
 
   // ---- the service worker: the app's files offline, and the pushes --------------------------
-  if ("serviceWorker" in navigator && location.protocol === "https:") {
+  if (!mac && "serviceWorker" in navigator && location.protocol === "https:") {
     navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch((e) => console.warn("[Lizard Bot] service worker", e));
     // iOS keeps a Home Screen app's page alive for hours: each time it comes back on screen it
     // asks for a newer build. A new build that took over starts at once unless the user is in

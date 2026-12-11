@@ -25,9 +25,10 @@ mkdirSync(OUT, { recursive: true });
 
 // ---- the page's files ---------------------------------------------------------------------
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".json": "application/json" };
-// The Mac app's site, as scripts/bundle.sh puts it in the app (Web/pwa/build.sh --mac).
+// The web app's site (Web/pwa/build.sh), which the Mac app's window shows; the page gets
+// mock.mjs's window.__botMac, as the app gives it.
 const SITE = join(mkdtempSync(join(tmpdir(), "lizard-bot-mac-site-")), "site");
-execFileSync(join(ROOT, "Web/pwa/build.sh"), [SITE, "--mac"], { stdio: "inherit" });
+execFileSync(join(ROOT, "Web/pwa/build.sh"), [SITE], { stdio: "inherit" });
 const fileFor = (path) => join(SITE, path);
 const server = createServer((req, res) => {
   const path = decodeURIComponent(new URL(req.url, "http://x").pathname);
@@ -53,7 +54,7 @@ host.stdout.on("data", (d) => { hostLog += d; });
 host.stderr.on("data", (d) => { hostLog += d; });
 for (let i = 0; i < 50; i++) { try { if ((await fetch(`http://127.0.0.1:${HOST_PORT}/health`)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 100)); }
 
-// ---- what the app gives the page (window.__botNative), and Lizard's API --------------------
+// ---- what the app gives the page (window.__botMac), and Lizard's API --------------------
 const { nativeMock, lizardMock } = await import("./mock.mjs");
 let pageScript = nativeMock(KEY, { signedOut: scenario === "signedout" }) + "\n" + lizardMock(HOST_PORT);
 // --live <setup script> <key file>: the real Lizard. cloud.js signs in with the key in the file,
@@ -76,9 +77,9 @@ if (live) {
   const store = (() => { try { return JSON.parse(sessionStorage.getItem("__bot_live")); } catch (_) { return null; } })()
     || { studioCloudAuth: ${JSON.stringify(auth)}, studioCloud: { mode: "cloud", size: "small", ...${JSON.stringify(extra)} } };
   const calls = [];
-  window.__botOAuthPort = 47789;
-  window.__botVersion = "live";
-  window.__botNative = {
+  window.__botMac = {
+    version: "live",
+    oauthPort: 47789,
     storage: { local: JSON.parse(JSON.stringify(store)), session: {} },
     calls,
     async call(op, payload) {
@@ -104,7 +105,7 @@ if (live) {
 if (scenario === "inapp") {
   const file = join(tmp, "inapp.js");
   const { execFileSync } = await import("node:child_process");
-  execFileSync(process.execPath, [join(ROOT, "Web/test/in-app.mjs"), "--host-port", String(HOST_PORT), "--key", KEY, "--script", file, "--storage", join(tmp, "inapp-storage")]);
+  execFileSync(process.execPath, [join(ROOT, "Web/test/in-app.mjs"), "--host-port", String(HOST_PORT), "--key", KEY, "--script", file, "--storage", join(tmp, "inapp-storage"), "--no-site"]);
   pageScript = nativeMock(KEY) + "\n" + readFileSync(file, "utf8");
 }
 

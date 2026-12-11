@@ -13,7 +13,7 @@ DEST=Web/studio
 rm -rf "$DEST"
 mkdir -p "$DEST/src/panel" "$DEST/src/terminal/vendor" "$DEST/icons"
 cp -R "$SRC/src/panel/." "$DEST/src/panel/"
-rm -f "$DEST/src/panel/panel.html" "$DEST/src/panel/terminal.js"   # Web/bot/panel.html is the page
+rm -f "$DEST/src/panel/panel.html" "$DEST/src/panel/terminal.js"   # Web/pwa/panel.html is the page
 cp "$SRC/src/cloud.js" "$SRC/src/prefs-sync.js" "$SRC/src/session-runtime.js" "$DEST/src/"
 cp -R "$SRC/src/terminal/vendor/fonts" "$DEST/src/terminal/vendor/fonts"
 cp "$SRC/icons/"*.png "$SRC/icons/"*.svg "$DEST/icons/" 2>/dev/null || true

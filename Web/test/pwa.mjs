@@ -231,21 +231,12 @@ async function step(name, fn, ms = 90000) {
 }
 const opened = `document.getElementById("panel-startup")?.hidden && !!document.querySelector("textarea")`;
 
-// The Mac app's panel (build.sh --mac's site with mock.mjs's bridge, as run.mjs serves it) in a
-// second tab, on the same host: for "together".
+// The Mac app's window (the same site with mock.mjs's window.__botMac, as the app gives it) in a
+// second tab, on the same host: for "together". Its own port: storage of its own, as in the app.
 async function macPanel() {
   const { nativeMock, lizardMock } = await import("./mock.mjs");
   const MAC_PORT = 18802;
-  // The Mac app's site, as scripts/bundle.sh puts it in the app.
-  const MAC_SITE = join(tmp, "mac-site");
-  execFileSync(join(ROOT, "Web/pwa/build.sh"), [MAC_SITE, "--mac"], { stdio: "inherit" });
-  const macServer = createServer((req, res) => {
-    const path = decodeURIComponent(new URL(req.url, "http://x").pathname);
-    const file = join(MAC_SITE, path);
-    if (!file.startsWith(MAC_SITE + "/") || !existsSync(file) || statSync(file).isDirectory()) { res.writeHead(404); res.end(); return; }
-    res.writeHead(200, { "Content-Type": TYPES[extname(file)] || "application/octet-stream", "Cache-Control": "no-store" });
-    res.end(readFileSync(file));
-  });
+  const macServer = createServer(server.listeners("request")[0]);
   await new Promise((r) => macServer.listen(MAC_PORT, "127.0.0.1", r));
   const t = await (await fetch(`http://127.0.0.1:${CHROME}/json/new?about:blank`, { method: "PUT" })).json();
   const sock = new WebSocket(t.webSocketDebuggerUrl);
@@ -256,7 +247,7 @@ async function macPanel() {
   await call("Page.enable"); await call("Runtime.enable");
   await call("Emulation.setDeviceMetricsOverride", { width: 1180, height: 780, deviceScaleFactor: 1, mobile: false });
   // The Mac tools it runs, kept across a reload of the page.
-  const ops = `(() => { const n = window.__botNative, call = n.call.bind(n);
+  const ops = `(() => { const n = window.__botMac, call = n.call.bind(n);
     n.call = (op, p) => {
       if (op === "browserOp") sessionStorage.setItem("__ops", (sessionStorage.getItem("__ops") || "") + p.op + ",");
       if (op === "macApproved") sessionStorage.setItem("__approved", (sessionStorage.getItem("__approved") || "") + p.tool + ",");

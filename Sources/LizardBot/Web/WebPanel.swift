@@ -3,12 +3,31 @@ import Network
 import StudioCore
 import WebKit
 
-/// Lizard Studio's chat panel in a web view, with what Chrome gives it as an extension coming
-/// from here (Web/bot/shim.js calls window.__botNative): storage, links, the Lizard sign-in's
-/// redirect, and the browser and Mac tools.
+/// The window shows the web app's site (Web/pwa, the same page as on a phone or in a browser)
+/// and gives it what only the app can (window.__botMac, read by Web/pwa/app.js): storage, the
+/// Lizard sign-in's redirect, the browser and Mac tools, notifications and the Dock badge.
+/// The bridge exists for the site's own address only, in the main frame: a page from anywhere
+/// else (a link, a frame) gets neither the script nor answers.
 @MainActor
 final class WebPanel: NSObject, ObservableObject {
     static let shared = WebPanel()
+
+    /// The site: LIZARD_BOT_SITE, a test's local copy, or the web app's address.
+    static let site: URL = {
+        let env = ProcessInfo.processInfo.environment
+        if let text = env["LIZARD_BOT_SITE"] ?? PanelTest.siteFromEnvironment(), let url = URL(string: text) { return url }
+        return URL(string: "https://lizard-bot-os711.onlizard.com")!
+    }()
+    static var home: URL { site.appendingPathComponent("src/panel/panel.html") }
+    private static func port(_ scheme: String?, _ port: Int?) -> Int { port ?? (scheme == "https" ? 443 : 80) }
+    /// Whether a frame's origin is the site's.
+    static func isSite(_ origin: WKSecurityOrigin) -> Bool {
+        origin.protocol == site.scheme && origin.host == site.host
+            && port(origin.protocol, origin.port == 0 ? nil : origin.port) == port(site.scheme, site.port)
+    }
+    static func isSite(_ url: URL) -> Bool {
+        url.scheme == site.scheme && url.host == site.host && port(url.scheme, url.port) == port(site.scheme, site.port)
+    }
 
     let webView: WKWebView
     let storage = PanelStorage()
@@ -19,10 +38,10 @@ final class WebPanel: NSObject, ObservableObject {
     @Published private(set) var cloudPhase = ""
     private var oauthPort: UInt16 = OAuthLoopback.ports[0]
     private let test = PanelTest.fromEnvironment()
+    private var retry: DispatchWorkItem?
 
     private override init() {
         let config = WKWebViewConfiguration()
-        config.setURLSchemeHandler(PanelScheme(), forURLScheme: PanelScheme.scheme)
         // The panel keeps a few view settings of its own in localStorage (the chat list's width).
         config.websiteDataStore = .default()
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
@@ -37,7 +56,12 @@ final class WebPanel: NSObject, ObservableObject {
         webView.setValue(false, forKey: "drawsBackground")
         if #available(macOS 13.3, *) { webView.isInspectable = true }
         installScripts()
-        webView.load(URLRequest(url: PanelScheme.home))
+        load()
+    }
+
+    private func load() {
+        retry?.cancel()
+        webView.load(URLRequest(url: Self.home))
     }
 
     /// The first scripts of every load of the panel: the bridge with storage as it is now.
@@ -46,21 +70,26 @@ final class WebPanel: NSObject, ObservableObject {
         controller.removeAllUserScripts()
         oauthPort = OAuthLoopback.freePort() ?? OAuthLoopback.ports[0]
         let (local, session) = storage.snapshot()
+        // Only on the site: the navigation policy keeps the main frame there, this checks again,
+        // and the message handler answers the site's main frame only.
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
         let boot = """
-        window.__botVersion = \(Self.js(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"));
-        window.__botOAuthPort = \(oauthPort);
-        window.__botNative = {
-          storage: { local: \(local), session: \(session) },
-          call(op, payload) { return window.webkit.messageHandlers.bot.postMessage({ op, payload: payload === undefined ? null : payload }); },
-        };
+        if (location.origin === new URL(\(Self.js(Self.site.absoluteString))).origin) {
+          Object.defineProperty(window, "__botMac", { value: Object.freeze({
+            version: \(Self.js(version)),
+            oauthPort: \(oauthPort),
+            storage: { local: \(local), session: \(session) },
+            call(op, payload) { return window.webkit.messageHandlers.bot.postMessage({ op, payload: payload === undefined ? null : payload }); },
+          }) });
+        }
         """
         controller.addUserScript(WKUserScript(source: boot, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         if let extra = test?.script {
-            controller.addUserScript(WKUserScript(source: extra, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            controller.addUserScript(WKUserScript(source: "if (window.__botMac) {\n" + extra + "\n}", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
     }
 
-    /// Tells the host whether the user sees this window (the page's clientState, Web/bot/mac.js):
+    /// Tells the host whether the user sees this window (the page's clientState, Web/pwa/app.js):
     /// a reply that lands while it is closed or behind other apps goes to the phone as a push.
     func visibilityChanged() {
         let on = NSApp.isActive && (MainWindow.window?.isVisible ?? false)
@@ -73,7 +102,23 @@ final class WebPanel: NSObject, ObservableObject {
 
     func reload() {
         installScripts()
-        webView.load(URLRequest(url: PanelScheme.home))
+        load()
+    }
+
+    /// No site (offline, the server away): a plain page, and the site again every few seconds.
+    fileprivate func failed(_ error: Error) {
+        let code = (error as NSError).code
+        if code == NSURLErrorCancelled || code == 102 /* frame load interrupted: a download */ { return }
+        let html = """
+        <!DOCTYPE html><meta charset="utf-8"><meta name="color-scheme" content="dark light">
+        <body style="font:14px -apple-system,system-ui;display:flex;flex-direction:column;align-items:center;justify-content:center;height:90vh;color:#999;gap:8px">
+        <b style="font-size:17px;color:CanvasText">Lizard Bot can't reach its site</b>
+        <span>Check the internet connection. Trying again…</span></body>
+        """
+        webView.loadHTMLString(html, baseURL: nil)
+        let work = DispatchWorkItem { [weak self] in self?.reload() }
+        retry = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
     }
 
     static func js(_ s: String) -> String { PanelStorage.json(s) }
@@ -179,6 +224,10 @@ final class WebPanel: NSObject, ObservableObject {
 extension WebPanel: WKScriptMessageHandlerWithReply {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
+        guard message.frameInfo.isMainFrame, Self.isSite(message.frameInfo.securityOrigin) else {
+            replyHandler(nil, "Not Lizard Bot's page")
+            return
+        }
         let body = message.body as? [String: Any] ?? [:]
         var answered = false
         handle(body["op"] as? String ?? "", body["payload"] as? [String: Any] ?? [:]) { value, error in
@@ -193,10 +242,20 @@ extension WebPanel: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { decisionHandler(.cancel); return }
         if action.shouldPerformDownload { decisionHandler(.download); return }
-        if url.scheme == PanelScheme.scheme || url.scheme == "blob" || url.scheme == "data" || url.scheme == "about" {
-            // A reload (the panel's Retry) gets the bridge with storage as it is now.
-            if action.targetFrame?.isMainFrame == true, action.navigationType == .reload || action.navigationType == .other,
-               webView.url != nil { installScripts() }
+        let main = action.targetFrame?.isMainFrame ?? true
+        if Self.isSite(url) {
+            // A reload (the panel's Retry, a sandbox change) gets the bridge with storage as it is now.
+            if main, webView.url != nil { installScripts() }
+            decisionHandler(.allow)
+            return
+        }
+        // about: this app's offline page (about:blank) and empty frames.
+        if url.scheme == "about" { decisionHandler(.allow); return }
+        // The site's own blob: and data: pages (its file viewer, frames). A frame inside the site
+        // may show another page: no bridge there. (sourceFrame is nil for the app's own loads.)
+        let source: WKFrameInfo? = action.sourceFrame as WKFrameInfo?
+        let fromSite = source.map { Self.isSite($0.securityOrigin) } ?? false
+        if fromSite, ["blob", "data"].contains(url.scheme ?? "") || (!main && ["https", "http"].contains(url.scheme ?? "")) {
             decisionHandler(.allow)
             return
         }
@@ -214,6 +273,10 @@ extension WebPanel: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         visibilityChanged()
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        failed(error)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

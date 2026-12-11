@@ -31,6 +31,13 @@ final class PanelTest {
         return PanelTest(script: script, out: out, hostVersion: env["LIZARD_BOT_HOST_VERSION"])
     }
 
+    /// The site the test serves (Web/test/in-app.mjs writes its address to <script>.site).
+    nonisolated static func siteFromEnvironment() -> String? {
+        guard let path = ProcessInfo.processInfo.environment["LIZARD_BOT_PANEL_TEST"],
+              let text = try? String(contentsOfFile: path + ".site", encoding: .utf8) else { return nil }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     func shot(_ webView: WKWebView, name: String, done: @escaping () -> Void) {
         count += 1
         let file = out.appendingPathComponent(String(format: "%02d-%@.png", count, name))

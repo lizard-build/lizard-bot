@@ -1,12 +1,19 @@
 // The panel test inside the real Lizard Bot app (CI on macOS): writes the page script the app
 // runs after its bridge (LIZARD_BOT_PANEL_TEST) and the storage it starts from
-// (LIZARD_BOT_STORAGE_DIR/panel-storage.json). The steps run in the page, take pictures of the
-// web view (testShot) and end the app (testDone).
+// (LIZARD_BOT_STORAGE_DIR/panel-storage.json), builds the web app's site (Web/pwa/build.sh) and
+// serves it on 127.0.0.1 from a process that outlives this one; <script>.site names its address,
+// which the app opens in place of the real site (PanelTest.siteFromEnvironment). The steps run in
+// the page, take pictures of the web view (testShot) and end the app (testDone).
 //
-//   node Web/test/in-app.mjs --host-port 18790 --key K --script out.js --storage dir
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+//   node Web/test/in-app.mjs --host-port 18790 --key K --script out.js --storage dir [--site-port 18801]
+import { execFileSync, spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, openSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { lizardMock, seed } from "./mock.mjs";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 const argv = process.argv.slice(2);
 const flag = (n, d) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : d; };
@@ -15,9 +22,22 @@ const key = flag("--key", "test-key-123");
 mkdirSync(flag("--storage"), { recursive: true });
 writeFileSync(join(flag("--storage"), "panel-storage.json"), JSON.stringify(seed(key)));
 
+if (!argv.includes("--no-site")) {
+  const port = Number(flag("--site-port", 18801));
+  const site = join(mkdtempSync(join(tmpdir(), "lizard-bot-site-")), "site");
+  execFileSync(join(ROOT, "Web/pwa/build.sh"), [site], { stdio: "inherit" });
+  const log = openSync(join(dirname(site), "serve.log"), "a");
+  spawn(process.execPath, [join(ROOT, "Web/test/serve.mjs"), site, String(port)], { detached: true, stdio: ["ignore", log, log] }).unref();
+  for (let i = 0; i < 50; i++) {
+    try { if ((await fetch(`http://127.0.0.1:${port}/src/panel/panel.html`)).ok) break; } catch {}
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  writeFileSync(resolve(flag("--script")) + ".site", `http://127.0.0.1:${port}`);
+}
+
 const steps = `
 (() => {
-  const native = window.__botNative;
+  const native = window.__botMac;
   const results = [];
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   async function waitFor(fn, ms = 20000) {

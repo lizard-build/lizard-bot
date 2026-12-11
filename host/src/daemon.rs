@@ -192,6 +192,9 @@ struct Hub {
     cloud_browser: Option<Value>,
     /// When each chat's last turn ended, kept across host restarts (chats.json) for cloudHello.
     last_results: serde_json::Map<String, Value>,
+    /// When someone last read each chat, on any device (seen.json): a result read on the phone
+    /// is not new on the Mac. Same clock as last_results.
+    seen: serde_json::Map<String, Value>,
     next_ctrl: u64,
     auth: Option<Auth>,
     auth_buf: String,
@@ -261,6 +264,7 @@ pub async fn serve(opts: Options) -> Result<()> {
         });
     }
     let last_results = read_json(&opts.state.join("chats.json")).as_object().cloned().unwrap_or_default();
+    let seen = read_json(&opts.state.join("seen.json")).as_object().cloned().unwrap_or_default();
     let push = crate::push::Push::load(&opts.state);
     let hub = Hub {
         exe,
@@ -291,6 +295,7 @@ pub async fn serve(opts: Options) -> Result<()> {
         skill_dir,
         cloud_browser,
         last_results,
+        seen,
         next_ctrl: 1,
         auth: None,
         auth_buf: String::new(),
@@ -587,6 +592,22 @@ impl Hub {
         if !matches!(kind.as_str(), "cloudPing" | "cloudStats") {
             self.last_activity = now_ms();
         }
+        // A device read a chat's result: every device drops its unread mark (Web/bot/worker.js).
+        if kind == "chatSeen" {
+            if id != "default" && id.len() <= 200 {
+                let at = now_ms();
+                self.seen.insert(id.clone(), json!(at));
+                if self.seen.len() > 2000 {
+                    // Keep the newest: the oldest chats have long been read everywhere.
+                    let mut all: Vec<(String, u64)> = self.seen.iter().map(|(k, v)| (k.clone(), v.as_u64().unwrap_or(0))).collect();
+                    all.sort_by_key(|(_, t)| std::cmp::Reverse(*t));
+                    self.seen = all.into_iter().take(1500).map(|(k, t)| (k, json!(t))).collect();
+                }
+                let _ = write_private(&self.opts.state.join("seen.json"), Value::Object(self.seen.clone()).to_string().as_bytes());
+                self.send_all(json!({ "type": "chatSeen", "id": id, "at": at }));
+            }
+            return;
+        }
         // A ChatGPT chat's messages (by `agent`, or the chat's binding) go to the Codex harness.
         if self.codex_router.claims(&msg) {
             if let (Some(r), Some(conn)) = (msg.get("requestId"), self.origin) {
@@ -640,6 +661,11 @@ impl Hub {
                 for s in self.sessions.values() {
                     chats.insert(s.id.clone(), json!({ "running": s.running, "waiting": !s.perm_pending.is_empty(),
                         "lastResultAt": s.last_result_at.max(self.last_results.get(&s.id).and_then(Value::as_u64).unwrap_or(0)), "failed": s.failed }));
+                }
+                for (id, c) in chats.iter_mut() {
+                    if let (Some(at), Some(o)) = (self.seen.get(id), c.as_object_mut()) {
+                        o.insert("seenAt".into(), at.clone());
+                    }
                 }
                 let cfg = self.config();
                 // `shared`: the Mac app and phones use this host together, so each adds the chats

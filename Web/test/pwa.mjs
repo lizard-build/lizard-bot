@@ -857,6 +857,13 @@ const scenarios = {
       await mac.waitFor(`[...document.querySelectorAll(".chat-menu-row-title")].some((e) => e.textContent.includes("please run it"))`, 10000);
       return await mac.evaluate(`[...document.querySelectorAll(".chat-menu-row-title")].map((e) => e.textContent).join(" | ")`);
     });
+    await step("read on the phone, it has no unread dot on the Mac", async () => {
+      const row = `[...document.querySelectorAll(".chat-menu-item")].find((r) => r.textContent.includes("please run it"))`;
+      await mac.waitFor(`!!${row} && !${row}.classList.contains("dot-unseen")`, 10000);
+      const seen = JSON.parse(readFileSync(join(state, "seen.json"), "utf8"));
+      if (!Object.keys(seen).length) throw new Error("the host kept no read time");
+      return "seen.json: " + Object.keys(seen).length + " chat(s)";
+    });
     await step("the Mac opens it and goes on; the phone's idle claude gives way", async () => {
       // A tab the Mac already has for the phone's chat (the host's own chat) needs no second
       // claude; a past chat opened anew does, and the phone's idle one gives way.

@@ -31,12 +31,22 @@
     for (const [port, windowId] of panelPorts) if (windowId != null) { try { port.postMessage(message); } catch (_) {} }
     native.call("activity", { running, unread: unreadResults.size }).catch(() => {});
   }
-  function resultStatus(id, unread) {
+  // Read on any device is read on all: the host keeps when each chat was last read (chatSeen)
+  // and tells every device. `elsewhere`: the host said so, nothing to send back.
+  let hostPost = null;
+  function resultStatus(id, unread, elsewhere) {
     if (typeof id !== "string" || !id) return;
     if (unread) { unreadResults.set(id, prefix + "-" + ++serial); notifyDone(id); }
     else if (!unreadResults.delete(id)) return;
+    else if (!elsewhere && hostPost) { try { hostPost({ type: "chatSeen", id }); } catch (_) {} }
     publishActivity();
   }
+  const readSince = (c) => !!c && Number(c.seenAt) >= Number(c.lastResultAt || 0) && Number(c.seenAt) > 0;
+  // A chat that finished while this device was away is new only if no device has read it since.
+  const finishedWhileAway = StudioCloud.finishedWhileAway;
+  StudioCloud.finishedWhileAway = function (hello) {
+    return (finishedWhileAway.call(this, hello) || []).filter((id) => !readSince(hello?.chats?.[id]));
+  };
 
   // A Mac tool the user allowed in Claude's own permission card runs without a second ask from
   // the app (DeviceGate.preApprove). The host port is watched here: its asks, and the answers,
@@ -47,6 +57,10 @@
     const asks = new Map();
     port.onMessage.addListener((msg) => {
       if (msg?.type === "cloudSessions") nameTabs(msg.sessions);
+      if (msg?.type === "chatSeen") resultStatus(String(msg.id || ""), false, true);
+      if (msg?.type === "cloudHello") {
+        for (const [id, c] of Object.entries(msg.chats || {})) if (readSince(c) && unreadResults.has(id)) resultStatus(id, false, true);
+      }
       if (msg?.type === "permission" && String(msg.toolName || "").startsWith("mcp__mac__")) {
         asks.set(msg.requestId, { tool: msg.toolName, input: msg.input || {} });
       } else if (msg?.type === "permissionCancel") {
@@ -58,6 +72,8 @@
       }
     });
     const post = port.postMessage.bind(port);
+    hostPost = post;
+    port.onDisconnect?.addListener?.(() => { if (hostPost === post) hostPost = null; });
     port.postMessage = (msg) => {
       if (msg?.type === "permissionResult" && asks.has(msg.requestId)) {
         const ask = asks.get(msg.requestId);

@@ -873,6 +873,46 @@ const scenarios = {
       if (!/ gives .* to /.test(log)) throw new Error("two claudes on one conversation");
       return log.split("\n").find((l) => / gives .* to /.test(l)).replace(/^\d+ /, "");
     });
+    await step("the phone shows the turn the Mac ran in the same chat", async () => {
+      // The phone's tab for "please run it" read its transcript before the Mac went on in it:
+      // the host's live entry makes it read it again (Web/pwa/chat-sync.inc.js).
+      await waitFor(`document.body.innerText.includes("You said: hello from the Mac")`, 15000);
+      await screenshot("phone-synced");
+      return "the Mac's turn is on the phone";
+    });
+    await step("a past chat open in its own tab on each reads the other's turn", async () => {
+      // Each app opens "Old chat from the Mac" from its history: two tabs, one conversation. The
+      // phone's tab is idle when the Mac goes on in it, and reads the transcript again.
+      const open = `(() => { const row = [...document.querySelectorAll(".chat-menu-item")].find((e) => e.textContent.includes("Old chat from the Mac")); row.click(); return true; })()`;
+      await tap(`document.getElementById("menu-btn")`);
+      await sleep(400);
+      await evaluate(open);
+      await sleep(2500);
+      const phoneTab = await evaluate(`document.querySelector(".chat-tab.active")?.dataset.tabId`);
+      await mac.evaluate(open);
+      await sleep(2500);
+      const macTab = await mac.evaluate(`document.querySelector(".chat-tab.active")?.dataset.tabId`);
+      await mac.evaluate(`document.querySelector("textarea").focus()`);
+      await mac.type("sync check");
+      await mac.key("Enter");
+      await mac.waitFor(`document.body.innerText.includes("You said: sync check")`, 20000);
+      await waitFor(`document.body.innerText.includes("You said: sync check")`, 15000)
+        .catch(async () => { await screenshot("phone-not-synced"); throw new Error("the phone's tab never showed the Mac's turn"); });
+      await screenshot("phone-synced-old");
+      return phoneTab === macTab ? "one tab id on both (live events)" : "two tabs: the phone read it again";
+    });
+    await step("both list the chats in one order", async () => {
+      await tap(`document.getElementById("menu-btn")`);
+      const titles = `[...document.querySelectorAll(".chat-menu-row-title")].map((e) => e.textContent.trim())`;
+      await sleep(500);
+      const phone = await evaluate(titles);
+      const macList = await mac.evaluate(titles);
+      await tap(`document.getElementById("menu-btn")`);
+      const both = phone.filter((t) => macList.includes(t));
+      const same = macList.filter((t) => phone.includes(t));
+      if (both.length < 2 || both.join("|") !== same.join("|")) throw new Error(`phone ${phone.join(" | ")}; Mac ${macList.join(" | ")}`);
+      return both.join(" | ");
+    });
     await step("a chat the phone started has its name on a Mac that connects later", async () => {
       await evaluate(`document.getElementById("new-chat-btn").click()`);
       await sleep(800);

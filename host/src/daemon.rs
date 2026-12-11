@@ -1107,7 +1107,9 @@ impl Hub {
     fn broadcast_chat(&mut self, id: &str) {
         let Some(s) = self.sessions.get(id) else { return };
         if let (Some(sid), Some(title)) = (s.session_id.clone(), s.title.clone()) {
-            let entry = json!({ "agent": "claude", "sessionId": sid, "cwd": s.cwd, "title": title, "updatedAt": now_ms() });
+            // tab: the chat that moved it. An app with that tab got its events; one with the same
+            // conversation in another tab reads it again (Web/pwa/chat-sync.inc.js).
+            let entry = json!({ "agent": "claude", "sessionId": sid, "cwd": s.cwd, "title": title, "updatedAt": now_ms(), "tab": id });
             self.send_all(json!({ "type": "cloudSessions", "reqId": "live", "sessions": [entry] }));
         }
     }

@@ -46,7 +46,7 @@
     const port = connectHost.apply(this, arguments);
     const asks = new Map();
     port.onMessage.addListener((msg) => {
-      if (msg?.type === "cloudSessions") { nameTabs(msg.sessions); noteChatTimes(msg.sessions); }
+      if (msg?.type === "cloudSessions") { nameTabs(msg.sessions); noteChatTimes(msg.sessions, msg.reqId === "live"); }
       if (msg?.type === "permission" && String(msg.toolName || "").startsWith("mcp__mac__")) {
         asks.set(msg.requestId, { tool: msg.toolName, input: msg.input || {} });
       } else if (msg?.type === "permissionCancel") {
@@ -94,14 +94,27 @@
     globalThis.__botRenderChats?.();
   });
   let timesSave = 0;
-  function noteChatTimes(list) {
+  // A conversation that moved on elsewhere is read again in its tab here (__botReloadChat,
+  // Web/pwa/chat-sync.inc.js): on every live entry, and on a later full list for what moved while
+  // the connection was down. Not on this page's first list: its tabs have just read the host.
+  let listsSeen = 0;
+  const reloads = new Map();
+  function reloadSoon(sid, tab) {
+    clearTimeout(reloads.get(sid));
+    // A moment later: claude writes the prompt it just got, and the reply's last lines.
+    reloads.set(sid, setTimeout(() => { reloads.delete(sid); globalThis.__botReloadChat?.(sid, tab); }, 1500));
+  }
+  function noteChatTimes(list, live) {
     if (!Array.isArray(list)) return;
+    const reload = live || listsSeen++ > 0;
     let changed = false;
     for (const s of list) {
       const t = Number(s?.updatedAt);
       if (typeof s?.sessionId !== "string" || !s.sessionId || !(t > 0) || chatTimes.get(s.sessionId) >= t) continue;
+      const known = chatTimes.has(s.sessionId);
       chatTimes.set(s.sessionId, t);
       changed = true;
+      if (reload && (live || known)) reloadSoon(s.sessionId, live ? s.tab : null);
     }
     if (!changed) return;
     globalThis.__botRenderChats?.();

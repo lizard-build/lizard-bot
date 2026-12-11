@@ -28,6 +28,12 @@ cp "$WEB/pwa/panel.html" "$OUT/src/panel/panel.html"
 # times change (Web/bot/worker.js). Fail here when a new chat.js no longer has the line.
 PANEL_JS="$OUT/src/panel/chat.js"
 grep -q '^  function chatMenuEntries() {$' "$PANEL_JS" || { echo "build.sh: chatMenuEntries() not found in chat.js" >&2; exit 1; }
+# Before it, at the same scope: __botReloadChat (Web/pwa/chat-sync.inc.js), which reads a chat
+# again when another app moved it on. Fail when a field it resets is gone from chat.js.
+for f in historySeen historyBashSeen emittedToolIds streamedMsgIds previewServer transcriptAgentId 'function maybeReplay' 'function renderTurnStatus'; do
+  grep -q "$f" "$PANEL_JS" || { echo "build.sh: '$f' not found in chat.js (Web/pwa/chat-sync.inc.js)" >&2; exit 1; }
+done
+awk -v inc="$WEB/pwa/chat-sync.inc.js" '/^  function chatMenuEntries\(\) \{$/ { while ((getline l < inc) > 0) print l } { print }' "$PANEL_JS" > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
 sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => renderChatMenuList(); function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; } function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
 
 # A cloud chat whose claude ended while no turn ran (the host restarted for an update, the bridge

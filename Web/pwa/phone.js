@@ -544,7 +544,14 @@
       seen.add(id);
       return true;
     });
-    return out.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    // The host's time for the conversation (Web/bot/worker.js), the same in every app; this app's
+    // own time only for a chat the host has not reported yet (a new one).
+    const times = globalThis.__botChatTimes;
+    const when = (r) => {
+      const sid = r.open ? r.chat?.sessionId : r.item?.sessionId;
+      return (sid && times?.get(sid)) || r.ts || 0;
+    };
+    return out.sort((a, b) => when(b) - when(a));
   };
   // Claude Code calls its default model "Default (recommended)": the button and menu say Default.
   function plainModel() {

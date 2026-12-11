@@ -1098,6 +1098,18 @@ impl Hub {
         s.failed = false;
         s.submitted = true;
         self.write_child(id, line);
+        self.broadcast_chat(id);
+    }
+
+    /// The chat in every app's list at once (cloudSessions), when a prompt goes out and when its
+    /// reply lands: each app orders its chats by these times (Web/bot/worker.js), so the Mac and
+    /// a phone show one order, and a chat used on one moves up on all.
+    fn broadcast_chat(&mut self, id: &str) {
+        let Some(s) = self.sessions.get(id) else { return };
+        if let (Some(sid), Some(title)) = (s.session_id.clone(), s.title.clone()) {
+            let entry = json!({ "agent": "claude", "sessionId": sid, "cwd": s.cwd, "title": title, "updatedAt": now_ms() });
+            self.send_all(json!({ "type": "cloudSessions", "reqId": "live", "sessions": [entry] }));
+        }
     }
 
     fn claude_line(&mut self, id: &str, gen: u64, line: Value) {
@@ -1165,13 +1177,7 @@ impl Hub {
                 if kind == "result" {
                     let note = done_note(id, &line);
                     self.notify(note);
-                    // The chat in every app's history at once (cloudSessions), not at their next connect.
-                    if let Some(s) = self.sessions.get(id) {
-                        if let (Some(sid), Some(title)) = (s.session_id.clone(), s.title.clone()) {
-                            let entry = json!({ "agent": "claude", "sessionId": sid, "cwd": s.cwd, "title": title, "updatedAt": now_ms() });
-                            self.send_all(json!({ "type": "cloudSessions", "reqId": "live", "sessions": [entry] }));
-                        }
-                    }
+                    self.broadcast_chat(id);
                     let Some(s) = self.sessions.get_mut(id) else { return };
                     s.running = false;
                     s.failed = line.get("is_error").and_then(Value::as_bool).unwrap_or(false);

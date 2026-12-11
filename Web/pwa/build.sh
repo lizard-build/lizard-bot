@@ -24,10 +24,11 @@ cp "$WEB/pwa/panel.html" "$OUT/src/panel/panel.html"
 
 # The chat list on a phone is one list by last activity, newest first, as in the ChatGPT app; the
 # Mac app's lists open tabs first, in tab order. chat.js stays Lizard Studio's: one hook, which
-# phone.js fills (window.__botChatOrder). Fail here when a new chat.js no longer has the line.
+# phone.js fills (window.__botChatOrder), and __botRenderChats to list again when the host's
+# times change (Web/bot/worker.js). Fail here when a new chat.js no longer has the line.
 PANEL_JS="$OUT/src/panel/chat.js"
 grep -q '^  function chatMenuEntries() {$' "$PANEL_JS" || { echo "build.sh: chatMenuEntries() not found in chat.js" >&2; exit 1; }
-sedi 's/^  function chatMenuEntries() {$/  function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; } function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
+sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => renderChatMenuList(); function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; } function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
 
 # A cloud chat whose claude ended while no turn ran (the host restarted for an update, the bridge
 # dropped, or the same chat opened on another device took it over) is not broken: it starts again

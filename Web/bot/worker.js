@@ -46,7 +46,7 @@
     const port = connectHost.apply(this, arguments);
     const asks = new Map();
     port.onMessage.addListener((msg) => {
-      if (msg?.type === "cloudSessions") nameTabs(msg.sessions);
+      if (msg?.type === "cloudSessions") { nameTabs(msg.sessions); noteChatTimes(msg.sessions); }
       if (msg?.type === "permission" && String(msg.toolName || "").startsWith("mcp__mac__")) {
         asks.set(msg.requestId, { tool: msg.toolName, input: msg.input || {} });
       } else if (msg?.type === "permissionCancel") {
@@ -81,6 +81,36 @@
   }
 
   const prefsStore = StudioPrefsSync.createStore(chrome);
+
+  // The chat list's order (phone.js __botChatOrder): when each conversation last moved, as the
+  // host says (cloudSessions: its transcript's time, and a live entry when a prompt goes out and
+  // when a reply lands). Every app on the host gets the same times, so the Mac and a phone list
+  // the chats in one order. The panel's own lastActivityAt counts only what this app saw, and a
+  // reconnect that replays a turn stamped it "now". Kept in storage for the next start.
+  const TIMES_KEY = "lizardBotChatTimes";
+  const chatTimes = globalThis.__botChatTimes = new Map();
+  chrome.storage.local.get([TIMES_KEY], (d) => {
+    for (const [sid, t] of Object.entries(d?.[TIMES_KEY] || {})) if (!(chatTimes.get(sid) >= t)) chatTimes.set(sid, t);
+    globalThis.__botRenderChats?.();
+  });
+  let timesSave = 0;
+  function noteChatTimes(list) {
+    if (!Array.isArray(list)) return;
+    let changed = false;
+    for (const s of list) {
+      const t = Number(s?.updatedAt);
+      if (typeof s?.sessionId !== "string" || !s.sessionId || !(t > 0) || chatTimes.get(s.sessionId) >= t) continue;
+      chatTimes.set(s.sessionId, t);
+      changed = true;
+    }
+    if (!changed) return;
+    globalThis.__botRenderChats?.();
+    clearTimeout(timesSave);
+    timesSave = setTimeout(() => {
+      const newest = [...chatTimes].sort((a, b) => b[1] - a[1]).slice(0, 1000);
+      chrome.storage.local.set({ [TIMES_KEY]: Object.fromEntries(newest) });
+    }, 1000);
+  }
 
   // A chat started in another app on the same host (the phone, the Mac) opens here as a tab when
   // this app connects, but the panel names a tab only after a prompt sent from this app, so it

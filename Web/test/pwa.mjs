@@ -160,11 +160,17 @@ ws.onmessage = (e) => {
 await new Promise((r) => (ws.onopen = r));
 await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Log.enable");
 // An iPhone 15/16 Pro with the app's opaque status bar: the page starts under it (852 - 54 pt).
-const W = Number(flag("--width", 390)), H = Number(flag("--height", 844));
-await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 3, mobile: true });
-await cdp("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
-await cdp("Emulation.setUserAgentOverride", { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1", platform: "iPhone" });
-await cdp("Emulation.setSafeAreaInsetsOverride", { insets: { top: 47, bottom: 34, left: 0, right: 0 } }).catch(() => log.push("[note] no safe-area override in this Chrome"));
+// "desktop": a computer's browser window, with a mouse and no notch.
+const DESK = scenario === "desktop";
+const W = Number(flag("--width", DESK ? 1440 : 390)), H = Number(flag("--height", DESK ? 900 : 844));
+if (DESK) {
+  await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
+} else {
+  await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 3, mobile: true });
+  await cdp("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+  await cdp("Emulation.setUserAgentOverride", { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1", platform: "iPhone" });
+  await cdp("Emulation.setSafeAreaInsetsOverride", { insets: { top: 47, bottom: 34, left: 0, right: 0 } }).catch(() => log.push("[note] no safe-area override in this Chrome"));
+}
 await cdp("Fetch.enable", { patterns: [{ urlPattern: "https://lizard.build/oauth/authorize*", requestStage: "Request" }] });
 await cdp("Page.addScriptToEvaluateOnNewDocument", { source: pageScript });
 // A fresh origin each run: no storage left from the last one.
@@ -283,6 +289,63 @@ async function macPanel() {
 }
 
 const scenarios = {
+  async desktop() {
+    await step("opens signed in and connects", async () => {
+      await waitFor(opened, 20000);
+      await waitFor(`document.body.innerText.includes("workspace")`, 15000);
+      await sleep(1500);
+      return await screenshot("desk-opened");
+    });
+    await step("sends with Enter and shows the reply", async () => {
+      await evaluate(`document.querySelector("textarea").focus()`);
+      await type("hello from the computer");
+      await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+      await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+      await waitFor(`document.body.innerText.includes("This is a test reply")`, 20000);
+      await sleep(800);
+      return await screenshot("desk-replied");
+    });
+    await step("the chat list sits beside the chat; the chat is a column in the middle", async () => {
+      const m = await evaluate(`(() => {
+        const menu = document.getElementById("chat-menu").getBoundingClientRect();
+        const box = document.querySelector(".composer-box").getBoundingClientRect();
+        const bubble = [...document.querySelectorAll(".chat-messages:not(.hidden) .msg-user .bubble")].pop().getBoundingClientRect();
+        const reply = [...document.querySelectorAll(".chat-messages:not(.hidden) .msg-assistant")].pop().getBoundingClientRect();
+        return { phone: document.body.classList.contains("lizard-phone"), menu: Math.round(menu.width), box: Math.round(box.width),
+          mid: Math.round((box.left + box.right) / 2 - (menu.right + innerWidth) / 2), bubbleRight: Math.round(box.right - bubble.right),
+          replyLeft: Math.round(reply.left - box.left), bubbleW: Math.round(bubble.width) };
+      })()`);
+      if (m.phone || m.menu < 200 || m.box > 800 || Math.abs(m.mid) > 2 || m.bubbleRight > 2 || Math.abs(m.replyLeft) > 2 || m.bubbleW > 400) throw new Error(JSON.stringify(m));
+      return JSON.stringify(m);
+    });
+    await step("search opens as a window over the page; Escape closes it", async () => {
+      await evaluate(`document.querySelector(".phone-search-btn").click()`);
+      await waitFor(`document.querySelector(".phone-search") && !document.querySelector(".phone-search").hidden`, 5000);
+      await sleep(400);
+      const w = await evaluate(`Math.round(document.querySelector(".phone-search").getBoundingClientRect().width)`);
+      await type("hello");
+      await waitFor(`document.querySelectorAll(".phone-search-row:not(.skeleton)").length > 0`, 15000);
+      await sleep(400);
+      await screenshot("desk-search");
+      await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+      await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+      await waitFor(`document.querySelector(".phone-search").hidden`, 3000);
+      if (w > 820) throw new Error("search is " + w + " px wide");
+      return "search " + w + " px wide";
+    });
+    await step("a narrow window turns into the phone layout", async () => {
+      await cdp("Emulation.setDeviceMetricsOverride", { width: 600, height: 900, deviceScaleFactor: 1, mobile: false });
+      await waitFor(`document.body.classList.contains("lizard-phone") && !location.search.includes("mode=")`, 15000);
+      await waitFor(opened, 20000);
+      await sleep(1200);
+      await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
+      await waitFor(`document.body.classList.contains("lizard-desk") && location.search.includes("mode=tab")`, 15000);
+      await waitFor(opened, 20000);
+      await waitFor(`document.body.innerText.includes("hello from the computer")`, 15000);
+      await sleep(800);
+      return await screenshot("desk-back");
+    });
+  },
   async phone() {
     await step("opens signed in and connects", async () => {
       await waitFor(opened, 20000);

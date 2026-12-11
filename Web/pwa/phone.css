@@ -1151,3 +1151,68 @@ body.lizard-phone { font-size: var(--fs-body); }
   .lizard-phone .chat-messages > .phone-in-user,
   .lizard-phone .chat-messages > .phone-in { animation: none; }
 }
+
+/* ---- a computer -------------------------------------------------------------------------------
+   app.js puts lizard-desk on the body of a wide window: the Mac app's layout (the chat list in a
+   column beside the chat), with the chat in one readable column down the middle, your messages
+   in bubbles on the right, and search and the file viewer as windows over the page. */
+body.lizard-desk { --desk-col: 780px; }
+body.lizard-desk.chat-menu-docked .view { --chat-menu-w: 280px; }
+.lizard-desk .chat-messages {
+  padding-left: max(24px, calc((100% - var(--desk-col)) / 2));
+  padding-right: max(24px, calc((100% - var(--desk-col)) / 2));
+  padding-top: 28px;
+  gap: 20px;
+}
+.lizard-desk .composer {
+  padding-left: max(24px, calc((100% - var(--desk-col)) / 2));
+  padding-right: max(24px, calc((100% - var(--desk-col)) / 2));
+  padding-bottom: 18px;
+}
+.lizard-desk .composer-box { border-radius: 24px; }
+.lizard-desk .md { line-height: 1.65; }
+.lizard-desk .msg-user { justify-content: flex-end; }
+.lizard-desk .msg-user .bubble {
+  width: auto;
+  max-width: 75%;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 22px;
+  background: var(--phone-bubble);
+}
+.lizard-desk .msg-user.queued { flex-direction: column; align-items: flex-end; gap: 4px; }
+/* The list's head: the mark and "Chats", then new chat and search together on the right. */
+.lizard-desk #new-chat-btn { margin-left: auto; }
+.lizard-desk .phone-search-btn {
+  width: 32px;
+  height: 32px;
+  margin-left: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  color: var(--text-secondary);
+}
+.lizard-desk .phone-search-btn:hover { background: rgba(255, 255, 255, 0.07); color: var(--text-primary); }
+.lizard-desk .phone-search-btn svg { width: 18px; height: 18px; }
+/* Search and the viewer: a window in the middle over a dimmed page, not the whole screen. */
+.lizard-desk .phone-search,
+.lizard-desk .phone-viewer {
+  inset: 6vh max(16px, calc(50% - 400px));
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 18px;
+  overflow: hidden;
+  background: #111;
+  box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.55), 0 30px 80px rgba(0, 0, 0, 0.6);
+}
+.lizard-desk .phone-viewer:not([hidden]),
+.lizard-desk .phone-search:not([hidden]) { animation: pop-in 0.2s cubic-bezier(0.23, 1, 0.32, 1); }
+.lizard-desk .phone-viewer-bar { padding-top: 10px; }
+.lizard-desk .phone-path { cursor: pointer; }
+/* With a keyboard on the desk the field goes on top, the tabs under it, the results below. */
+.lizard-desk .phone-search-bar { top: 12px; bottom: auto; }
+.lizard-desk .phone-search-tabs { top: 76px; }
+.lizard-desk .phone-search-list { top: 126px; padding-bottom: 16px; }
+.lizard-desk .phone-search-row { cursor: pointer; }
+.lizard-desk .phone-search-row:hover { background: rgba(255, 255, 255, 0.05); }

@@ -443,6 +443,22 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
     head.appendChild(b);
     return true;
   }
+  // On a computer (lizard-desk) search and the viewer are windows over the page: Escape steps
+  // back (the viewer, then search), and a click beside the window closes it.
+  const shown = (e) => e && !e.hidden;
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !document.body.classList.contains("lizard-desk")) return;
+    if (shown(viewer)) viewer.querySelector(".phone-viewer-back").click();
+    else if (shown(screen)) close();
+    else return;
+    e.preventDefault();
+  }, true);
+  document.addEventListener("pointerdown", (e) => {
+    if (!document.body.classList.contains("lizard-desk")) return;
+    if (shown(viewer)) { if (!viewer.contains(e.target)) { viewer._stack = []; viewer.querySelector(".phone-viewer-back").click(); e.preventDefault(); } }
+    else if (shown(screen) && !screen.contains(e.target)) { close(); e.preventDefault(); }
+  }, true);
+
   const watch = new MutationObserver(() => { if (button()) watch.disconnect(); });
   watch.observe(document.body, { childList: true, subtree: true });
   window.__botSearch = { open, close, view };

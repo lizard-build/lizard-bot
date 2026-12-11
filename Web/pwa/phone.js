@@ -9,6 +9,10 @@
 //   - Safari, before the app is on the Home Screen: how to put it there.
 //   - window.__botPhone.openChat(id): a notification's chat.
 (function () {
+  // On a computer (app.js: lizard-desk) the panel keeps the Mac app's layout: no keyboard to fit,
+  // no glass header or ⋯ sheet, no waiting pill. The rest (chat order, a sent message at the
+  // top, arrivals, a chat's right-click menu) is the same.
+  const desk = document.body.classList.contains("lizard-desk");
   const root = document.documentElement;
   const vv = window.visualViewport;
   // The keyboard is what the visible height lost while a field has focus, against the height it
@@ -17,6 +21,7 @@
   const full = { portrait: 0, landscape: 0 };
   const typing = () => { const e = document.activeElement; return !!e && (/^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName) || e.isContentEditable); };
   function fit() {
+    if (desk) return;
     if (scrollY || vv?.offsetTop) scrollTo(0, 0);
     const side = innerWidth > innerHeight ? "landscape" : "portrait";
     const h = vv ? vv.height : innerHeight;
@@ -88,7 +93,7 @@
   }
 
   function closeMenu() {
-    if (document.getElementById("chat-menu")?.getAttribute("aria-hidden") === "false") document.getElementById("menu-btn")?.click();
+    if (!desk && document.getElementById("chat-menu")?.getAttribute("aria-hidden") === "false") document.getElementById("menu-btn")?.click();
   }
 
   function newChatRow() {
@@ -395,6 +400,7 @@
   status.hidden = true;
   status.setAttribute("role", "status");
   function watchCloud() {
+    if (desk) return;
     if (!status.isConnected) document.body.appendChild(status);
     const gate = [...document.querySelectorAll(".chat-shell .cloud-gate, #chat-onboarding.cloud-mode")].find((g) => !g.classList.contains("hidden") && g.querySelector(".cloud-ob"));
     const connecting = gate && !gate.querySelector(".cloud-ob-actions .cloud-btn");
@@ -489,7 +495,7 @@
     setTimeout(() => diag("0.4s"), 400);
     setTimeout(() => diag("2s"), 2000);
   }
-  if (document.readyState === "complete") measure(); else addEventListener("load", measure, { once: true });
+  if (!desk) { if (document.readyState === "complete") measure(); else addEventListener("load", measure, { once: true }); }
 
   // The chat list: newest activity first, open and past chats together (build.sh's hook in
   // chat.js). A stable sort, so chats with the same time keep the panel's order.
@@ -600,6 +606,7 @@
   // chat.js builds the panel after load: dress it once its parts are there.
   const watch = new MutationObserver(() => dress());
   function dress() {
+    if (desk) return watch.disconnect();
     headerIcons(); newChatRow(); settingsSheet();
     if (document.querySelector(".phone-new-chat") && document.getElementById("new-chat-btn")?.dataset.phone && document.getElementById("attach-file-btn")?.dataset.phone && document.querySelector(".phone-sheet")) watch.disconnect();
   }

@@ -23,6 +23,24 @@
   // The code must not stay in the address: a reload would send it twice.
   if (back || openChat) history.replaceState(null, "", PAGE);
 
+  // ---- a computer -----------------------------------------------------------------------------
+  // A window 900 px wide or more, on a screen that is not a phone's (a phone on its side can be
+  // that wide): the Mac app's layout, with the chat list as a column beside the chat (the panel's
+  // ?mode=tab, Web/studio/src/panel/window-mode.js) and lizard-desk in place of lizard-phone.
+  // The panel picks its layout once, at start: a window that crosses the line starts again.
+  const DESK_W = 900;
+  const wide = () => innerWidth >= DESK_W && Math.min(screen.width, screen.height) >= 600;
+  const desk = wide();
+  document.body.classList.toggle("lizard-desk", desk);
+  document.body.classList.toggle("lizard-phone", !desk);
+  if (desk) history.replaceState(null, "", PAGE + "?mode=tab&sourceWindowId=1");
+  else if (new URLSearchParams(location.search).has("mode")) history.replaceState(null, "", PAGE);
+  let resized = 0;
+  addEventListener("resize", () => {
+    clearTimeout(resized);
+    resized = setTimeout(() => { if (wide() !== desk) location.reload(); }, 500);
+  });
+
   // ---- storage ------------------------------------------------------------------------------
   const STORE = "local";
   let db = null;

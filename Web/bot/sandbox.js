@@ -30,7 +30,7 @@
       const p = projects.find((p) => (p.workspaceId || p.workspace_id) === w.id);
       const vols = p ? list(await call("GET", `/api/projects/${p.id}/volumes`).catch(() => []), "volumes") : [];
       const v = vols.find((v) => v.name === VOLUME);
-      const score = v ? 1 + Number(v.usedBytes || v.used_bytes || 0) : 0;
+      const score = v ? 1 + Number(v.lastUsedBytes || v.usedBytes || 0) : 0;
       if (!best || score > best.score) best = { w, p, score };
     }
     if (best) globalThis.__botHomeId = best.w.id;

@@ -241,31 +241,9 @@
   };
   try { push.endpoint = (await currentSubscription())?.endpoint || null; } catch (_) {}
 
-  // ---- the sandbox the Mac app made ---------------------------------------------------------
-  // Lizard Studio's cloud.js finds the workspace and project by name but not their sandbox, and a
-  // second sandbox can't take the volume the first one holds. Before it makes one, this looks
-  // for a sandbox in any "Lizard Bot" project of the account (running first, then the newest)
-  // and starts the page again with it.
-  // Not "crashed": cloud.js gives up on a sandbox that will not resume, and must not get it back.
-  const ALIVE = ["running", "resuming", "pausing", "paused"];
-  async function findSandbox(call) {
-    const list = (v, k) => (Array.isArray(v) ? v : v?.[k] || []);
-    const workspaces = list(await call("GET", "/api/workspaces"), "workspaces").filter((w) => w.name === "Lizard Bot");
-    const projects = list(await call("GET", "/api/projects"), "projects")
-      .filter((p) => p.name === "Lizard Bot" && workspaces.some((w) => w.id === (p.workspaceId || p.workspace_id)));
-    const found = [];
-    for (const p of projects) {
-      const boxes = list(await call("GET", `/api/projects/${p.id}/sandboxes`).catch(() => []), "sandboxes");
-      for (const sb of boxes) if (ALIVE.includes(sb.status)) found.push({ sb, p, w: workspaces.find((w) => w.id === (p.workspaceId || p.workspace_id)) });
-    }
-    found.sort((a, b) => (b.sb.status === "running") - (a.sb.status === "running") || String(b.sb.createdAt).localeCompare(String(a.sb.createdAt)));
-    return found[0] || null;
-  }
+  // ---- the sandbox the Mac app made: /bot/sandbox.js ----------------------------------------
   async function adopt(pick) {
-    const state = (await new Promise((r) => chrome.storage.local.get("studioCloud", r)))?.studioCloud || {};
-    await new Promise((r) => chrome.storage.local.set({ studioCloud: { ...state, mode: "cloud",
-      workspaceId: pick.w?.id, workspaceSlug: pick.w?.slug, projectId: pick.p.id, projectSlug: pick.p.slug,
-      sandboxId: pick.sb.id, size: pick.sb.size || state.size || "medium", bridgeKey: undefined, host: undefined, error: undefined } }, r));
+    await window.__botSandbox.adopt(pick);
     // storage.set writes on; give IndexedDB its moment before the page starts again.
     await writeLocal({}, []);
     location.replace(PAGE);
@@ -282,17 +260,11 @@
     s.onerror = () => reject(new Error("Could not load " + src));
     document.body.appendChild(s);
   });
-  for (const src of ["/bot/shim.js", "/bot/config.js", "/pwa/config.js", "../cloud.js", "../prefs-sync.js", "../session-runtime.js", "/bot/worker.js", "/pwa/phone.js", "/pwa/search.js", "startup.js"]) {
+  for (const src of ["/bot/shim.js", "/bot/config.js", "/pwa/config.js", "../cloud.js", "../prefs-sync.js", "../session-runtime.js", "/bot/worker.js", "/bot/sandbox.js", "/pwa/phone.js", "/pwa/search.js", "startup.js"]) {
     await load(src);
   }
 
-  const cloud = globalThis.__STUDIO_CLOUD__;
-  const image = cloud.image;
-  cloud.image = async (api) => {
-    const pick = await findSandbox(api).catch(() => null);
-    if (pick) { await adopt(pick); return new Promise(() => {}); }
-    return image(api);
-  };
+  window.__botSandbox.guard(async () => { await writeLocal({}, []); location.replace(PAGE); });
 
   // Back from Lizard's sign-in: hand the address to cloud.js as its sign-in tab's, wait for the
   // sign-in to land, take the Mac app's sandbox if there is one, and start again signed in.
@@ -309,7 +281,7 @@
     try { localStorage.removeItem(RESCUE); } catch (_) {}
     if (signed) {
       const state = (await new Promise((r) => chrome.storage.local.get("studioCloud", r)))?.studioCloud || {};
-      const pick = state.sandboxId ? null : await findSandbox(bearer(signed.accessToken)).catch(() => null);
+      const pick = state.sandboxId ? null : await window.__botSandbox.find(bearer(signed.accessToken)).catch(() => null);
       if (pick) await adopt(pick);
       else { await writeLocal({}, []); location.replace(PAGE); }
     }

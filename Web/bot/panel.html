@@ -6,8 +6,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <link rel="stylesheet" href="startup.css" />
     <link rel="stylesheet" href="/bot/bot.css" />
+    <link rel="stylesheet" href="/pwa/phone.css" />
   </head>
-  <body class="lizard-bot">
+  <!-- lizard-desk: the web app's layout on a computer (Web/pwa/phone.css and phone.js), as
+       ChatGPT on the web: the chat list as a column, search, the file viewer. -->
+  <body class="lizard-bot lizard-desk">
     <div id="panel-startup" class="panel-startup" role="status" aria-live="polite">
       <span class="panel-startup-title">Lizard Bot</span>
       <span id="panel-startup-message">Opening chats…</span>
@@ -16,15 +19,20 @@
     <main class="views">
       <section id="view-chat" class="view"></section>
     </main>
-    <!-- Lizard Studio's panel (this folder, synced from lizard-build/lizard-studio) with its
-         worker scripts in the same page: chrome.* from /bot/shim.js, the cloud set up for
-         Lizard Bot by /bot/config.js, the worker by /bot/worker.js. -->
+    <!-- The site Web/pwa/build.sh --mac puts together: Lizard Studio's panel (synced from
+         lizard-build/lizard-studio, with build.sh's changes) and its worker scripts in the same
+         page: chrome.* from /bot/shim.js, the cloud set up for Lizard Bot by /bot/config.js, the
+         worker by /bot/worker.js; then the web app's computer layout and search (/pwa/). -->
     <script src="/bot/shim.js"></script>
     <script src="/bot/config.js"></script>
     <script src="../cloud.js"></script>
     <script src="../prefs-sync.js"></script>
     <script src="../session-runtime.js"></script>
     <script src="/bot/worker.js"></script>
+    <script src="/bot/sandbox.js"></script>
+    <script src="/bot/mac.js"></script>
+    <script src="/pwa/phone.js"></script>
+    <script src="/pwa/search.js"></script>
     <script src="startup.js"></script>
   </body>
 </html>

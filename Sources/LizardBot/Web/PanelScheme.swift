@@ -1,9 +1,10 @@
 import Foundation
 import WebKit
 
-/// Serves the panel at lizard-bot://app/: Web/bot/panel.html as src/panel/panel.html (the
-/// address Studio's scripts expect), Web/bot/* at /bot/, and Lizard Studio's files from
-/// Web/studio/. Read from the app's Resources, or LIZARD_BOT_WEB (a checkout's Web folder).
+/// Serves the panel at lizard-bot://app/: the site Web/pwa/build.sh --mac put together
+/// (Web/bot/panel.html as src/panel/panel.html, the address Studio's scripts expect; /bot/,
+/// /pwa/ and Lizard Studio's files). Read from the app's Resources/Web, or LIZARD_BOT_WEB (a
+/// site that build.sh --mac made from a checkout).
 final class PanelScheme: NSObject, WKURLSchemeHandler {
     static let scheme = "lizard-bot"
     /// As Lizard Studio opens in a Chrome tab (window-mode.js): the chat list stays open on the left.
@@ -17,14 +18,11 @@ final class PanelScheme: NSObject, WKURLSchemeHandler {
     private static let types: [String: String] = [
         "html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf-8", "css": "text/css; charset=utf-8",
         "png": "image/png", "svg": "image/svg+xml", "woff2": "font/woff2", "json": "application/json", "ico": "image/x-icon",
+        "webp": "image/webp", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "mp4": "video/mp4", "mp3": "audio/mpeg",
     ]
 
     func file(for path: String) -> URL? {
-        let relative: String
-        if path == "/src/panel/panel.html" { relative = "bot/panel.html" }
-        else if path.hasPrefix("/bot/") { relative = String(path.dropFirst()) }
-        else { relative = "studio" + path }
-        let url = root.appendingPathComponent(relative).standardizedFileURL
+        let url = root.appendingPathComponent(String(path.drop(while: { $0 == "/" }))).standardizedFileURL
         // Nothing outside Web/.
         guard url.path.hasPrefix(root.standardizedFileURL.path + "/") else { return nil }
         return url

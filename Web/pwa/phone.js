@@ -527,8 +527,16 @@
   // chat.js). A stable sort, so chats with the same time keep the panel's order.
   // One row per Claude session: a past chat whose session is open in a tab, or listed twice (the
   // host's list of chats can add one before the open tab has saved its session), shows once.
+  // An open tab still called "New chat" (another app's chat, open here before its name came)
+  // takes the name of the past chat it hides.
   window.__botChatOrder = (rows) => {
     const seen = new Set(rows.filter((r) => r.open && r.chat?.sessionId).map((r) => r.chat.sessionId));
+    const names = new Map(rows.filter((r) => !r.open && r.item?.sessionId && r.item.title).map((r) => [r.item.sessionId, r.item.title]));
+    for (const r of rows) {
+      const name = r.open && !r.chat?.titleEdited && (!r.chat?.title || r.chat.title === "New chat") && names.get(r.chat?.sessionId);
+      // The chat itself too: the panel names an unnamed chat after the next prompt sent from here.
+      if (name) { r.title = name; r.chat.title = name; }
+    }
     const out = rows.filter((r) => {
       const id = !r.open && r.item?.sessionId;
       if (!id) return true;

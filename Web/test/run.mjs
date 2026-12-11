@@ -6,7 +6,7 @@
 //   node Web/test/run.mjs [scenario] [--out dir] [--host path/to/lizard-bot-host] [--chrome 9333]
 //
 // Chrome: any Chrome with --remote-debugging-port (CI starts one; see Web/test/README.md).
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, statSync } from "node:fs";
 import { join, extname, resolve, dirname } from "node:path";
@@ -25,15 +25,14 @@ mkdirSync(OUT, { recursive: true });
 
 // ---- the page's files ---------------------------------------------------------------------
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".json": "application/json" };
-function fileFor(path) {
-  if (path === "/src/panel/panel.html") return join(ROOT, "Web/bot/panel.html");
-  if (path.startsWith("/bot/")) return join(ROOT, "Web", path);
-  return join(ROOT, "Web/studio", path);
-}
+// The Mac app's site, as scripts/bundle.sh puts it in the app (Web/pwa/build.sh --mac).
+const SITE = join(mkdtempSync(join(tmpdir(), "lizard-bot-mac-site-")), "site");
+execFileSync(join(ROOT, "Web/pwa/build.sh"), [SITE, "--mac"], { stdio: "inherit" });
+const fileFor = (path) => join(SITE, path);
 const server = createServer((req, res) => {
   const path = decodeURIComponent(new URL(req.url, "http://x").pathname);
   const file = fileFor(path);
-  if (!file.startsWith(join(ROOT, "Web")) || !existsSync(file) || statSync(file).isDirectory()) { res.writeHead(404); res.end(); return; }
+  if (!file.startsWith(SITE + "/") || !existsSync(file) || statSync(file).isDirectory()) { res.writeHead(404); res.end(); return; }
   res.writeHead(200, { "Content-Type": TYPES[extname(file)] || "application/octet-stream", "Cache-Control": "no-store" });
   res.end(readFileSync(file));
 });

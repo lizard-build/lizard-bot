@@ -231,15 +231,18 @@ async function step(name, fn, ms = 90000) {
 }
 const opened = `document.getElementById("panel-startup")?.hidden && !!document.querySelector("textarea")`;
 
-// The Mac app's panel (Web/bot/panel.html with mock.mjs's bridge, as run.mjs serves it) in a
+// The Mac app's panel (build.sh --mac's site with mock.mjs's bridge, as run.mjs serves it) in a
 // second tab, on the same host: for "together".
 async function macPanel() {
   const { nativeMock, lizardMock } = await import("./mock.mjs");
   const MAC_PORT = 18802;
+  // The Mac app's site, as scripts/bundle.sh puts it in the app.
+  const MAC_SITE = join(tmp, "mac-site");
+  execFileSync(join(ROOT, "Web/pwa/build.sh"), [MAC_SITE, "--mac"], { stdio: "inherit" });
   const macServer = createServer((req, res) => {
     const path = decodeURIComponent(new URL(req.url, "http://x").pathname);
-    const file = path === "/src/panel/panel.html" ? join(ROOT, "Web/bot/panel.html") : path.startsWith("/bot/") ? join(ROOT, "Web", path) : join(ROOT, "Web/studio", path);
-    if (!file.startsWith(join(ROOT, "Web")) || !existsSync(file) || statSync(file).isDirectory()) { res.writeHead(404); res.end(); return; }
+    const file = join(MAC_SITE, path);
+    if (!file.startsWith(MAC_SITE + "/") || !existsSync(file) || statSync(file).isDirectory()) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { "Content-Type": TYPES[extname(file)] || "application/octet-stream", "Cache-Control": "no-store" });
     res.end(readFileSync(file));
   });
@@ -814,14 +817,18 @@ const scenarios = {
       return await mac.evaluate(`[...document.querySelectorAll(".chat-menu-row-title")].map((e) => e.textContent).join(" | ")`);
     });
     await step("the Mac opens it and goes on; the phone's idle claude gives way", async () => {
-      await mac.evaluate(`[...document.querySelectorAll(".chat-menu-item")].find((e) => e.textContent.includes("please run it")).click()`);
+      // A tab the Mac already has for the phone's chat (the host's own chat) needs no second
+      // claude; a past chat opened anew does, and the phone's idle one gives way.
+      const shared = await mac.evaluate(`(() => { const row = [...document.querySelectorAll(".chat-menu-item")].find((e) => e.textContent.includes("please run it")); row.click(); return row.classList.contains("is-open"); })()`);
       await sleep(1500);
       await mac.evaluate(`document.querySelector("textarea").focus()`);
       await mac.type("hello from the Mac");
       await mac.key("Enter");
       await mac.waitFor(`document.body.innerText.includes("You said: hello from the Mac")`, 20000);
       await mac.screenshot("mac-goes-on");
+      if (await mac.evaluate(`!document.querySelector(".chat-menu-item.active")?.textContent.includes("please run it")`)) throw new Error("the chat lost its name");
       const log = readFileSync(join(state, "host.log"), "utf8");
+      if (shared) return "the Mac had the phone's chat open: one claude, the same chat";
       if (!/ gives .* to /.test(log)) throw new Error("two claudes on one conversation");
       return log.split("\n").find((l) => / gives .* to /.test(l)).replace(/^\d+ /, "");
     });

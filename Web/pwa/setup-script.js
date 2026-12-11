@@ -1,8 +1,9 @@
 "use strict";
-// The script that sets the host up in the sandbox, for the web app: CloudSetup.setupScript
-// (Sources/StudioCore/CloudSetup.swift) in JavaScript. Keep the two in step. The one change: the
-// web app has no version of its own, so it asks for the newest release, and like the Mac app's
-// script it never replaces a newer host (the Mac app and the phone share this host).
+// The script that sets the host up in the sandbox, for the site (the Mac app's window and the
+// phone; /bot/config.js uses it on both). It began as CloudSetup.setupScript
+// (Sources/StudioCore/CloudSetup.swift), which only Swift tests and old app versions still use.
+// The site has no version of its own, so it asks for the newest release, and it never replaces a
+// newer host (the Mac app and the phone share this host).
 (function () {
   const RELEASES = "https://github.com/lizard-build/lizard-bot/releases";
   const PORT = 8790;
@@ -56,6 +57,13 @@ if [ ! -x "$B/bin/lizard-bot-host" ] || { older "$have" "$want" && ! busy; }; th
   mv "$B/bin/lizard-bot-host.new" "$B/bin/lizard-bot-host"
   echo "$want" > "$B/bin/.version"
   pkill -f "[l]izard-bot-host serve" || true
+fi
+# Claude Code, where the image has none (desktop-camoufox): the native build in ~/.local, which
+# lives on the volume, so the next sandbox has it too. npm's when that installer can't run.
+export PATH="$HOME/.local/bin:$PATH"
+if ! command -v claude >/dev/null 2>&1; then
+  curl -fsSL -m 120 https://claude.ai/install.sh 2>/dev/null | bash >>"$B/state/claude-install.log" 2>&1 \
+    || npm install -g @anthropic-ai/claude-code >>"$B/state/claude-install.log" 2>&1 || true
 fi
 [ -s "$B/state/key" ] || (umask 077; head -c 24 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\\n' > "$B/state/key")
 node -e 'const fs=require("fs"),f=process.argv[1];let j={};try{j=JSON.parse(fs.readFileSync(f,"utf8"))}catch{}

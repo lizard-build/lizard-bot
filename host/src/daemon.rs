@@ -188,6 +188,8 @@ struct Hub {
     rewinds: HashMap<String, (u64, u64, Value)>,
     /// The bundled lizard skill's folder (--plugin-dir), when it could be written.
     skill_dir: Option<PathBuf>,
+    /// The cloud browser's --mcp-config entry, where the sandbox has Camoufox (cloud_browser.rs).
+    cloud_browser: Option<Value>,
     /// When each chat's last turn ended, kept across host restarts (chats.json) for cloudHello.
     last_results: serde_json::Map<String, Value>,
     next_ctrl: u64,
@@ -230,6 +232,7 @@ pub async fn serve(opts: Options) -> Result<()> {
         }
     }
     let skill_dir = crate::briefing::install_skill(&opts.state);
+    let cloud_browser = crate::cloud_browser::start(&opts.state);
     let uploads_dir = opts.state.join("incoming");
     // Codex chats reach the Mac and the browser through the same relay as claude's.
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("lizard-bot-host"));
@@ -286,6 +289,7 @@ pub async fn serve(opts: Options) -> Result<()> {
         live: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
         recent_claudes: Default::default(),
         skill_dir,
+        cloud_browser,
         last_results,
         next_ctrl: 1,
         auth: None,
@@ -924,7 +928,9 @@ impl Hub {
             "env": { "LIZARD_BOT_RELAY_TOKEN": self.relay_token },
         });
         // The relay token rides in this file, so it is owner-only and never on argv.
-        let config = json!({ "mcpServers": { "mac": server("mac"), "browser": server("browser") } });
+        let mut servers = json!({ "mac": server("mac"), "browser": server("browser") });
+        if let Some(cb) = &self.cloud_browser { servers["camoufox"] = cb.clone(); }
+        let config = json!({ "mcpServers": servers });
         if let Err(e) = write_private(&mcp_path, config.to_string().as_bytes()) {
             log!("mcp config for {id}: {e}");
         }
@@ -944,8 +950,9 @@ impl Hub {
         if let Ok(dir) = crate::cloud_files::make_stash_dir() { args.extend(["--add-dir".into(), dir.to_string_lossy().into_owned()]); }
         if let Some(dir) = &self.skill_dir { args.extend(["--plugin-dir".into(), dir.to_string_lossy().into_owned()]); }
         args.extend(["--mcp-config".into(), mcp_path.to_string_lossy().into_owned()]);
-        if let Some(tools) = crate::briefing::allowed_tools(&s.mode) { args.extend(["--allowedTools".into(), tools]); }
-        args.extend(["--append-system-prompt".into(), crate::briefing::system_prompt(self.skill_dir.is_some())]);
+        let cloud = self.cloud_browser.is_some();
+        if let Some(tools) = crate::briefing::allowed_tools(&s.mode, cloud) { args.extend(["--allowedTools".into(), tools]); }
+        args.extend(["--append-system-prompt".into(), crate::briefing::system_prompt(self.skill_dir.is_some(), cloud)]);
 
         let mut cmd = Command::new("claude");
         cmd.args(&args).current_dir(crate::cloud_files::real_path(&s.cwd));

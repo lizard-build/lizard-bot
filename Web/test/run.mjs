@@ -101,6 +101,8 @@ if (live) {
     get: () => cloud, set: (v) => { cloud = { ...v, volume: "bot-test" }; } });
 })();`;
 }
+// "move": the sandbox comes from an older image.
+if (scenario === "move") pageScript = `window.__mockTemplate = "claude";\n` + pageScript;
 // "inapp": the steps the real app runs (in-app.mjs), here in Chrome.
 if (scenario === "inapp") {
   const file = join(tmp, "inapp.js");

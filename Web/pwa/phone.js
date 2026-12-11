@@ -675,8 +675,9 @@
 
   // chat.js builds the panel after load: dress it once its parts are there.
   const watch = new MutationObserver(() => dress());
-  // On a computer the list's top reads as ChatGPT's: the name, then "New chat" and "Search chats"
-  // as rows (the panel's + and search.js's window), then the chats.
+  // On a computer the list's top reads as ChatGPT's: the name with search (search.js's window)
+  // and close on its right, then the workspace's routines and apps (desk-lists.js), "New chat"
+  // as a row (the panel's +), then the chats.
   const SEARCH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
   function deskNav() {
     const head = document.querySelector(".chat-menu-head");
@@ -695,7 +696,6 @@
       nav.appendChild(b);
     };
     item(ICON.compose, "New chat", () => document.getElementById("new-chat-btn")?.click());
-    item(SEARCH, "Search chats", () => window.__botSearch?.open());
     head.after(nav);
     // Close the list (the button on its top right, or Ctrl/⌘ ⇧ S, as ChatGPT); the chat's top
     // bar then has open and new chat on its left. Remembered in this browser.
@@ -703,13 +703,17 @@
       const b = document.createElement("button");
       b.type = "button";
       b.className = "desk-side-btn " + cls;
-      b.title = cls === "desk-new" ? "New chat" : "Toggle the chat list (Ctrl ⇧ S)";
-      b.setAttribute("aria-label", cls === "desk-new" ? "New chat" : "Toggle the chat list");
-      b.innerHTML = cls === "desk-new" ? ICON.compose : SIDE;
-      b.addEventListener("click", cls === "desk-new" ? () => document.getElementById("new-chat-btn")?.click() : () => collapse(!document.body.classList.contains("desk-collapsed")));
+      const [title, label, icon, run] = {
+        "desk-new": ["New chat", "New chat", ICON.compose, () => document.getElementById("new-chat-btn")?.click()],
+        "desk-search": ["Search chats and files", "Search chats and files", SEARCH, () => window.__botSearch?.open()],
+      }[cls] || ["Toggle the chat list (Ctrl ⇧ S)", "Toggle the chat list", SIDE, () => collapse(!document.body.classList.contains("desk-collapsed"))];
+      b.title = title;
+      b.setAttribute("aria-label", label);
+      b.innerHTML = icon;
+      b.addEventListener("click", run);
       return b;
     };
-    head.appendChild(side("desk-close"));
+    head.append(side("desk-search"), side("desk-close"));
     const bar = document.querySelector(".chat-subbar");
     if (bar) bar.prepend(side("desk-open"), side("desk-new"));
     return true;

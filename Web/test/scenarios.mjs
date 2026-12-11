@@ -13,6 +13,84 @@ export default {
       return await evaluate(`(document.querySelector("textarea.settings-editor, .settings textarea, textarea[spellcheck=false]") || {}).value ?? "no editor"`);
     });
   },
+  // Settings → Sandbox → Proxy: a wrong URL is refused with Lizard's reason, a right one is set on
+  // the running sandbox (shown back without its password) and kept for the next sandbox.
+  async proxy({ step, evaluate, waitFor, screenshot, sleep }) {
+    const input = `document.querySelector(".bot-proxy-input")`;
+    const enter = (v) => evaluate(`(() => { const i = ${input}; i.value = ${JSON.stringify(v)}; i.dispatchEvent(new Event("change")); })()`);
+    await step("the Sandbox section has a Proxy field", async () => {
+      await waitFor(`document.getElementById("panel-startup")?.hidden`, 20000);
+      await sleep(2500);
+      await evaluate(`document.getElementById("settings-btn").click()`);
+      await sleep(600);
+      // The tab with the Sandbox section.
+      for (const name of await evaluate(`[...document.querySelectorAll(".settings-nav button, .settings-tabs button, [role=tab]")].map((b) => b.textContent.trim())`)) {
+        await evaluate(`[...document.querySelectorAll(".settings-nav button, .settings-tabs button, [role=tab]")].find((b) => b.textContent.trim() === ${JSON.stringify(name)}).click()`);
+        await sleep(300);
+        if (await evaluate(`!!${input}`)) break;
+      }
+      await waitFor(`!!${input}`, 5000);
+      await screenshot("proxy-empty");
+      return await evaluate(`${input}.closest(".settings-section").querySelector(".settings-section-title").textContent`);
+    });
+    await step("a URL without a port is refused with Lizard's reason", async () => {
+      await enter("http://user:pw@proxy.example.com");
+      await waitFor(`document.querySelector(".bot-proxy-note").textContent.startsWith("Not saved")`, 5000);
+      return await evaluate(`document.querySelector(".bot-proxy-note").textContent`);
+    });
+    await step("a proxy is set on the sandbox and shown without its password", async () => {
+      await enter("http://user:secret@proxy.example.com:8080");
+      await waitFor(`${input}.value === "http://user@proxy.example.com:8080"`, 5000);
+      await screenshot("proxy-set");
+      if (!(await evaluate(`window.__lizardCalls.includes("PUT /api/sandboxes/test-box/proxy")`))) throw new Error("no PUT");
+      const kept = await evaluate(`new Promise((r) => chrome.storage.local.get("lizardBotProxy", (v) => r(v.lizardBotProxy)))`);
+      if (kept !== "http://user:secret@proxy.example.com:8080") throw new Error("kept " + kept);
+      return "kept for the next sandbox";
+    });
+    await step("a new sandbox gets the template, a workspace key and the proxy", async () => {
+      const body = await evaluate(`globalThis.__STUDIO_CLOUD__.image(async () => ["desktop-camoufox", "lizard-bot"]).then((b) => JSON.stringify(b))`);
+      if (body !== JSON.stringify({ template: "desktop-camoufox", sessionKeyScope: "workspace", proxy: "http://user:secret@proxy.example.com:8080" })) throw new Error(body);
+      return body;
+    });
+    await step("empty turns it off", async () => {
+      await enter("");
+      await waitFor(`window.__lizardCalls.includes("DELETE /api/sandboxes/test-box/proxy")`, 5000);
+      await waitFor(`document.querySelector(".bot-proxy-note").textContent.startsWith("No proxy")`, 5000);
+      return "off";
+    });
+  },
+  // The list's top: search left of close, then the Lizard Bot workspace's routines and apps
+  // (only that workspace's), then New chat.
+  async desklists({ step, evaluate, waitFor, screenshot, sleep }) {
+    await step("search sits left of the close button", async () => {
+      await waitFor(`document.getElementById("panel-startup")?.hidden && !!document.querySelector(".chat-menu-head .desk-search")`, 20000);
+      const order = await evaluate(`[...document.querySelector(".chat-menu-head").children].filter((e) => getComputedStyle(e).display !== "none").map((e) => e.className.split(" ").pop())`);
+      if (order.slice(-2).join() !== "desk-search,desk-close") throw new Error(order.join());
+      await evaluate(`document.querySelector(".desk-search").click()`);
+      await waitFor(`!!document.querySelector(".phone-search") && !document.querySelector(".phone-search").hidden`, 5000);
+      await evaluate(`document.querySelector(".phone-search-close").click()`);
+      return order.join(" ");
+    });
+    await step("routines and apps above New chat", async () => {
+      await waitFor(`document.querySelectorAll(".desk-list-item").length === 2`, 20000);
+      await sleep(300);
+      await screenshot("desk-lists");
+      const nav = await evaluate(`[...document.querySelectorAll(".desk-nav .desk-list-label, .desk-nav .desk-list-title, .desk-nav > .desk-nav-item span")].map((e) => e.textContent).join("|")`);
+      if (nav !== "Routines|Morning digest|Apps|todo-app|New chat") throw new Error(nav);
+      const sub = await evaluate(`[...document.querySelectorAll(".desk-list-sub")].map((e) => e.textContent).join("|")`);
+      if (!sub.startsWith("daily 9:00")) throw new Error(sub);
+      return nav + " / " + sub;
+    });
+  },
+  // A sandbox from another image moves to desktop-camoufox once no chat runs: deleted, and the
+  // app forgets it (cloud.js then makes the new one on the same volume).
+  async move({ step, waitFor, evaluate }) {
+    await step("the old sandbox is deleted and forgotten", async () => {
+      await waitFor(`sessionStorage.getItem("__moved") === "1"`, 40000);
+      await waitFor(`(() => { try { return !JSON.parse(sessionStorage.getItem("__bot_local")).studioCloud.sandboxId; } catch (_) { return false; } })()`, 15000);
+      return "moved";
+    });
+  },
   // A look at the chat list and every settings section, signed in (pictures for a person to check).
   async tour({ step, evaluate, waitFor, screenshot, sleep }) {
     await step("chat list", async () => {

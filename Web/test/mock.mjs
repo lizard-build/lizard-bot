@@ -16,11 +16,35 @@ export function lizardMock(hostPort) {
 (() => {
   const realFetch = window.fetch.bind(window);
   const json = (v, status = 200) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
+  // Every call to Lizard, for the tests to check (method and path).
+  const calls = window.__lizardCalls = [];
+  let proxy = null;
   window.fetch = async (url, opts) => {
     const u = new URL(String(url), location.href);
     if (u.host !== "lizard.build") return realFetch(url, opts);
-    const p = u.pathname;
-    if (p === "/api/sandboxes/test-box") return json({ id: "test-box", status: "running", exposedPorts: [{ port: 8790 }], accessToken: "t" });
+    const p = u.pathname, method = (opts?.method || "GET").toUpperCase();
+    calls.push(method + " " + p);
+    if (p === "/api/sandboxes/test-box/proxy") {
+      if (method === "PUT") {
+        const v = JSON.parse(opts.body).proxy;
+        if (!v.includes("://") || !/:[0-9]+$/.test(v)) return json({ code: "INVALID_PROXY", error: "proxy URL needs a port" }, 400);
+        proxy = v.replace(/:[^:@/]*@/, "@");
+      } else proxy = null;
+      return json({ id: "test-box", proxy });
+    }
+    // The Lizard Bot workspace: one project with a routine, and an app's project.
+    if (p === "/api/projects") return json([
+      { id: "p1", slug: "lizard-bot", name: "Lizard Bot", workspaceId: "w1", workspaceSlug: "lizard-bot" },
+      { id: "p2", slug: "todo-app", name: "todo-app", workspaceId: "w1", workspaceSlug: "lizard-bot" },
+      { id: "p9", slug: "other", name: "other", workspaceId: "w9", workspaceSlug: "elsewhere" }]);
+    if (p === "/api/sandbox-schedules") return json({ schedules: u.searchParams.get("projectId") === "p1" ? [
+      { id: "s1", name: "Morning digest", every: null, cron: "0 9 * * *", timezone: "Europe/Istanbul", prompt: "Summarize my inbox", enabled: true, lastRunAt: "2026-12-11T06:00:00Z", lastStatus: "succeeded", createdAt: "2026-12-10T00:00:00Z" }] : [] });
+    if (p.startsWith("/api/projects/p") && p.endsWith("/services")) return json({ addons: [], apps: p.includes("p2") ? [{ id: "a1", name: "todo-app", domain: "todo-app-x1.onlizard.com", status: "running" }] : p.includes("p9") ? [{ id: "a9", name: "not-mine", domain: "x.onlizard.com", status: "running" }] : [] });
+    // run.mjs move: a sandbox from an older image (window.__mockTemplate), which moves once.
+    if (p === "/api/sandbox-templates") return json(["base", "claude", "desktop-camoufox"]);
+    if (p === "/api/sandboxes/test-box" && method === "DELETE") { sessionStorage.setItem("__moved", "1"); return json({ ok: true }); }
+    if (p === "/api/sandboxes/test-box") return json({ id: "test-box", status: "running", exposedPorts: [{ port: 8790 }], accessToken: "t",
+      template: sessionStorage.getItem("__moved") ? "desktop-camoufox" : window.__mockTemplate || "desktop-camoufox", proxy });
     if (p === "/api/sandboxes/limits") return json({ tier: "enterprise", limits: null });
     if (p === "/api/billing/subscription") return json({ plan: "enterprise", status: "active" });
     if (p === "/api/auth/me") return json({ id: "u1", username: "yura-build" });

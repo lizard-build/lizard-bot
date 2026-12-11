@@ -72,11 +72,23 @@ The user may approve or refuse each action on the Mac; a refusal is final for th
 When the Mac is not connected those tools fail at once: continue with what you can do here and say what you could not. \
 Only /workspace (and ~/.claude, ~/.config, ~/.ssh) survive if this sandbox is replaced; keep projects in /workspace.";
 
+const CLOUD_BROWSER: &str = "The mcp__camoufox__* tools drive a browser in this sandbox: Camoufox, a Firefox that hides automation, on the sandbox's desktop. It goes out through the sandbox's proxy when the user set one, and it works whether or not the Mac is on. \
+Use it for ordinary web work: reading pages, searching, filling forms, sites that block bots. Use Chrome on the Mac (mcp__browser__*) only when the task needs the user's own sign-ins there or the user asks for their Chrome. \
+navigate, click, type and the other actions answer with the page's snapshot, whose elements carry refs (ref=e12): pass ref to click, type, hover and select; take a new snapshot when a ref no longer works. Its profile keeps sign-ins and cookies between chats.";
+
+/// What the agent builds on Lizard goes in the user's Lizard Bot workspace, where the app lists it
+/// (Web/pwa/desk-lists.js: Routines and Apps). Part of every chat's system prompt, so a user
+/// can't lose it by editing CLAUDE.md.
+const LIZARD_WORK: &str = include_str!("hints/lizard-work.txt");
+
 const SANDBOX: &str = include_str!("hints/sandbox.txt");
 const A2UI: &str = include_str!("hints/a2ui.txt");
 
-pub fn system_prompt(with_skill: bool) -> String {
-    let mut parts = vec![MAC_AND_BROWSER];
+pub fn system_prompt(with_skill: bool, cloud_browser: bool) -> String {
+    let mut parts = vec![MAC_AND_BROWSER, LIZARD_WORK];
+    if cloud_browser {
+        parts.push(CLOUD_BROWSER);
+    }
     if with_skill {
         parts.push(SANDBOX);
     }
@@ -108,10 +120,15 @@ pub fn install_skill(state: &Path) -> Option<PathBuf> {
 
 /// The browser reads pre-allowed where claude would otherwise not ask at all (dontAsk would
 /// deny them); in modes that ask, every browser tool goes through the user's permission.
-pub fn allowed_tools(mode: &str) -> Option<String> {
+pub fn allowed_tools(mode: &str, cloud_browser: bool) -> Option<String> {
     const READS: [&str; 4] = ["browser_info", "browser_dom", "browser_screenshot", "browser_snapshot"];
-    matches!(mode, "bypassPermissions" | "dontAsk" | "auto")
-        .then(|| READS.iter().map(|n| format!("mcp__browser__{n}")).collect::<Vec<_>>().join(","))
+    matches!(mode, "bypassPermissions" | "dontAsk" | "auto").then(|| {
+        let mut tools: Vec<String> = READS.iter().map(|n| format!("mcp__browser__{n}")).collect();
+        if cloud_browser {
+            tools.extend(crate::cloud_browser::READS.iter().map(|n| format!("mcp__camoufox__{n}")));
+        }
+        tools.join(",")
+    })
 }
 
 #[cfg(test)]
@@ -133,11 +150,13 @@ mod tests {
 
     #[test]
     fn briefing_and_tools() {
-        let p = system_prompt(true);
-        assert!(p.contains("mcp__mac__") && p.contains("Lizard Sandboxes") && p.contains("A2UI"));
-        assert!(!system_prompt(false).contains("Lizard Sandboxes"));
-        assert!(allowed_tools("default").is_none());
-        assert_eq!(allowed_tools("auto").unwrap().split(',').count(), 4);
+        let p = system_prompt(true, false);
+        assert!(!p.contains("mcp__camoufox__") && system_prompt(false, true).contains("mcp__camoufox__"));
+        assert!(p.contains("mcp__mac__") && p.contains("Lizard Sandboxes") && p.contains("A2UI") && p.contains("--schedule-name"));
+        assert!(!system_prompt(false, false).contains("Lizard Sandboxes"));
+        assert!(allowed_tools("default", true).is_none());
+        assert_eq!(allowed_tools("auto", false).unwrap().split(',').count(), 4);
+        assert_eq!(allowed_tools("auto", true).unwrap().split(',').count(), 6);
     }
 
     #[test]

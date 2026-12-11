@@ -29,6 +29,15 @@ PANEL_JS="$OUT/src/panel/chat.js"
 grep -q '^  function chatMenuEntries() {$' "$PANEL_JS" || { echo "build.sh: chatMenuEntries() not found in chat.js" >&2; exit 1; }
 sedi 's/^  function chatMenuEntries() {$/  function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; } function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
 
+# A cloud chat whose claude ended while no turn ran (the host restarted for an update, the bridge
+# dropped, or the same chat opened on another device took it over) is not broken: it starts again
+# when the tab shows or on the next prompt. Studio showed "Claude Code couldn't connect" in every
+# such chat; keep that card for a claude that ends in the middle of a turn.
+EXIT_LINE='          if (chat.suppressExitNote || chat.sessionFailure || msg.quiet) {'
+grep -qF "$EXIT_LINE" "$PANEL_JS" || { echo "build.sh: the exit card's condition not found in chat.js" >&2; exit 1; }
+sedi 's/^          if (chat.suppressExitNote || chat.sessionFailure || msg.quiet) {$/          if (chat.suppressExitNote || chat.sessionFailure || msg.quiet || (msg.where === "cloud" \&\& !chat.turnRunning)) {/' "$PANEL_JS"
+grep -qF '|| msg.quiet || (msg.where === "cloud" && !chat.turnRunning)) {' "$PANEL_JS" || { echo "build.sh: the exit card patch did not apply" >&2; exit 1; }
+
 # A tab in the background runs its timers once a minute (Chrome's intensive throttling), so
 # cloud.js's "no answer for 45 s" fired on a connection that was fine and dropped it again and
 # again while the tab was away. Count pings that got no answer instead: four in a row is gone.

@@ -254,15 +254,28 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
     return URL.createObjectURL(blob);
   }
   async function playMedia(path, size, type, body, token) {
+    // In the middle of the viewer: a ring that fills, the share in it, what loads and how much.
     const note = document.createElement("div");
     note.className = "phone-viewer-progress";
     const what = type.startsWith("audio") ? "sound" : type.startsWith("image") ? "picture" : "video";
-    const say = (f) => { note.textContent = `Loading ${what}… ${Math.round(f * 100)}%`; };
+    const R = 26, C = 2 * Math.PI * R;
+    note.innerHTML = `<div class="pv-ring"><svg viewBox="0 0 64 64" aria-hidden="true"><circle class="pv-track" cx="32" cy="32" r="${R}"/>` +
+      `<circle class="pv-fill" cx="32" cy="32" r="${R}" stroke-dasharray="${C}" stroke-dashoffset="${C}"/></svg><span class="pv-pct">0%</span></div>` +
+      `<div class="pv-label">Loading ${what}</div><div class="pv-size"></div>`;
+    const fill = note.querySelector(".pv-fill"), pct = note.querySelector(".pv-pct"), sizeText = note.querySelector(".pv-size");
+    const mb = (n) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0);
+    const say = (f) => {
+      fill.setAttribute("stroke-dashoffset", String(C * (1 - f)));
+      pct.textContent = Math.round(f * 100) + "%";
+      sizeText.textContent = `${mb(size * f)} of ${mb(size)} MB`;
+    };
     say(0);
+    body.classList.add("progress");
     body.appendChild(note);
     const url = await fetchBlob(path, size, type, token, say);
     viewer._url = url;
     note.remove();
+    body.classList.remove("progress");
     if (type.startsWith("image")) {
       const img = document.createElement("img");
       img.alt = path.split("/").pop();

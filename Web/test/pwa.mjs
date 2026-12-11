@@ -63,7 +63,7 @@ writeFileSync(join(home, ".claude/projects/-workspace-demo-app/0b7e3c1a-past.jso
   JSON.stringify({ type: "user", cwd: join(work, "demo-app"), sessionId: "0b7e3c1a-past", message: { role: "user", content: "Old chat from the Mac" } }) + "\n");
 // A key of this run's own: a tab left open by an earlier run can't join this host.
 const KEY = "test-key-" + Math.random().toString(36).slice(2, 10);
-// A one-second video on the "sandbox", for the viewer's player.
+// A one-second 1920x1080 video on the "sandbox", for the viewer's player: bigger than any viewer.
 const FILM = readFileSync(join(ROOT, "Web/test/fixtures/tiny.mp4")).toString("base64");
 writeFileSync(join(state, "key"), KEY);
 const host = spawn(HOST_BIN, ["serve", "--port", String(HOST_PORT), "--state", state], {
@@ -381,6 +381,31 @@ const scenarios = {
       await evaluate(`(() => { const i = document.querySelector(".chat-menu-rename-input"); i.value = "Renamed on the computer"; i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); })()`);
       await waitFor(`[...document.querySelectorAll(".chat-menu-row-title")].some((t) => t.textContent === "Renamed on the computer")`, 3000);
       return JSON.stringify(m);
+    });
+    await step("a video fits the viewer whole, in its middle; the loading ring sits in the middle", async () => {
+      await evaluate(`(() => { const m = document.querySelector(".chat-messages:not(.hidden)");
+        const row = document.createElement("div"); row.className = "msg msg-assistant test-path";
+        row.innerHTML = "<p>The file is at <code>/workspace/out/film.mp4</code>.</p>";
+        m.appendChild(row); })()`);
+      await waitFor(`!!document.querySelector(".test-path code.phone-path")`, 3000);
+      await evaluate(`document.querySelector(".test-path code.phone-path").click()`);
+      await waitFor(`document.querySelector(".phone-viewer:not([hidden]) video")?.readyState >= 1`, 15000);
+      // The film is 1920x1080, far bigger than the window: it must fit whole, at its own shape.
+      await sleep(300);
+      const fit = await evaluate(`(() => { const b = document.querySelector(".phone-viewer-body").getBoundingClientRect(), v = document.querySelector(".phone-viewer video").getBoundingClientRect(), w = document.querySelector(".phone-viewer").getBoundingClientRect();
+        return { inside: v.left >= b.left - 1 && v.right <= b.right + 1 && v.top >= b.top - 1 && v.bottom <= b.bottom + 1 && w.right <= innerWidth && w.left >= 0,
+          mid: Math.round((v.left + v.right) / 2 - (b.left + b.right) / 2), ratio: +(v.width / v.height).toFixed(2), video: [Math.round(v.width), Math.round(v.height)], body: [Math.round(b.width), Math.round(b.height)] }; })()`);
+      await screenshot("desk-video");
+      // The loading ring, as playMedia draws it, in the same viewer.
+      await evaluate(`(() => { const body = document.querySelector(".phone-viewer-body"); body.textContent = ""; body.className = "phone-viewer-body progress";
+        body.innerHTML = '<div class="phone-viewer-progress"><div class="pv-ring"><svg viewBox="0 0 64 64"><circle class="pv-track" cx="32" cy="32" r="26"/><circle class="pv-fill" cx="32" cy="32" r="26" stroke-dasharray="163" stroke-dashoffset="85"/></svg><span class="pv-pct">48%</span></div><div class="pv-label">Loading video</div><div class="pv-size">16 of 34 MB</div></div>'; })()`);
+      const ring = await evaluate(`(() => { const b = document.querySelector(".phone-viewer-body").getBoundingClientRect(), n = document.querySelector(".phone-viewer-progress").getBoundingClientRect();
+        return { dx: Math.round((n.left + n.right) / 2 - (b.left + b.right) / 2), dy: Math.round((n.top + n.bottom) / 2 - (b.top + b.bottom) / 2) }; })()`);
+      await screenshot("desk-loading");
+      await evaluate(`document.querySelector(".phone-viewer-back").click()`);
+      await evaluate(`document.querySelector(".test-path")?.remove()`);
+      if (!fit.inside || Math.abs(fit.mid) > 2 || Math.abs(fit.ratio - 16 / 9) > 0.03 || Math.abs(ring.dx) > 2 || Math.abs(ring.dy) > 2) throw new Error(JSON.stringify({ fit, ring }));
+      return JSON.stringify({ fit, ring });
     });
     await step("the model says Default, not Default (recommended)", async () => {
       await evaluate(`(() => { const b = document.getElementById("model-btn"); const s = document.createElement("span"); s.className = "t-rec"; s.textContent = "Default (recommended)"; b.appendChild(s); })()`);

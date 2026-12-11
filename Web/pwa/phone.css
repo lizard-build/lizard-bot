@@ -1378,3 +1378,10 @@ body.lizard-desk.chat-menu-docked .chat-subbar { gap: 4px; padding-left: 10px; }
 /* On a computer the pill sits at the top of the chat column, beside the title. */
 .lizard-desk .phone-status { top: 9px; left: calc(50% + var(--desk-side, 130px)); font-size: 13px; height: 32px; }
 body.lizard-desk.desk-collapsed .phone-status { --desk-side: 0px; }
+
+/* Editing a sent message (a click on it) puts a textarea in the bubble. The bubble is as wide as
+   its text and the textarea as wide as the bubble, so it fell back to a textarea's own 20
+   columns and the text ran down a narrow strip: while editing, the bubble takes its full width. */
+.lizard-phone .msg-user .bubble.editing { width: 82%; }
+.lizard-desk .msg-user .bubble.editing { width: 75%; }
+.lizard-desk .msg-edit { line-height: 1.5; }

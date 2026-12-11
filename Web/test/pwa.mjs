@@ -337,6 +337,15 @@ const scenarios = {
       if (after.cover || !after.chat) throw new Error("after: " + JSON.stringify(after));
       return "while away " + JSON.stringify(during);
     }, 300000);
+    await step("editing a sent message keeps the bubble wide", async () => {
+      await evaluate(`[...document.querySelectorAll(".chat-messages:not(.hidden) .msg-user .bubble.editable")].pop().click()`);
+      await waitFor(`!!document.querySelector(".chat-messages:not(.hidden) .msg-edit")`, 5000);
+      const w = await evaluate(`Math.round(document.querySelector(".chat-messages:not(.hidden) .msg-edit").closest(".bubble").getBoundingClientRect().width)`);
+      await screenshot("desk-editing");
+      await evaluate(`document.querySelector(".chat-messages:not(.hidden) .msg-edit").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+      if (w < 500) throw new Error("editing bubble is " + w + " px");
+      return w + " px";
+    });
     await step("one row per session in the chat list", async () => {
       const n = await evaluate(`window.__botChatOrder([
         { open: true, chat: { sessionId: "s1" }, ts: 5 }, { open: false, item: { sessionId: "s1" }, ts: 4 },

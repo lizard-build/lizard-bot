@@ -8,16 +8,36 @@
   // Not "crashed": cloud.js gives up on a sandbox that will not resume, and must not get it back.
   const ALIVE = ["running", "resuming", "pausing", "paused"];
   const list = (v, k) => (Array.isArray(v) ? v : v?.[k] || []);
-  // The account's one "Lizard Bot" workspace: the oldest one it owns. Every app (the Mac app, each
-  // browser, each phone) must land in the same one, or each gets its own volume and its own chats.
-  // The API gives no ownerId, so cloud.js's "named Lizard Bot and mine" never matched and it made
-  // a new workspace whenever an app started without one saved (build.sh points it here instead).
+  // The account's one "Lizard Bot" workspace. Every app (the Mac app, each browser, each phone)
+  // must land in the same one, or each gets its own volume and its own chats. The API gives no
+  // ownerId, so cloud.js's "named Lizard Bot and mine" never matched and it made a new workspace
+  // whenever an app started without one saved (build.sh points it at home() instead).
+  // home(): the one pick() chose on this page, else the oldest owned (cloud.js, synchronous).
+  const owned = (workspaces) => workspaces.filter((w) => w.name === "Lizard Bot" && (!w.role || w.role === "owner"))
+    .sort((a, b) => Number(a.createdAt) - Number(b.createdAt) || String(a.id).localeCompare(String(b.id)));
   function home(workspaces) {
-    return workspaces.filter((w) => w.name === "Lizard Bot" && (!w.role || w.role === "owner"))
-      .sort((a, b) => Number(a.createdAt) - Number(b.createdAt) || String(a.id).localeCompare(String(b.id)))[0] || null;
+    const all = owned(workspaces);
+    return all.find((w) => w.id === globalThis.__botHomeId) || all[0] || null;
+  }
+  // pick(): the one whose "Lizard Bot" project holds the chats' volume (the biggest in use when
+  // there are more), else the oldest. Returns { w, p } and remembers it for home().
+  async function pick(call) {
+    const all = owned(list(await call("GET", "/api/workspaces"), "workspaces"));
+    const projects = list(await call("GET", "/api/projects"), "projects").filter((p) => p.name === "Lizard Bot");
+    const VOLUME = globalThis.__STUDIO_CLOUD__?.volume || "bot-data";
+    let best = null;
+    for (const w of all) {
+      const p = projects.find((p) => (p.workspaceId || p.workspace_id) === w.id);
+      const vols = p ? list(await call("GET", `/api/projects/${p.id}/volumes`).catch(() => []), "volumes") : [];
+      const v = vols.find((v) => v.name === VOLUME);
+      const score = v ? 1 + Number(v.usedBytes || v.used_bytes || 0) : 0;
+      if (!best || score > best.score) best = { w, p, score };
+    }
+    if (best) globalThis.__botHomeId = best.w.id;
+    return best;
   }
   async function find(call) {
-    const w = home(list(await call("GET", "/api/workspaces"), "workspaces"));
+    const w = (await pick(call))?.w;
     const workspaces = w ? [w] : [];
     const projects = list(await call("GET", "/api/projects"), "projects")
       .filter((p) => p.name === "Lizard Bot" && workspaces.some((w) => w.id === (p.workspaceId || p.workspace_id)));
@@ -32,14 +52,11 @@
   // An app that saved another workspace (made before home() existed) moves to the home one, with
   // its sandbox when it runs, else cloud.js makes one there. Returns the new studioCloud or null.
   async function pin(call, state) {
-    if (!state?.workspaceId) return null;
-    const w = home(list(await call("GET", "/api/workspaces"), "workspaces"));
-    if (!w || w.id === state.workspaceId) return null;
-    const pick = await find(call);
-    const p = pick?.p || list(await call("GET", "/api/projects"), "projects")
-      .find((p) => p.name === "Lizard Bot" && (p.workspaceId || p.workspace_id) === w.id);
-    return { ...state, workspaceId: w.id, workspaceSlug: w.slug, projectId: p?.id, projectSlug: p?.slug,
-      volumeId: undefined, sandboxId: pick?.sb.id, size: pick?.sb.size || state.size,
+    const h = await pick(call);
+    if (!h || !state?.workspaceId || h.w.id === state.workspaceId) return null;
+    const found = await find(call);
+    return { ...state, workspaceId: h.w.id, workspaceSlug: h.w.slug, projectId: h.p?.id, projectSlug: h.p?.slug,
+      volumeId: undefined, sandboxId: found?.sb.id, size: found?.sb.size || state.size,
       bridgeKey: undefined, host: undefined, hostVersion: undefined, error: undefined };
   }
   // Saves the pick as cloud.js's sandbox; the caller starts the page again.
@@ -60,5 +77,5 @@
       return image(api);
     };
   }
-  globalThis.__botSandbox = { home, find, pin, adopt, guard };
+  globalThis.__botSandbox = { home, pick, find, pin, adopt, guard };
 })();

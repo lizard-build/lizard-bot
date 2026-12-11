@@ -290,7 +290,7 @@
   });
   await load("/bot/sandbox.js");
   const token = local.studioCloudAuth?.accessToken;
-  if (token && local.studioCloud) try {
+  if (token) try {
     const moved = await window.__botSandbox.pin(bearer(token), local.studioCloud);
     if (moved) {
       console.info("[Lizard Bot] moving to the account's Lizard Bot workspace", local.studioCloud.workspaceId, "->", moved.workspaceId);

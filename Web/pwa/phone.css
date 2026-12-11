@@ -1216,3 +1216,124 @@ body.lizard-desk.chat-menu-docked .view { --chat-menu-w: 280px; }
 .lizard-desk .phone-search-list { top: 126px; padding-bottom: 16px; }
 .lizard-desk .phone-search-row { cursor: pointer; }
 .lizard-desk .phone-search-row:hover { background: rgba(255, 255, 255, 0.05); }
+
+/* ---- the chat list, on a phone and a computer -------------------------------------------------
+   One list, newest first (phone.js's order mixes open and past chats), so the panel's
+   "Active" / "History" headings would repeat down it. */
+.lizard-bot .chat-menu-group { display: none; }
+
+/* ---- a computer, as ChatGPT on the web --------------------------------------------------------
+   Its greys: the list on #181818, the chat on #212121, bubbles and the composer on #303030. */
+body.lizard-desk {
+  --bg-primary: #212121;
+  --bg-secondary: #181818;
+  --phone-bubble: #303030;
+}
+.lizard-desk .chat-shell,
+.lizard-desk .chat-stack,
+.lizard-desk .chat-messages { background: #212121; }
+.lizard-desk .chat-menu-track,
+.lizard-desk .chat-menu,
+.lizard-desk .chat-menu-panel { background: #181818; }
+body.lizard-desk.chat-menu-docked .chat-shell.pushed { box-shadow: none; border-left: 1px solid rgba(255, 255, 255, 0.05); }
+body.lizard-desk.chat-menu-docked .view { --chat-menu-w: 260px; }
+
+/* The list's top: the name, then New chat and Search chats as rows. */
+.lizard-desk .chat-menu-head { padding: 14px 18px 12px; }
+.lizard-desk .chat-menu-title { font-size: 17px; font-weight: 600; }
+.lizard-desk .chat-menu-head #new-chat-btn,
+.lizard-desk .chat-menu-head .phone-search-btn,
+.lizard-desk .chat-menu-search { display: none; }
+.desk-nav { display: flex; flex-direction: column; padding: 0 8px 14px; }
+.desk-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--text-primary);
+  font: 400 14px var(--font-family);
+  text-align: left;
+  cursor: pointer;
+}
+.desk-nav-item:hover { background: rgba(255, 255, 255, 0.06); }
+.desk-nav-item svg { width: 18px; height: 18px; flex: 0 0 auto; }
+.lizard-desk .chat-menu-list { padding: 0 8px; }
+.lizard-desk .chat-menu-list::before {
+  content: "Chats";
+  display: block;
+  padding: 6px 10px 6px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+/* A row is its title: no bookmark, no time, a dot only for a chat that runs, waits or has news
+   (at the end, as ChatGPT's). Rename and delete show under the mouse. */
+.lizard-desk .chat-menu-item {
+  min-height: 36px;
+  padding: 0 10px;
+  gap: 6px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+.lizard-desk .chat-menu-item:hover { background: rgba(255, 255, 255, 0.06); }
+.lizard-desk .chat-menu-item.active,
+.lizard-desk .chat-menu-item.active:hover { background: rgba(255, 255, 255, 0.1); }
+.lizard-desk .chat-menu-item .chat-menu-row-title { font-weight: 400; color: var(--text-primary); }
+.lizard-desk .chat-menu-item .chat-menu-bookmark,
+.lizard-desk .chat-menu-item .chat-menu-time { display: none !important; }
+.lizard-desk .chat-menu-item .chat-menu-dot { order: 5; }
+.lizard-desk .chat-menu-item:not(.dot-wait):not(.dot-run):not(.dot-unseen) .chat-menu-dot { display: none; }
+.lizard-desk .chat-menu-item .chat-menu-rename,
+.lizard-desk .chat-menu-item .chat-menu-del { order: 6; }
+.lizard-desk .chat-menu-foot { border-top: 0; padding: 8px; }
+
+/* The chat's top bar: its title on the left, as ChatGPT's (the panel hides its tab bar beside a
+   docked list; here it shows the open chat's tab alone, as a title). */
+body.lizard-desk.chat-menu-docked .chat-subbar {
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+  padding: 0 16px;
+  background: #212121;
+  box-shadow: none;
+  border: 0;
+}
+.lizard-desk .chat-subbar .subbar-actions { display: none; }
+.lizard-desk .chat-tabs { justify-content: flex-start; overflow: hidden; }
+.lizard-desk .chat-tabs-ind,
+.lizard-desk .chat-tab:not(.active),
+.lizard-desk .chat-tab .tab-place,
+.lizard-desk .chat-tab .tab-close,
+.lizard-desk .chat-tab .tab-dot { display: none; }
+.lizard-desk .chat-tab.active {
+  max-width: 100%;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 500;
+}
+.lizard-desk .chat-tab.active:hover { background: rgba(255, 255, 255, 0.06); }
+.lizard-desk .chat-tab.active::before,
+.lizard-desk .chat-tab.active::after { display: none; }
+
+/* Messages: ChatGPT's 16 px text on 28 px lines. */
+.lizard-desk .chat-messages { padding-top: 12px; gap: 24px; }
+.lizard-desk .md,
+.lizard-desk .msg-user .bubble { font-size: 16px; line-height: 1.75; }
+.lizard-desk .msg-user .bubble { line-height: 1.5; padding: 10px 18px; border-radius: 24px; }
+/* The composer: one round #303030 box, no rim. */
+.lizard-desk .composer { background: #212121; }
+.lizard-desk .composer-box {
+  border: 0;
+  border-radius: 28px;
+  background: #303030;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.04), 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+.lizard-desk .composer-input { font-size: 16px; padding: 14px 10px 4px; }
+.lizard-desk .chat-menu-list .chat-menu-item .chat-menu-row-title { font-size: 14px; font-weight: 400; color: var(--text-primary); }
+.lizard-desk .chat-menu-foot .chat-menu-foot-btn { font-size: 14px; border-radius: 10px; }

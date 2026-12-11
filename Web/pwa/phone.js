@@ -605,8 +605,32 @@
 
   // chat.js builds the panel after load: dress it once its parts are there.
   const watch = new MutationObserver(() => dress());
+  // On a computer the list's top reads as ChatGPT's: the name, then "New chat" and "Search chats"
+  // as rows (the panel's + and search.js's window), then the chats.
+  const SEARCH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
+  function deskNav() {
+    const head = document.querySelector(".chat-menu-head");
+    if (!head) return false;
+    const title = head.querySelector(".chat-menu-title");
+    if (title && title.textContent !== "Lizard Bot") title.textContent = "Lizard Bot";
+    if (document.querySelector(".desk-nav")) return true;
+    const nav = document.createElement("div");
+    nav.className = "desk-nav";
+    const item = (icon, label, run) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "desk-nav-item";
+      b.innerHTML = icon + "<span>" + label + "</span>";
+      b.addEventListener("click", run);
+      nav.appendChild(b);
+    };
+    item(ICON.compose, "New chat", () => document.getElementById("new-chat-btn")?.click());
+    item(SEARCH, "Search chats", () => window.__botSearch?.open());
+    head.after(nav);
+    return true;
+  }
   function dress() {
-    if (desk) return watch.disconnect();
+    if (desk) { if (deskNav()) watch.disconnect(); return; }
     headerIcons(); newChatRow(); settingsSheet();
     if (document.querySelector(".phone-new-chat") && document.getElementById("new-chat-btn")?.dataset.phone && document.getElementById("attach-file-btn")?.dataset.phone && document.querySelector(".phone-sheet")) watch.disconnect();
   }

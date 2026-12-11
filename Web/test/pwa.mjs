@@ -311,11 +311,13 @@ const scenarios = {
         const box = document.querySelector(".composer-box").getBoundingClientRect();
         const bubble = [...document.querySelectorAll(".chat-messages:not(.hidden) .msg-user .bubble")].pop().getBoundingClientRect();
         const reply = [...document.querySelectorAll(".chat-messages:not(.hidden) .msg-assistant")].pop().getBoundingClientRect();
-        return { phone: document.body.classList.contains("lizard-phone"), menu: Math.round(menu.width), box: Math.round(box.width),
+        return { groups: [...document.querySelectorAll(".chat-menu-group")].filter((g) => g.offsetParent).length,
+          nav: [...document.querySelectorAll(".desk-nav-item")].map((b) => b.textContent).join("/"),
+          phone: document.body.classList.contains("lizard-phone"), menu: Math.round(menu.width), box: Math.round(box.width),
           mid: Math.round((box.left + box.right) / 2 - (menu.right + innerWidth) / 2), bubbleRight: Math.round(box.right - bubble.right),
           replyLeft: Math.round(reply.left - box.left), bubbleW: Math.round(bubble.width) };
       })()`);
-      if (m.phone || m.menu < 200 || m.box > 800 || Math.abs(m.mid) > 2 || m.bubbleRight > 2 || Math.abs(m.replyLeft) > 2 || m.bubbleW > 400) throw new Error(JSON.stringify(m));
+      if (m.groups || m.nav !== "New chat/Search chats" || m.phone || m.menu < 200 || m.box > 800 || Math.abs(m.mid) > 2 || m.bubbleRight > 2 || Math.abs(m.replyLeft) > 2 || m.bubbleW > 400) throw new Error(JSON.stringify(m));
       return JSON.stringify(m);
     });
     await step("search opens as a window over the page; Escape closes it", async () => {

@@ -180,3 +180,22 @@
     if (!chat || !mounted) return;
     onHostMessage({ type: "sharedPrompt", message: { type: "backgroundPrompt", id: msg.id, text: String(msg.text || ""), images: Array.isArray(msg.images) ? msg.images : [] } });
   };
+
+  // Delete in a chat's menu (Web/pwa/phone.js): the whole conversation goes, whatever copies of
+  // it this app holds (an open chat, past entries) and in every app (the host's chat list). It
+  // used to close the open chat, then look for the one new past row to forget; with the same
+  // conversation saved as both, no new row showed and the chat stayed.
+  globalThis.__botDeleteChat = (id) => {
+    const chat = chats.get(id);
+    const item = chat ? null : history.find((h) => h.id === id);
+    if (!chat && !item) return false;
+    const sid = chat ? resumableSessionId(chat) || chat.sessionId : item.sessionId;
+    const same = (x) => x.id === id || (sid && x.sessionId === sid);
+    for (const c of [...chats.values()]) if (same(c)) closeChat(c.id);
+    history = history.filter((h) => !same(h));
+    if (sid) globalThis.__botForget?.({ sessionId: sid });
+    renderTabs();
+    savePrefs();
+    renderChatMenuList();
+    return true;
+  };

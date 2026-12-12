@@ -585,7 +585,12 @@
     rowMenu = null;
   }
   function deleteRow(row) {
+    // The conversation as a whole (Web/pwa/chat-sync.inc.js): an open chat by its id, a past one
+    // by its bookmark's.
+    const id = row.dataset.chatId || row.querySelector("[data-bookmark-for]")?.dataset.bookmarkFor;
+    if (id && globalThis.__botDeleteChat?.(id)) return;
     const list = row.parentElement;
+    if (!list) return;
     const past = () => [...list.querySelectorAll(".chat-menu-item:not(.is-open)")];
     const titleOf = (r) => r.querySelector(".chat-menu-row-title")?.textContent;
     const title = titleOf(row);
@@ -620,8 +625,13 @@
       b.addEventListener("click", (e) => { e.stopPropagation(); closeRowMenu(); run(); });
       list.appendChild(b);
     };
-    item("rename", "Rename", () => row.querySelector(".chat-menu-rename")?.click());
-    item("del", "Delete", () => deleteRow(row), "danger");
+    // The list may have been drawn again since the menu opened (the chat under the pointer
+    // opened, another app moved a chat): act on the row that shows that chat now.
+    const id = row.dataset.chatId || row.querySelector("[data-bookmark-for]")?.dataset.bookmarkFor;
+    const live = () => (id && [...document.querySelectorAll(".chat-menu-item")].find((r) =>
+      r.dataset.chatId === id || r.querySelector("[data-bookmark-for]")?.dataset.bookmarkFor === id)) || row;
+    item("rename", "Rename", () => live().querySelector(".chat-menu-rename")?.click());
+    item("del", "Delete", () => deleteRow(live()), "danger");
     box.addEventListener("click", (e) => { if (e.target === box) closeRowMenu(); });
     box.addEventListener("touchmove", (e) => e.preventDefault(), { passive: false });
     document.body.appendChild(box);
@@ -674,10 +684,22 @@
     e.stopImmediatePropagation();
     e.preventDefault();
   }, true);
+  // A Mac's right click can be a Ctrl-click (and WebKit may still send its click): neither, nor a
+  // click while a chat's menu is open or just after it opened, opens the chat under it.
+  let menuAt = 0;
+  for (const type of ["click", "pointerdown", "mousedown"]) {
+    document.addEventListener(type, (e) => {
+      if (!e.isTrusted || !e.target.closest?.(".chat-menu-item") || e.target.closest?.(".phone-row-menu")) return;
+      if (!(e.ctrlKey || e.button === 2 || rowMenu || Date.now() - menuAt < 700)) return;
+      e.stopImmediatePropagation();
+      if (type !== "pointerdown") e.preventDefault();
+    }, true);
+  }
   // A mouse (and the tests): the right button.
   document.addEventListener("contextmenu", (e) => {
     const row = e.target.closest?.(".chat-menu-item");
     if (!row) return;
+    menuAt = Date.now();
     e.preventDefault();
     if (row.classList.contains("editing")) return;
     openRowMenu(row, desk ? { x: e.clientX, y: e.clientY } : null);

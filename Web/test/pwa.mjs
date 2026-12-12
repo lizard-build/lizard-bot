@@ -448,6 +448,42 @@ const scenarios = {
       await sleep(800);
       return await screenshot("desk-back");
     });
+    await step("Delete in a chat's right-click menu removes it, and stays removed; a right click opens nothing", async () => {
+      const titles = `[...document.querySelectorAll(".chat-menu-row-title")].map((t) => t.textContent.trim())`;
+      const active = `document.querySelector(".chat-tab.active")?.dataset.tabId`;
+      const rightClick = async (title, ctrl) => {
+        const at = await evaluate(`(() => { const row = [...document.querySelectorAll(".chat-menu-item")].find((r) => r.textContent.includes(${JSON.stringify(title)}));
+          const r = row.getBoundingClientRect(); return { x: Math.round(r.left + 40), y: Math.round(r.top + r.height / 2) }; })()`);
+        const button = ctrl ? "left" : "right", modifiers = ctrl ? 2 : 0;
+        await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: at.x, y: at.y });
+        await cdp("Input.dispatchMouseEvent", { type: "mousePressed", x: at.x, y: at.y, button, clickCount: 1, modifiers });
+        if (ctrl) await evaluate(`document.elementFromPoint(${at.x}, ${at.y}).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: ${at.x}, clientY: ${at.y}, ctrlKey: true }))`);
+        await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x: at.x, y: at.y, button, clickCount: 1, modifiers });
+        await waitFor(`!!document.querySelector(".phone-row-menu")`, 3000);
+      };
+      const out = [];
+      // As the Mac app had "привет": one conversation saved as an open chat and as a past one.
+      await evaluate(`new Promise((r) => chrome.storage.local.get("rkChatV2", (d) => { const p = d.rkChatV2; const t = p.tabs.find((t) => t.title === "Renamed on the computer");
+        chrome.storage.local.set({ rkChatV2: { ...p, history: [{ id: "saved-twice", title: t.title, where: "cloud", cwd: t.cwd, sessionId: t.sessionId, ts: Date.now() }, ...(p.history || [])] } }, r); }))`);
+      await sleep(800);
+      for (const [title, ctrl] of [["Old chat from the Mac", false], ["Renamed on the computer", true]]) {
+        const before = await evaluate(active);
+        await rightClick(title, ctrl);
+        // The Mac's right click is a Ctrl-click: the chat under it must not open.
+        if (await evaluate(active) !== before) throw new Error(`the right click on "${title}" opened it`);
+        // The list drawn again while the menu is open (as when the Mac's right click opened the
+        // chat): Delete still deletes.
+        await evaluate(`globalThis.__botRenderChats?.()`);
+        await evaluate(`[...document.querySelectorAll(".phone-row-menu-item")].find((b) => b.textContent === "Delete").click()`);
+        await waitFor(`!${titles}.includes(${JSON.stringify(title)})`, 3000)
+          .catch(async () => { throw new Error(`"${title}" still listed: ` + (await evaluate(titles)).join(" | ")); });
+        await sleep(3000);
+        const now = await evaluate(titles);
+        if (now.includes(title)) throw new Error(`"${title}" came back: ` + now.join(" | "));
+        out.push(title);
+      }
+      return "removed " + out.join(", ");
+    });
   },
   async phone() {
     await step("opens signed in and connects", async () => {
@@ -1000,6 +1036,24 @@ const scenarios = {
       await mac.waitFor(`![...document.querySelectorAll(".chat-menu-row-title")].some((e) => e.textContent.includes("please run it"))`, 10000)
         .catch(async () => { await mac.screenshot("mac-not-removed"); throw new Error("still on the Mac: " + (await mac.evaluate(rows)).join(" | ")); });
       return `phone had ${before.length}, Mac now ${(await mac.evaluate(rows)).join(" | ")}`;
+    });
+    await step("a chat deleted on the Mac (right click, Delete) leaves the phone's list", async () => {
+      const title = "a chat for the Mac";
+      await mac.evaluate(`document.getElementById("menu-btn")?.offsetParent && !document.body.classList.contains("chat-menu-open") && document.getElementById("menu-btn").click()`).catch(() => {});
+      await sleep(300);
+      await mac.evaluate(`(() => { const row = [...document.querySelectorAll(".chat-menu-item")].find((r) => r.textContent.includes(${JSON.stringify(title)}));
+        const r = row.getBoundingClientRect(); row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: r.left + 30, clientY: r.top + 10 })); })()`);
+      await mac.waitFor(`!!document.querySelector(".phone-row-menu")`, 3000);
+      await mac.evaluate(`[...document.querySelectorAll(".phone-row-menu-item")].find((b) => b.textContent === "Delete").click()`);
+      await mac.waitFor(`![...document.querySelectorAll(".chat-menu-row-title")].some((e) => e.textContent.includes(${JSON.stringify(title)}))`, 5000);
+      const book = () => { try { return readFileSync(join(state, "chat-book.json"), "utf8"); } catch { return ""; } };
+      const until = Date.now() + 5000;
+      while (!/removed/.test(book()) || book().includes('"removed":{}')) { if (Date.now() > until) throw new Error("the host never heard: " + book()); await sleep(200); }
+      await tap(`document.getElementById("menu-btn")`);
+      await waitFor(`![...document.querySelectorAll(".chat-menu-row-title")].some((e) => e.textContent.includes(${JSON.stringify(title)}))`, 10000)
+        .catch(async () => { throw new Error("still on the phone: " + (await evaluate(rows)).join(" | ")); });
+      await tap(`document.getElementById("menu-btn")`);
+      return book();
     });
     await step("one row per conversation, and the same list on both", async () => {
       await tap(`document.getElementById("menu-btn")`);

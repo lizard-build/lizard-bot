@@ -155,8 +155,25 @@ impl Inner {
             "rewind" => self.rewind(msg),
             "remoteControl" => self.lock().out.send(json!({ "type": "remoteControl", "id": id, "ok": false,
                 "error": "Remote Control is only available in Claude Code chats." })),
-            "authCode" => self.lock().out.send(json!({ "type": "authDone", "id": id, "ok": false,
-                "message": "Complete sign-in on the ChatGPT sign-in page." })),
+            // ChatGPT's sign-in ends on Codex's own page in the sandbox (127.0.0.1:1455), which the
+            // user's browser can't reach: the app pastes that page's address and it is opened here.
+            "authCode" => {
+                let code = string_of(msg, "code").unwrap_or_default();
+                match login_callback(&code) {
+                    Some((port, path)) => {
+                        let me = self.clone();
+                        tokio::spawn(async move {
+                            if let Err(e) = open_local(port, &path).await {
+                                me.lock().out.send(json!({ "type": "authDone", "id": id, "ok": false,
+                                    "message": format!("Couldn't finish the sign-in in the sandbox ({e}). Start it again.") }));
+                            }
+                            // Success: Codex says account/login/completed, which answers the chat.
+                        });
+                    }
+                    None => self.lock().out.send(json!({ "type": "authDone", "id": id, "ok": false,
+                        "message": "Paste the whole address of the page the sign-in ended on (it starts with http://localhost:1455/auth/callback)." })),
+                }
+            }
             "authLogin" => {
                 tokio::spawn(self.clone().start_login(id));
             }
@@ -649,5 +666,48 @@ impl Inner {
             Ok(_) => {}
             Err(e) => log!("codex: prewarm failed: {e}"),
         }
+    }
+}
+
+/// The address ChatGPT's sign-in ended on, when it is Codex's callback in this sandbox: its port
+/// and path. Only the loopback host and the callback path: nothing else is fetched.
+pub(super) fn login_callback(text: &str) -> Option<(u16, String)> {
+    let t = text.trim();
+    let rest = t.strip_prefix("http://")?;
+    let (host, path) = rest.split_once('/')?;
+    let (name, port) = host.rsplit_once(':')?;
+    if !matches!(name, "localhost" | "127.0.0.1") { return None; }
+    let port: u16 = port.parse().ok()?;
+    let path = format!("/{path}");
+    if !path.starts_with("/auth/callback?") || path.contains(char::is_whitespace) { return None; }
+    Some((port, path))
+}
+
+/// GET on 127.0.0.1:port: Codex's login server takes the code from it.
+async fn open_local(port: u16, path: &str) -> Result<(), String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let go = async {
+        let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.map_err(|e| format!("no sign-in waits there: {e}"))?;
+        s.write_all(format!("GET {path} HTTP/1.1\r\nHost: localhost:{port}\r\nConnection: close\r\n\r\n").as_bytes()).await.map_err(|e| e.to_string())?;
+        let mut head = [0u8; 64];
+        let n = s.read(&mut head).await.map_err(|e| e.to_string())?;
+        let line = String::from_utf8_lossy(&head[..n]).to_string();
+        let code = line.split_whitespace().nth(1).unwrap_or("");
+        if code.starts_with('2') || code.starts_with('3') { Ok(()) } else { Err(format!("it answered {code}")) }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(30), go).await.map_err(|_| "no answer".to_string())?
+}
+
+#[cfg(test)]
+mod callback_tests {
+    use super::login_callback;
+    #[test]
+    fn only_codex_callbacks_on_this_machine() {
+        assert_eq!(login_callback(" http://localhost:1455/auth/callback?code=a&state=b "), Some((1455, "/auth/callback?code=a&state=b".into())));
+        assert_eq!(login_callback("http://127.0.0.1:1455/auth/callback?code=a"), Some((1455, "/auth/callback?code=a".into())));
+        assert_eq!(login_callback("http://evil.com:1455/auth/callback?code=a"), None);
+        assert_eq!(login_callback("http://127.0.0.1:1455/admin"), None);
+        assert_eq!(login_callback("https://127.0.0.1:1455/auth/callback?code=a"), None);
+        assert_eq!(login_callback("123456"), None);
     }
 }

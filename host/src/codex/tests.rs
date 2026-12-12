@@ -427,14 +427,14 @@ async fn account_catalog_and_misc() {
 
     h.send(json!({ "type": "authLogin", "id": "x" }));
     let url = h.next("authUrl", ty("authUrl")).await;
-    assert_eq!(url, json!({ "type": "authUrl", "id": "x", "url": "https://auth.example/login" }));
+    assert_eq!(url, json!({ "type": "authUrl", "id": "x", "url": "https://auth.example/login", "paste": true }));
     h.send(json!({ "type": "authCancel", "id": "x" }));
     assert_eq!(h.next("authDone", ty("authDone")).await["message"], "Sign-in cancelled.");
     assert_eq!(h.requests("account/login/cancel", 1).await[0]["params"]["loginId"], "login-1");
     h.send(json!({ "type": "authCancel", "id": "x" }));
     assert_eq!(h.next("authDone", ty("authDone")).await["message"], "No sign-in is in progress.");
     h.send(json!({ "type": "authCode", "id": "x", "code": "123" }));
-    assert_eq!(h.next("authDone", ty("authDone")).await["message"], "Complete sign-in on the ChatGPT sign-in page.");
+    assert!(h.next("authDone", ty("authDone")).await["message"].as_str().unwrap().starts_with("Paste the whole address"));
 
     // A sign-in that finishes on its own clears the usage and tells whoever is open.
     super::app::on_message(&mut h.codex.inner.lock(), json!({ "method": "account/login/completed", "params": { "success": true } }));

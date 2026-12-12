@@ -50,9 +50,13 @@
   globalThis.__botPasteLogin = (chat) => {
     const card = chat.loginCard;
     if (!card) return;
-    card._status.textContent = "Open the sign-in page, click Authorize, then paste the code it shows here. The project's sandboxes keep this login.";
+    card._status.textContent = chat.harness === "codex"
+      ? "Open the sign-in page and sign in. It ends on a page that won't load (localhost:1455): copy that page's address from the address bar and paste it here."
+      : "Open the sign-in page, click Authorize, then paste the code it shows here. The project's sandboxes keep this login.";
     card.querySelector(".login-fallback")?.classList.add("hidden");
     card.querySelector(".login-row")?.classList.remove("hidden");
+    const input = card.querySelector(".login-input");
+    if (input && chat.harness === "codex") input.placeholder = "http://localhost:1455/auth/callback?code=…";
   };
 
 

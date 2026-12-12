@@ -166,7 +166,8 @@ impl Inner {
         match res {
             Ok(r) if text(&r, "type") == Some("chatgpt") && field(&r, "authUrl").is_some() => {
                 st.login_id = field(&r, "loginId").cloned();
-                st.out.send(json!({ "type": "authUrl", "id": id, "url": r["authUrl"] }));
+                // paste: the page it ends on is in the sandbox; the app asks for its address.
+                st.out.send(json!({ "type": "authUrl", "id": id, "url": r["authUrl"], "paste": true }));
             }
             Ok(r) if text(&r, "type") == Some("chatgptDeviceCode") => {
                 st.login_id = field(&r, "loginId").cloned();

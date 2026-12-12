@@ -78,9 +78,11 @@
     const tab = sid && globalThis.__botChatBook?.chats.get(sid)?.tab;
     return tab && !chats.has(tab) ? tab : undefined;
   }
-  // Closes a chat without it landing in the history (its conversation stays listed under the
-  // chat that replaces it, or goes, when it was removed).
+  // Closes a chat here without it landing in the history (its conversation stays listed under
+  // the chat that replaces it, or goes, when it was removed). Here only: the host is not told,
+  // because the chat may be the one running a turn there for another app.
   function botDropTab(chat) {
+    chat.started = false;
     closeChat(chat.id);
     history = history.filter((h) => h.id !== chat.id);
   }
@@ -114,14 +116,16 @@
       else botSwap(chat, tab);
       changed = true;
     }
-    // Two chats here on one conversation that no chat on the host holds: the one on screen stays.
+    // Two chats here on one conversation: the host's stays, else one running a turn, else the
+    // one on screen. Also before the host sends its list (an older host sends none).
     const kept = new Map();
+    const rank = (c) => (book.chats.get(c.sessionId)?.tab === c.id ? 4 : 0) + (botBusy(c) ? 2 : 0) + (c.id === activeId ? 1 : 0);
     for (const id of [...order]) {
       const c = chats.get(id);
       if (!c?.sessionId) continue;
       const k = kept.get(c.sessionId);
       if (!k) { kept.set(c.sessionId, c); continue; }
-      const [stay, go] = (c.id === activeId || botBusy(c)) && !botBusy(k) ? [c, k] : [k, c];
+      const [stay, go] = rank(c) > rank(k) ? [c, k] : [k, c];
       kept.set(c.sessionId, stay);
       if (botBusy(go)) continue;
       if (activeId === go.id) setActive(stay.id);

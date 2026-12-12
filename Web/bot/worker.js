@@ -232,6 +232,8 @@
     applyBook();
   }
   let bookTimer = 0;
+  // Once the panel is up, whatever the host: two chats here on one conversation become one.
+  setTimeout(() => applyBook(), 1500);
   function applyBook() {
     clearTimeout(bookTimer);
     if (!panelUp() || !globalThis.__botApplyChatBook) { bookTimer = setTimeout(applyBook, 500); return; }

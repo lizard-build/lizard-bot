@@ -1003,6 +1003,24 @@ const scenarios = {
       if (phone.join("|") !== macRows.join("|")) throw new Error(`phone ${phone.join(" | ")}; Mac ${macRows.join(" | ")}`);
       return phone.join(" | ");
     });
+    await step("two chats saved on one conversation open as one", async () => {
+      // As the Mac app had them before the host kept the list: the same conversation saved as
+      // two open chats. The page makes them one when it opens, whatever the host sends.
+      const prefs = `new Promise((r) => chrome.storage.local.get("rkChatV2", (d) => r(d.rkChatV2 || {})))`;
+      const sid = await mac.evaluate(`${prefs}.then((p) => (p.tabs || []).find((t) => t.sessionId)?.sessionId)`);
+      if (!sid) throw new Error("no chat with a conversation on the Mac");
+      await mac.evaluate(`${prefs}.then((p) => { const t = p.tabs.find((t) => t.sessionId === ${JSON.stringify(sid)});
+        return new Promise((r) => chrome.storage.local.set({ rkChatV2: { ...p, tabs: [...p.tabs, { ...t, id: "copy-of-" + t.id }] } }, r)); })`);
+      await mac.evaluate(`location.reload()`).catch(() => {});
+      await sleep(1500);
+      await mac.waitFor(`document.getElementById("panel-startup")?.hidden && !!document.querySelector("textarea")`, 20000);
+      const count = `${prefs}.then((p) => (p.tabs || []).filter((t) => t.sessionId === ${JSON.stringify(sid)}).length)`;
+      await mac.waitFor(`${count}.then((n) => n === 1)`, 10000)
+        .catch(async () => { throw new Error((await mac.evaluate(count)) + " chats on one conversation"); });
+      const list = (await mac.evaluate(rows)).filter((t) => t !== "New chat");
+      if (new Set(list).size !== list.length) throw new Error("listed twice: " + list.join(" | "));
+      return list.join(" | ");
+    });
     await mac.close();
   },
   async chat() {

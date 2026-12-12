@@ -383,6 +383,25 @@
       document.addEventListener("visibilitychange", () => { if (document.hidden) location.reload(); });
     });
   }
+
+  // ---- the Mac app: a new build of the site -------------------------------------------------
+  // Its window has no service worker, so it kept the page it opened with until the app quit (and
+  // with it, old fixes). It asks for the build every 5 minutes and loads a new one when the
+  // window is off screen, or after 10 minutes without a key or a click while no turn runs; never
+  // with words in the composer.
+  if (mac) {
+    const buildNow = () => fetch("/pwa/build.txt", { cache: "no-store" }).then((r) => (r.ok ? r.text() : "")).then((t) => t.trim()).catch(() => "");
+    let loaded = "", lastInput = Date.now();
+    buildNow().then((t) => { loaded = t; });
+    for (const ev of ["keydown", "pointerdown", "wheel"]) addEventListener(ev, () => { lastInput = Date.now(); }, true);
+    const quiet = () => !document.getElementById("composer-input")?.value.trim()
+      && (macHidden || (Date.now() - lastInput > 10 * 60 * 1000 && !(globalThis.__botRunning > 0)));
+    setInterval(async () => {
+      if (!loaded || !quiet()) return;
+      const now = await buildNow();
+      if (now && now !== loaded && quiet()) location.reload();
+    }, 5 * 60 * 1000);
+  }
 })().catch((e) => {
   console.error("[Lizard Bot]", e);
   const msg = document.getElementById("panel-startup-message");

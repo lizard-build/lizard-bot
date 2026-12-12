@@ -47,6 +47,7 @@
     const asks = new Map();
     port.onMessage.addListener((msg) => {
       if (msg?.type === "cloudSessions") { nameTabs(msg.sessions); noteChatTimes(msg.sessions, msg.reqId === "live"); }
+      if (msg?.type === "chatList") quietly("chat list", () => takeChatList(msg));
       if (msg?.type === "permission" && String(msg.toolName || "").startsWith("mcp__mac__")) {
         asks.set(msg.requestId, { tool: msg.toolName, input: msg.input || {} });
       } else if (msg?.type === "permissionCancel") {
@@ -58,6 +59,7 @@
       }
     });
     const post = port.postMessage.bind(port);
+    hostPost = post;
     // Claude's sign-in (/login, and the card a dead token brings up) on the project's Agents page
     // instead of inside the sandbox: Lizard runs `claude setup-token`, keeps the login with the
     // project, and /api/studio/agent-env gives it to this sandbox (CLAUDE_CODE_OAUTH_TOKEN, read
@@ -178,11 +180,63 @@
     }
     if (!changed) return;
     quietly("chat list", () => globalThis.__botRenderChats?.());
+    saveTimes();
+  }
+  function saveTimes() {
     clearTimeout(timesSave);
     timesSave = setTimeout(() => {
       const newest = [...chatTimes].sort((a, b) => b[1] - a[1]).slice(0, 1000);
       chrome.storage.local.set({ [TIMES_KEY]: Object.fromEntries(newest) });
     }, 1000);
+  }
+
+  // ---- the host's chat list (host/src/chat_book.rs, the chatList frame) ----------------------
+  // One list for every app: the whole of it when this app connects, then each line that changes.
+  // __botApplyChatBook (Web/pwa/chat-sync.inc.js) makes the panel's tabs and history match it.
+  // A name given or a chat removed here goes to the host, and again on each connect until the
+  // host's list has it (it may have been sent while the connection was down).
+  const book = globalThis.__botChatBook = { chats: new Map(), removed: new Set() };
+  let hostPost = null;
+  const outbox = new Map();
+  const sendHost = (msg) => {
+    outbox.set(msg.type + ":" + msg.sessionId, msg);
+    try { hostPost?.(msg); } catch (_) {}
+  };
+  globalThis.__botRenamed = (target) => {
+    if (target?.sessionId && target.titleEdited && target.title) sendHost({ type: "chatRename", sessionId: target.sessionId, title: target.title });
+  };
+  globalThis.__botForget = (item) => {
+    if (item?.sessionId) sendHost({ type: "chatRemove", sessionId: item.sessionId });
+  };
+  function takeChatList(msg) {
+    if (!msg.delta) for (const e of book.chats.values()) delete e.tab;
+    let moved = false;
+    for (const e of Array.isArray(msg.chats) ? msg.chats : []) {
+      if (typeof e?.sessionId !== "string" || !e.sessionId) continue;
+      book.chats.set(e.sessionId, e);
+      book.removed.delete(e.sessionId);
+      const t = Number(e.updatedAt);
+      if (t > 0 && !(chatTimes.get(e.sessionId) >= t)) { chatTimes.set(e.sessionId, t); moved = true; }
+    }
+    for (const sid of Array.isArray(msg.removed) ? msg.removed : []) {
+      if (typeof sid !== "string") continue;
+      book.removed.add(sid);
+      book.chats.delete(sid);
+    }
+    for (const [key, m] of outbox) {
+      const done = m.type === "chatRemove" ? book.removed.has(m.sessionId) : book.chats.get(m.sessionId)?.title === m.title;
+      if (done) outbox.delete(key);
+      else if (!msg.delta) { try { hostPost?.(m); } catch (_) {} }
+    }
+    if (moved) saveTimes();
+    applyBook();
+  }
+  let bookTimer = 0;
+  function applyBook() {
+    clearTimeout(bookTimer);
+    if (!panelUp() || !globalThis.__botApplyChatBook) { bookTimer = setTimeout(applyBook, 500); return; }
+    quietly("chat list", () => globalThis.__botApplyChatBook());
+    quietly("chat list", () => globalThis.__botRenderChats?.());
   }
 
   // A chat started in another app on the same host (the phone, the Mac) opens here as a tab when
@@ -206,7 +260,7 @@
     setTimeout(apply, 10000);
   }
   const sessions = createStudioSessions({ chrome, prefsStore, createBrowser: createBotBrowser, resultStatus,
-    activity(count) { running = count; publishActivity(); } });
+    activity(count) { running = globalThis.__botRunning = count; publishActivity(); } });
 
   chrome.runtime.onConnect.addListener((port) => {
     if (sessions.connect(port)) return;

@@ -537,8 +537,16 @@
       // The chat itself too: the panel names an unnamed chat after the next prompt sent from here.
       if (name) { r.title = name; r.chat.title = name; }
     }
+    // Two open chats on one conversation (until __botApplyChatBook makes them one): the one on
+    // screen is listed.
+    const openRow = new Map();
+    for (const r of rows) {
+      const sid = r.open && r.chat?.sessionId;
+      if (sid && (!openRow.has(sid) || r.chat.messagesEl?.classList.contains("hidden") === false)) openRow.set(sid, r);
+    }
     const out = rows.filter((r) => {
-      const id = !r.open && r.item?.sessionId;
+      if (r.open) return !r.chat?.sessionId || openRow.get(r.chat.sessionId) === r;
+      const id = r.item?.sessionId;
       if (!id) return true;
       if (seen.has(id)) return false;
       seen.add(id);

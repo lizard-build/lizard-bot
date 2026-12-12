@@ -40,6 +40,20 @@ at=$(grep -an '^  function chatMenuEntries() {$' "$PANEL_JS" | cut -d: -f1)
 { head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/chat-sync.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
 sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => renderChatMenuList(); function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; } function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
 
+# One chat list in every app (Web/pwa/chat-sync.inc.js, host/src/chat_book.rs): a chat reopened
+# from the list opens under the host's chat for that conversation (or the one open here already);
+# a name given and a chat removed here go to the host (Web/bot/worker.js).
+for line in '  function reopenFromHistory(item) {' '    target.titleEdited = true;' '        history = history.filter((h) => h !== entry.item);' '    const chat = createChat({ title: item.title, where: item.where,'; do
+  [ "$(grep -acF "$line" "$PANEL_JS")" = 1 ] || { echo "build.sh: '$line' is not in chat.js exactly once" >&2; exit 1; }
+done
+sedi 's/^  function reopenFromHistory(item) {$/  function reopenFromHistory(item) { const held = botOpenFor(item.sessionId); if (held) { history = history.filter((h) => h !== item); setActive(held.id); savePrefs(); return held; }/' "$PANEL_JS"
+sedi 's/^    const chat = createChat({ title: item.title, where: item.where,/    const chat = createChat({ id: botTabFor(item.sessionId), title: item.title, where: item.where,/' "$PANEL_JS"
+sedi 's/^    target.titleEdited = true;$/    target.titleEdited = true; globalThis.__botRenamed?.(target);/' "$PANEL_JS"
+sedi 's/^        history = history.filter((h) => h !== entry.item);$/        globalThis.__botForget?.(entry.item); history = history.filter((h) => h !== entry.item);/' "$PANEL_JS"
+for line in 'const held = botOpenFor(item.sessionId);' 'createChat({ id: botTabFor(item.sessionId),' 'globalThis.__botRenamed?.(target);' 'globalThis.__botForget?.(entry.item);'; do
+  grep -qF "$line" "$PANEL_JS" || { echo "build.sh: the chat list patch '$line' did not apply" >&2; exit 1; }
+done
+
 # A cloud chat whose claude ended while no turn ran (the host restarted for an update, the bridge
 # dropped, or the same chat opened on another device took it over) is not broken: it starts again
 # when the tab shows or on the next prompt. Studio showed "Claude Code couldn't connect" in every

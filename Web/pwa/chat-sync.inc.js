@@ -55,3 +55,105 @@
     card.querySelector(".login-row")?.classList.remove("hidden");
   };
 
+
+  // ---- Lizard Bot: one chat list in every app (Web/pwa/chat-sync.inc.js) ---------------------
+  // The host keeps the list (host/src/chat_book.rs): each conversation, its name, when it last
+  // moved, the chats the user removed, and `tab`, the chat that holds the conversation on the
+  // host now. Web/bot/worker.js keeps the latest in __botChatBook and calls __botApplyChatBook;
+  // this makes the panel's own tabs and history match it:
+  //   - a conversation is open under the host's chat id, so every app shows one chat with the
+  //     same events (a copy opened here from the list is swapped for it; two copies here become one);
+  //   - a chat removed in another app goes here too, and every chat on the host is listed here;
+  //   - names come from the host; a name given here goes to the host (__botRenamed).
+  // A chat in the middle of something (a turn, a queue, a question, a sign-in) is left alone.
+  const botBusy = (chat) => !!(chat.turnRunning || chat.queue?.length || chat.permCards?.size || chat.bashRuns?.size
+    || chat.loginCard || chat.historyRequest || chat.moving);
+  function botOpenFor(sid) {
+    if (!sid) return null;
+    for (const c of chats.values()) if (c.sessionId === sid) return c;
+    return null;
+  }
+  // The host's chat for a conversation reopened from the list (build.sh's reopenFromHistory hook).
+  function botTabFor(sid) {
+    const tab = sid && globalThis.__botChatBook?.chats.get(sid)?.tab;
+    return tab && !chats.has(tab) ? tab : undefined;
+  }
+  // Closes a chat without it landing in the history (its conversation stays listed under the
+  // chat that replaces it, or goes, when it was removed).
+  function botDropTab(chat) {
+    closeChat(chat.id);
+    history = history.filter((h) => h.id !== chat.id);
+  }
+  function botSwap(chat, tab) {
+    if (composerChatId === chat.id && els.input) chat.draft = els.input.value;
+    const fresh = createChat({ id: tab, title: chat.title, titleEdited: chat.titleEdited, where: chat.where, cwd: chat.cwd,
+      harness: chat.harness, model: chat.model, effort: chat.effort, mode: chat.mode, sessionId: chat.sessionId,
+      lastActivityAt: chat.lastActivityAt, bookmarkColor: chat.bookmarkColor, draft: chat.draft }, { activate: activeId === chat.id });
+    order = order.filter((x) => x !== fresh.id);
+    order.splice(Math.max(0, order.indexOf(chat.id)), 0, fresh.id);
+    botDropTab(chat);
+  }
+  function botTitle(target, e) {
+    if (!e?.title || target.title === e.title && !!target.titleEdited === !!e.titleEdited) return false;
+    if (target.titleEdited && !e.titleEdited) { globalThis.__botRenamed?.(target); return false; }
+    target.title = e.title;
+    target.titleEdited = !!e.titleEdited;
+    return true;
+  }
+  globalThis.__botApplyChatBook = () => {
+    const book = globalThis.__botChatBook;
+    if (!book || !mounted) return;
+    let changed = false;
+    for (const chat of [...chats.values()]) {
+      const sid = chat.sessionId;
+      if (!sid || !chats.has(chat.id) || botBusy(chat)) continue;
+      if (book.removed.has(sid)) { botDropTab(chat); changed = true; continue; }
+      const tab = book.chats.get(sid)?.tab;
+      if (!tab || tab === chat.id) continue;
+      if (chats.has(tab)) { if (activeId === chat.id) setActive(tab); botDropTab(chat); }
+      else botSwap(chat, tab);
+      changed = true;
+    }
+    // Two chats here on one conversation that no chat on the host holds: the one on screen stays.
+    const kept = new Map();
+    for (const id of [...order]) {
+      const c = chats.get(id);
+      if (!c?.sessionId) continue;
+      const k = kept.get(c.sessionId);
+      if (!k) { kept.set(c.sessionId, c); continue; }
+      const [stay, go] = (c.id === activeId || botBusy(c)) && !botBusy(k) ? [c, k] : [k, c];
+      kept.set(c.sessionId, stay);
+      if (botBusy(go)) continue;
+      if (activeId === go.id) setActive(stay.id);
+      botDropTab(go);
+      changed = true;
+    }
+    for (const c of chats.values()) if (c.sessionId && botTitle(c, book.chats.get(c.sessionId))) changed = true;
+    // The history: every conversation on the host that is not open here, once; none removed.
+    const open = new Set([...chats.values()].map((c) => c.sessionId).filter(Boolean));
+    const listed = new Set();
+    const before = history.length;
+    history = history.filter((h) => {
+      const sid = h.sessionId;
+      if (!sid) return true;
+      if (book.removed.has(sid) || open.has(sid) || listed.has(sid)) return false;
+      listed.add(sid);
+      return true;
+    });
+    if (history.length !== before) changed = true;
+    for (const h of history) {
+      const e = h.sessionId && book.chats.get(h.sessionId);
+      if (!e) continue;
+      if (botTitle(h, e)) changed = true;
+      if (e.updatedAt > (h.ts || 0)) { h.ts = e.updatedAt; changed = true; }
+    }
+    for (const [sid, e] of book.chats) {
+      if (open.has(sid) || listed.has(sid)) continue;
+      history.push({ id: "cloud-" + sid, title: String(e.title || ""), titleEdited: !!e.titleEdited, where: "cloud", cwd: e.cwd || null,
+        harness: e.agent === "codex" ? "codex" : "claude", sessionId: sid, ts: e.updatedAt || Date.now() });
+      changed = true;
+    }
+    if (!changed) return;
+    renderTabs();
+    savePrefs();
+  };

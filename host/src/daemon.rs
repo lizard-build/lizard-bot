@@ -73,6 +73,9 @@ enum Ev {
     CommandsDone { cwd: String, found: Option<crate::commands::Commands> },
     /// The push service forgot this subscription (the phone turned notifications off).
     PushGone(String),
+    /// The conversations on disk (transcript::past_chats), for the chat list; with `reply`, also
+    /// the answer to an app's cloudSessions.
+    PastChats { to: Option<u64>, req: Value, list: Vec<Value>, reply: bool },
     Tick,
 }
 
@@ -120,6 +123,9 @@ struct Session {
     stderr: String,
     /// The first prompt's words: the chat's title in other apps' history (cloudSessions).
     title: Option<String>,
+    /// When this chat took its conversation (start): of two chats on one conversation, the
+    /// later is the one every app opens it under (chatList's `tab`).
+    took_at: u64,
 }
 
 struct Pending {
@@ -197,6 +203,10 @@ struct Hub {
     auth_buf: String,
     auth_url_sent: bool,
     auth_rejected: Option<String>,
+    /// The chat list every app shows (chat_book.rs), and the chat holding each conversation as
+    /// last sent.
+    book: crate::chat_book::Book,
+    book_tabs: HashMap<String, String>,
     last_activity: u64,
     client_gone_at: u64,
     lifetime_at: u64,
@@ -262,6 +272,13 @@ pub async fn serve(opts: Options) -> Result<()> {
     }
     let last_results = read_json(&opts.state.join("chats.json")).as_object().cloned().unwrap_or_default();
     let push = crate::push::Push::load(&opts.state);
+    let book = crate::chat_book::Book::open(opts.state.join("chat-book.json"));
+    {
+        let tx = tx.clone();
+        tokio::task::spawn_blocking(move || {
+            let _ = tx.send(Ev::PastChats { to: None, req: Value::Null, list: crate::transcript::past_chats(), reply: false });
+        });
+    }
     let hub = Hub {
         exe,
         opts,
@@ -296,6 +313,8 @@ pub async fn serve(opts: Options) -> Result<()> {
         auth_buf: String::new(),
         auth_url_sent: false,
         auth_rejected: None,
+        book,
+        book_tabs: HashMap::new(),
         last_activity: now_ms(),
         client_gone_at: now_ms(),
         lifetime_at: 0,
@@ -507,8 +526,17 @@ impl Hub {
                     }
                 }
                 Ev::PushGone(endpoint) => self.push.unsubscribe(&endpoint),
+                Ev::PastChats { to, req, list, reply } => {
+                    if reply && to.is_some_and(|c| self.clients.contains_key(&c)) {
+                        self.origin = to;
+                        self.send(json!({ "type": "cloudSessions", "reqId": req, "sessions": list.clone() }));
+                        self.origin = None;
+                    }
+                    self.book.load(list);
+                }
                 Ev::Tick => self.tick(),
             }
+            self.send_book();
             let busy = self.sessions.values().filter(|s| s.running).count()
                 + usize::from(self.codex.running() || self.codex_router.running());
             BUSY.store(busy, std::sync::atomic::Ordering::Relaxed);
@@ -650,8 +678,23 @@ impl Hub {
             "cloudSessions" => {
                 let (tx, to, req) = (self.tx.clone(), self.origin, msg.get("reqId").cloned().unwrap_or(Value::Null));
                 tokio::task::spawn_blocking(move || {
-                    let _ = tx.send(Ev::Send(to, json!({ "type": "cloudSessions", "reqId": req, "sessions": crate::transcript::past_chats() })));
+                    let _ = tx.send(Ev::PastChats { to, req, list: crate::transcript::past_chats(), reply: true });
                 });
+            }
+            // The chat list (chat_book.rs): the whole of it on asking; the apps get each change.
+            "chatList" => {
+                let frame = self.book.frame(&self.canonical_tabs());
+                self.send(frame);
+            }
+            "chatRename" => {
+                if let Some(sid) = str_of(&msg, "sessionId") {
+                    self.book.rename(sid, str_of(&msg, "title").unwrap_or(""));
+                }
+            }
+            "chatRemove" => {
+                if let Some(sid) = str_of(&msg, "sessionId") {
+                    self.book.remove(sid, now_ms());
+                }
             }
             "cloudConfig" => {
                 if let Some(m) = msg.get("idleMinutes").and_then(Value::as_u64).filter(|m| *m <= 24 * 60) {
@@ -793,7 +836,11 @@ impl Hub {
 
     /// What a (re)connecting app needs: the chats that live here, then each running turn so far.
     fn attach(&mut self) {
-        let sessions: Vec<Value> = self.sessions.values().map(|s| json!({
+        // One chat per conversation: an app that opens every chat here would list a copy for
+        // each chat that once held it.
+        let tabs = self.canonical_tabs();
+        let sessions: Vec<Value> = self.sessions.values()
+            .filter(|s| s.session_id.as_ref().map_or(true, |sid| tabs.get(sid) == Some(&s.id))).map(|s| json!({
             "id": s.id, "agent": "claude",
             "spec": { "cwd": s.cwd, "model": s.model, "effort": s.effort, "permissionMode": s.mode },
             "started": s.started, "running": s.running, "submitted": s.submitted, "sessionId": s.session_id,
@@ -817,6 +864,43 @@ impl Hub {
             }
         }
         self.send(json!({ "type": "daemonRestoreDone" }));
+        let list = self.book.frame(&tabs);
+        self.send(list);
+    }
+
+    /// The chat that holds each conversation now: of two on one conversation (each app opened it
+    /// from its list), the one with a turn running, else the one with a live claude, else the
+    /// one that took it last. Every app opens the conversation under this chat (chatList's `tab`).
+    fn canonical_tabs(&self) -> HashMap<String, String> {
+        let mut best: HashMap<String, &Session> = HashMap::new();
+        for s in self.sessions.values() {
+            let Some(sid) = &s.session_id else { continue };
+            let rank = |s: &Session| (s.running, s.stdin.is_some(), s.took_at, s.id.clone());
+            if best.get(sid).map_or(true, |b| rank(s) > rank(b)) {
+                best.insert(sid.clone(), s);
+            }
+        }
+        best.into_iter().map(|(sid, s)| (sid, s.id.clone())).collect()
+    }
+
+    /// Sends what changed in the chat list to every app: a name, a removal, a conversation that
+    /// moved, or a different chat holding a conversation.
+    fn send_book(&mut self) {
+        let tabs = self.canonical_tabs();
+        if tabs != self.book_tabs {
+            for sid in tabs.keys().chain(self.book_tabs.keys()) {
+                if tabs.get(sid) != self.book_tabs.get(sid) {
+                    self.book.mark(sid);
+                }
+            }
+            self.book_tabs = tabs;
+        }
+        if self.clients.is_empty() {
+            return;
+        }
+        if let Some(frame) = self.book.take_changes(&self.book_tabs) {
+            self.send_all(frame);
+        }
     }
 
     // ---- claude ---------------------------------------------------------------------------
@@ -828,7 +912,11 @@ impl Hub {
         let resume = string_of(msg, "resume");
         if !restart {
             if let Some(s) = self.sessions.get(id) {
-                if s.stdin.is_some() && s.running && (cwd.is_empty() || s.cwd == cwd)
+                // An idle claude with the same settings is kept too: another app opening the
+                // chat (under the id chatList gave it) must not restart it.
+                let same = string_of(msg, "model") == s.model && string_of(msg, "effort") == s.effort
+                    && string_of(msg, "permissionMode").unwrap_or_else(|| "default".into()) == s.mode;
+                if s.stdin.is_some() && (s.running || same) && (cwd.is_empty() || s.cwd == cwd)
                     && (resume.is_none() || s.session_id.is_none() || resume == s.session_id) {
                     let m = json!({ "type": "started", "id": id, "cwd": s.cwd, "model": s.model, "effort": s.effort, "permissionMode": s.mode });
                     self.send_chat(id, m);
@@ -847,14 +935,19 @@ impl Hub {
         // The same conversation opened in another app (from its history): one claude per
         // conversation, or the two would each write turns the other never saw. An idle one
         // gives way; its app sees the chat end and resumes it, with every turn, on its next prompt.
+        // The chat that gave way leaves this host (and one whose claude had already ended): every
+        // app then opens the conversation under this chat (chatList).
         if let Some(sid) = resume.as_deref() {
-            let idle: Vec<String> = self.sessions.values()
-                .filter(|o| o.id != id && o.session_id.as_deref() == Some(sid) && o.stdin.is_some() && !o.running)
-                .map(|o| o.id.clone()).collect();
-            for other in idle {
-                log!("{other} gives {sid} to {id}");
-                self.kill(&other);
-                self.send_chat(&other, json!({ "type": "exit", "id": other, "code": 0 }));
+            let idle: Vec<(String, bool)> = self.sessions.values()
+                .filter(|o| o.id != id && o.session_id.as_deref() == Some(sid) && !o.running)
+                .map(|o| (o.id.clone(), o.stdin.is_some())).collect();
+            for (other, live) in idle {
+                if live {
+                    log!("{other} gives {sid} to {id}");
+                    self.kill(&other);
+                    self.send_chat(&other, json!({ "type": "exit", "id": other, "code": 0 }));
+                }
+                self.sessions.remove(&other);
             }
         }
         // No silent fallback to $HOME: a chat runs in a real folder the user chose.
@@ -870,7 +963,7 @@ impl Hub {
             submitted: resume.is_some(), session_id: resume, gen: 0, pid: None, stdin: None, kill: None, started: false, running: false,
             failed: false, saw_init: false, resumed: false, pending_prompt: None, perm_pending: HashMap::new(),
             ctrl_pending: HashMap::new(), rc_on, rc_rearm: false,
-            journal: Vec::new(), turn_started_at: 0, last_result_at: 0, stderr: String::new(), title,
+            journal: Vec::new(), turn_started_at: 0, last_result_at: 0, stderr: String::new(), title, took_at: now_ms(),
         };
         self.sessions.insert(id.to_owned(), s);
         self.spawn(id);
@@ -1110,6 +1203,7 @@ impl Hub {
             // tab: the chat that moved it. An app with that tab got its events; one with the same
             // conversation in another tab reads it again (Web/pwa/chat-sync.inc.js).
             let entry = json!({ "agent": "claude", "sessionId": sid, "cwd": s.cwd, "title": title, "updatedAt": now_ms(), "tab": id });
+            self.book.touch(entry.clone());
             self.send_all(json!({ "type": "cloudSessions", "reqId": "live", "sessions": [entry] }));
         }
     }
@@ -1164,16 +1258,24 @@ impl Hub {
                 self.send_chat(id, json!({ "type": "permissionCancel", "id": id, "requestId": rid }));
             }
             _ => {
+                let mut new_sid = false;
                 if kind == "system" && str_of(&line, "subtype") == Some("init") {
                     if let Some(sid) = string_of(&line, "session_id") {
+                        new_sid = s.session_id.as_deref() != Some(sid.as_str());
                         s.session_id = Some(sid);
                     }
                     s.saw_init = true;
                     s.pending_prompt = None;
+                    let prompted = s.running;
                     if s.rc_rearm {
                         s.rc_rearm = false;
                         let name = s.rc_on.clone().flatten();
                         self.rc_request(id, true, name);
+                    }
+                    // A new conversation's first prompt went out before claude named it: it joins
+                    // every app's list now, not when the reply is in.
+                    if new_sid && prompted {
+                        self.broadcast_chat(id);
                     }
                 }
                 if kind == "result" {

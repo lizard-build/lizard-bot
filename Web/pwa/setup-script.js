@@ -41,22 +41,46 @@ want=$(curl -fsSIL --retry 2 -m 30 -o /dev/null -w '%{url_effective}' '${RELEASE
 [ -n "$want" ] || want=dev
 # The Mac app and the phone's web app share this host: never go back to an older one.
 older() { [ -z "$1" ] || [ "$1" = dev ] || { [ "$1" != "$2" ] && [ "$(printf '%s\\n%s\\n' "$1" "$2" | sort -V | head -1)" = "$1" ]; }; }
-# A host with turns running stays as it is: replacing it would stop them. A later connect updates it.
-busy() { curl -fsS -m 2 http://127.0.0.1:${PORT}/health 2>/dev/null | grep -q '"busy":[1-9]'; }
-if [ ! -x "$B/bin/lizard-bot-host" ] || { older "$have" "$want" && ! busy; }; then
+# The release, into the file given.
+fetch_host() {
   # The lizard-bot template carries a host; use it when it is this version.
   if [ "$want" != dev ] && [ "$(cat /usr/local/share/lizard-bot-host.version 2>/dev/null)" = "$want" ]; then
-    cp /usr/local/bin/lizard-bot-host "$B/bin/lizard-bot-host.new"
+    cp /usr/local/bin/lizard-bot-host "$1"
   elif [ "$want" != dev ]; then
-    curl -fsSL --retry 3 -m 180 "${RELEASES}/download/v$want/lizard-bot-host-x86_64-linux" -o "$B/bin/lizard-bot-host.new" \\
-      || curl -fsSL --retry 3 -m 180 '${RELEASES}/latest/download/lizard-bot-host-x86_64-linux' -o "$B/bin/lizard-bot-host.new"
+    curl -fsSL --retry 3 -m 180 "${RELEASES}/download/v$want/lizard-bot-host-x86_64-linux" -o "$1" \\
+      || curl -fsSL --retry 3 -m 180 '${RELEASES}/latest/download/lizard-bot-host-x86_64-linux' -o "$1"
   else
-    curl -fsSL --retry 3 -m 180 '${RELEASES}/latest/download/lizard-bot-host-x86_64-linux' -o "$B/bin/lizard-bot-host.new"
+    curl -fsSL --retry 3 -m 180 '${RELEASES}/latest/download/lizard-bot-host-x86_64-linux' -o "$1"
   fi
-  chmod 755 "$B/bin/lizard-bot-host.new"
+  chmod 755 "$1"
+}
+# A host with turns running stays as it is: replacing it would stop them. The new one waits in
+# lizard-bot-host.next and takes over when no turn runs (update-when-idle.sh), so a host that is
+# always in use still gets each release.
+busy() { curl -fsS -m 2 http://127.0.0.1:${PORT}/health 2>/dev/null | grep -q '"busy":[1-9]'; }
+if [ ! -x "$B/bin/lizard-bot-host" ] || { older "$have" "$want" && ! busy; }; then
+  fetch_host "$B/bin/lizard-bot-host.new"
   mv "$B/bin/lizard-bot-host.new" "$B/bin/lizard-bot-host"
   echo "$want" > "$B/bin/.version"
+  rm -f "$B/bin/lizard-bot-host.next" "$B/bin/.next-version"
   pkill -f "[l]izard-bot-host serve" || true
+elif older "$have" "$want" && [ "$(cat "$B/bin/.next-version" 2>/dev/null)" != "$want" ]; then
+  fetch_host "$B/bin/lizard-bot-host.part" && mv "$B/bin/lizard-bot-host.part" "$B/bin/lizard-bot-host.next" && echo "$want" > "$B/bin/.next-version"
+fi
+if [ -x "$B/bin/lizard-bot-host.next" ] && ! pgrep -f "^lizard-bot-update" >/dev/null 2>&1; then
+  cat > "$B/bin/update-when-idle.sh" <<'UPD'
+B=$1; P=$2
+for i in $(seq 1 5760); do
+  sleep 30
+  [ -x "$B/bin/lizard-bot-host.next" ] || exit 0
+  curl -fsS -m 2 "http://127.0.0.1:$P/health" 2>/dev/null | grep -q '"busy":[1-9]' && continue
+  mv "$B/bin/lizard-bot-host.next" "$B/bin/lizard-bot-host"
+  mv "$B/bin/.next-version" "$B/bin/.version"
+  pkill -f "[l]izard-bot-host serve" || true
+  exit 0
+done
+UPD
+  (setsid nohup bash -c 'exec -a lizard-bot-update bash "$0" "$1" "$2"' "$B/bin/update-when-idle.sh" "$B" ${PORT} >/dev/null 2>&1 </dev/null &)
 fi
 # Claude Code, where the image has none (desktop-camoufox): the native build in ~/.local, which
 # lives on the volume, so the next sandbox has it too. npm's when that installer can't run.

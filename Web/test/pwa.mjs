@@ -879,8 +879,8 @@ const scenarios = {
       await mac.waitFor(`(sessionStorage.getItem("__approved") || "").includes("mcp__mac__apps")`, 10000);
       return await mac.evaluate(`sessionStorage.getItem("__approved")`);
     });
-    await step("the phone's chat reaches the Mac's history when its turn ends", async () => {
-      await mac.waitFor(`new Promise((r) => chrome.storage.local.get("rkChatV2", (d) => r((d.rkChatV2?.history || []).some((h) => h.title === "please run it"))))`, 15000);
+    await step("the phone's chat reaches the Mac's list when its turn ends", async () => {
+      await mac.waitFor(`new Promise((r) => chrome.storage.local.get("rkChatV2", (d) => r([...(d.rkChatV2?.tabs || []), ...(d.rkChatV2?.history || [])].some((h) => h.title === "please run it"))))`, 15000);
       await mac.waitFor(`[...document.querySelectorAll(".chat-menu-row-title")].some((e) => e.textContent.includes("please run it"))`, 10000);
       return await mac.evaluate(`[...document.querySelectorAll(".chat-menu-row-title")].map((e) => e.textContent).join(" | ")`);
     });
@@ -926,7 +926,8 @@ const scenarios = {
       await waitFor(`document.body.innerText.includes("You said: sync check")`, 15000)
         .catch(async () => { await screenshot("phone-not-synced"); throw new Error("the phone's tab never showed the Mac's turn"); });
       await screenshot("phone-synced-old");
-      return phoneTab === macTab ? "one tab id on both (live events)" : "two tabs: the phone read it again";
+      if (phoneTab !== macTab) throw new Error(`two chats on one conversation: phone ${phoneTab}, Mac ${macTab}`);
+      return "one chat id on both (host/src/chat_book.rs)";
     });
     await step("both list the chats in one order", async () => {
       await tap(`document.getElementById("menu-btn")`);
@@ -957,6 +958,50 @@ const scenarios = {
       if (unnamed) throw new Error(unnamed + " Mac tabs with a conversation are still \"New chat\"");
       await mac.screenshot("mac-names");
       return await mac.evaluate(`${prefs}.then((p) => (p.tabs || []).map((t) => t.title || "?").join(" | "))`);
+    });
+    const rows = `[...document.querySelectorAll(".chat-menu-row-title")].map((e) => e.textContent.trim())`;
+    const macList = async () => {
+      await mac.evaluate(`document.getElementById("menu-btn")?.click()`).catch(() => {});
+      await sleep(300);
+      return mac.evaluate(rows);
+    };
+    await step("a name given on the phone shows on the Mac", async () => {
+      await tap(`document.getElementById("menu-btn")`);
+      await sleep(400);
+      // Rename through the list's own rename button, as the long-press menu does.
+      await evaluate(`(() => { const row = [...document.querySelectorAll(".chat-menu-item")].find((e) => e.textContent.includes("Old chat from the Mac")); row.querySelector(".chat-menu-rename").click(); })()`);
+      await sleep(200);
+      await evaluate(`(() => { const i = document.querySelector(".chat-menu-item.editing input"); i.value = "Renamed on the phone"; i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); })()`);
+      await waitFor(`${rows}.includes("Renamed on the phone")`, 5000);
+      await tap(`document.getElementById("menu-btn")`);
+      await mac.waitFor(`[...document.querySelectorAll(".chat-menu-row-title")].some((e) => e.textContent.includes("Renamed on the phone"))`, 10000);
+      return (await mac.evaluate(rows)).join(" | ");
+    });
+    await step("a chat removed on the phone leaves the Mac's list", async () => {
+      await tap(`document.getElementById("menu-btn")`);
+      await sleep(400);
+      // An open chat: closed, then forgotten (phone.js's Delete).
+      const before = await evaluate(rows);
+      await evaluate(`(() => { const row = [...document.querySelectorAll(".chat-menu-item")].find((e) => e.textContent.includes("please run it")); row.querySelector(".chat-menu-del").click(); })()`);
+      await sleep(300);
+      await evaluate(`(() => { const row = [...document.querySelectorAll(".chat-menu-item:not(.is-open)")].find((e) => e.textContent.includes("please run it")); row?.querySelector(".chat-menu-del").click(); })()`);
+      await waitFor(`!${rows}.some((t) => t.includes("please run it"))`, 5000);
+      await tap(`document.getElementById("menu-btn")`);
+      await mac.waitFor(`![...document.querySelectorAll(".chat-menu-row-title")].some((e) => e.textContent.includes("please run it"))`, 10000)
+        .catch(async () => { await mac.screenshot("mac-not-removed"); throw new Error("still on the Mac: " + (await mac.evaluate(rows)).join(" | ")); });
+      return `phone had ${before.length}, Mac now ${(await mac.evaluate(rows)).join(" | ")}`;
+    });
+    await step("one row per conversation, and the same list on both", async () => {
+      await tap(`document.getElementById("menu-btn")`);
+      await sleep(500);
+      const phone = (await evaluate(rows)).filter((t) => t !== "New chat");
+      await tap(`document.getElementById("menu-btn")`);
+      const macRows = (await mac.evaluate(rows)).filter((t) => t !== "New chat");
+      for (const [who, list] of [["phone", phone], ["Mac", macRows]]) {
+        if (new Set(list).size !== list.length) throw new Error(`${who} lists a chat twice: ${list.join(" | ")}`);
+      }
+      if (phone.join("|") !== macRows.join("|")) throw new Error(`phone ${phone.join(" | ")}; Mac ${macRows.join(" | ")}`);
+      return phone.join(" | ");
     });
     await mac.close();
   },

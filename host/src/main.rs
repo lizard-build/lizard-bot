@@ -11,6 +11,7 @@ mod cloud_files;
 mod cloud_move;
 mod codex;
 mod commands;
+mod chat_book;
 mod daemon;
 mod git;
 mod bash;

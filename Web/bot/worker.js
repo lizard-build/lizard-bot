@@ -48,6 +48,7 @@
     port.onMessage.addListener((msg) => {
       if (msg?.type === "cloudSessions") { nameTabs(msg.sessions); noteChatTimes(msg.sessions, msg.reqId === "live"); }
       if (msg?.type === "chatList") quietly("chat list", () => takeChatList(msg));
+      if (msg?.type === "promptElsewhere") quietly("a prompt from another app", () => globalThis.__botPromptElsewhere?.(msg));
       if (msg?.type === "permission" && String(msg.toolName || "").startsWith("mcp__mac__")) {
         asks.set(msg.requestId, { tool: msg.toolName, input: msg.input || {} });
       } else if (msg?.type === "permissionCancel") {

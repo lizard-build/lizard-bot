@@ -927,6 +927,11 @@ const scenarios = {
         .catch(async () => { await screenshot("phone-not-synced"); throw new Error("the phone's tab never showed the Mac's turn"); });
       await screenshot("phone-synced-old");
       if (phoneTab !== macTab) throw new Error(`two chats on one conversation: phone ${phoneTab}, Mac ${macTab}`);
+      // The Mac's prompt shows on the phone too, live, above its reply (the host's promptElsewhere).
+      const order = await evaluate(`(() => { const box = document.querySelector(".chat-messages:not(.hidden)");
+        const items = [...box.querySelectorAll(".msg")]; const ask = items.findIndex((e) => e.classList.contains("msg-user") && e.textContent.includes("sync check"));
+        const reply = items.findIndex((e) => e.textContent.includes("You said: sync check")); return [ask, reply]; })()`);
+      if (order[0] < 0 || order[0] > order[1]) throw new Error("the Mac's prompt is not above its reply on the phone: " + JSON.stringify(order));
       return "one chat id on both (host/src/chat_book.rs)";
     });
     await step("both list the chats in one order", async () => {

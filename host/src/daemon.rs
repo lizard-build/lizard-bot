@@ -1191,6 +1191,12 @@ impl Hub {
         s.failed = false;
         s.submitted = true;
         self.write_child(id, line);
+        // The other apps show the prompt in this chat too, before its reply streams in: each app
+        // draws the prompts it sends itself, so another app on the same chat showed the reply
+        // run on into the last one, without the words that asked it (Web/pwa/chat-sync.inc.js).
+        let echo = json!({ "type": "promptElsewhere", "id": id, "text": text,
+            "images": msg.get("images").cloned().unwrap_or_else(|| json!([])) });
+        self.broadcast(echo.to_string(), self.origin);
         self.broadcast_chat(id);
     }
 

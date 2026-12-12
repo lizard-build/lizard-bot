@@ -161,3 +161,12 @@
     renderTabs();
     savePrefs();
   };
+
+  // A prompt another app sent in a chat open here (the host's promptElsewhere, through
+  // Web/bot/worker.js): shown as Studio shows a prompt from another panel (sharedPrompt), so the
+  // reply that streams in next gets its own turn under it.
+  globalThis.__botPromptElsewhere = (msg) => {
+    const chat = chats.get(msg?.id);
+    if (!chat || !mounted) return;
+    onHostMessage({ type: "sharedPrompt", message: { type: "backgroundPrompt", id: msg.id, text: String(msg.text || ""), images: Array.isArray(msg.images) ? msg.images : [] } });
+  };

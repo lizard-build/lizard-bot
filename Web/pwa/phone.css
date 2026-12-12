@@ -1347,6 +1347,15 @@ body.lizard-desk.chat-menu-docked .view { --chat-menu-w: 260px; }
 .lizard-desk .chat-menu-item .chat-menu-time { display: none !important; }
 .lizard-desk .chat-menu-item .chat-menu-dot { order: 5; }
 .lizard-desk .chat-menu-item:not(.dot-wait):not(.dot-run):not(.dot-unseen) .chat-menu-dot { display: none; }
+/* A cloud chat's state is a plain dot here, as on a local chat: every chat runs in the cloud. */
+.lizard-desk .chat-menu-item .chat-menu-dot.cloud,
+.lizard-phone .chat-menu-item .chat-menu-dot.cloud {
+  width: 8px; height: 8px; margin: 0; border-radius: 50%;
+  -webkit-mask: none !important; mask: none !important;
+}
+.lizard-phone .chat-menu-item:not(.dot-wait):not(.dot-run):not(.dot-unseen) .chat-menu-dot.cloud {
+  background: transparent; box-shadow: inset 0 0 0 1px var(--border-primary);
+}
 /* Rename and Delete are in the row's right-click menu (phone.js), not on the row. */
 .lizard-desk .chat-menu-item .chat-menu-rename,
 .lizard-desk .chat-menu-item .chat-menu-del { display: none !important; }

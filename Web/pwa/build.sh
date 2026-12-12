@@ -40,6 +40,20 @@ at=$(grep -an '^  function chatMenuEntries() {$' "$PANEL_JS" | cut -d: -f1)
 { head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/chat-sync.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
 sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => renderChatMenuList(); function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; } function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
 
+# The worker excludes replay, exit and interrupted turns. The panel's own unseen flag
+# also gets set by endTurn(null) and by restored background sessions.
+sedi 's/return !!chat.unseen || workerUnread.has(chat.id)/return workerUnread.has(chat.id)/' "$PANEL_JS"
+sedi 's/return !document.hidden \&\& connected \&\& !backgroundRestoring/return !globalThis.__botHidden() \&\& connected \&\& !backgroundRestoring/' "$PANEL_JS"
+grep -qF 'return !globalThis.__botHidden()' "$PANEL_JS"
+grep -qF 'return workerUnread.has(chat.id)' "$PANEL_JS"
+# Keep the previous transcript on screen until its replacement has rendered.
+sedi '/^    box.prepend(fragment);$/i\
+    botFinishRefresh(chat);
+' "$PANEL_JS"
+grep -qF '    botFinishRefresh(chat);' "$PANEL_JS"
+sedi 's/const anchor = \[...box.children\].find((node) => node !== chat.historyNav/const anchor = [...box.children].find((node) => !chat.botPrevious?.has(node) \&\& node !== chat.historyNav/' "$PANEL_JS"
+grep -qF '!chat.botPrevious?.has(node)' "$PANEL_JS"
+
 # One chat list in every app (Web/pwa/chat-sync.inc.js, host/src/chat_book.rs): a chat reopened
 # from the list opens under the host's chat for that conversation (or the one open here already);
 # a name given and a chat removed here go to the host (Web/bot/worker.js).
@@ -94,15 +108,33 @@ WS_LINE='      || all.find((w) => w.name === NAME && (!state.user?.id || w.owner
 grep -qF "$WS_LINE" "$CLOUD_JS" || { echo "build.sh: ensureWorkspace's find not found in cloud.js" >&2; exit 1; }
 sedi 's/      || all.find((w) => w.name === NAME \&\& (!state.user?.id || w.ownerId === state.user.id || w.owner_id === state.user.id));/      || globalThis.__botSandbox.home(all);/' "$CLOUD_JS"
 grep -qF '|| globalThis.__botSandbox.home(all);' "$CLOUD_JS" || { echo "build.sh: ensureWorkspace patch did not apply" >&2; exit 1; }
+# The web redirect starts a fresh page without the original sign-in promise. Finish
+# the profile lookup before publishing credentials or starting the chat panel.
+grep -qF 'await saveAuth(await tokenRequest({ grant_type: "authorization_code"' "$CLOUD_JS"
+sedi 's/await saveAuth(await tokenRequest({ grant_type: "authorization_code", \(.*\) }));/const nextAuth = await tokenRequest({ grant_type: "authorization_code", \1 });/' "$CLOUD_JS"
+sedi '/^    const me = await api("GET", "\/api\/auth\/me");$/,/^    return me;$/c\
+    const signed = await globalThis.__botSignIn(nextAuth, state);\
+    state = signed.state; auth = nextAuth; return signed.me;
+' "$CLOUD_JS"
+sedi '/^    ready, isCloud, storeKey,/i\
+    async finishRedirect(url, flow) { await signInLoaded; await saveSignInFlow(null); return completeSignIn(url, flow); },
+' "$CLOUD_JS"
+sedi '/^    const res = await fetch(API + "\/oauth\/token", {$/a\
+      signal: AbortSignal.timeout(20000),
+' "$CLOUD_JS"
+for line in 'const nextAuth = await tokenRequest' 'globalThis.__botSignIn(nextAuth' 'async finishRedirect' 'signal: AbortSignal.timeout(20000)'; do
+  [ "$(grep -cF "$line" "$CLOUD_JS")" = 1 ] || exit 1
+done
+sedi 's/mode: "local", user: undefined/mode: "local", lastUserId: state.user?.id, user: undefined/' "$CLOUD_JS"
 # A patch that breaks a script stops the page from starting ("Couldn't open chats"): fail here.
 if command -v node >/dev/null; then
-  for f in "$PANEL_JS" "$CLOUD_JS"; do node --check "$f" || { echo "build.sh: $f no longer parses" >&2; exit 1; }; done
+  for f in "$PANEL_JS" "$CLOUD_JS" "$OUT"/bot/*.js "$OUT"/pwa/*.js "$WEB/pwa/sw.js"; do node --check "$f" || { echo "build.sh: $f no longer parses" >&2; exit 1; }; done
 fi
 cp "$WEB/pwa/manifest.webmanifest" "$OUT/manifest.webmanifest"
 
 # Every file the app may load, for the service worker to keep.
-(cd "$OUT" && find . -type f | sed 's|^\.||' | sort | sed 's/.*/"&"/' | paste -sd, - | sed 's/^/[/; s/$/]/' > pwa/files.json)
-BUILD=$(cd "$OUT" && find . -type f | sort | xargs sha256sum | sha256sum | cut -c1-12)
+(cd "$OUT" && find . -type f ! -path ./pwa/files.json | sed 's|^\.||' | sort | sed 's/.*/"&"/' | paste -sd, - | sed 's/^/[/; s/$/]/' > pwa/files.json)
+BUILD=$({ (cd "$OUT" && find . -type f | sort | xargs sha256sum); cat "$WEB/pwa/sw.js"; } | sha256sum | cut -c1-12)
 sed "s/__BUILD__/$BUILD/" "$WEB/pwa/sw.js" > "$OUT/sw.js"
 echo "$BUILD" > "$OUT/pwa/build.txt"
 echo "site $OUT, build $BUILD"

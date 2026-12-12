@@ -77,7 +77,7 @@ for (let i = 0; i < 50; i++) { try { if ((await fetch(`http://127.0.0.1:${HOST_P
 
 // ---- Lizard's API, and the signed-in start ----------------------------------------------------
 const { seed } = await import("./mock.mjs");
-const signedIn = !["signin", "site"].includes(scenario);
+const signedIn = !["signin", "site", "newaccount"].includes(scenario);
 const pageScript = `
 (() => {
   ${signedIn ? `window.__botTestSeed = ${JSON.stringify(seed(KEY))};` : ""}
@@ -92,7 +92,11 @@ const pageScript = `
     const p = u.pathname, m = (opts?.method || "GET").toUpperCase();
     calls.push(m + " " + p);
     if (p === "/oauth/token") return json({ access_token: "signed-in-token", refresh_token: "r1", expires_in: 3600 });
-    if (p === "/api/auth/me") return json({ id: "u1", username: "yura-build" });
+    if (p === "/api/auth/me") {
+      await new Promise((r) => setTimeout(r, 450));
+      return json({ id: "u1", username: "yura-build" });
+    }
+    if (p === "/api/workspaces" && ${scenario === "newaccount"}) return json([]);
     if (p === "/api/workspaces") return json([{ id: "w1", name: "Lizard Bot", slug: "lizard-bot-w1" }, { id: "w2", name: "Other" }]);
     if (p === "/api/projects") return json([{ id: "p1", name: "Lizard Bot", slug: "lizard-bot-p1", workspaceId: "w1" }]);
     if (p === "/api/projects/p1/sandboxes") return json([{ id: "old-box", status: "paused", size: "small", createdAt: "2026-12-01" },
@@ -796,6 +800,18 @@ const scenarios = {
       return await evaluate(`window.__botNative.call("browserOp", { op: "mac_shell" }).then((r) => r.error)`);
     });
   },
+  async newaccount() {
+    await step("a new account starts without the last user's chats or sandbox", async () => {
+      await waitFor('document.body.innerText.includes("Sign in with Lizard")');
+      await evaluate(`chrome.storage.local.set({ studioCloud: { lastUserId: "older", sandboxId: "old-box", workspaceId: "w0" },
+        rkChatV2: { history: [{ id: "old", title: "private title" }] } })`);
+      await tap(`[...document.querySelectorAll("button")].find((b) => b.textContent.includes("Sign in with Lizard"))`);
+      await waitFor('window.StudioCloud?._test.state.user?.id === "u1" && document.body.innerText.includes("Pick a sandbox size")', 25000);
+      const data = await evaluate('chrome.storage.local.get(["studioCloud","rkChatV2","botChats:older"])');
+      if (data.studioCloud.sandboxId || data.studioCloud.workspaceId || JSON.stringify(data.rkChatV2).includes("private title")) throw new Error("inherited another account");
+      if (!JSON.stringify(data["botChats:older"] || {}).includes("private title")) throw new Error("lost previous chat list");
+    });
+  },
   async signin() {
     await step("the first screen is the cloud's sign-in", async () => {
       await waitFor(`document.getElementById("panel-startup")?.hidden`, 20000);
@@ -804,9 +820,16 @@ const scenarios = {
       writeFileSync(join(OUT, "signed-out.html"), await evaluate("document.documentElement.outerHTML"));
       return await screenshot("signed-out");
     });
+    await step("an expired callback lets the user retry without submitting a code", async () => {
+      await cdp("Page.navigate", { url: ORIGIN + "/callback?code=expired&state=other" });
+      await waitFor('document.querySelector("#panel-startup-retry")?.hidden === false');
+      if (await evaluate('location.search.includes("code=") || window.__lizardCalls.includes("POST /oauth/token")')) throw new Error("stale callback");
+      await tap('document.querySelector("#panel-startup-retry")');
+      await waitFor('document.body.innerText.includes("Sign in with Lizard")');
+    });
     await step("Sign in with Lizard goes to Lizard and comes back signed in", async () => {
       await tap(`[...document.querySelectorAll("button")].find((b) => b.textContent.includes("Sign in with Lizard"))`);
-      await waitFor(`location.search === "" && !!window.__lizardCalls && window.__lizardCalls.includes("GET /api/projects/p1/sandboxes")`, 20000).catch(() => {});
+      await waitFor(`location.search === "" && window.StudioCloud?._test.state.user?.id === "u1" && window.StudioCloud._test.state.sandboxId === "test-box"`, 20000);
       if (!paused.length) throw new Error("never went to Lizard's sign-in");
       const asked = new URL(paused[0]);
       if (asked.searchParams.get("redirect_uri") !== ORIGIN + "/callback") throw new Error("redirect_uri " + asked.searchParams.get("redirect_uri"));
@@ -820,6 +843,7 @@ const scenarios = {
       const made = await evaluate(`window.__lizardCalls.filter((c) => c === "POST /api/sandboxes").length`);
       await sleep(800);
       await screenshot("signed-in");
+      if (st.user?.id !== "u1") throw new Error("lost profile on reload");
       if (st.sandboxId !== "test-box") throw new Error("sandbox " + st.sandboxId);
       if (made) throw new Error("made a sandbox");
       return `${st.sandboxId}, ${st.size}, host ${st.hostVersion}`;
@@ -835,6 +859,16 @@ const scenarios = {
       await waitFor(`navigator.serviceWorker.getRegistration("/").then((r) => !!r?.active)`, 30000);
       return await evaluate(`(async () => { const names = await caches.keys(); const files = await (await caches.open(names[0])).keys();
         return names.join(",") + ": " + files.length + " files"; })()`);
+    });
+    if (!flag("--origin")) await step("the installed interface opens offline", async () => {
+      await waitFor("!!navigator.serviceWorker.controller");
+      await cdp("Network.enable");
+      const network = (offline) => cdp("Network.emulateNetworkConditions", { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+      try {
+        await network(true);
+        await cdp("Page.navigate", { url: ORIGIN + "/src/panel/panel.html?chat=offline" });
+        await waitFor('performance.getEntriesByType("navigation")[0]?.workerStart > 0 && document.body.innerText.includes("Sign in with Lizard")');
+      } finally { await network(false); }
     });
     await step("no CSP errors", async () => {
       const bad = log.filter((l) => /Content Security Policy/.test(l));
@@ -919,6 +953,14 @@ const scenarios = {
       await mac.waitFor(`new Promise((r) => chrome.storage.local.get("rkChatV2", (d) => r([...(d.rkChatV2?.tabs || []), ...(d.rkChatV2?.history || [])].some((h) => h.title === "please run it"))))`, 15000);
       await mac.waitFor(`[...document.querySelectorAll(".chat-menu-row-title")].some((e) => e.textContent.includes("please run it"))`, 10000);
       return await mac.evaluate(`[...document.querySelectorAll(".chat-menu-row-title")].map((e) => e.textContent).join(" | ")`);
+    });
+    await step("read on the phone, it has no unread dot on the Mac", async () => {
+      const row = `[...document.querySelectorAll(".chat-menu-item")].find((r) => r.textContent.includes("please run it"))`;
+      await mac.waitFor(`!!${row} && !${row}.classList.contains("dot-unseen")`, 10000);
+      const seen = JSON.parse(readFileSync(join(state, "seen.json"), "utf8"));
+      const results = JSON.parse(readFileSync(join(state, "chats.json"), "utf8"));
+      if (!Object.keys(results).some((id) => results[id] === seen[id])) throw new Error("no exact read receipt");
+      return "seen.json: " + Object.keys(seen).length + " chat(s)";
     });
     await step("the Mac opens it and goes on; the phone's idle claude gives way", async () => {
       // A tab the Mac already has for the phone's chat (the host's own chat) needs no second

@@ -201,6 +201,9 @@ struct Hub {
     cloud_browser: Option<Value>,
     /// When each chat's last turn ended, kept across host restarts (chats.json) for cloudHello.
     last_results: serde_json::Map<String, Value>,
+    /// When someone last read each chat, on any device (seen.json): a result read on the phone
+    /// is not new on the Mac. Same clock as last_results.
+    seen: serde_json::Map<String, Value>,
     next_ctrl: u64,
     auth: Option<Auth>,
     auth_buf: String,
@@ -274,6 +277,7 @@ pub async fn serve(opts: Options) -> Result<()> {
         });
     }
     let last_results = read_json(&opts.state.join("chats.json")).as_object().cloned().unwrap_or_default();
+    let seen = read_json(&opts.state.join("seen.json")).as_object().cloned().unwrap_or_default();
     let push = crate::push::Push::load(&opts.state);
     let book = crate::chat_book::Book::open(opts.state.join("chat-book.json"));
     {
@@ -311,6 +315,7 @@ pub async fn serve(opts: Options) -> Result<()> {
         skill_dir,
         cloud_browser,
         last_results,
+        seen,
         next_ctrl: 1,
         auth: None,
         auth_buf: String::new(),
@@ -488,12 +493,14 @@ impl Hub {
                     }
                     self.origin = None;
                 }
-                Ev::Codex(frame) => {
+                Ev::Codex(mut frame) => {
                     if str_of(&frame, "type") == Some("event") && frame.pointer("/data/type").and_then(Value::as_str) == Some("result") {
                         self.last_activity = now_ms();
                         if let Some(id) = string_of(&frame, "id") {
                             self.notify(done_note(&id, frame.get("data").unwrap_or(&Value::Null)));
-                            self.last_results.insert(id, json!(now_ms()));
+                            let at = self.result_time(&id);
+                            frame["resultAt"] = json!(at);
+                            self.last_results.insert(id, json!(at));
                             let _ = write_private(&self.opts.state.join("chats.json"), Value::Object(self.last_results.clone()).to_string().as_bytes());
                         }
                     }
@@ -613,11 +620,33 @@ impl Hub {
         self.last_activity = now_ms();
     }
 
+    fn result_time(&self, id: &str) -> u64 {
+        let previous = self.last_results.get(id).and_then(Value::as_u64).unwrap_or(0);
+        now_ms().max(previous.saturating_add(1))
+    }
+
     fn from_client(&mut self, msg: Value) {
         let kind = str_of(&msg, "type").unwrap_or("").to_owned();
         let id = string_of(&msg, "id").unwrap_or_else(|| "default".into());
         if !matches!(kind.as_str(), "cloudPing" | "cloudStats") {
             self.last_activity = now_ms();
+        }
+        // A device read a chat's result: every device drops its unread mark (Web/bot/worker.js).
+        if kind == "chatSeen" {
+            // A delayed acknowledgement must never mark a later reply as read.
+            if let Some(at) = self.last_results.get(&id).and_then(Value::as_u64) {
+                if msg.get("resultAt").and_then(Value::as_u64) != Some(at) { return; }
+                self.seen.insert(id.clone(), json!(at));
+                if self.seen.len() > 2000 {
+                    // Keep the newest: the oldest chats have long been read everywhere.
+                    let mut all: Vec<(String, u64)> = self.seen.iter().map(|(k, v)| (k.clone(), v.as_u64().unwrap_or(0))).collect();
+                    all.sort_by_key(|(_, t)| std::cmp::Reverse(*t));
+                    self.seen = all.into_iter().take(1500).map(|(k, t)| (k, json!(t))).collect();
+                }
+                let _ = write_private(&self.opts.state.join("seen.json"), Value::Object(self.seen.clone()).to_string().as_bytes());
+                self.send_all(json!({ "type": "chatSeen", "id": id, "at": at }));
+            }
+            return;
         }
         // A ChatGPT chat's messages (by `agent`, or the chat's binding) go to the Codex harness.
         if self.codex_router.claims(&msg) {
@@ -684,6 +713,14 @@ impl Hub {
                 for s in self.sessions.values() {
                     chats.insert(s.id.clone(), json!({ "running": s.running, "waiting": !s.perm_pending.is_empty(),
                         "lastResultAt": s.last_result_at.max(self.last_results.get(&s.id).and_then(Value::as_u64).unwrap_or(0)), "failed": s.failed }));
+                }
+                for (id, c) in chats.iter_mut() {
+                    if let Some(at) = self.last_results.get(id) {
+                        c["lastResultAt"] = at.clone();
+                    }
+                    if let (Some(at), Some(o)) = (self.seen.get(id), c.as_object_mut()) {
+                        o.insert("seenAt".into(), at.clone());
+                    }
                 }
                 let cfg = self.config();
                 // `shared`: the Mac app and phones use this host together, so each adds the chats
@@ -1343,16 +1380,17 @@ impl Hub {
                     }
                 }
                 if kind == "result" {
+                    let at = self.result_time(id);
                     let note = done_note(id, &line);
                     self.notify(note);
                     self.broadcast_chat(id);
                     let Some(s) = self.sessions.get_mut(id) else { return };
                     s.running = false;
                     s.failed = line.get("is_error").and_then(Value::as_bool).unwrap_or(false);
-                    s.last_result_at = now_ms();
+                    s.last_result_at = at;
                     s.perm_pending.clear();
                     self.last_activity = now_ms();
-                    self.last_results.insert(id.to_owned(), json!(now_ms()));
+                    self.last_results.insert(id.to_owned(), json!(at));
                     let _ = write_private(&self.opts.state.join("chats.json"), Value::Object(self.last_results.clone()).to_string().as_bytes());
                 }
                 let data = if kind == "user" && line.get("message").is_some() {
@@ -1362,7 +1400,11 @@ impl Hub {
                 } else {
                     line
                 };
-                self.send_chat(id, json!({ "type": "event", "id": id, "data": data }));
+                let mut frame = json!({ "type": "event", "id": id, "data": data });
+                if frame["data"]["type"] == "result" {
+                    frame["resultAt"] = self.last_results[id].clone();
+                }
+                self.send_chat(id, frame);
             }
         }
     }

@@ -6,18 +6,24 @@
   // session drops what it shows and reads the transcript again, now if on screen, else when shown.
   // tab: the chat that moved it (the host sends that chat's events to every app, so a tab with its
   // id already shows them). A busy tab is left alone.
+  function botFinishRefresh(chat) {
+    // Live events can arrive while the host reads the file. Keep those nodes.
+    for (const node of chat.botPrevious || []) node.remove();
+    chat.botPrevious = null;
+  }
   globalThis.__botReloadChat = (sessionId, tab) => {
+    let retry = false;
     for (const chat of chats.values()) {
       if (!sessionId || chat.sessionId !== sessionId || chat.id === tab || !chat.replayed) continue;
-      if (chat.turnRunning || chat.historyRequest || chat.backgroundDeferred || chat.loginCard) continue;
+      if (chat.historyRequest) { retry = true; continue; }
+      if (chat.turnRunning || chat.backgroundDeferred || chat.loginCard) continue;
       if (chat.permCards.size || chat.queue.length || chat.bashRuns.size) continue;
       chat.historyCursor = null;
       chat.historyLoaded = false;
       chat.historySeen.clear();
       chat.historyBashSeen.clear();
-      chat.historyNav = null;
+      chat.botPrevious = new Set([...chat.messagesEl.childNodes].filter((n) => n !== chat.historyNav));
       chat.historyError = false;
-      chat.messagesEl.innerHTML = "";
       chat.sessionFailure = null;
       chat.lastHostError = null;
       chat.statusEl = null;
@@ -43,6 +49,7 @@
       chat.replayed = false;
       if (chat.id === activeId) { renderTurnStatus(chat); maybeReplay(chat); syncComposer(); }
     }
+    return retry;
   };
 
   // Claude's sign-in on the project's Agents page (Web/bot/worker.js): nothing opens a tab or

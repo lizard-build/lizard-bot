@@ -428,7 +428,7 @@
     if (document.hidden || !document.body.classList.contains("phone-connecting") || status.textContent !== "Connecting") { waitedMs = 0; nudged = false; return; }
     waitedMs += step;
     if (waitedMs >= 20000 && !nudged) { nudged = true; globalThis.StudioCloud?.reconnectCloud?.(); return; }
-    if (waitedMs < 75000) return;
+    if (waitedMs < 75000 || globalThis.__botBusy?.()) return;
     let last = 0;
     try { last = Number(sessionStorage.getItem(RELOAD_KEY)) || 0; } catch (_) {}
     if (now - last < 5 * 60000) return;

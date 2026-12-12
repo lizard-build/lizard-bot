@@ -31,12 +31,27 @@
     for (const [port, windowId] of panelPorts) if (windowId != null) { try { port.postMessage(message); } catch (_) {} }
     native.call("activity", { running, unread: unreadResults.size }).catch(() => {});
   }
-  function resultStatus(id, unread) {
+  // Read on any device is read on all: the host keeps when each chat was last read (chatSeen)
+  // and tells every device. `elsewhere`: the host said so, nothing to send back.
+  let hostPost = null;
+  const resultTimes = new Map();
+  function resultStatus(id, unread, elsewhere) {
     if (typeof id !== "string" || !id) return;
     if (unread) { unreadResults.set(id, prefix + "-" + ++serial); notifyDone(id); }
     else if (!unreadResults.delete(id)) return;
+    else if (!elsewhere && hostPost) { try { hostPost({ type: "chatSeen", where: "cloud", id, resultAt: resultTimes.get(id) }); } catch (_) {} }
     publishActivity();
   }
+  const readSince = (c) => !!c && Number(c.seenAt) >= Number(c.lastResultAt || 0) && Number(c.seenAt) > 0;
+  // A chat that finished while this device was away is new only if no device has read it since.
+  const finishedWhileAway = StudioCloud.finishedWhileAway;
+  StudioCloud.finishedWhileAway = function (hello) {
+    // On a fresh install there is no previous visit to compare against.
+    // Establish the baseline without notifying for the entire archive.
+    const previousVisit = Number(this._test.state.lastSeenAt);
+    const finished = finishedWhileAway.call(this, hello) || [];
+    return previousVisit > 0 ? finished.filter((id) => !readSince(hello?.chats?.[id])) : [];
+  };
 
   // A Mac tool the user allowed in Claude's own permission card runs without a second ask from
   // the app (DeviceGate.preApprove). The host port is watched here: its asks, and the answers,
@@ -50,6 +65,14 @@
       if (msg?.type === "cloudHello") keepHostCurrent();
       if (msg?.type === "chatList") quietly("chat list", () => takeChatList(msg));
       if (msg?.type === "promptElsewhere") quietly("a prompt from another app", () => globalThis.__botPromptElsewhere?.(msg));
+      if (msg?.type === "event" && msg.resultAt > (resultTimes.get(msg.id) || 0)) resultTimes.set(msg.id, msg.resultAt);
+      if (msg?.type === "chatSeen" && msg.at === resultTimes.get(msg.id)) resultStatus(msg.id, false, true);
+      if (msg?.type === "cloudHello") {
+        for (const [id, c] of Object.entries(msg.chats || {})) {
+          resultTimes.set(id, c.lastResultAt);
+          if (readSince(c)) resultStatus(id, false, true);
+        }
+      }
       if (msg?.type === "permission" && String(msg.toolName || "").startsWith("mcp__mac__")) {
         asks.set(msg.requestId, { tool: msg.toolName, input: msg.input || {} });
       } else if (msg?.type === "permissionCancel") {
@@ -115,6 +138,7 @@
           message: `signed in on the project's Agents page, but this sandbox could not take it (${e?.message || e}). A new sandbox of the project will` });
       }
     }
+    port.onDisconnect?.addListener?.(() => { if (hostPost === post) hostPost = null; });
     port.postMessage = (msg) => {
       if ((msg?.type === "start" || msg?.type === "prewarm") && msg.id) agents.set(msg.id, msg.agent === "codex" ? "codex" : "claude");
       if (msg?.type === "authLogin" && msg.id) { agentsLogin(msg); return; }
@@ -174,7 +198,9 @@
     reloads.set(sid, setTimeout(() => {
       if (!panelUp()) { reloadSoon(sid, tab); return; }
       reloads.delete(sid);
-      quietly("reading a chat again", () => globalThis.__botReloadChat?.(sid, tab));
+      quietly("reading a chat again", () => {
+        if (globalThis.__botReloadChat?.(sid, tab)) reloadSoon(sid, tab);
+      });
     }, 1500));
   }
   function noteChatTimes(list, live) {
@@ -232,7 +258,6 @@
   // host's list has it (it may have been sent while the connection was down).
   // moved: a conversation a chat left for a new one (host/src/chat_book.rs Book::replace), old to new.
   const book = globalThis.__botChatBook = { chats: new Map(), removed: new Set(), moved: new Map() };
-  let hostPost = null;
   const outbox = new Map();
   const sendHost = (msg) => {
     outbox.set(msg.type + ":" + msg.sessionId, msg);

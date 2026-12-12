@@ -9,9 +9,15 @@ const PAGE = "/src/panel/panel.html";
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
+    const checkBuild = async () => {
+      const res = await fetch("/pwa/build.txt", { cache: "no-store" });
+      if (!res.ok || (await res.text()).trim() !== BUILD) throw new Error("Site changed during install");
+    };
+    await checkBuild();
     const files = await (await fetch("/pwa/files.json", { cache: "no-store" })).json();
     const cache = await caches.open(CACHE);
     await cache.addAll(files.map((f) => new Request(f, { cache: "no-store" })));
+    await checkBuild();
     await self.skipWaiting();
   })());
 });
@@ -23,29 +29,23 @@ self.addEventListener("activate", (event) => {
   })());
 });
 
-// The network first, so a launch always gets the newest page (iOS also reads the page's tags when
-// the icon is added: a stale page there sticks); the kept build when the network is gone or slow.
+// Serve one complete build. Fetching each script separately mixed old and new
+// files during updates and made every script wait for a slow network.
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   const url = new URL(req.url);
   if (req.method !== "GET" || url.origin !== location.origin) return;
-  // The sign-in's way back, the bare site and the size report go to the server as they are.
-  if (url.pathname === "/callback" || url.pathname === "/" || url.pathname === "/pwa/diag") return;
+  if (url.pathname === "/" && !url.search) {
+    event.respondWith(Response.redirect(new URL(PAGE, url).href, 302));
+    return;
+  }
+  // OAuth, diagnostics and build checks must always reach the server.
+  if (!/^\/(src|bot|icons|pwa)\//.test(url.pathname) && url.pathname !== "/manifest.webmanifest") return;
+  if (url.pathname.startsWith("/pwa/diag") || url.pathname === "/pwa/build.txt") return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
-    const kept = () => (url.pathname === PAGE ? cache.match(PAGE, { ignoreSearch: true }) : cache.match(req));
-    const fresh = fetch(req.mode === "navigate" ? url.href : req, { cache: "no-cache" }).then((res) => {
-      if (res.ok && res.type === "basic") cache.put(url.pathname === PAGE ? PAGE : req, res.clone()).catch(() => {});
-      return res;
-    });
-    const slow = new Promise((resolve) => setTimeout(resolve, 4000));
-    try {
-      const first = await Promise.race([fresh, slow.then(() => null)]);
-      if (first) return first;
-      return (await kept()) || (await fresh);
-    } catch (_) {
-      return (await kept()) || Response.error();
-    }
+    const kept = await cache.match(url.pathname === PAGE ? PAGE : req);
+    return kept || fetch(req);
   })());
 });
 

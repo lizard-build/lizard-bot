@@ -21,30 +21,33 @@
   }
   // pick(): the one whose "Lizard Bot" project holds the chats' volume (the biggest in use when
   // there are more), else the oldest. Returns { w, p } and remembers it for home().
-  async function pick(call) {
-    const all = owned(list(await call("GET", "/api/workspaces"), "workspaces"));
+  async function pick(call, workspaces) {
+    const all = owned(workspaces || list(await call("GET", "/api/workspaces"), "workspaces"));
+    if (!all.length) return null;
     const projects = list(await call("GET", "/api/projects"), "projects").filter((p) => p.name === "Lizard Bot");
     const VOLUME = globalThis.__STUDIO_CLOUD__?.volume || "bot-data";
     let best = null;
     for (const w of all) {
       const p = projects.find((p) => (p.workspaceId || p.workspace_id) === w.id);
-      const vols = p ? list(await call("GET", `/api/projects/${p.id}/volumes`).catch(() => []), "volumes") : [];
+      // A failed lookup is not an empty volume. A partial ranking could
+      // switch the active account to a workspace without its chats.
+      const vols = p && all.length > 1 ? list(await call("GET", `/api/projects/${p.id}/volumes`), "volumes") : [];
       const v = vols.find((v) => v.name === VOLUME);
       const score = v ? 1 + Number(v.lastUsedBytes || v.usedBytes || 0) : 0;
       if (!best || score > best.score) best = { w, p, score };
     }
-    if (best) globalThis.__botHomeId = best.w.id;
+    if (best) {
+      globalThis.__botHomeId = best.w.id;
+      best.projects = projects.filter((p) => (p.workspaceId || p.workspace_id) === best.w.id);
+    }
     return best;
   }
-  async function find(call) {
-    const w = (await pick(call))?.w;
-    const workspaces = w ? [w] : [];
-    const projects = list(await call("GET", "/api/projects"), "projects")
-      .filter((p) => p.name === "Lizard Bot" && workspaces.some((w) => w.id === (p.workspaceId || p.workspace_id)));
+  async function find(call, chosen) {
+    const { w, projects = [] } = chosen || await pick(call) || {};
     const found = [];
     for (const p of projects) {
-      const boxes = list(await call("GET", `/api/projects/${p.id}/sandboxes`).catch(() => []), "sandboxes");
-      for (const sb of boxes) if (ALIVE.includes(sb.status)) found.push({ sb, p, w: workspaces.find((w) => w.id === (p.workspaceId || p.workspace_id)) });
+      const boxes = list(await call("GET", `/api/projects/${p.id}/sandboxes`), "sandboxes");
+      for (const sb of boxes) if (ALIVE.includes(sb.status)) found.push({ sb, p, w });
     }
     found.sort((a, b) => (b.sb.status === "running") - (a.sb.status === "running") || String(b.sb.createdAt).localeCompare(String(a.sb.createdAt)));
     return found[0] || null;
@@ -52,10 +55,14 @@
   // An app that saved another workspace (made before home() existed) moves to the home one, with
   // its sandbox when it runs, else cloud.js makes one there. Returns the new studioCloud or null.
   async function pin(call, state) {
-    const h = await pick(call);
+    const workspaces = list(await call("GET", "/api/workspaces"), "workspaces");
+    const candidates = owned(workspaces);
+    if (!candidates.length || (candidates.length === 1 && candidates[0].id === state?.workspaceId)) return null;
+    const h = await pick(call, workspaces);
     if (!h || !state?.workspaceId || h.w.id === state.workspaceId) return null;
-    const found = await find(call);
-    return { ...state, workspaceId: h.w.id, workspaceSlug: h.w.slug, projectId: h.p?.id, projectSlug: h.p?.slug,
+    const found = await find(call, h);
+    const project = found?.p || h.p;
+    return { ...state, workspaceId: h.w.id, workspaceSlug: h.w.slug, projectId: project?.id, projectSlug: project?.slug,
       volumeId: undefined, sandboxId: found?.sb.id, size: found?.sb.size || state.size,
       bridgeKey: undefined, host: undefined, hostVersion: undefined, error: undefined };
   }

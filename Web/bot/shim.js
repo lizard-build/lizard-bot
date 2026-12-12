@@ -47,9 +47,10 @@
     };
     const changed = (changes) => {
       if (!Object.keys(changes).length) return;
-      native.call("storageSet", { area: name, values: Object.fromEntries(Object.keys(changes).map((k) => [k, data[k] ?? null])),
-        removed: Object.keys(changes).filter((k) => !(k in data)) }).catch(() => {});
+      const saved = native.call("storageSet", { area: name, values: Object.fromEntries(Object.keys(changes).map((k) => [k, data[k] ?? null])),
+        removed: Object.keys(changes).filter((k) => !(k in data)) });
       later(() => onChanged.emit(clone(changes), name));
+      return saved;
     };
     return {
       get: (keys, cb) => both(Promise.resolve(pick(keys)), cb),
@@ -60,8 +61,7 @@
           changes[k] = { oldValue: clone(data[k]), newValue: clone(v) };
           data[k] = clone(v);
         }
-        changed(changes);
-        return both(Promise.resolve(), cb);
+        return both(Promise.resolve(changed(changes)).then(() => undefined), cb);
       },
       remove(keys, cb) {
         const changes = {};
@@ -70,8 +70,7 @@
           changes[k] = { oldValue: clone(data[k]) };
           delete data[k];
         }
-        changed(changes);
-        return both(Promise.resolve(), cb);
+        return both(Promise.resolve(changed(changes)).then(() => undefined), cb);
       },
       clear(cb) { return this.remove(Object.keys(data), cb); },
       setAccessLevel: () => Promise.resolve(),
@@ -111,7 +110,7 @@
     const port = makePort("native");
     port.postMessage = () => {};
     later(() => { port.closed = true; chrome.runtime.lastError = { message: "Specified native messaging host not found." };
-      port.onDisconnect.emit(port); later(() => { chrome.runtime.lastError = undefined; }); });
+      try { port.onDisconnect.emit(port); } finally { chrome.runtime.lastError = undefined; } });
     return port;
   }
   function sendMessage(msg, cb) {

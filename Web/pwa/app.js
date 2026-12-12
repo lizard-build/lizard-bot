@@ -72,10 +72,13 @@
   document.body.classList.toggle("lizard-phone", !desk);
   if (desk) history.replaceState(null, "", PAGE + "?mode=tab&sourceWindowId=1");
   else if (new URLSearchParams(location.search).has("mode")) history.replaceState(null, "", PAGE);
+  const busy = () => !!(globalThis.__botRunning || document.getElementById("composer-input")?.value.trim()
+    || document.querySelector("input:focus,textarea:focus,[contenteditable=true]:focus,.perm-card,.login-card"));
+  window.__botBusy = busy;
   let resized = 0;
   addEventListener("resize", () => {
     clearTimeout(resized);
-    resized = setTimeout(() => { if (!mac && wide() !== desk) location.reload(); }, 500);
+    resized = setTimeout(() => { if (!mac && wide() !== desk && !busy()) location.reload(); }, 500);
   });
 
   // ---- storage ------------------------------------------------------------------------------
@@ -89,12 +92,12 @@
       r.onerror = () => reject(r.error);
     });
   } catch (e) { console.warn("[Lizard Bot] No IndexedDB, keeping storage in localStorage", e); }
-  const readLocal = () => new Promise((resolve) => {
+  const readLocal = () => new Promise((resolve, reject) => {
     if (!db) { try { resolve(JSON.parse(localStorage.getItem("lizardBot.local")) || {}); } catch (_) { resolve({}); } return; }
     const out = {};
     const req = db.transaction(STORE).objectStore(STORE).openCursor();
     req.onsuccess = () => { const c = req.result; if (c) { out[c.key] = c.value; c.continue(); } else resolve(out); };
-    req.onerror = () => resolve(out);
+    req.onerror = () => reject(req.error);
   });
   const local = mac ? mac.storage.local : await readLocal();
   // Web/test/pwa.mjs starts the page signed in, as mock.mjs does for the Mac app's tests.
@@ -105,11 +108,11 @@
   let localMirror = db ? null : local;
   function writeLocal(values, removed) {
     // The app answers a write after the ones before it: all are saved when the page starts again.
-    if (mac) return mac.call("storageSet", { area: "local", values, removed }).catch(() => {});
+    if (mac) return mac.call("storageSet", { area: "local", values, removed });
     if (!db) {
       for (const k of removed) delete localMirror[k];
       for (const [k, v] of Object.entries(values)) if (v === null) delete localMirror[k]; else localMirror[k] = v;
-      try { localStorage.setItem("lizardBot.local", JSON.stringify(localMirror)); } catch (_) {}
+      try { localStorage.setItem("lizardBot.local", JSON.stringify(localMirror)); } catch (e) { return Promise.reject(e); }
       return Promise.resolve();
     }
     return new Promise((resolve, reject) => {
@@ -118,7 +121,7 @@
       for (const k of removed) store.delete(k);
       for (const [k, v] of Object.entries(values)) if (v === null) store.delete(k); else store.put(v, k);
       tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+      tx.onerror = tx.onabort = () => reject(tx.error);
     });
   }
   const SESSION = "lizardBot.session", RESCUE = "lizardBot.signIn";
@@ -127,10 +130,10 @@
   else try { session = JSON.parse(sessionStorage.getItem(SESSION)) || {}; } catch (_) {}
   // Lizard's sign-in page and the way back keep this window, so sessionStorage holds the
   // sign-in's verifier; a copy in localStorage covers a browser that dropped it.
-  if (back && !session.studioCloudSignIn) {
+  if (back && session.studioCloudSignIn?.state !== params.get("state")) {
     try {
       const saved = JSON.parse(localStorage.getItem(RESCUE));
-      if (saved && Date.now() - saved.at < 15 * 60 * 1000) session.studioCloudSignIn = saved.flow;
+      if (saved?.flow?.state === params.get("state") && Date.now() - saved.at < 15 * 60 * 1000) session.studioCloudSignIn = saved.flow;
     } catch (_) {}
   }
   const saveSession = () => { try { sessionStorage.setItem(SESSION, JSON.stringify(session)); } catch (_) {} };
@@ -215,7 +218,12 @@
   // closed window is not hidden to the browser, and a reply that lands then goes to the phone.
   let macHidden = false;
   const hidden = () => (mac ? macHidden : document.hidden);
-  window.__botMacVisible = (on) => { macHidden = !on; sendBridge({ type: "clientState", hidden: hidden() }); };
+  window.__botMacVisible = (on) => {
+    macHidden = !on;
+    sendBridge({ type: "clientState", hidden: hidden() });
+    if (on) window.dispatchEvent(new Event("rk-chat-view"));
+  };
+  window.__botHidden = hidden;
   const push = { key: null, endpoint: null, subscribed: false, listeners: new Set() };
   let bridge = null;
   const sendBridge = (msg) => { try { if (bridge?.readyState === 1) bridge.send(JSON.stringify(msg)); } catch (_) {} };
@@ -304,8 +312,31 @@
     await writeLocal({}, []);
     location.replace(PAGE);
   }
-  const bearer = (token) => (method, path) => fetch("https://lizard.build" + path, { method, headers: { Authorization: `Bearer ${token}` } })
+  const bearer = (token, signal = AbortSignal.timeout(12000)) => (method, path) => fetch("https://lizard.build" + path, { signal, method, headers: { Authorization: `Bearer ${token}` } })
     .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`${path} answered ${r.status}`))));
+
+  // Publish the credentials and the account together. Never start the panel with
+  // a new token and a previous account's workspace, bridge or chat list.
+  window.__botSignIn = async (auth, previous) => {
+    const me = await bearer(auth.accessToken)("GET", "/api/auth/me");
+    if (!me?.id) throw new Error("Could not load your profile. Sign in again.");
+    const owner = previous.user?.id || previous.lastUserId;
+    const same = owner === me.id;
+    const state = { ...(same ? previous : {}), mode: "cloud", user: { id: me.id, username: me.username || me.githubLogin || "" } };
+    delete state.error;
+    delete state.takenOver;
+    delete state.lastUserId;
+    const values = { studioCloud: state, studioCloudAuth: auth };
+    if (!same) {
+      const keys = ["rkChatV2", "rkChatV2Cloud", "lizardBotChatTimes"];
+      if (owner) values["botChats:" + owner] = await chrome.storage.local.get(keys);
+      const saved = local["botChats:" + me.id] || {};
+      for (const k of keys) values[k] = saved[k] || {};
+    }
+    await chrome.storage.local.set(values);
+    if (mac && !same) { location.replace(PAGE); return new Promise(() => {}); }
+    return { state, me };
+  };
 
   // ---- one workspace for every app: /bot/sandbox.js ------------------------------------------
   // Before cloud.js starts: an app that saved another "Lizard Bot" workspace moves to the
@@ -320,8 +351,10 @@
   });
   await load("/bot/sandbox.js");
   const token = local.studioCloudAuth?.accessToken;
-  if (token) try {
-    const moved = await window.__botSandbox.pin(bearer(token), local.studioCloud);
+  if (token && !back && local.studioCloud?.workspaceId) try {
+    const signal = AbortSignal.timeout(3500);
+    const moved = await window.__botSandbox.pin(bearer(token, signal), local.studioCloud);
+    signal.throwIfAborted();
     if (moved) {
       console.info("[Lizard Bot] moving to the account's Lizard Bot workspace", local.studioCloud.workspaceId, "->", moved.workspaceId);
       local.studioCloud = moved;
@@ -333,54 +366,46 @@
   // /pwa/config.js tells the host it is a phone (no Mac tools): not in the Mac app.
   for (const src of ["/bot/shim.js", "/bot/config.js", ...(mac ? [] : ["/pwa/config.js"]), "../cloud.js", "../prefs-sync.js", "../session-runtime.js", "/bot/worker.js", "/bot/cloud-browser.js", "/pwa/phone.js", "/pwa/desk-lists.js", "/pwa/search.js", "startup.js"]) {
     await load(src);
-  }
-
-  window.__botSandbox.guard(async () => { await writeLocal({}, []); location.replace(PAGE); });
-
-  // Back from Lizard's sign-in: hand the address to cloud.js as its sign-in tab's, wait for the
-  // sign-in to land, take the Mac app's sandbox if there is one, and start again signed in.
-  if (!mac && back && session.studioCloudSignIn) {
-    const flow = session.studioCloudSignIn;
-    const auth = new Promise((resolve) => {
-      const seen = (changes, area) => {
-        if (area === "local" && changes.studioCloudAuth?.newValue?.accessToken) { chrome.storage.onChanged.removeListener(seen); resolve(changes.studioCloudAuth.newValue); }
-      };
-      chrome.storage.onChanged.addListener(seen);
-    });
-    window.__bot.tabUpdated(flow.tabId, back);
-    const signed = await Promise.race([auth, new Promise((r) => setTimeout(r, 30000))]);
-    try { localStorage.removeItem(RESCUE); } catch (_) {}
-    if (signed) {
-      const state = (await new Promise((r) => chrome.storage.local.get("studioCloud", r)))?.studioCloud || {};
+    if (!mac && back && src === "../cloud.js") {
+      const flow = session.studioCloudSignIn;
+      if (!flow?.state || flow.state !== params.get("state") || flow.redirect !== REDIRECT) {
+        throw new Error("This sign-in link expired. Retry to sign in again.");
+      }
+      try {
+        document.getElementById("panel-startup-message").textContent = "Signing in…";
+        await StudioCloud.finishRedirect(back, flow);
+      } finally {
+        try {
+          if (JSON.parse(localStorage.getItem(RESCUE))?.flow?.state === flow.state) localStorage.removeItem(RESCUE);
+        } catch (_) {}
+      }
+      const { studioCloud: state, studioCloudAuth: signed } = await chrome.storage.local.get(["studioCloud", "studioCloudAuth"]);
       const pick = state.sandboxId ? null : await window.__botSandbox.find(bearer(signed.accessToken)).catch(() => null);
       if (pick) await adopt(pick);
       else { await writeLocal({}, []); location.replace(PAGE); }
+      return;
     }
   }
+
+  window.__botSandbox.guard(async () => { await writeLocal({}, []); location.replace(PAGE); });
 
   if (openChat) window.__botPhone?.openChat(openChat);
   if (!mac) navigator.serviceWorker?.addEventListener("message", (e) => { if (e.data?.type === "openChat") window.__botPhone?.openChat(e.data.chat); });
 
   // ---- the service worker: the app's files offline, and the pushes --------------------------
-  if (!mac && "serviceWorker" in navigator && location.protocol === "https:") {
+  if (!mac && "serviceWorker" in navigator && window.isSecureContext) {
     navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch((e) => console.warn("[Lizard Bot] service worker", e));
     // iOS keeps a Home Screen app's page alive for hours: each time it comes back on screen it
-    // asks for a newer build. A new build that took over starts at once unless the user is in
-    // the middle of something (a field in use, text in the composer), else when the app next
-    // leaves the screen.
+    // asks for a newer build. Reload in the background once the user is idle.
     let fresh = !navigator.serviceWorker.controller;
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden) navigator.serviceWorker.getRegistration("/").then((r) => r?.update()).catch(() => {});
     });
-    const busy = () => {
-      const a = document.activeElement;
-      return !!(a && /^(INPUT|TEXTAREA)$/.test(a.tagName)) || !!document.getElementById("composer-input")?.value.trim();
-    };
     navigator.serviceWorker.addEventListener("controllerchange", () => {
       if (fresh) { fresh = false; return; }
       // Never under the user's eyes: the new build loads when the app goes to the background.
-      if (document.hidden) { location.reload(); return; }
-      document.addEventListener("visibilitychange", () => { if (document.hidden) location.reload(); });
+      if (document.hidden && !busy()) { location.reload(); return; }
+      document.addEventListener("visibilitychange", () => { if (document.hidden && !busy()) location.reload(); });
     });
   }
 
@@ -394,7 +419,7 @@
     let loaded = "", lastInput = Date.now();
     buildNow().then((t) => { loaded = t; });
     for (const ev of ["keydown", "pointerdown", "wheel"]) addEventListener(ev, () => { lastInput = Date.now(); }, true);
-    const quiet = () => !document.getElementById("composer-input")?.value.trim()
+    const quiet = () => !busy()
       && (macHidden || (Date.now() - lastInput > 10 * 60 * 1000 && !(globalThis.__botRunning > 0)));
     setInterval(async () => {
       if (!loaded || !quiet()) return;

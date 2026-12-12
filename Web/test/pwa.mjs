@@ -932,6 +932,11 @@ const scenarios = {
         const items = [...box.querySelectorAll(".msg")]; const ask = items.findIndex((e) => e.classList.contains("msg-user") && e.textContent.includes("sync check"));
         const reply = items.findIndex((e) => e.textContent.includes("You said: sync check")); return [ask, reply]; })()`);
       if (order[0] < 0 || order[0] > order[1]) throw new Error("the Mac's prompt is not above its reply on the phone: " + JSON.stringify(order));
+      // One chat, one set of settings: what the host runs it with.
+      const spec = `new Promise((r) => chrome.storage.local.get("rkChatV2", (d) => { const t = (d.rkChatV2?.tabs || []).find((t) => t.id === ${JSON.stringify(phoneTab)}); r(t && [t.model, t.effort, t.mode].join("/")); }))`;
+      await sleep(1500);
+      const [phoneSpec, macSpec] = [await evaluate(spec), await mac.evaluate(spec)];
+      if (!phoneSpec || phoneSpec !== macSpec) throw new Error(`settings differ: phone ${phoneSpec}, Mac ${macSpec}`);
       return "one chat id on both (host/src/chat_book.rs)";
     });
     await step("both list the chats in one order", async () => {

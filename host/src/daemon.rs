@@ -683,7 +683,8 @@ impl Hub {
             }
             // The chat list (chat_book.rs): the whole of it on asking; the apps get each change.
             "chatList" => {
-                let frame = self.book.frame(&self.canonical_tabs());
+                let mut frame = self.book.frame(&self.canonical_tabs());
+                self.add_specs(&mut frame);
                 self.send(frame);
             }
             "chatRename" => {
@@ -864,7 +865,8 @@ impl Hub {
             }
         }
         self.send(json!({ "type": "daemonRestoreDone" }));
-        let list = self.book.frame(&tabs);
+        let mut list = self.book.frame(&tabs);
+        self.add_specs(&mut list);
         self.send(list);
     }
 
@@ -883,22 +885,36 @@ impl Hub {
         best.into_iter().map(|(sid, s)| (sid, s.id.clone())).collect()
     }
 
+    /// The settings of the chat that holds each conversation (`spec`: model, effort, mode): an app
+    /// that opens the conversation takes them, so it shows what runs and never restarts the
+    /// chat with settings of its own.
+    fn add_specs(&self, frame: &mut Value) {
+        for c in frame.get_mut("chats").and_then(Value::as_array_mut).into_iter().flatten() {
+            let Some(s) = c.get("tab").and_then(Value::as_str).and_then(|t| self.sessions.get(t)) else { continue };
+            c["spec"] = json!({ "model": s.model, "effort": s.effort, "permissionMode": s.mode });
+        }
+    }
+
     /// Sends what changed in the chat list to every app: a name, a removal, a conversation that
     /// moved, or a different chat holding a conversation.
     fn send_book(&mut self) {
         let tabs = self.canonical_tabs();
-        if tabs != self.book_tabs {
-            for sid in tabs.keys().chain(self.book_tabs.keys()) {
-                if tabs.get(sid) != self.book_tabs.get(sid) {
+        // The chat and its settings: another app switching the model is news too.
+        let marks: HashMap<String, String> = tabs.iter().filter_map(|(sid, id)| self.sessions.get(id)
+            .map(|s| (sid.clone(), format!("{id}|{:?}|{:?}|{}", s.model, s.effort, s.mode)))).collect();
+        if marks != self.book_tabs {
+            for sid in marks.keys().chain(self.book_tabs.keys()) {
+                if marks.get(sid) != self.book_tabs.get(sid) {
                     self.book.mark(sid);
                 }
             }
-            self.book_tabs = tabs;
+            self.book_tabs = marks;
         }
         if self.clients.is_empty() {
             return;
         }
-        if let Some(frame) = self.book.take_changes(&self.book_tabs) {
+        if let Some(mut frame) = self.book.take_changes(&tabs) {
+            self.add_specs(&mut frame);
             self.send_all(frame);
         }
     }

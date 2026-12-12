@@ -86,10 +86,10 @@
     closeChat(chat.id);
     history = history.filter((h) => h.id !== chat.id);
   }
-  function botSwap(chat, tab) {
+  function botSwap(chat, tab, spec) {
     if (composerChatId === chat.id && els.input) chat.draft = els.input.value;
     const fresh = createChat({ id: tab, title: chat.title, titleEdited: chat.titleEdited, where: chat.where, cwd: chat.cwd,
-      harness: chat.harness, model: chat.model, effort: chat.effort, mode: chat.mode, sessionId: chat.sessionId,
+      harness: chat.harness, model: spec?.model || chat.model, effort: spec?.effort || chat.effort, mode: spec?.permissionMode || chat.mode, sessionId: chat.sessionId,
       lastActivityAt: chat.lastActivityAt, bookmarkColor: chat.bookmarkColor, draft: chat.draft }, { activate: activeId === chat.id });
     order = order.filter((x) => x !== fresh.id);
     order.splice(Math.max(0, order.indexOf(chat.id)), 0, fresh.id);
@@ -113,7 +113,7 @@
       const tab = book.chats.get(sid)?.tab;
       if (!tab || tab === chat.id) continue;
       if (chats.has(tab)) { if (activeId === chat.id) setActive(tab); botDropTab(chat); }
-      else botSwap(chat, tab);
+      else botSwap(chat, tab, book.chats.get(sid)?.spec);
       changed = true;
     }
     // Two chats here on one conversation: the host's stays, else one running a turn, else the
@@ -133,6 +133,16 @@
       changed = true;
     }
     for (const c of chats.values()) if (c.sessionId && botTitle(c, book.chats.get(c.sessionId))) changed = true;
+    // The settings the host runs the chat with (another app may have switched them).
+    for (const c of chats.values()) {
+      const e = c.sessionId && book.chats.get(c.sessionId);
+      if (!e?.spec || e.tab !== c.id || botBusy(c)) continue;
+      const next = { model: e.spec.model || c.model, effort: e.spec.effort || c.effort, mode: e.spec.permissionMode || c.mode };
+      if (next.model === c.model && next.effort === c.effort && next.mode === c.mode) continue;
+      Object.assign(c, next);
+      changed = true;
+      if (c.id === activeId) syncComposer();
+    }
     // The history: every conversation on the host that is not open here, once; none removed.
     const open = new Set([...chats.values()].map((c) => c.sessionId).filter(Boolean));
     const listed = new Set();

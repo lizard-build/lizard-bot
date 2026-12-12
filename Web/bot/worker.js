@@ -47,6 +47,7 @@
     const asks = new Map();
     port.onMessage.addListener((msg) => {
       if (msg?.type === "cloudSessions") { nameTabs(msg.sessions); noteChatTimes(msg.sessions, msg.reqId === "live"); }
+      if (msg?.type === "cloudHello") keepHostCurrent();
       if (msg?.type === "chatList") quietly("chat list", () => takeChatList(msg));
       if (msg?.type === "promptElsewhere") quietly("a prompt from another app", () => globalThis.__botPromptElsewhere?.(msg));
       if (msg?.type === "permission" && String(msg.toolName || "").startsWith("mcp__mac__")) {
@@ -189,6 +190,30 @@
       const newest = [...chatTimes].sort((a, b) => b[1] - a[1]).slice(0, 1000);
       chrome.storage.local.set({ [TIMES_KEY]: Object.fromEntries(newest) });
     }, 1000);
+  }
+
+  // ---- keeping the host current -------------------------------------------------------------
+  // cloud.js runs the host's setup only when it makes, wakes or revives the sandbox, so a sandbox
+  // that is always in use kept the host it started with for days, and every fix to the host with
+  // it. The page runs the setup itself (the site's setup-script.js) once the host says hello, at
+  // most every 3 hours per app: it installs a newer release when no turn runs, else leaves it to
+  // take over when none does (update-when-idle.sh). Either way the chats go on.
+  const SETUP_KEY = "lizardBotSetupAt";
+  let setupRunning = false;
+  async function keepHostCurrent() {
+    const cloud = globalThis.StudioCloud?._test;
+    const id = cloud?.state?.sandboxId;
+    if (setupRunning || !cloud?.api || !id || typeof globalThis.__botSetupScript !== "function") return;
+    setupRunning = true;
+    try {
+      const last = await new Promise((r) => chrome.storage.local.get([SETUP_KEY], (d) => r(Number(d?.[SETUP_KEY]) || 0)));
+      if (Date.now() - last < 3 * 3600 * 1000) return;
+      chrome.storage.local.set({ [SETUP_KEY]: Date.now() });
+      await cloud.api("POST", `/api/sandboxes/${id}/exec`, { cmd: ["bash", "-c", globalThis.__botSetupScript(id, "https://lizard.build")], timeoutMs: 300000 },
+        { timeoutMs: 320000 });
+    } catch (e) {
+      console.warn("[Lizard Bot] host update", e?.message || e);
+    } finally { setupRunning = false; }
   }
 
   // ---- the host's chat list (host/src/chat_book.rs, the chatList frame) ----------------------

@@ -89,6 +89,13 @@ if ! command -v claude >/dev/null 2>&1; then
   curl -fsSL -m 120 https://claude.ai/install.sh 2>/dev/null | bash >>"$B/state/claude-install.log" 2>&1 \
     || npm install -g @anthropic-ai/claude-code >>"$B/state/claude-install.log" 2>&1 || true
 fi
+# Codex (the ChatGPT chats): the image's falls behind, and its model list with it (no new
+# models). The newest from npm goes to ~/.local, which lives on the volume, in the background.
+if ! pgrep -f "npm install -g --prefix $HOME/.local @openai/codex" >/dev/null 2>&1; then
+  (setsid nohup bash -c 'cw=$(npm view @openai/codex version 2>/dev/null); ch=$(codex --version 2>/dev/null | sed -n "s/^codex-cli //p");
+    [ -n "$cw" ] && [ "$cw" != "$ch" ] && [ "$(printf "%s\\n%s\\n" "$ch" "$cw" | sort -V | tail -1)" = "$cw" ] && npm install -g --prefix "$HOME/.local" "@openai/codex@$cw"' \\
+    >>"$B/state/codex-install.log" 2>&1 </dev/null &)
+fi
 [ -s "$B/state/key" ] || (umask 077; head -c 24 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\\n' > "$B/state/key")
 node -e 'const fs=require("fs"),f=process.argv[1];let j={};try{j=JSON.parse(fs.readFileSync(f,"utf8"))}catch{}
   j.sandboxId=process.argv[2];j.api=process.argv[3];if(!Number.isFinite(j.idleMinutes))j.idleMinutes=30;

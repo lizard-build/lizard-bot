@@ -73,10 +73,18 @@
     port.onMessage.addListener = (fn) => { listeners.push(fn); return addListener(fn); };
     const emit = (m) => { for (const fn of listeners) { try { fn({ ...m, where: "cloud" }); } catch (e) { console.error("[Lizard Bot] sign-in", e); } } };
     const logins = new Map();
+    // Which agent each chat runs: Claude's sign-in goes to the Agents page, ChatGPT's (Codex)
+    // stays the host's own.
+    const agents = new Map();
+    const agentOf = (id) => agents.has(id) ? Promise.resolve(agents.get(id))
+      : new Promise((r) => chrome.storage.local.get([StudioCloud.storeKey?.() || "rkChatV2"], (d) => {
+        const tab = (Object.values(d || {})[0]?.tabs || []).find((t) => t.id === id);
+        r(tab?.harness || "claude");
+      }));
     async function agentsLogin(msg) {
       const cloud = globalThis.StudioCloud?._test;
       const st = cloud?.state || {};
-      if (!cloud?.api || !st.projectId) return post(msg);
+      if (!cloud?.api || !st.projectId || await agentOf(msg.id) !== "claude") return post(msg);
       try {
         const r = await cloud.api("POST", `/api/projects/${st.projectId}/agents/credentials/claude/login`, {});
         if (!r?.loginId || !r?.url) throw new Error("Lizard gave no sign-in link");
@@ -108,6 +116,7 @@
       }
     }
     port.postMessage = (msg) => {
+      if ((msg?.type === "start" || msg?.type === "prewarm") && msg.id) agents.set(msg.id, msg.agent === "codex" ? "codex" : "claude");
       if (msg?.type === "authLogin" && msg.id) { agentsLogin(msg); return; }
       if (msg?.type === "authCode" && logins.has(msg.id)) { agentsCode(msg, logins.get(msg.id)); return; }
       if (msg?.type === "authCancel" && logins.has(msg.id)) {

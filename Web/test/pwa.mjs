@@ -1015,6 +1015,8 @@ const scenarios = {
       const [onPhone, onMac] = [await evaluate(rows), await mac.evaluate(rows)];
       await screenshot("phone-first-edited");
       await tap(`document.getElementById("menu-btn")`);
+      // Saved a moment after the list is drawn.
+      await Promise.all([waitFor(`${saved}.then((n) => n <= 1)`, 5000), mac.waitFor(`${saved}.then((n) => n <= 1)`, 5000)]).catch(() => {});
       const [savedPhone, savedMac] = [await evaluate(saved), await mac.evaluate(saved)];
       if (onPhone !== 1 || onMac !== 1 || savedPhone > 1 || savedMac > 1) throw new Error(`rows: phone ${onPhone}, Mac ${onMac}; saved: phone ${savedPhone}, Mac ${savedMac}`);
       return "one row on each";

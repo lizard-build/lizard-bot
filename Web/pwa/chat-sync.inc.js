@@ -115,7 +115,8 @@
     const follow = (sid) => { for (let i = 0; i < 20 && book.moved?.has(sid); i++) sid = book.moved.get(sid); return sid; };
     for (const chat of chats.values()) {
       const to = chat.sessionId && follow(chat.sessionId);
-      if (to && to !== chat.sessionId && !botBusy(chat)) { chat.sessionId = to; changed = true; }
+      // Running too: the host says it runs the new one (else its id went to the history as a second chat).
+      if (to && to !== chat.sessionId) { chat.sessionId = to; changed = true; }
     }
     for (const h of history) {
       const to = h.sessionId && follow(h.sessionId);

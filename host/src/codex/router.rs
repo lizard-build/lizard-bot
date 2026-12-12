@@ -35,6 +35,9 @@ struct Chat {
     prompts: HashMap<String, String>,
     /// The first words of the chat's first prompt here: its name in the list until the disk has one.
     title: Option<String>,
+    /// A prompt went out in this chat since it started here: opening a past chat (a resume,
+    /// which also reports the conversation's id) is no news, and must not move it up the list.
+    asked: bool,
 }
 
 #[derive(Default)]
@@ -126,7 +129,7 @@ impl Router {
                 self.chats.retain(|c| c.id != id);
                 self.chats.push(Chat { id, spec, started: true, running: false, turn_started_at: 0, failed: false,
                     submitted: resume.is_some(), session_id: resume, turn_ids: Vec::new(), journal: VecDeque::new(),
-                    journal_bytes: 0, prompts: HashMap::new(), title: None });
+                    journal_bytes: 0, prompts: HashMap::new(), title: None, asked: false });
             }
             "prompt" => {
                 let Some(i) = self.chats.iter().position(|c| c.id == id) else { return };
@@ -141,6 +144,7 @@ impl Router {
                 chat.running = true;
                 chat.failed = false;
                 chat.submitted = true;
+                chat.asked = true;
                 if chat.title.is_none() && msg.get("questionReplyId").map_or(true, Value::is_null) {
                     let t = crate::transcript::prompt_title(msg.get("text").and_then(Value::as_str).unwrap_or(""));
                     if !t.is_empty() { chat.title = Some(t); }
@@ -187,7 +191,7 @@ impl Router {
             if let Some(sid) = data.and_then(|d| d.get("session_id")).and_then(Value::as_str).filter(|s| !s.is_empty()) {
                 chat.session_id = Some(sid.to_owned());
             }
-            if chat.submitted {
+            if chat.asked {
                 if let Some(line) = Self::line(chat) { self.moves.push(line); }
             }
         }
@@ -206,7 +210,7 @@ impl Router {
         if result || kind == "interrupted" || kind == "exit" {
             chat.running = false;
             chat.failed = data.and_then(|d| d.get("is_error")).and_then(Value::as_bool).unwrap_or(false) || kind != "event";
-            if result {
+            if result && chat.asked {
                 if let Some(line) = Self::line(chat) { self.moves.push(line); }
             }
             if kind == "exit" {
@@ -354,5 +358,18 @@ mod tests {
         assert_eq!(r.snapshot()[0]["spec"]["cwd"], "/w");
         r.claims(&json!({ "type": "stop", "id": "c", "agent": "codex" }));
         assert!(r.snapshot().is_empty());
+    }
+
+    #[test]
+    fn opening_a_past_chat_does_not_move_it() {
+        let mut r = Router::new();
+        assert!(r.claims(&json!({ "type": "start", "id": "a", "agent": "codex", "cwd": "/w", "resume": "t1" })));
+        r.record(&json!({ "type": "event", "id": "a", "data": { "type": "system", "subtype": "init", "session_id": "t1" } }));
+        r.record(&json!({ "type": "event", "id": "a", "data": { "type": "result" } }));
+        assert!(r.take_moves().is_empty());
+        r.claims(&json!({ "type": "prompt", "id": "a", "text": "go on" }));
+        let moves = r.take_moves();
+        assert_eq!(moves.len(), 1);
+        assert_eq!((moves[0]["sessionId"].as_str(), moves[0]["tab"].as_str(), moves[0]["title"].as_str()), (Some("t1"), Some("a"), Some("go on")));
     }
 }

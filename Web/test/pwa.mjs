@@ -1088,6 +1088,33 @@ const scenarios = {
       await sleep(300);
       return mac.evaluate(rows);
     };
+    await step("opening a ChatGPT chat leaves it where it is in the list", async () => {
+      // Opening is not the conversation moving: a ChatGPT chat jumped to the top when opened.
+      await mac.evaluate(`document.getElementById("menu-btn")?.click()`).catch(() => {});
+      await sleep(600);
+      const titles = `[...document.querySelectorAll(".chat-menu-row-title")].map((e) => e.textContent.trim())`;
+      // Closed first: opened from the list, a past chat resumes its conversation.
+      const row = `[...document.querySelectorAll(".chat-menu-item")].find((e) => e.textContent.includes("codexname check"))`;
+      if (await mac.evaluate(`${row}?.classList.contains("is-open")`)) {
+        await mac.evaluate(`${row}.querySelector(".chat-menu-del").click()`);
+        await sleep(1500);
+        if (!await mac.evaluate(`!!document.querySelector(".chat-menu-row-title")`)) { await mac.evaluate(`document.getElementById("menu-btn")?.click()`); await sleep(600); }
+      }
+      if (await mac.evaluate(`${row}?.classList.contains("is-open") !== false`)) throw new Error("the chat did not close on the Mac");
+      const before = await mac.evaluate(titles);
+      const at = before.findIndex((t) => t.includes("codexname check"));
+      if (at < 1) throw new Error("not a chat below the top to open: " + before.join(" | "));
+      await mac.evaluate(`[...document.querySelectorAll(".chat-menu-item")].find((e) => e.textContent.includes("codexname check")).click()`);
+      await sleep(4000);
+      await mac.evaluate(`document.getElementById("menu-btn")?.click()`).catch(() => {});
+      await sleep(600);
+      if (!await mac.evaluate(`!!document.querySelector(".chat-menu-row-title")`)) { await mac.evaluate(`document.getElementById("menu-btn")?.click()`); await sleep(600); }
+      const after = await mac.evaluate(titles);
+      await mac.screenshot("mac-codex-opened");
+      const now = after.findIndex((t) => t.includes("codexname check"));
+      if (now !== at) throw new Error(`moved from ${at} to ${now}: ${after.join(" | ")}`);
+      return after.join(" | ");
+    });
     await step("a name given on the phone shows on the Mac", async () => {
       await tap(`document.getElementById("menu-btn")`);
       await sleep(400);

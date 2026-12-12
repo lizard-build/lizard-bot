@@ -54,6 +54,13 @@ for line in 'const held = botOpenFor(item.sessionId);' 'createChat({ id: botTabF
   grep -qF "$line" "$PANEL_JS" || { echo "build.sh: the chat list patch '$line' did not apply" >&2; exit 1; }
 done
 
+# Files an agent names in a reply (Web/pwa/chat-sync.inc.js __botInlineText): ChatGPT's sandbox:
+# links and ![alt](path) pictures, before render.js reads the text.
+RENDER_JS="$OUT/src/panel/render.js"
+[ "$(grep -c '^  function inlineMarkdown(text, links = true) {$' "$RENDER_JS")" = 1 ] || { echo "build.sh: inlineMarkdown() is not in render.js exactly once" >&2; exit 1; }
+sedi 's/^  function inlineMarkdown(text, links = true) {$/  function inlineMarkdown(text, links = true) { if (links \&\& globalThis.__botInlineText) text = globalThis.__botInlineText(String(text == null ? "" : text));/' "$RENDER_JS"
+grep -qF 'globalThis.__botInlineText(String(' "$RENDER_JS" || { echo "build.sh: the render.js patch did not apply" >&2; exit 1; }
+
 # A cloud chat whose claude ended while no turn ran (the host restarted for an update, the bridge
 # dropped, or the same chat opened on another device took it over) is not broken: it starts again
 # when the tab shows or on the next prompt. Studio showed "Claude Code couldn't connect" in every

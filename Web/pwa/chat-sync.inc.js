@@ -191,6 +191,76 @@
   // A prompt another app sent in a chat open here (the host's promptElsewhere, through
   // Web/bot/worker.js): shown as Studio shows a prompt from another panel (sharedPrompt), so the
   // reply that streams in next gets its own turn under it.
+  // Files the agent names in its reply (render.js's inlineMarkdown calls this first, build.sh):
+  // ChatGPT writes ChatGPT's own links, sandbox:/mnt/data/..., which nothing here opens, and
+  // pictures as ![alt](path), which the renderer showed as text. A sandbox: link becomes the
+  // path it names (a click downloads it, as for any path), and a picture of a file in the sandbox
+  // shows in the chat, read through the host (cloudReadFile).
+  const botPictures = new Set();
+  const BOT_PICTURE = /\.(png|jpe?g|gif|webp|avif|bmp|svg)$/i;
+  globalThis.__botInlineText = (text) => {
+    if (!/sandbox:|!\[/.test(text)) return text;
+    return text
+      .replace(/(^|[\s(`<\[])sandbox:(?=\/)/g, "$1")
+      .replace(/(^|[^\\])!\[([^\]\n]*)\]\((<[^>\n]+>|[^()\s]+)\)/g, (all, before, alt, dest) => {
+        const path = dest.replace(/^<([\s\S]*)>$/, "$1");
+        if (!/^(\/|~\/)/.test(path) || !BOT_PICTURE.test(path)) return all;
+        botPictures.add(path);
+        return `${before}[${alt || path.split("/").pop()}](${dest})`;
+      });
+  };
+  const botFiles = new Map(); // path -> Promise of an object URL
+  const botReads = new Map(); // reqId -> { parts, done, fail }
+  function botReadFile(path) {
+    if (botFiles.has(path)) return botFiles.get(path);
+    const read = new Promise((done, fail) => {
+      const cloud = globalThis.StudioCloudPanel;
+      if (cloud && !cloud.__botReads) {
+        const take = cloud.onHostMessage;
+        cloud.onHostMessage = (msg) => {
+          const r = msg?.type === "cloudFile" && botReads.get(msg.reqId);
+          if (!r) return take(msg);
+          if (msg.error) { botReads.delete(msg.reqId); r.fail(new Error(msg.error)); return true; }
+          if (msg.size > 25 * 1024 * 1024) { botReads.delete(msg.reqId); r.fail(new Error("too large to show")); return true; }
+          if (msg.data) r.parts.push(msg.data);
+          if (msg.done) {
+            botReads.delete(msg.reqId);
+            const bytes = r.parts.map((b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
+            const type = /\.svg$/i.test(path) ? "image/svg+xml" : "";
+            r.done(URL.createObjectURL(new Blob(bytes, type ? { type } : {})));
+          }
+          return true;
+        };
+        cloud.__botReads = true;
+      }
+      const reqId = "botimg-" + newId();
+      botReads.set(reqId, { parts: [], done, fail });
+      if (!post({ type: "cloudReadFile", reqId, path, where: "cloud" })) { botReads.delete(reqId); fail(new Error("not connected")); }
+    });
+    botFiles.set(path, read);
+    read.catch(() => setTimeout(() => botFiles.delete(path), 15000));
+    return read;
+  }
+  function botShowPictures(root) {
+    for (const link of root.querySelectorAll?.("a.path[data-path]:not([data-bot-picture])") || []) {
+      const path = link.dataset.path;
+      if (!botPictures.has(path)) continue;
+      link.dataset.botPicture = "1";
+      botReadFile(path).then((url) => {
+        if (link.querySelector("img")) return;
+        const img = document.createElement("img");
+        img.className = "bot-file-picture";
+        img.alt = link.textContent;
+        img.src = url;
+        link.appendChild(img);
+      }, () => {});
+    }
+  }
+  new MutationObserver((records) => {
+    if (!botPictures.size) return;
+    for (const r of records) for (const n of r.addedNodes) if (n.nodeType === 1) botShowPictures(n.matches?.("a.path") ? n.parentElement || n : n);
+  }).observe(document.documentElement, { childList: true, subtree: true });
+
   globalThis.__botPromptElsewhere = (msg) => {
     const chat = chats.get(msg?.id);
     if (!chat || !mounted) return;

@@ -61,7 +61,8 @@ impl Ack {
 
 fn developer_instructions(st: &State) -> String {
     let skill = st.skill_root.as_ref().map(|r| r.join("lizard").join("SKILL.md").exists()).unwrap_or(false);
-    crate::briefing::system_prompt(skill, false)
+    // ChatGPT's own habits (files in /mnt/data, sandbox: links) don't hold in this sandbox.
+    format!("{}\n\n{}", crate::briefing::system_prompt(skill, false), include_str!("../hints/codex-files.txt").trim())
 }
 
 /// The Mac and browser tools for one relay session: the daemon's own MCP server, as claude has

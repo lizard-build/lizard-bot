@@ -5,3 +5,15 @@
 
 /* Settings → Sandbox → Proxy (cloud-browser.js): room for host and port. */
 .bot-proxy-input { width: 280px; max-width: 100%; text-overflow: ellipsis; }
+
+/* A picture of a file in the sandbox that an agent showed with ![alt](path)
+   (Web/pwa/chat-sync.inc.js): in the chat, under its name; a click downloads it. */
+.md a.path img.bot-file-picture {
+  display: block;
+  max-width: 100%;
+  max-height: 420px;
+  margin: 8px 0 4px;
+  border-radius: 10px;
+  border: 1px solid rgba(127, 127, 127, 0.25);
+  object-fit: contain;
+}

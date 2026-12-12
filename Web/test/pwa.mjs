@@ -1194,6 +1194,23 @@ const scenarios = {
   async chat() {
     const all = (await import("./scenarios.mjs")).default;
     await all.chat({ step, evaluate, waitFor, screenshot, sleep, type, key, cdp, work });
+    await step("ChatGPT's file links open, and its pictures show", async () => {
+      // ChatGPT writes sandbox:/mnt/data/... links and ![alt](path) pictures; both showed as text.
+      mkdirSync(join(work, "out"), { recursive: true });
+      writeFileSync(join(work, "out", "pic.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEklEQVR4nGP4z8CAFWEXHbQSACj/P8Fu7N9hAAAAAElFTkSuQmCC", "base64"));
+      writeFileSync(join(work, "out", "all.zip"), "zip");
+      await evaluate(`document.querySelector("textarea").focus()`);
+      await type("here ![Four previews](sandbox:/workspace/out/pic.png) and [all of them](sandbox:/workspace/out/all.zip)");
+      await key("Enter");
+      const reply = `[...document.querySelectorAll(".chat-messages:not(.hidden) .msg")].filter((m) => !m.classList.contains("msg-user") && m.textContent.includes("You said:")).pop()`;
+      await waitFor(`!!${reply}?.textContent.includes("all of them")`, 20000);
+      await waitFor(`${reply}.querySelector("img.bot-file-picture")?.naturalWidth > 0`, 15000)
+        .catch(async () => { await screenshot("no-picture"); throw new Error("no picture: " + await evaluate(`${reply}.innerHTML.slice(0, 600)`)); });
+      const state = await evaluate(`(() => { const r = ${reply}; return { text: r.textContent, zip: !!r.querySelector('a.path[data-path="/workspace/out/all.zip"]') }; })()`);
+      await screenshot("file-links");
+      if (/sandbox:|!\[/.test(state.text) || !state.zip) throw new Error(JSON.stringify(state));
+      return "a picture and a download link";
+    });
   },
 };
 

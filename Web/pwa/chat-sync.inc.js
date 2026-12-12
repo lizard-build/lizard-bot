@@ -110,6 +110,17 @@
     const book = globalThis.__botChatBook;
     if (!book || !mounted) return;
     let changed = false;
+    // A conversation a chat left for a new one (an edit of its first prompt): the chat or past
+    // entry here that holds the old one holds the new one now. Followed to the end of the chain.
+    const follow = (sid) => { for (let i = 0; i < 20 && book.moved?.has(sid); i++) sid = book.moved.get(sid); return sid; };
+    for (const chat of chats.values()) {
+      const to = chat.sessionId && follow(chat.sessionId);
+      if (to && to !== chat.sessionId && !botBusy(chat)) { chat.sessionId = to; changed = true; }
+    }
+    for (const h of history) {
+      const to = h.sessionId && follow(h.sessionId);
+      if (to && to !== h.sessionId) { h.sessionId = to; if (String(h.id).startsWith("cloud-")) h.id = "cloud-" + to; changed = true; }
+    }
     for (const chat of [...chats.values()]) {
       const sid = chat.sessionId;
       if (!sid || !chats.has(chat.id) || botBusy(chat)) continue;

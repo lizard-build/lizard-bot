@@ -30,6 +30,8 @@ pub struct Book {
     names: HashMap<String, String>,
     /// Chats the user removed, by session id: when.
     removed: HashMap<String, u64>,
+    /// Conversations a chat left for a new one, old session id to new (Book::replace).
+    moved: HashMap<String, (String, u64)>,
     /// The disk has been read once (until then the list holds only what moved since the start).
     pub loaded: bool,
     /// Conversations whose line in the list changed since the apps were last told.
@@ -49,11 +51,15 @@ impl Book {
         let removed = saved.get("removed").and_then(Value::as_object)
             .map(|m| m.iter().filter_map(|(k, v)| v.as_u64().map(|t| (k.clone(), t))).collect())
             .unwrap_or_default();
-        Book { path, chats: HashMap::new(), names, removed, loaded: false, changed: HashSet::new() }
+        let moved = saved.get("moved").and_then(Value::as_object)
+            .map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), (v.get(0)?.as_str()?.to_owned(), v.get(1)?.as_u64()?)))).collect())
+            .unwrap_or_default();
+        Book { path, chats: HashMap::new(), names, removed, moved, loaded: false, changed: HashSet::new() }
     }
 
     fn save(&self) {
-        let body = json!({ "names": self.names, "removed": self.removed });
+        let moved: HashMap<&String, Value> = self.moved.iter().map(|(k, (to, at))| (k, json!([to, at]))).collect();
+        let body = json!({ "names": self.names, "removed": self.removed, "moved": moved });
         let _ = write_private(&self.path, body.to_string().as_bytes());
     }
 
@@ -73,6 +79,8 @@ impl Book {
     /// A conversation moved (a prompt went out, a reply landed) or was found on disk.
     pub fn touch(&mut self, entry: Value) {
         let Some(sid) = entry.get("sessionId").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned) else { return };
+        // A conversation a chat left: its file holds nothing more (or is gone).
+        if self.moved.contains_key(&sid) { return; }
         let at = u(&entry, "updatedAt");
         let keep = |e: &Value| json!({ "agent": e.get("agent").cloned().unwrap_or(json!("claude")), "sessionId": sid,
             "cwd": e.get("cwd").cloned().unwrap_or(Value::Null), "title": e.get("title").cloned().unwrap_or(json!("")), "updatedAt": u(e, "updatedAt") });
@@ -109,6 +117,40 @@ impl Book {
         if title.is_empty() { self.names.remove(&sid); } else { self.names.insert(sid.clone(), title); }
         self.save();
         self.changed.insert(sid.to_owned());
+    }
+
+    /// A chat left conversation `old` for `new` (an edit of its first prompt starts a new one,
+    /// as does a --resume claude can't read): `old` leaves every list, and an app that holds it
+    /// (open, or in its history) takes `new` in its place, under the name the user gave it.
+    /// Without this the old one stayed in each app's list as a second chat with the same words.
+    pub fn replace(&mut self, old: &str, new: &str) {
+        if old.is_empty() || new.is_empty() || old == new { return; }
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+        self.moved.remove(new);
+        self.moved.insert(old.to_owned(), (new.to_owned(), now));
+        if self.moved.len() > REMOVED_MAX {
+            let mut by_age: Vec<(String, u64)> = self.moved.iter().map(|(k, (_, at))| (k.clone(), *at)).collect();
+            by_age.sort_by_key(|(_, at)| *at);
+            for (k, _) in by_age.into_iter().take(self.moved.len() - REMOVED_MAX) {
+                self.moved.remove(&k);
+            }
+        }
+        if let Some(name) = self.names.remove(old) {
+            self.names.entry(new.to_owned()).or_insert(name);
+        }
+        if let Some(mut c) = self.chats.remove(old) {
+            if !self.chats.contains_key(new) {
+                c["sessionId"] = json!(new);
+                self.chats.insert(new.to_owned(), c);
+            }
+        }
+        self.save();
+        self.changed.insert(old.to_owned());
+        self.changed.insert(new.to_owned());
+    }
+
+    fn moved_map<'a>(&self, sids: impl Iterator<Item = &'a String>) -> serde_json::Map<String, Value> {
+        sids.filter_map(|k| self.moved.get(k).map(|(to, _)| (k.clone(), json!(to)))).collect()
     }
 
     /// The user removed the chat from the list (its file stays on disk).
@@ -155,7 +197,8 @@ impl Book {
         let removed: Vec<&String> = self.removed.iter()
             .filter(|(sid, at)| self.chats.get(*sid).map_or(true, |c| u(c, "updatedAt") <= **at))
             .map(|(sid, _)| sid).collect();
-        json!({ "type": "chatList", "chats": chats, "removed": removed, "complete": self.loaded, "delta": false })
+        let moved = self.moved_map(self.moved.keys());
+        json!({ "type": "chatList", "chats": chats, "removed": removed, "moved": moved, "complete": self.loaded, "delta": false })
     }
 
     /// The lines that changed since the last call, as a `chatList` frame with `delta`; None when
@@ -165,18 +208,20 @@ impl Book {
             return None;
         }
         let (mut chats, mut removed) = (Vec::new(), Vec::new());
-        for sid in std::mem::take(&mut self.changed) {
+        let changed = std::mem::take(&mut self.changed);
+        let moved = self.moved_map(changed.iter());
+        for sid in changed {
             match self.chats.get(&sid) {
                 Some(c) if !self.is_removed(&sid, u(c, "updatedAt")) => chats.push(self.line(c, tabs)),
                 _ if self.removed.contains_key(&sid) => removed.push(sid),
                 _ => {}
             }
         }
-        if chats.is_empty() && removed.is_empty() {
+        if chats.is_empty() && removed.is_empty() && moved.is_empty() {
             return None;
         }
         chats.sort_by_key(|c| std::cmp::Reverse(u(c, "updatedAt")));
-        Some(json!({ "type": "chatList", "chats": chats, "removed": removed, "complete": self.loaded, "delta": true }))
+        Some(json!({ "type": "chatList", "chats": chats, "removed": removed, "moved": moved, "complete": self.loaded, "delta": true }))
     }
 }
 
@@ -264,5 +309,25 @@ mod tests {
         let f = b.frame(&tabs);
         assert_eq!(f["chats"][1]["tab"], "tab-1");
         assert!(f["chats"][0].get("tab").is_none());
+    }
+
+    #[test]
+    fn a_chat_that_left_its_conversation_lists_once() {
+        let mut b = book("moved");
+        b.load(vec![chat("old", "first words", 100), chat("x", "other", 50)]);
+        b.rename("old", "My chat");
+        let _ = b.take_changes(&HashMap::new());
+        b.replace("old", "new");
+        let d = b.take_changes(&HashMap::new()).unwrap();
+        assert_eq!(d["moved"], json!({ "old": "new" }));
+        assert_eq!(sids(&d), ["new"]);
+        assert_eq!(d["chats"][0]["title"], "My chat");
+        // The old one found on disk again (a restart) stays out; the swap is remembered.
+        let mut b = Book::open(b.path.clone());
+        b.load(vec![chat("old", "first words", 100), chat("new", "first words", 200), chat("x", "other", 50)]);
+        let f = b.frame(&HashMap::new());
+        assert_eq!(sids(&f), ["new", "x"]);
+        assert_eq!(f["moved"], json!({ "old": "new" }));
+        assert_eq!(f["chats"][0]["title"], "My chat");
     }
 }

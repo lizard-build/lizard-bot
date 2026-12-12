@@ -230,7 +230,8 @@
   // __botApplyChatBook (Web/pwa/chat-sync.inc.js) makes the panel's tabs and history match it.
   // A name given or a chat removed here goes to the host, and again on each connect until the
   // host's list has it (it may have been sent while the connection was down).
-  const book = globalThis.__botChatBook = { chats: new Map(), removed: new Set() };
+  // moved: a conversation a chat left for a new one (host/src/chat_book.rs Book::replace), old to new.
+  const book = globalThis.__botChatBook = { chats: new Map(), removed: new Set(), moved: new Map() };
   let hostPost = null;
   const outbox = new Map();
   const sendHost = (msg) => {
@@ -257,6 +258,13 @@
       if (typeof sid !== "string") continue;
       book.removed.add(sid);
       book.chats.delete(sid);
+    }
+    for (const [from, to] of Object.entries(msg.moved && typeof msg.moved === "object" ? msg.moved : {})) {
+      if (typeof to !== "string" || !to || from === to) continue;
+      book.moved.set(from, to);
+      book.chats.delete(from);
+      const t = chatTimes.get(from);
+      if (t && !(chatTimes.get(to) >= t)) { chatTimes.set(to, t); moved = true; }
     }
     for (const [key, m] of outbox) {
       const done = m.type === "chatRemove" ? book.removed.has(m.sessionId) : book.chats.get(m.sessionId)?.title === m.title;

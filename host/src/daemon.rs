@@ -95,6 +95,9 @@ struct Session {
     effort: Option<String>,
     mode: String,
     session_id: Option<String>,
+    /// The conversation this chat left for a new one (an edit of its first prompt, a --resume
+    /// that failed): claude names the new one at `init`, and the list then swaps them.
+    replaces: Option<String>,
     gen: u64,
     /// The live claude's pid: kept away from killShell's reach.
     pid: Option<u32>,
@@ -976,7 +979,7 @@ impl Hub {
         self.cwd_by_id.insert(id.to_owned(), cwd.clone());
         let s = Session {
             id: id.to_owned(), cwd, model: string_of(msg, "model"), effort: string_of(msg, "effort"), mode,
-            submitted: resume.is_some(), session_id: resume, gen: 0, pid: None, stdin: None, kill: None, started: false, running: false,
+            submitted: resume.is_some(), session_id: resume, replaces: None, gen: 0, pid: None, stdin: None, kill: None, started: false, running: false,
             failed: false, saw_init: false, resumed: false, pending_prompt: None, perm_pending: HashMap::new(),
             ctrl_pending: HashMap::new(), rc_on, rc_rearm: false,
             journal: Vec::new(), turn_started_at: 0, last_result_at: 0, stderr: String::new(), title, took_at: now_ms(),
@@ -1286,6 +1289,9 @@ impl Hub {
                 if kind == "system" && str_of(&line, "subtype") == Some("init") {
                     if let Some(sid) = string_of(&line, "session_id") {
                         new_sid = s.session_id.as_deref() != Some(sid.as_str());
+                        if let Some(old) = s.replaces.take().filter(|o| *o != sid) {
+                            self.book.replace(&old, &sid);
+                        }
                         s.session_id = Some(sid);
                     }
                     s.saw_init = true;
@@ -1345,7 +1351,7 @@ impl Hub {
         if s.resumed && !s.saw_init && s.stderr.contains("No conversation found with session ID") {
             log!("resume failed for {id}; starting a fresh session");
             let pending = s.pending_prompt.take();
-            s.session_id = None;
+            s.replaces = s.session_id.take().or(s.replaces.take());
             self.spawn(id);
             if let Some(p) = pending {
                 if let Some(s) = self.sessions.get_mut(id) { s.running = true; s.pending_prompt = Some(p.clone()); }
@@ -1522,7 +1528,7 @@ impl Hub {
         let Some((_, _, prompt, from)) = self.rewinds.remove(id) else { return };
         let Some(s) = self.sessions.get_mut(id) else { return };
         if !resume {
-            s.session_id = None;
+            s.replaces = s.session_id.take().or(s.replaces.take());
         }
         s.journal.clear();
         self.spawn(id);

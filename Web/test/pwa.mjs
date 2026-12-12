@@ -991,6 +991,34 @@ const scenarios = {
       if (onMac.join() !== "1,0" || onPhone.join() !== "1,0") throw new Error(`[new, old] prompts: Mac ${onMac}, phone ${onPhone}`);
       return "one new prompt on each, no old one";
     });
+    await step("a chat whose first prompt was edited stays one chat in both lists", async () => {
+      // An edit of the first prompt leaves nothing of the old conversation: claude starts a new
+      // one, under a new id. Both apps had the old one, and listed it as a second chat.
+      await mac.evaluate(`document.getElementById("new-chat-btn").click()`);
+      await sleep(800);
+      await mac.evaluate(`document.querySelector("textarea").focus()`);
+      await mac.type("firstword try");
+      await mac.key("Enter");
+      await mac.waitFor(`document.body.innerText.includes("You said: firstword try")`, 20000);
+      await sleep(1500);
+      await mac.evaluate(`[...document.querySelectorAll(".chat-messages:not(.hidden) .msg-user .bubble.editable")].find((b) => b.textContent.includes("firstword try")).click()`);
+      await mac.waitFor(`!!document.querySelector(".chat-messages:not(.hidden) .msg-edit")`, 5000);
+      await mac.evaluate(`(() => { const t = document.querySelector(".chat-messages:not(.hidden) .msg-edit"); t.value = "firstword fixed"; t.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); })()`);
+      await mac.waitFor(`document.body.innerText.includes("You said: firstword fixed")`, 20000);
+      await sleep(2500);
+      const book = JSON.parse(readFileSync(join(state, "chat-book.json"), "utf8"));
+      if (!Object.keys(book.moved || {}).length) throw new Error("the host never swapped the conversation: " + JSON.stringify(book));
+      const rows = `[...document.querySelectorAll(".chat-menu-row-title")].filter((e) => e.textContent.includes("firstword")).length`;
+      const saved = `new Promise((r) => chrome.storage.local.get("rkChatV2", (d) => r([...(d.rkChatV2?.tabs || []), ...(d.rkChatV2?.history || [])].filter((h) => /firstword/.test(h.title || "")).length)))`;
+      await tap(`document.getElementById("menu-btn")`);
+      await sleep(600);
+      const [onPhone, onMac] = [await evaluate(rows), await mac.evaluate(rows)];
+      await screenshot("phone-first-edited");
+      await tap(`document.getElementById("menu-btn")`);
+      const [savedPhone, savedMac] = [await evaluate(saved), await mac.evaluate(saved)];
+      if (onPhone !== 1 || onMac !== 1 || savedPhone > 1 || savedMac > 1) throw new Error(`rows: phone ${onPhone}, Mac ${onMac}; saved: phone ${savedPhone}, Mac ${savedMac}`);
+      return "one row on each";
+    });
     await step("both list the chats in one order", async () => {
       await tap(`document.getElementById("menu-btn")`);
       const titles = `[...document.querySelectorAll(".chat-menu-row-title")].map((e) => e.textContent.trim())`;

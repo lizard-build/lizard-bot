@@ -89,6 +89,15 @@ async function playTurn(t, turn, text) {
     active.get(threadId).onInterrupt = () => done("interrupted");
     return;
   }
+  if (text.startsWith("ask later")) {
+    // A question for later (delivery "async"): the panel shows it as a card to answer when ready.
+    const q = { type: "agentMessage", id: `q-${turnId}`, text: "", delivery: "async",
+      questions: [{ title: "Where to publish?", options: ["Test site", "Live site"] }] };
+    note("item/started", { threadId, turnId, item: q });
+    note("item/completed", { threadId, turnId, item: q });
+    turn.items.push(q);
+    return done("completed");
+  }
   if (text.startsWith("run")) {
     const cmd = { type: "commandExecution", id: `c-${turnId}`, command: "/bin/bash -lc 'ls -la'",
       commandActions: [{ type: "listFiles", command: "ls -la", path: "." }], status: "inProgress" };

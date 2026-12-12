@@ -626,6 +626,17 @@ impl Hub {
             }
             self.codex.handle(&msg);
             self.codex_moves();
+            // The other apps show a ChatGPT prompt too, as Claude's (prompt()): an answer to a
+            // question card carries questionReplyId, and closes that card in every app. Without
+            // it the card stayed open in the app that did not answer.
+            if kind == "prompt" {
+                let mut echo = json!({ "type": "promptElsewhere", "id": msg.get("id"), "text": msg.get("text").cloned().unwrap_or(json!("")),
+                    "images": msg.get("images").cloned().unwrap_or_else(|| json!([])) });
+                if let Some(q) = msg.get("questionReplyId").filter(|q| !q.is_null()) {
+                    echo["questionReplyId"] = q.clone();
+                }
+                self.broadcast(echo.to_string(), self.origin);
+            }
             return;
         }
         match kind.as_str() {

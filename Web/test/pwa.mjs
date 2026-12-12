@@ -1115,6 +1115,40 @@ const scenarios = {
       if (now !== at) throw new Error(`moved from ${at} to ${now}: ${after.join(" | ")}`);
       return after.join(" | ");
     });
+    await step("a ChatGPT question answered on the phone closes on the Mac", async () => {
+      // The answer went to the host from the phone only: the Mac kept the card open.
+      await evaluate(`document.getElementById("menu-btn").click()`);
+      await sleep(500);
+      await evaluate(`[...document.querySelectorAll(".chat-menu-item")].find((e) => e.textContent.includes("codexname check")).click()`);
+      await sleep(1500);
+      // Open on the Mac too, as in the bug.
+      await mac.evaluate(`document.getElementById("menu-btn")?.click()`).catch(() => {});
+      await sleep(500);
+      if (!await mac.evaluate(`!!document.querySelector(".chat-menu-row-title")`)) { await mac.evaluate(`document.getElementById("menu-btn")?.click()`); await sleep(500); }
+      await mac.evaluate(`[...document.querySelectorAll(".chat-menu-item")].find((e) => e.textContent.includes("codexname check")).click()`);
+      await sleep(2500);
+      await evaluate(`document.querySelector("textarea").focus()`);
+      await type("ask later please");
+      await key("Enter");
+      const card = `[...document.querySelectorAll(".chat-messages:not(.hidden) *")].some((e) => e.children.length === 0 && e.textContent.trim() === "Where to publish?")`;
+      await waitFor(card, 20000);
+      // An open card says "ChatGPT is asking"; an answered one "ChatGPT asked".
+      const open = (scope) => `[...document.querySelectorAll("${scope} .ask-card")].filter((c) => c.textContent.includes("Where to publish?") && c.textContent.includes("is asking")).length`;
+      const shown = await mac.waitFor(`${open(".chat-messages")} > 0`, 15000).then(() => true, () => false);
+      await mac.screenshot("mac-codex-question");
+      // Answer on the phone: the first option.
+      await evaluate(`(() => { const c = [...document.querySelectorAll(".chat-messages:not(.hidden) .ask-card")].pop(); const t = [...c.querySelectorAll("*")].find((e) => e.children.length === 0 && e.textContent.trim() === "Test site"); (t.closest("button, [role=option], .perm-opt") || t).click(); })()`);
+      await waitFor(`${open(".chat-messages:not(.hidden)")} === 0`, 10000).catch(() => {});
+      await screenshot("phone-codex-answered");
+      const phoneOpen = await evaluate(open(".chat-messages:not(.hidden)"));
+      await mac.waitFor(`${open(".chat-messages")} === 0`, 10000).catch(() => {});
+      await mac.screenshot("mac-codex-answered");
+      const macOpen = await mac.evaluate(open(".chat-messages"));
+      if (!shown) throw new Error("the Mac never showed the question");
+      if (phoneOpen) throw new Error("the phone's own card did not close");
+      if (macOpen) throw new Error("the card is still open on the Mac");
+      return "closed on both";
+    });
     await step("a name given on the phone shows on the Mac", async () => {
       await tap(`document.getElementById("menu-btn")`);
       await sleep(400);

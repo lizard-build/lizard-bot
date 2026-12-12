@@ -274,7 +274,9 @@
       resendEdited(chat, turn, String(msg.text || ""), images, { row, edit: {} });
       return;
     }
-    onHostMessage({ type: "sharedPrompt", message: { type: "backgroundPrompt", id: msg.id, text: String(msg.text || ""), images: Array.isArray(msg.images) ? msg.images : [] } });
+    // questionReplyId: an answer to a ChatGPT question card, which closes the card here too.
+    onHostMessage({ type: "sharedPrompt", message: { type: "backgroundPrompt", id: msg.id, text: String(msg.text || ""), images: Array.isArray(msg.images) ? msg.images : [],
+      ...(msg.questionReplyId ? { questionReplyId: msg.questionReplyId } : {}) } });
   };
 
   // Delete in a chat's menu (Web/pwa/phone.js): the whole conversation goes, whatever copies of

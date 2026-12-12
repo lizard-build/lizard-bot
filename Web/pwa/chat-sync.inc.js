@@ -182,6 +182,16 @@
   globalThis.__botPromptElsewhere = (msg) => {
     const chat = chats.get(msg?.id);
     if (!chat || !mounted) return;
+    // An edit made in another app: cut this copy back to the edited turn, as that app did, and
+    // put the new words there. Without the turn here, the edit just runs on below.
+    const turn = Number(msg.turnIndex) || 0;
+    const row = turn && [...chat.messagesEl.children].find((r) => r.dataset?.turnIndex === String(turn));
+    if (row) {
+      const images = (Array.isArray(msg.images) ? msg.images : []).map((im) => ({ mediaType: im.mediaType, dataUrl: `data:${im.mediaType};base64,${im.data}` }));
+      chat.turnIndexCounter = turn - 1;
+      resendEdited(chat, turn, String(msg.text || ""), images, { row, edit: {} });
+      return;
+    }
     onHostMessage({ type: "sharedPrompt", message: { type: "backgroundPrompt", id: msg.id, text: String(msg.text || ""), images: Array.isArray(msg.images) ? msg.images : [] } });
   };
 

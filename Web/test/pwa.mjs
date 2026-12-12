@@ -975,6 +975,22 @@ const scenarios = {
       if (!phoneSpec || phoneSpec !== macSpec) throw new Error(`settings differ: phone ${phoneSpec}, Mac ${macSpec}`);
       return "one chat id on both (host/src/chat_book.rs)";
     });
+    await step("an edited prompt shows once, on both, and the old one goes", async () => {
+      // The edit's resend came from another event, after the host had forgotten which app sent
+      // it: the editing app got its own prompt back and showed it twice.
+      await mac.evaluate(`[...document.querySelectorAll(".chat-messages:not(.hidden) .msg-user .bubble.editable")].find((b) => b.textContent.includes("sync check")).click()`);
+      await mac.waitFor(`!!document.querySelector(".chat-messages:not(.hidden) .msg-edit")`, 5000);
+      await mac.evaluate(`(() => { const t = document.querySelector(".chat-messages:not(.hidden) .msg-edit"); t.value = "sync edited"; t.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); })()`);
+      await mac.waitFor(`document.body.innerText.includes("You said: sync edited")`, 20000);
+      await waitFor(`document.body.innerText.includes("You said: sync edited")`, 15000);
+      await sleep(1500);
+      const count = `(() => { const rows = [...document.querySelectorAll(".chat-messages:not(.hidden) .msg-user")];
+        return [rows.filter((e) => e.textContent.includes("sync edited")).length, rows.filter((e) => e.textContent.includes("sync check")).length]; })()`;
+      const [onMac, onPhone] = [await mac.evaluate(count), await evaluate(count)];
+      await mac.screenshot("mac-edited"); await screenshot("phone-edited");
+      if (onMac.join() !== "1,0" || onPhone.join() !== "1,0") throw new Error(`[new, old] prompts: Mac ${onMac}, phone ${onPhone}`);
+      return "one new prompt on each, no old one";
+    });
     await step("both list the chats in one order", async () => {
       await tap(`document.getElementById("menu-btn")`);
       const titles = `[...document.querySelectorAll(".chat-menu-row-title")].map((e) => e.textContent.trim())`;

@@ -191,7 +191,7 @@ struct Hub {
     /// Claude pids killed moments ago (killShell must not walk through them).
     recent_claudes: crate::shells::RecentPids,
     /// Rewinds waiting for the chat's old claude to exit: its generation, the turn, the prompt.
-    rewinds: HashMap<String, (u64, u64, Value)>,
+    rewinds: HashMap<String, (u64, u64, Value, Option<u64>)>,
     /// The bundled lizard skill's folder (--plugin-dir), when it could be written.
     skill_dir: Option<PathBuf>,
     /// The cloud browser's --mcp-config entry, where the sandbox has Camoufox (cloud_browser.rs).
@@ -1210,8 +1210,10 @@ impl Hub {
         // The other apps show the prompt in this chat too, before its reply streams in: each app
         // draws the prompts it sends itself, so another app on the same chat showed the reply
         // run on into the last one, without the words that asked it (Web/pwa/chat-sync.inc.js).
+        // turnIndex: an edit, which cuts the chat back to that turn first.
         let echo = json!({ "type": "promptElsewhere", "id": id, "text": text,
-            "images": msg.get("images").cloned().unwrap_or_else(|| json!([])) });
+            "images": msg.get("images").cloned().unwrap_or_else(|| json!([])),
+            "turnIndex": msg.get("turnIndex").cloned().unwrap_or(Value::Null) });
         self.broadcast(echo.to_string(), self.origin);
         self.broadcast_chat(id);
     }
@@ -1492,8 +1494,11 @@ impl Hub {
         let running = s.stdin.is_some();
         let gen = s.gen;
         let turn = msg.get("turnIndex").and_then(Value::as_u64).unwrap_or(0);
-        let prompt = json!({ "text": msg.get("text").cloned().unwrap_or(json!("")), "images": msg.get("images").cloned().unwrap_or(json!([])) });
-        self.rewinds.insert(id.to_owned(), (gen, turn, prompt));
+        let prompt = json!({ "text": msg.get("text").cloned().unwrap_or(json!("")), "images": msg.get("images").cloned().unwrap_or(json!([])),
+            "turnIndex": turn });
+        // The app that edited draws the new prompt itself; the resend comes later, from another
+        // event, so the host keeps who asked to leave that app out of promptElsewhere.
+        self.rewinds.insert(id.to_owned(), (gen, turn, prompt, self.origin));
         self.kill(id);
         if let Some(s) = self.sessions.get_mut(id) {
             s.running = false;
@@ -1504,7 +1509,7 @@ impl Hub {
     }
 
     fn rewind_cut(&mut self, id: &str) {
-        let (Some(&(_, turn, _)), Some(s)) = (self.rewinds.get(id), self.sessions.get(id)) else { return };
+        let (Some(&(_, turn, _, _)), Some(s)) = (self.rewinds.get(id), self.sessions.get(id)) else { return };
         let (sid, cwd) = (s.session_id.clone().unwrap_or_default(), crate::cloud_files::real_path(&s.cwd).to_string_lossy().into_owned());
         let (tx, id) = (self.tx.clone(), id.to_owned());
         tokio::task::spawn_blocking(move || {
@@ -1514,14 +1519,16 @@ impl Hub {
     }
 
     fn rewind_resume(&mut self, id: &str, resume: bool) {
-        let Some((_, _, prompt)) = self.rewinds.remove(id) else { return };
+        let Some((_, _, prompt, from)) = self.rewinds.remove(id) else { return };
         let Some(s) = self.sessions.get_mut(id) else { return };
         if !resume {
             s.session_id = None;
         }
         s.journal.clear();
         self.spawn(id);
+        let origin = std::mem::replace(&mut self.origin, from);
         self.prompt(id, &prompt);
+        self.origin = origin;
     }
 
     /// Claude's own model picker, from an `initialize` request to a throwaway process. Asked

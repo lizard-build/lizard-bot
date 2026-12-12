@@ -500,6 +500,7 @@ impl Hub {
                     let asked = frame.get("requestId").filter(|_| matches!(str_of(&frame, "type"), Some("transcript" | "rewindResult" | "promptResult")))
                         .and_then(|r| self.codex_asks.remove(&r.to_string()));
                     let text = self.codex_router.record(&frame);
+                    self.codex_moves();
                     match asked {
                         Some(conn) => self.send_text_to(conn, text),
                         None => self.broadcast(text, None),
@@ -624,6 +625,7 @@ impl Hub {
                 self.codex_asks.insert(r.to_string(), conn);
             }
             self.codex.handle(&msg);
+            self.codex_moves();
             return;
         }
         match kind.as_str() {
@@ -885,7 +887,28 @@ impl Hub {
                 best.insert(sid.clone(), s);
             }
         }
-        best.into_iter().map(|(sid, s)| (sid, s.id.clone())).collect()
+        let mut tabs: HashMap<String, String> = best.into_iter().map(|(sid, s)| (sid, s.id.clone())).collect();
+        for (sid, id) in self.codex_router.tabs() {
+            tabs.entry(sid.clone()).or_insert_with(|| id.clone());
+        }
+        tabs
+    }
+
+    /// ChatGPT chats in the chat list, as Claude's get there from broadcast_chat: the first
+    /// prompt's words and the time, so every app names and orders them alike.
+    fn codex_moves(&mut self) {
+        for line in self.codex_router.take_moves() {
+            self.book.touch(line.clone());
+            self.send_all(json!({ "type": "cloudSessions", "reqId": "live", "sessions": [line] }));
+        }
+    }
+
+    /// A chat's settings for chatList's `spec`, Claude's or ChatGPT's.
+    fn spec_of(&self, id: &str) -> Option<Value> {
+        match self.sessions.get(id) {
+            Some(s) => Some(json!({ "model": s.model, "effort": s.effort, "permissionMode": s.mode })),
+            None => self.codex_router.spec(id),
+        }
     }
 
     /// The settings of the chat that holds each conversation (`spec`: model, effort, mode): an app
@@ -893,8 +916,8 @@ impl Hub {
     /// chat with settings of its own.
     fn add_specs(&self, frame: &mut Value) {
         for c in frame.get_mut("chats").and_then(Value::as_array_mut).into_iter().flatten() {
-            let Some(s) = c.get("tab").and_then(Value::as_str).and_then(|t| self.sessions.get(t)) else { continue };
-            c["spec"] = json!({ "model": s.model, "effort": s.effort, "permissionMode": s.mode });
+            let Some(spec) = c.get("tab").and_then(Value::as_str).and_then(|t| self.spec_of(t)) else { continue };
+            c["spec"] = spec;
         }
     }
 
@@ -903,8 +926,8 @@ impl Hub {
     fn send_book(&mut self) {
         let tabs = self.canonical_tabs();
         // The chat and its settings: another app switching the model is news too.
-        let marks: HashMap<String, String> = tabs.iter().filter_map(|(sid, id)| self.sessions.get(id)
-            .map(|s| (sid.clone(), format!("{id}|{:?}|{:?}|{}", s.model, s.effort, s.mode)))).collect();
+        let marks: HashMap<String, String> = tabs.iter().filter_map(|(sid, id)| self.spec_of(id)
+            .map(|spec| (sid.clone(), format!("{id}|{spec}")))).collect();
         if marks != self.book_tabs {
             for sid in marks.keys().chain(self.book_tabs.keys()) {
                 if marks.get(sid) != self.book_tabs.get(sid) {

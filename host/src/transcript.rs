@@ -720,6 +720,36 @@ fn claude_chats(root: &Path, out: &mut Vec<Value>) {
     }
 }
 
+/// The lines of a Codex rollout up to its first prompt: codex writes its instructions and tools
+/// first (about 150 KB), so the first 64 KB that head_lines reads never reached a prompt and no
+/// chat made with ChatGPT had a name in the list. Only the lines that can matter are kept.
+fn codex_head(path: &Path) -> Vec<String> {
+    const MAX: usize = 16 * 1024 * 1024;
+    let Ok(f) = File::open(path) else { return Vec::new() };
+    let (mut out, mut read, mut users) = (Vec::new(), 0, 0);
+    let mut r = BufReader::new(f);
+    let mut buf = Vec::new();
+    while read < MAX {
+        buf.clear();
+        match r.read_until(b'\n', &mut buf) { Ok(0) | Err(_) => break, Ok(n) => read += n }
+        let line = String::from_utf8_lossy(&buf);
+        if line.contains("\"session_meta\"") {
+            out.push(line.into_owned());
+        } else if line.contains("\"response_item\"") && line.contains("\"role\":\"user\"") {
+            out.push(line.into_owned());
+            users += 1;
+            if users >= 4 { break; }
+        }
+    }
+    out
+}
+
+/// What codex itself puts in a user message ahead of the prompt: AGENTS.md, the environment.
+fn codex_context(text: &str) -> bool {
+    let t = text.trim_start();
+    t.starts_with("# AGENTS.md instructions") || t.starts_with("<environment_context>") || t.starts_with("<user_instructions>")
+}
+
 fn codex_chats(dir: &Path, depth: usize, out: &mut Vec<Value>) {
     let Ok(names) = std::fs::read_dir(dir) else { return };
     for e in names.flatten() {
@@ -729,7 +759,7 @@ fn codex_chats(dir: &Path, depth: usize, out: &mut Vec<Value>) {
         if !name.starts_with("rollout-") || !name.ends_with(".jsonl") { continue; }
         let Some(updated) = mtime_ms(&path) else { continue };
         let (mut id, mut cwd, mut title) = (String::new(), String::new(), String::new());
-        for line in head_lines(&path) {
+        for line in codex_head(&path) {
             let Ok(o) = serde_json::from_str::<Value>(&line) else { continue };
             let p = o.get("payload").cloned().unwrap_or(Value::Null);
             let kind = o.get("type").and_then(Value::as_str);
@@ -739,7 +769,8 @@ fn codex_chats(dir: &Path, depth: usize, out: &mut Vec<Value>) {
             }
             if title.is_empty() && kind == Some("response_item") && p.get("type").and_then(Value::as_str) == Some("message")
                 && p.get("role").and_then(Value::as_str) == Some("user") {
-                title = prompt_title(&text_of(p.get("content"), "input_text"));
+                let text = text_of(p.get("content"), "input_text");
+                if !codex_context(&text) { title = prompt_title(&text); }
             }
             if !id.is_empty() && !cwd.is_empty() && !title.is_empty() { break; }
         }
@@ -1156,8 +1187,11 @@ mod tests {
         let rollouts = dir.join("sessions").join("2026").join("12").join("09");
         std::fs::create_dir_all(&rollouts).unwrap();
         std::fs::write(rollouts.join("rollout-1.jsonl"), concat!(
-            r#"{"type":"session_meta","payload":{"id":"c1","cwd":"/workspace"}}"#, "\n",
-            r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hi codex"}]}}"#, "\n")).unwrap();
+            r#"{"type":"session_meta","payload":{"id":"c1","cwd":"/workspace"}}"#, "\n").to_owned()
+            // Codex's own instructions and tools come first, past what head_lines reads.
+            + &format!("{{\"type\":\"response_item\",\"payload\":{{\"type\":\"message\",\"role\":\"developer\",\"content\":[{{\"type\":\"input_text\",\"text\":\"{}\"}}]}}}}\n", "x".repeat(200_000))
+            + r##"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions\n\n<INSTRUCTIONS>be brief</INSTRUCTIONS>"}]}}"## + "\n"
+            + r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hi codex"}]}}"# + "\n").unwrap();
         let mut out = Vec::new();
         codex_chats(&dir.join("sessions"), 0, &mut out);
         assert_eq!(out.len(), 1);

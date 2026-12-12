@@ -1033,6 +1033,37 @@ const scenarios = {
       if (both.length < 2 || both.join("|") !== same.join("|")) throw new Error(`phone ${phone.join(" | ")}; Mac ${macList.join(" | ")}`);
       return both.join(" | ");
     });
+    await step("a ChatGPT chat started on the phone has its name on the Mac", async () => {
+      // The host listed only Claude's chats: a ChatGPT chat reached the Mac as "New chat".
+      await evaluate(`document.getElementById("new-chat-btn").click()`);
+      await sleep(800);
+      await evaluate(`document.getElementById("harness-btn").click()`);
+      await waitFor(`[...document.querySelectorAll("#harness-menu *")].some(e => e.textContent.trim() === "ChatGPT")`, 10000);
+      await evaluate(`[...document.querySelectorAll("#harness-menu button, #harness-menu [role=menuitem], #harness-menu .branch-item")].find(e => e.textContent.includes("ChatGPT")).click()`);
+      await waitFor(`document.getElementById("harness-btn").textContent.includes("ChatGPT")`, 10000);
+      await evaluate(`document.querySelector("textarea").focus()`);
+      await type("codexname check");
+      await key("Enter");
+      await waitFor(`document.body.innerText.includes("Hello!")`, 30000);
+      const tab = await evaluate(`document.querySelector(".chat-tab.active")?.dataset.tabId`);
+      const named = `[...document.querySelectorAll(".chat-menu-row-title")].some((e) => e.textContent.includes("codexname check"))`;
+      const saved = `new Promise((r) => chrome.storage.local.get("rkChatV2", (d) => r([...(d.rkChatV2?.tabs || []), ...(d.rkChatV2?.history || [])].filter((h) => h.id === ${JSON.stringify(tab)} || /codexname/.test(h.title || "")).map((h) => h.title || "").join(" | "))))`;
+      const ok = await mac.waitFor(`${saved}.then((t) => /codexname check/.test(t) && !/New chat/.test(t))`, 15000).then(() => true, () => false);
+      await mac.evaluate(`document.getElementById("menu-btn")?.click()`).catch(() => {});
+      await sleep(500);
+      const listed = await mac.evaluate(named);
+      await mac.screenshot("mac-codex-name");
+      await mac.evaluate(`document.getElementById("menu-btn")?.click()`).catch(() => {});
+      // A new chat takes the last one's agent: the phone goes on with Claude.
+      await evaluate(`document.getElementById("new-chat-btn").click()`);
+      await sleep(800);
+      await evaluate(`document.getElementById("harness-btn").click()`);
+      await sleep(400);
+      await evaluate(`[...document.querySelectorAll("#harness-menu button, #harness-menu [role=menuitem], #harness-menu .branch-item")].find(e => /Claude/.test(e.textContent))?.click()`);
+      await waitFor(`!document.getElementById("harness-btn").textContent.includes("ChatGPT")`, 10000);
+      if (!ok || !listed) throw new Error(`the Mac has "${await mac.evaluate(saved)}", listed: ${listed}`);
+      return await mac.evaluate(saved);
+    });
     await step("a chat the phone started has its name on a Mac that connects later", async () => {
       await evaluate(`document.getElementById("new-chat-btn").click()`);
       await sleep(800);

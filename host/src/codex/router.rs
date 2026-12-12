@@ -33,6 +33,8 @@ struct Chat {
     journal_bytes: usize,
     /// The journalled prompt for each promptRequestId, removed if Codex turns the prompt down.
     prompts: HashMap<String, String>,
+    /// The first words of the chat's first prompt here: its name in the list until the disk has one.
+    title: Option<String>,
 }
 
 #[derive(Default)]
@@ -40,6 +42,8 @@ pub struct Router {
     agents: HashMap<String, String>,
     chats: Vec<Chat>,
     ready: Vec<(String, String)>,
+    /// Chats whose line in the host's chat list moved (Router::take_moves).
+    moves: Vec<Value>,
 }
 
 fn id_of(v: &Value) -> Option<String> {
@@ -122,10 +126,11 @@ impl Router {
                 self.chats.retain(|c| c.id != id);
                 self.chats.push(Chat { id, spec, started: true, running: false, turn_started_at: 0, failed: false,
                     submitted: resume.is_some(), session_id: resume, turn_ids: Vec::new(), journal: VecDeque::new(),
-                    journal_bytes: 0, prompts: HashMap::new() });
+                    journal_bytes: 0, prompts: HashMap::new(), title: None });
             }
             "prompt" => {
-                let Some(chat) = self.chat(&id) else { return };
+                let Some(i) = self.chats.iter().position(|c| c.id == id) else { return };
+                let chat = &mut self.chats[i];
                 if !chat.running {
                     chat.journal.clear();
                     chat.journal_bytes = 0;
@@ -136,6 +141,11 @@ impl Router {
                 chat.running = true;
                 chat.failed = false;
                 chat.submitted = true;
+                if chat.title.is_none() && msg.get("questionReplyId").map_or(true, Value::is_null) {
+                    let t = crate::transcript::prompt_title(msg.get("text").and_then(Value::as_str).unwrap_or(""));
+                    if !t.is_empty() { chat.title = Some(t); }
+                }
+                if let Some(line) = Self::line(chat) { self.moves.push(line); }
                 // The host never echoes a prompt, so the journal would replay the turn without
                 // its question; a Codex panel rebuilds the turn from this.
                 let mut body = json!({ "type": "backgroundPrompt", "id": msg["id"] });
@@ -166,7 +176,8 @@ impl Router {
             }
         }
         let Some(id) = id_of(frame) else { return text };
-        let Some(chat) = self.chat(&id) else { return text };
+        let Some(i) = self.chats.iter().position(|c| c.id == id) else { return text };
+        let chat = &mut self.chats[i];
         let data = frame.get("data");
         if kind == "started" {
             chat.started = true;
@@ -175,6 +186,9 @@ impl Router {
             chat.started = true;
             if let Some(sid) = data.and_then(|d| d.get("session_id")).and_then(Value::as_str).filter(|s| !s.is_empty()) {
                 chat.session_id = Some(sid.to_owned());
+            }
+            if chat.submitted {
+                if let Some(line) = Self::line(chat) { self.moves.push(line); }
             }
         }
         if kind == "turnStarted" {
@@ -192,6 +206,9 @@ impl Router {
         if result || kind == "interrupted" || kind == "exit" {
             chat.running = false;
             chat.failed = data.and_then(|d| d.get("is_error")).and_then(Value::as_bool).unwrap_or(false) || kind != "event";
+            if result {
+                if let Some(line) = Self::line(chat) { self.moves.push(line); }
+            }
             if kind == "exit" {
                 chat.started = false;
             }
@@ -211,6 +228,30 @@ impl Router {
             chat.journal(text.clone());
         }
         text
+    }
+
+    /// A chat's line for the host's chat list (chat_book.rs), once its conversation has an id.
+    fn line(c: &Chat) -> Option<Value> {
+        let sid = c.session_id.as_ref()?;
+        Some(json!({ "agent": "codex", "sessionId": sid, "cwd": c.spec.get("cwd"), "title": c.title.clone().unwrap_or_default(),
+            "updatedAt": now_ms(), "tab": c.id }))
+    }
+
+    /// The lines that moved since the last call: a prompt went out, a reply landed, the
+    /// conversation got its id. Without them ChatGPT chats reached other apps without a name.
+    pub fn take_moves(&mut self) -> Vec<Value> {
+        std::mem::take(&mut self.moves)
+    }
+
+    /// The chat that holds each conversation here, by conversation id.
+    pub fn tabs(&self) -> impl Iterator<Item = (&String, &String)> {
+        self.chats.iter().filter_map(|c| c.session_id.as_ref().map(|sid| (sid, &c.id)))
+    }
+
+    /// A chat's settings, as chatList's `spec` carries them.
+    pub fn spec(&self, id: &str) -> Option<Value> {
+        self.chats.iter().find(|c| c.id == id).map(|c| json!({ "model": c.spec.get("model"), "effort": c.spec.get("effort"),
+            "permissionMode": c.spec.get("permissionMode") }))
     }
 
     /// The Codex chats for the daemonSnapshot frame.

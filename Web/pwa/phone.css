@@ -983,6 +983,48 @@ body.lizard-phone { font-size: var(--fs-body); }
   appearance: none;
 }
 .phone-viewer-back svg { width: 22px; height: 22px; }
+.phone-viewer-actions, .phone-viewer-entry { display: flex; align-items: center; }
+.phone-viewer-actions { margin-left: auto; gap: 4px; }
+.phone-viewer-entry .phone-search-row { min-width: 0; }
+.phone-viewer-entry .phone-search-title { color: var(--text-primary); }
+.phone-viewer-download, .phone-viewer-toggle, .pdf-controls button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 44px;
+  min-height: 44px;
+  flex: none;
+  border: none;
+  border-radius: 22px;
+  padding: 0 10px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--fs-sub);
+  cursor: pointer;
+}
+.phone-viewer-download svg { width: 19px; height: 19px; }
+.phone-viewer-entry .phone-viewer-download { color: var(--text-secondary); }
+.phone-viewer-actions .phone-viewer-download { background: var(--glass); padding: 0 14px; }
+.phone-viewer-download:hover, .phone-viewer-toggle:hover, .pdf-controls button:enabled:hover { background: #ffffff17; color: white; }
+.phone-viewer-body .md, .phone-viewer-text { -webkit-user-select: text; user-select: text; }
+.phone-viewer-body .md { padding: 4px 6px 16px; font-size: 15px; line-height: 1.65; }
+.phone-viewer-body .md-h { margin: 1.25em 0 0.5em; font-size: 1.2em; }
+.phone-viewer-body .md > .md-h:first-child { margin-top: 0; font-size: 1.45em; }
+.phone-viewer-body.pdf { display: flex; flex-direction: column; padding: 0 0 var(--phone-bottom); min-height: 0; }
+.pdf-controls { display: flex; justify-content: center; align-items: center; gap: 2px; padding-bottom: 6px; }
+.pdf-controls button { font-size: 23px; }
+.pdf-controls button:disabled { opacity: .3; cursor: default; }
+.pdf-controls span { font-variant-numeric: tabular-nums; font-size: 14px; text-align: center; min-width: 54px; }
+.pdf-controls button:nth-of-type(3) { margin-left: 10px; }
+.pdf-page { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.pdf-page canvas { display: block; height: auto; }
+.pdf-page[aria-busy=true] { opacity: 0.6; }
+@media (max-width: 550px) {
+  .phone-viewer-actions .phone-viewer-download { padding: 0; }
+  .phone-viewer-actions .phone-viewer-download span { display: none; }
+}
 .phone-viewer-title { display: flex; flex-direction: column; min-width: 0; }
 .phone-viewer-title b,
 .phone-viewer-title span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

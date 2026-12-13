@@ -7,6 +7,7 @@
 //
 // --origin: the site from elsewhere (the Docker image, say) instead of this file's own server.
 //
+//   documents   Markdown, PDF, chat links and downloads
 //   phone   signed in: chats, the chat list, a tool ask, settings, push's frames
 //   signin  signed out: Lizard's sign-in and back, then the account's sandbox is taken over
 //   chat    the Mac app's chat scenario (scenarios.mjs), on the phone
@@ -65,6 +66,24 @@ writeFileSync(join(home, ".claude/projects/-workspace-demo-app/0b7e3c1a-past.jso
 const KEY = "test-key-" + Math.random().toString(36).slice(2, 10);
 // A one-second 1920x1080 video on the "sandbox", for the viewer's player: bigger than any viewer.
 const FILM = readFileSync(join(ROOT, "Web/test/fixtures/tiny.mp4")).toString("base64");
+// Two pages with different shapes, so the viewer must redraw when the page changes.
+function testPDF() {
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 600] /Resources << >> >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 400] /Resources << >> >>",
+  ];
+  let pdf = "%PDF-1.4\n", xref = "xref\n0 5\n0000000000 65535 f \n";
+  for (const [i, obj] of objects.entries()) {
+    xref += String(pdf.length).padStart(10, "0") + " 00000 n \n";
+    pdf += (i + 1) + " 0 obj\n" + obj + "\nendobj\n";
+  }
+  return Buffer.from(pdf + xref + "trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n" + pdf.length + "\n%%EOF\n");
+}
+const report = testPDF(), plan = Buffer.from("# Plan\n\n**Готово**\n");
+writeFileSync(join(work, "demo-app", "report.pdf"), report);
+writeFileSync(join(work, "demo-app", "plan.md"), plan);
 writeFileSync(join(state, "key"), KEY);
 const host = spawn(HOST_BIN, ["serve", "--port", String(HOST_PORT), "--state", state], {
   env: { ...process.env, HOME: home, LIZARD_BOT_ROOT: work, PATH: join(ROOT, "Web/test/bin") + ":" + process.env.PATH },
@@ -108,6 +127,11 @@ const pageScript = `
       const cmd = JSON.parse(opts?.body || "{}").cmd || [];
       if (cmd[3] === "search" && /-iname/.test(cmd[2])) return json({ exitCode: 0, stdout: "name\\tf\\t/workspace/demo-app/phone-plan.md\\nchat\\tf\\t/root/.claude/projects/-workspace-demo-app/0b7e3c1a-past.jsonl\\n" });
       if (cmd[3] === "search" && / rg /.test(cmd[2])) return json({ exitCode: 0, stdout: "text\\tf\\t/workspace/demo-app/notes.txt\\n" });
+      if (cmd[3] === "search" && cmd[4] === "/workspace/demo-app") return json({ exitCode: 0, stdout: "dir\\nplan.md\\nreport.pdf\\n" });
+      if (cmd[3] === "search" && cmd[4] === "/workspace/demo-app/plan.md") return json({ exitCode: 0, stdout: "file\\t${plan.length}\\ttext/markdown\\n" + ${JSON.stringify(plan.toString())} });
+      if (cmd[3] === "search" && cmd[4] === "/workspace/demo-app/report.pdf") {
+        return json({ exitCode: 0, stdout: /dd if=/.test(cmd[2]) ? "${report.toString("base64")}" : "file\\t${report.length}\\tapplication/pdf\\n" });
+      }
       if (cmd[3] === "search" && /dd if=/.test(cmd[2])) return json({ exitCode: 0, stdout: cmd[5] === "0" ? "${FILM}" : "" });
       if (cmd[3] === "search" && /\\.mp4$/.test(cmd[4] || "")) return json({ exitCode: 0, stdout: "file\\t${Buffer.from(FILM, "base64").length}\\tvideo/mp4\\n" });
       if (cmd[3] === "search") return json({ exitCode: 0, stdout: "file\\t24\\ttext/plain\\nhello phone search world\\n" });
@@ -291,7 +315,49 @@ async function macPanel() {
   };
 }
 
+async function testDocuments() {
+  await waitFor(opened, 20000);
+  await waitFor('!!window.__botDownload && !!window.__botSearch', 10000);
+  await cdp("Page.setDownloadBehavior", { behavior: "allow", downloadPath: tmp });
+  async function checkDownload(name, expected) {
+    for (let i = 0; i < 50 && !existsSync(join(tmp, name)); i++) await sleep(100);
+    if (!readFileSync(join(tmp, name)).equals(expected)) throw new Error("Wrong bytes for " + name);
+  }
+  const click = (selector) => evaluate(`document.querySelector('${selector}').click()`);
+  await evaluate(`window.__botSearch.view("/workspace/demo-app/", true, "")`);
+  await waitFor('document.querySelectorAll(".phone-viewer-entry").length === 2');
+  await click('.phone-viewer-entry .phone-viewer-download');
+  await checkDownload("plan.md", plan);
+  await click('.phone-viewer-entry .phone-search-row');
+  await waitFor('!!document.querySelector(".phone-viewer .md strong")');
+  await click('.phone-viewer-toggle');
+  if (await evaluate('document.querySelector(".phone-viewer-text").textContent') !== plan.toString()) throw new Error("Markdown source differs");
+  await click('.phone-viewer-back');
+  await waitFor('!!document.querySelector(".phone-viewer-entry")');
+  await click('.phone-viewer-entry:last-child .phone-search-row');
+  await waitFor('!!document.querySelector(".pdf-page:not([aria-busy]) canvas")');
+  await click('button[aria-label="Next page"]');
+  await waitFor('!!document.querySelector(".pdf-page:not([aria-busy]) canvas[aria-label=\'Page 2\']")');
+  await click('button[aria-label="Zoom in"]');
+  await waitFor('document.querySelector(".pdf-page canvas").offsetWidth > document.querySelector(".pdf-page").clientWidth');
+  await click('.phone-viewer-actions .phone-viewer-download');
+  await checkDownload("report.pdf", report);
+  await click('.phone-viewer-back');
+  await click('.phone-viewer-back');
+  await evaluate(`(() => {
+    const node = document.createElement("div");
+    node.innerHTML = RKRender.inlineMarkdown("[**Plan**](/workspace/demo-app/plan.md)");
+    document.querySelector(".chat-messages:not(.hidden)").appendChild(node);
+    node.querySelector("a.path strong").click();
+    node.remove();
+  })()`);
+  await waitFor('!!document.querySelector(".phone-viewer .md strong")');
+  await click('.phone-viewer-back');
+  await cdp("Page.setDownloadBehavior", { behavior: "default" });
+}
+
 const scenarios = {
+  async documents() { await step("preview and download documents", testDocuments); },
   async desktop() {
     await step("opens signed in and connects", async () => {
       await waitFor(opened, 20000);
@@ -496,6 +562,7 @@ const scenarios = {
       await sleep(1500);
       return await screenshot("opened");
     });
+    await step("preview and download documents", testDocuments);
     await step("the host gives its push key", async () => {
       await waitFor(`window.__botPush?.state.key?.length > 80`, 10000);
       return await evaluate(`window.__botPush.state.key.slice(0, 12) + "…"`);

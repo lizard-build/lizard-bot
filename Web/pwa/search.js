@@ -12,6 +12,7 @@
     clear: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="currentColor"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7" stroke="#000" stroke-width="2" stroke-linecap="round"/></svg>',
     chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 4c4.4 0 8 3 8 7s-3.6 7-8 7c-1 0-2-.1-2.9-.4L5 19l1.2-3.4C4.8 14.4 4 12.8 4 11c0-4 3.6-7 8-7Z"/></svg>',
     file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>',
+    download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>',
     folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
     image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 17-5-5-9 8"/></svg>',
     back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
@@ -208,11 +209,15 @@ true`;
   const VIEW = `p="$1"; case "$p" in "~/"*) p="$HOME/\${p:2}" ;; esac
 if [ -d "$p" ]; then echo "dir"; ls -1Ap -- "$p" 2>/dev/null | head -400; exit 0; fi
 [ -f "$p" ] || { echo "gone"; exit 0; }
-size=$(stat -c %s -- "$p"); mime=$(file -b --mime-type -- "$p" 2>/dev/null || echo application/octet-stream)
+size=$(stat -Lc %s -- "$p"); mime=$(file -Lb --mime-type -- "$p" 2>/dev/null || echo application/octet-stream)
+case "$p" in
+  *.[pP][dD][fF]) mime=application/pdf ;;
+  *.md|*.markdown|*.txt|*.json|*.csv|*.tsv|*.log|*.yaml|*.yml) mime=text/plain ;;
+esac
 echo "file	$size	$mime"
 case "$p" in *.mp4|*.m4v|*.mov|*.webm|*.mp3|*.m4a|*.wav|*.aac|*.ogg) exit 0 ;; esac
 case "$mime" in
-  video/*|audio/*) ;;
+  video/*|audio/*|application/pdf) ;;
   image/svg*) head -c 400000 -- "$p" | base64 -w0 ;;
   image/*) [ "$size" -le 320000 ] && base64 -w0 -- "$p" ;;
   text/*|application/json|application/javascript|application/xml|application/x-sh*|inode/x-empty|application/x-empty) head -c 300000 -- "$p" ;;
@@ -243,7 +248,7 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
       while (next < n) {
         const i = next++;
         const out = await run(CHUNK, [path, String(i * PIECE), String(PIECE)], 60);
-        if (viewer._token !== token) throw new Error("closed");
+        if (token.signal.aborted) throw new Error("closed");
         parts[i] = bytes(out);
         progress(++done / n);
       }
@@ -251,13 +256,13 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
     await Promise.all(Array.from({ length: Math.min(6, n) }, worker));
     const blob = new Blob(parts, { type });
     if (blob.size !== size) throw new Error(`got ${blob.size} of ${size} bytes`);
-    return URL.createObjectURL(blob);
+    return blob;
   }
-  async function playMedia(path, size, type, body, token) {
+  async function loadPreview(path, size, type, body, token) {
     // In the middle of the viewer: a ring that fills, the share in it, what loads and how much.
     const note = document.createElement("div");
     note.className = "phone-viewer-progress";
-    const what = type.startsWith("audio") ? "sound" : type.startsWith("image") ? "picture" : "video";
+    const what = type === "application/pdf" ? "PDF" : type === "text/plain" ? "text" : type.startsWith("audio") ? "sound" : type.startsWith("image") ? "picture" : "video";
     const R = 26, C = 2 * Math.PI * R;
     note.innerHTML = `<div class="pv-ring"><svg viewBox="0 0 64 64" aria-hidden="true"><circle class="pv-track" cx="32" cy="32" r="${R}"/>` +
       `<circle class="pv-fill" cx="32" cy="32" r="${R}" stroke-dasharray="${C}" stroke-dashoffset="${C}"/></svg><span class="pv-pct">0%</span></div>` +
@@ -272,10 +277,18 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
     say(0);
     body.classList.add("progress");
     body.appendChild(note);
-    const url = await fetchBlob(path, size, type, token, say);
-    viewer._url = url;
+    const blob = await fetchBlob(path, size, type, token, say);
+    if (token.signal.aborted) return;
     note.remove();
     body.classList.remove("progress");
+    if (type === "application/pdf") {
+      body.classList.add("loading");
+      const { showPDF } = await import("./pdf-viewer.js");
+      if (!token.signal.aborted) await showPDF(blob, body, token.signal);
+      return;
+    }
+    if (type === "text/plain") return blob.text();
+    const url = viewer._url = URL.createObjectURL(blob);
     if (type.startsWith("image")) {
       const img = document.createElement("img");
       img.alt = path.split("/").pop();
@@ -294,12 +307,33 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
     body.appendChild(media);
   }
 
+  function downloadButton(path, label) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "phone-viewer-download";
+    button.title = "Download " + path.split("/").pop();
+    button.setAttribute("aria-label", button.title);
+    button.innerHTML = ICON.download + (label ? "<span>Download</span>" : "");
+    button.onclick = () => window.__botDownload(path);
+    return button;
+  }
+
+  function releasePreview() {
+    viewer._token?.abort();
+    if (viewer._url) URL.revokeObjectURL(viewer._url);
+    viewer._url = null;
+    viewer.querySelector(".phone-viewer-actions").replaceChildren();
+    viewer.querySelector(".phone-viewer-body").replaceChildren();
+  }
+
   async function view(path, dir, q) {
+    path = path.replace(/\/+$/, "") || "/";
     if (!viewer) {
       viewer = document.createElement("div");
       viewer.className = "phone-viewer";
       viewer.innerHTML = `<div class="phone-viewer-bar"><button type="button" class="phone-viewer-back" aria-label="Back">${ICON.back}</button>
-        <span class="phone-viewer-title"><b></b><span></span></span></div><div class="phone-viewer-body"></div>`;
+        <span class="phone-viewer-title"><b></b><span></span></span>
+        <div class="phone-viewer-actions"></div></div><div class="phone-viewer-body"></div>`;
       document.body.appendChild(viewer);
       viewer.querySelector(".phone-viewer-back").addEventListener("click", () => {
         const stack = viewer._stack || [];
@@ -308,9 +342,7 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
         if (prev) view(prev.path, prev.dir, prev.q);
         else {
           viewer.hidden = true;
-          viewer._token = null;
-          if (viewer._url) { URL.revokeObjectURL(viewer._url); viewer._url = null; }
-          viewer.querySelector(".phone-viewer-body").textContent = "";
+          releasePreview();
         }
       });
     }
@@ -319,14 +351,22 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
     const name = path.split("/").pop() || path;
     viewer.querySelector(".phone-viewer-title b").textContent = name;
     viewer.querySelector(".phone-viewer-title span").textContent = path.startsWith(ROOT) ? path.slice(ROOT.length + 1, -name.length - 1) || "workspace" : path;
-    if (viewer._url) { URL.revokeObjectURL(viewer._url); viewer._url = null; }
-    const token = viewer._token = {};
+    releasePreview();
+    const actions = viewer.querySelector(".phone-viewer-actions");
+    const token = viewer._token = new AbortController();
     const body = viewer.querySelector(".phone-viewer-body");
     body.className = "phone-viewer-body loading";
-    body.textContent = "";
+    body.scrollTo(0, 0);
     let out;
     try { out = await run(VIEW, [path], 30); }
-    catch (e) { body.className = "phone-viewer-body note"; body.textContent = e?.message || String(e); return; }
+    catch (e) {
+      if (token.signal.aborted) return;
+      body.className = "phone-viewer-body note";
+      body.textContent = e?.message || String(e);
+      if (!dir) actions.appendChild(downloadButton(path, true));
+      return;
+    }
+    if (token.signal.aborted) return;
     const nl = out.indexOf("\n");
     const head = (nl < 0 ? out : out.slice(0, nl)).split("\t");
     const rest = nl < 0 ? "" : out.slice(nl + 1);
@@ -336,31 +376,45 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
       body.classList.add("list");
       for (const entry of rest.split("\n").filter(Boolean)) {
         const isDir = entry.endsWith("/");
-        const child = path.replace(/\/$/, "") + "/" + entry.replace(/\/$/, "");
-        body.appendChild(row(isDir ? ICON.folder : isImage(entry) ? ICON.image : ICON.file, mark(entry.replace(/\/$/, ""), q), isDir ? "Folder" : "File", () => view(child, isDir, q)));
+        const file = entry.replace(/\/$/, "");
+        const child = path.replace(/\/$/, "") + "/" + file;
+        const label = isDir ? "Folder" : /\.pdf$/i.test(file) ? "PDF" : /\.md$/i.test(file) ? "Markdown" : "File";
+        const item = row(isDir ? ICON.folder : isImage(entry) ? ICON.image : ICON.file, mark(file, q), label, () => view(child, isDir, q));
+        const line = document.createElement("div");
+        line.className = "phone-viewer-entry";
+        line.appendChild(item);
+        if (!isDir) line.appendChild(downloadButton(child, false));
+        body.appendChild(line);
       }
       if (!body.children.length) { body.className = "phone-viewer-body note"; body.textContent = "Empty folder"; }
       return;
     }
     const [, size, mime] = head;
-    const media = mediaType(path, mime);
-    if (media) {
-      if (Number(size) > MEDIA_MAX) {
-        body.className += " note";
-        body.textContent = `This file is too big to play here (${(Number(size) / 1048576).toFixed(0)} MB).`;
-        return;
-      }
-      try { await playMedia(path, Number(size), media, body, token); }
-      catch (e) {
-        if (viewer._token !== token) return;
-        body.className = "phone-viewer-body note";
-        body.textContent = "Could not load it: " + (e?.message || e);
-      }
+    actions.appendChild(downloadButton(path, true));
+    if (head[0] !== "file" || !mime || !Number.isSafeInteger(Number(size))) {
+      body.className += " note";
+      body.textContent = "Could not read this file.";
       return;
     }
-    if (mime.startsWith("image/") && !mime.startsWith("image/svg") && !rest && Number(size) > 0 && Number(size) <= MEDIA_MAX) {
-      try { await playMedia(path, Number(size), mime, body, token); }
-      catch (e) { if (viewer._token === token) { body.className = "phone-viewer-body note"; body.textContent = "Could not load it: " + (e?.message || e); } }
+    const pdf = mime === "application/pdf" || /\.pdf$/i.test(name);
+    const largeImage = mime.startsWith("image/") && !mime.startsWith("image/svg") && !rest;
+    const longText = !mime.startsWith("image/") && rest && Number(size) > 300000 && Number(size) <= 5 * 1024 * 1024;
+    const type = pdf ? "application/pdf" : mediaType(path, mime) || (largeImage ? mime : longText ? "text/plain" : "");
+    if (type) {
+      if (Number(size) > MEDIA_MAX) {
+        body.className += " note";
+        body.textContent = "This file is too large to preview. Download it to open it.";
+        return;
+      }
+      try {
+        const full = await loadPreview(path, Number(size), type, body, token);
+        if (type === "text/plain" && !token.signal.aborted) showText(full, name, q, body, actions, false);
+      } catch (e) {
+        if (token.signal.aborted) return;
+        body.className = "phone-viewer-body note";
+        body.textContent = e?.name === "PasswordException" ? "Download this PDF to enter its password."
+          : "Could not show this file. Download it to open it.";
+      }
       return;
     }
     if (mime.startsWith("image/") && rest) {
@@ -376,6 +430,10 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
       body.textContent = `No preview for this file (${mime}, ${(Number(size) / 1024).toFixed(0)} KB).`;
       return;
     }
+    showText(rest, name, q, body, actions, Number(size) > 300000);
+  }
+
+  function showText(rest, name, q, body, actions, truncated) {
     const pre = document.createElement("pre");
     pre.className = "phone-viewer-text";
     let html = esc(rest);
@@ -383,8 +441,22 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
       const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/[&<>"]/g, (c) => esc(c)), "gi");
       html = html.replace(re, (m) => `<mark>${m}</mark>`);
     }
-    pre.innerHTML = html + (Number(size) > 300000 ? '\n\n<span class="phone-viewer-more">… the first 300 KB of the file</span>' : "");
-    body.appendChild(pre);
+    pre.innerHTML = html + (truncated ? '\n\n<span class="phone-viewer-more">… the first 300 KB of the file</span>' : "");
+    if (/\.(md|markdown)$/i.test(name) && !truncated && rest.length <= 300000) {
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "phone-viewer-toggle";
+      let rendered;
+      function display(source) {
+        toggle.textContent = source ? "Preview" : "Source";
+        if (!source) rendered ||= RKRender.markdown(rest);
+        body.replaceChildren(source ? pre : rendered);
+        body.scrollTo(0, 0);
+      }
+      toggle.onclick = () => display(body.firstChild !== pre);
+      actions.prepend(toggle);
+      display(!!q);
+    } else body.appendChild(pre);
     pre.querySelector("mark")?.scrollIntoView({ block: "center" });
   }
 
@@ -434,13 +506,23 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
     linkQueued = true;
     requestAnimationFrame(() => { linkQueued = false; for (const box of document.querySelectorAll(".chat-messages:not(.hidden)")) linkPaths(box); });
   }).observe(document.body, { childList: true, subtree: true, characterData: true });
-  document.addEventListener("click", (e) => {
-    const link = e.target.closest?.(".phone-path");
-    if (!link) return;
+  // Studio renders Markdown file links with the path in data-path and the label as HTML.
+  // Handle them before Studio's download listener, including clicks inside a bold label.
+  function openChatPath(e) {
+    const link = e.target.closest?.(".phone-path, .chat-messages .path[data-path]");
+    if (!link || (!link.classList.contains("phone-path") && !link.dataset.path.startsWith("/workspace/"))) return;
+    // Keep direct downloads for other formats, including archives and spreadsheets.
+    if (!link.classList.contains("phone-path") && /\.[^/]+$/.test(link.dataset.path)
+      && !/\.(pdf|md|markdown|txt|log|jsonl?|ya?ml|csv|tsv|xml|html?|css|[jt]sx?|py|sh|rs|swift|toml|ini|sql|tex|rst)$/i.test(link.dataset.path)) return;
+    if (e.type === "click" && window.getSelection()?.toString().trim()) return;
     e.preventDefault();
     e.stopPropagation();
     if (viewer) viewer._stack = [];
     view(link.dataset.path, false, "");
+  }
+  document.addEventListener("click", openChatPath, true);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") openChatPath(e);
   }, true);
 
   // ---- the chat list's search button ----------------------------------------------------------

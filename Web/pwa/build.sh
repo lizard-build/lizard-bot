@@ -18,8 +18,10 @@ mkdir -p "$OUT/pwa"
 cp -R "$WEB/studio/src" "$OUT/src"
 cp -R "$WEB/studio/icons" "$OUT/icons"
 cp -R "$WEB/bot" "$OUT/bot"
-for f in app.js phone.js desk-lists.js search.js phone.css config.js setup-script.js; do cp "$WEB/pwa/$f" "$OUT/pwa/"; done
+for f in app.js phone.js desk-lists.js search.js pdf-viewer.js phone.css config.js setup-script.js; do cp "$WEB/pwa/$f" "$OUT/pwa/"; done
 cp -R "$WEB/pwa/icons" "$OUT/pwa/icons"
+# Mozilla pdfjs-dist 5.7.284, legacy/build/*.min.mjs served as JS modules on older WebKit.
+cp -R "$WEB/pwa/pdfjs" "$OUT/pwa/pdfjs"
 cp "$WEB/pwa/panel.html" "$OUT/src/panel/panel.html"
 
 # The chat list on a phone is one list by last activity, newest first, as in the ChatGPT app; the

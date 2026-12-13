@@ -7,7 +7,7 @@
 .bot-proxy-input { width: 280px; max-width: 100%; text-overflow: ellipsis; }
 
 /* A picture of a file in the sandbox that an agent showed with ![alt](path)
-   (Web/pwa/chat-sync.inc.js): in the chat, under its name; a click downloads it. */
+   (Web/pwa/chat-sync.inc.js): in the chat, under its name; a click opens the viewer. */
 .md a.path img.bot-file-picture {
   display: block;
   max-width: 100%;

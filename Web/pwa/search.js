@@ -299,7 +299,8 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
       viewer = document.createElement("div");
       viewer.className = "phone-viewer";
       viewer.innerHTML = `<div class="phone-viewer-bar"><button type="button" class="phone-viewer-back" aria-label="Back">${ICON.back}</button>
-        <span class="phone-viewer-title"><b></b><span></span></span></div><div class="phone-viewer-body"></div>`;
+        <span class="phone-viewer-title"><b></b><span></span></span>
+        <button type="button" class="phone-viewer-download" hidden>Download</button></div><div class="phone-viewer-body"></div>`;
       document.body.appendChild(viewer);
       viewer.querySelector(".phone-viewer-back").addEventListener("click", () => {
         const stack = viewer._stack || [];
@@ -320,13 +321,22 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
     viewer.querySelector(".phone-viewer-title b").textContent = name;
     viewer.querySelector(".phone-viewer-title span").textContent = path.startsWith(ROOT) ? path.slice(ROOT.length + 1, -name.length - 1) || "workspace" : path;
     if (viewer._url) { URL.revokeObjectURL(viewer._url); viewer._url = null; }
+    const download = viewer.querySelector(".phone-viewer-download");
+    download.hidden = true;
+    download.onclick = () => window.__botDownload(path);
     const token = viewer._token = {};
     const body = viewer.querySelector(".phone-viewer-body");
     body.className = "phone-viewer-body loading";
     body.textContent = "";
     let out;
     try { out = await run(VIEW, [path], 30); }
-    catch (e) { body.className = "phone-viewer-body note"; body.textContent = e?.message || String(e); return; }
+    catch (e) {
+      if (viewer._token !== token) return;
+      body.className = "phone-viewer-body note";
+      body.textContent = e?.message || String(e);
+      return;
+    }
+    if (viewer._token !== token) return;
     const nl = out.indexOf("\n");
     const head = (nl < 0 ? out : out.slice(0, nl)).split("\t");
     const rest = nl < 0 ? "" : out.slice(nl + 1);
@@ -342,6 +352,7 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
       if (!body.children.length) { body.className = "phone-viewer-body note"; body.textContent = "Empty folder"; }
       return;
     }
+    download.hidden = !window.__botDownload;
     const [, size, mime] = head;
     const media = mediaType(path, mime);
     if (media) {
@@ -434,13 +445,20 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
     linkQueued = true;
     requestAnimationFrame(() => { linkQueued = false; for (const box of document.querySelectorAll(".chat-messages:not(.hidden)")) linkPaths(box); });
   }).observe(document.body, { childList: true, subtree: true, characterData: true });
-  document.addEventListener("click", (e) => {
-    const link = e.target.closest?.(".phone-path");
-    if (!link) return;
+  // Studio renders Markdown file links with the path in data-path and the label as HTML.
+  // Handle them before Studio's download listener, including clicks inside a bold label.
+  function openChatPath(e) {
+    const link = e.target.closest?.(".phone-path, .chat-messages .path[data-path]");
+    if (!link || (!link.classList.contains("phone-path") && !link.dataset.path.startsWith("/workspace/"))) return;
+    if (e.type === "click" && window.getSelection()?.toString().trim()) return;
     e.preventDefault();
     e.stopPropagation();
     if (viewer) viewer._stack = [];
     view(link.dataset.path, false, "");
+  }
+  document.addEventListener("click", openChatPath, true);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") openChatPath(e);
   }, true);
 
   // ---- the chat list's search button ----------------------------------------------------------

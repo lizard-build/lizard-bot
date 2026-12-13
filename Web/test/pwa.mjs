@@ -385,11 +385,13 @@ const scenarios = {
     await step("a video fits the viewer whole, in its middle; the loading ring sits in the middle", async () => {
       await evaluate(`(() => { const m = document.querySelector(".chat-messages:not(.hidden)");
         const row = document.createElement("div"); row.className = "msg msg-assistant test-path";
-        row.innerHTML = "<p>The file is at <code>/workspace/out/film.mp4</code>.</p>";
+        row.innerHTML = RKRender.inlineMarkdown("[**Watch**](/workspace/out/My%20film.mp4)");
         m.appendChild(row); })()`);
-      await waitFor(`!!document.querySelector(".test-path code.phone-path")`, 3000);
-      await evaluate(`document.querySelector(".test-path code.phone-path").click()`);
+      await evaluate(`document.querySelector(".test-path a.path strong").click()`);
       await waitFor(`document.querySelector(".phone-viewer:not([hidden]) video")?.readyState >= 1`, 15000);
+      const title = await evaluate(`document.querySelector(".phone-viewer-title b").textContent`);
+      if (title !== "My film.mp4") throw new Error("Wrong video: " + title);
+      await waitFor(`!!document.querySelector(".phone-viewer-download:not([hidden])")`, 2000);
       // The film is 1920x1080, far bigger than the window: it must fit whole, at its own shape.
       await sleep(300);
       const fit = await evaluate(`(() => { const b = document.querySelector(".phone-viewer-body").getBoundingClientRect(), v = document.querySelector(".phone-viewer video").getBoundingClientRect(), w = document.querySelector(".phone-viewer").getBoundingClientRect();
@@ -1285,7 +1287,15 @@ const scenarios = {
       const state = await evaluate(`(() => { const r = ${reply}; return { text: r.textContent, zip: !!r.querySelector('a.path[data-path="/workspace/out/all.zip"]') }; })()`);
       await screenshot("file-links");
       if (/sandbox:|!\[/.test(state.text) || !state.zip) throw new Error(JSON.stringify(state));
-      return "a picture and a download link";
+      await evaluate(`window.savedPaths = []; StudioCloudPanel.download = (path) => savedPaths.push(path);
+        ${reply}.querySelector('a.path[data-path="/workspace/out/all.zip"]').focus()`);
+      await key("Enter");
+      await waitFor(`!!document.querySelector(".phone-viewer:not([hidden]) .phone-viewer-download:not([hidden])")`, 5000);
+      await waitFor(`document.querySelector(".phone-viewer").getAnimations().length === 0`, 2000);
+      await tap(`document.querySelector(".phone-viewer-download")`);
+      const saved = await evaluate(`savedPaths`);
+      if (saved.length !== 1 || saved[0] !== "/workspace/out/all.zip") throw new Error("Downloads: " + JSON.stringify(saved));
+      return "a picture and a file that downloads only on request";
     });
   },
 };

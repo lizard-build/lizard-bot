@@ -201,8 +201,12 @@
   // Files the agent names in its reply (render.js's inlineMarkdown calls this first, build.sh):
   // ChatGPT writes ChatGPT's own links, sandbox:/mnt/data/..., which nothing here opens, and
   // pictures as ![alt](path), which the renderer showed as text. A sandbox: link becomes the
-  // path it names (a click downloads it, as for any path), and a picture of a file in the sandbox
+  // path it names, and a picture of a file in the sandbox
   // shows in the chat, read through the host (cloudReadFile).
+  globalThis.__botDownload = (path) => {
+    const chat = chats.get(activeId);
+    if (chat) globalThis.StudioCloudPanel.download(path, chat.cwd, chat);
+  };
   const botPictures = new Set();
   const BOT_PICTURE = /\.(png|jpe?g|gif|webp|avif|bmp|svg)$/i;
   globalThis.__botInlineText = (text) => {

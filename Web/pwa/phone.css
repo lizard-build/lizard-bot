@@ -983,6 +983,15 @@ body.lizard-phone { font-size: var(--fs-body); }
   appearance: none;
 }
 .phone-viewer-back svg { width: 22px; height: 22px; }
+.phone-viewer-download {
+  margin-left: auto;
+  flex: none;
+  min-height: 44px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+}
 .phone-viewer-title { display: flex; flex-direction: column; min-width: 0; }
 .phone-viewer-title b,
 .phone-viewer-title span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

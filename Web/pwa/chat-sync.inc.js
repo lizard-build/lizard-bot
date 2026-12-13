@@ -17,7 +17,7 @@
       if (!sessionId || chat.sessionId !== sessionId || chat.id === tab || !chat.replayed) continue;
       if (chat.historyRequest) { retry = true; continue; }
       if (chat.turnRunning || chat.backgroundDeferred || chat.loginCard) continue;
-      if (chat.permCards.size || chat.queue.length || chat.bashRuns.size) continue;
+      if (chat.permCards.size || pendingAsyncQuestion(chat) || chat.queue.length || chat.bashRuns.size) continue;
       chat.historyCursor = null;
       chat.historyLoaded = false;
       chat.historySeen.clear();
@@ -27,6 +27,10 @@
       chat.sessionFailure = null;
       chat.lastHostError = null;
       chat.statusEl = null;
+      // A replay builds new question records. Old ids would skip them and
+      // send the restored answers into nodes that botFinishRefresh removes.
+      chat.asyncQuestions?.clear();
+      chat.asyncAnswerBubbles?.clear();
       chat.toolCards.clear();
       chat.toolGroup = null;
       chat.emittedToolIds.clear();

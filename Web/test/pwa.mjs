@@ -1174,8 +1174,8 @@ const scenarios = {
       await key("Enter");
       const card = `[...document.querySelectorAll(".chat-messages:not(.hidden) *")].some((e) => e.children.length === 0 && e.textContent.trim() === "Where to publish?")`;
       await waitFor(card, 20000);
-      // An open card says "ChatGPT is asking"; an answered one "ChatGPT asked".
-      const open = (scope) => `[...document.querySelectorAll("${scope} .ask-card")].filter((c) => c.textContent.includes("Where to publish?") && c.textContent.includes("is asking")).length`;
+      // Only pending questions should keep a picker under the reply.
+      const open = (scope) => `[...document.querySelectorAll("${scope} .ask-card")].filter((c) => c.textContent.includes("Where to publish?")).length`;
       const shown = await mac.waitFor(`${open(".chat-messages")} > 0`, 15000).then(() => true, () => false);
       await mac.screenshot("mac-codex-question");
       // Answer on the phone: the first option.
@@ -1189,7 +1189,9 @@ const scenarios = {
       if (!shown) throw new Error("the Mac never showed the question");
       if (phoneOpen) throw new Error("the phone's own card did not close");
       if (macOpen) throw new Error("the card is still open on the Mac");
-      return "closed on both";
+      const folded = `[...document.querySelectorAll(".chat-messages .work-tray .ask-block")].some(c => c.textContent.includes("Where to publish?") && c.querySelector(".ask-answer")?.textContent.includes("Test site"))`;
+      await Promise.all([waitFor(folded, 10000), mac.waitFor(folded, 10000)]);
+      return "folded on both";
     });
     await step("a name given on the phone shows on the Mac", async () => {
       await tap(`document.getElementById("menu-btn")`);

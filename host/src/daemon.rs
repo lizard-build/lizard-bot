@@ -726,7 +726,16 @@ impl Hub {
                 // `shared`: the Mac app and phones use this host together, so each adds the chats
                 // made on the others to its history (cloudSessions).
                 self.send(json!({ "type": "cloudHello", "bridgeVersion": PROTOCOL, "build": BUILD, "shared": true,
+                    "previewRanges": true, "searchIndex": true,
                     "sandboxId": cfg.get("sandboxId"), "idleMinutes": self.idle_minutes(), "chats": chats, "now": now_ms() }));
+            }
+            "cloudRange" | "cloudSearch" => {
+                let (tx, to) = (self.tx.clone(), self.origin);
+                tokio::task::spawn_blocking(move || {
+                    let reply = if kind == "cloudRange" { crate::cloud_files::preview_range(&msg) }
+                        else { crate::search::search(&msg) };
+                    let _ = tx.send(Ev::Send(to, reply));
+                });
             }
             "cloudSessions" => {
                 let (tx, to, req) = (self.tx.clone(), self.origin, msg.get("reqId").cloned().unwrap_or(Value::Null));
@@ -1561,10 +1570,18 @@ impl Hub {
         let mut req = transcript::HistoryRequest::from_msg(id, msg);
         req.cwd = req.cwd.map(|c| crate::cloud_files::real_path(&c).to_string_lossy().into_owned());
         let (tx, to) = (self.tx.clone(), self.origin);
-        tokio::task::spawn_blocking(move || {
-            for frame in transcript::history_page(&req) {
-                let _ = tx.send(Ev::Send(to, frame));
+        tokio::spawn(async move {
+            if req.paged && req.cursor.is_null() && req.after.is_some() {
+                let (sid, cwd) = (req.session_id.clone(), req.cwd.clone());
+                if let Ok(Some(path)) = tokio::task::spawn_blocking(move || transcript::find(&sid, cwd.as_deref())).await {
+                    transcript::wait_for_write(&path, req.after.as_deref().unwrap_or_default()).await;
+                }
             }
+            tokio::task::spawn_blocking(move || {
+                for frame in transcript::history_page(&req) {
+                    let _ = tx.send(Ev::Send(to, frame));
+                }
+            });
         });
     }
 

@@ -51,6 +51,8 @@
   // NAMES: file and folder names under /workspace, and the chats whose session files say it.
   const NAMES = `q="$1"
 timeout 6 find ${ROOT} -xdev -mindepth 1 \\( -name node_modules -o -name .git -o -name .lizard-bot -o -name .cache -o -name target -o -name dist -o -name .next -o -name .venv -o -name __pycache__ -o -name lost+found \\) -prune -o -iname "*$q*" -printf 'name\\t%y\\t%p\\n' 2>/dev/null | head -50
+true`;
+  const CHATS = `q="$1"
 timeout 6 grep -rliF --include='*.jsonl' -- "$q" "$HOME/.claude/projects" 2>/dev/null | head -80 | sed 's/^/chat\\tf\\t/'
 true`;
   // TEXT: files whose content says it (rg skips binaries; else grep).
@@ -88,14 +90,16 @@ true`;
     found = { chats: q ? chatsByTitle(q) : [], files: [], pending: q.length >= 2, error: "" };
     render();
     if (q.length < 2) return;
+    await new Promise(r => setTimeout(r, window.__botSupports("searchIndex") ? 70 : 240));
+    if (mine !== serial) return;
     const seenChat = new Set(found.chats.map((c) => c.id));
     const seenFile = new Set();
     const bySession = chatIndex();
     const take = async (out) => {
       const sessions = await bySession;
       if (mine !== serial) return;
-      for (const line of out.split("\n")) {
-        const [kind, type, path] = line.split("\t");
+      const matches = Array.isArray(out) ? out : out.split("\n").map(line => line.split("\t"));
+      for (const [kind, type, path] of matches) {
         if (!path) continue;
         if (kind === "chat") {
           const sid = path.split("/").pop().replace(/\.jsonl$/, "");
@@ -113,7 +117,13 @@ true`;
       render();
     };
     const fail = (e) => { if (mine === serial && !found.error) found.error = e?.message || String(e); };
-    await Promise.all([run(NAMES, [q]).then(take, fail), run(TEXT, [q], 25).then(take, fail)]);
+    const indexed = window.__botSupports("searchIndex") && await window.__botRead({ type: "cloudSearch", query: q });
+    if (mine !== serial) return;
+    if (indexed?.rows) await take(indexed.rows);
+    if (mine !== serial) return;
+    const partial = indexed?.partial || [true, true, true];
+    await Promise.all([NAMES, TEXT, CHATS].map((script, i) =>
+      partial[i] && run(script, [q], 25).then(take, fail)));
     if (mine !== serial) return;
     found.pending = false;
     render();
@@ -179,13 +189,10 @@ true`;
     list = screen.querySelector(".phone-search-list");
     tabsEl = screen.querySelector(".phone-search-tabs");
     const clear = screen.querySelector(".phone-search-clear");
-    let timer = 0;
     field.addEventListener("input", () => {
       query = field.value;
       clear.hidden = !query;
-      clearTimeout(timer);
-      timer = setTimeout(() => search(query.trim()), 280);
-      render();
+      search(query.trim());
     });
     field.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); field.blur(); } });
     clear.addEventListener("click", () => { field.value = ""; field.dispatchEvent(new Event("input")); field.focus(); });
@@ -196,15 +203,33 @@ true`;
     if (!screen) build();
     screen.hidden = false;
     tab = "all";
-    render();
+    if (window.__botSupports("searchIndex")) window.__botRead({ type: "cloudSearch", query: "" });
+    search(query.trim());
     setTimeout(() => field.focus(), 60);
   }
   function close() {
+    ++serial;
     if (screen) { screen.hidden = true; field.blur(); }
   }
 
   // ---- the viewer: a file (text with what was found marked, or an image) or a folder ----------
   let viewer = null;
+  const currentScope = () => JSON.stringify([window.__botView.viewScope(), globalThis.__botNative.storage.local.studioCloud?.sandboxId]);
+  let owner = currentScope();
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || (!changes.studioCloud && !changes.studioCloudAuth) || owner === currentScope()) return;
+    owner = currentScope();
+    close();
+    query = "";
+    if (field) field.value = "";
+    found = { chats: [], files: [], pending: false, error: "" };
+    list?.replaceChildren();
+    if (viewer && !viewer.hidden) {
+      viewer.hidden = true;
+      viewer._stack = [];
+      releasePreview();
+    }
+  });
   const VIEW = `p="$1"; case "$p" in "~/"*) p="$HOME/\${p:2}" ;; esac
 if [ -d "$p" ]; then echo "dir"; exit 0; fi
 [ -f "$p" ] || { echo "gone"; exit 0; }
@@ -258,6 +283,71 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
     if (blob.size !== size) throw new Error(`got ${blob.size} of ${size} bytes`);
     return blob;
   }
+  const BLOCK = 512 * 1024;
+  function ranges(path, identity, size, signal) {
+    const source = globalThis.__botNative.storage.local.studioCloud;
+    const box = source?.sandboxId;
+    const owner = window.__botView.viewScope();
+    return async (offset, length) => {
+      if (!owner || !box || !Number.isSafeInteger(offset) || !Number.isSafeInteger(length) ||
+          offset < 0 || length < 1 || offset + length > size) throw new Error("Invalid range");
+      const result = new Uint8Array(length);
+      for (let i = 0; i < length; i += BLOCK) {
+        if (signal.aborted || owner !== window.__botView.viewScope() ||
+            box !== globalThis.__botNative.storage.local.studioCloud?.sandboxId) throw new Error("Preview closed");
+        const n = Math.min(BLOCK, length - i);
+        const chunk = await window.__botRead({ type: "cloudRange", path, identity, offset: offset + i, length: n }, signal, 12000);
+        if (!chunk?.data) throw new Error("Cannot read range");
+        const data = bytes(chunk.data);
+        if (data.length !== n) throw new Error("Incomplete range");
+        result.set(data, i);
+      }
+      return result;
+    };
+  }
+
+  let currentMedia;
+  navigator.serviceWorker?.addEventListener("message", event => {
+    if (event.data?.type !== "preview" || !event.ports[0]) return;
+    if (currentMedia?.key === event.data.key) currentMedia.respond(event.ports[0]);
+    else event.ports[0].postMessage(null);
+  });
+  function streamMedia(size, type, read, body, signal, fallback) {
+    const key = crypto.randomUUID();
+    const media = document.createElement(type.startsWith("audio") ? "audio" : "video");
+    media.controls = true;
+    media.playsInline = true;
+    media.preload = "metadata";
+    const respond = port => {
+      port.onmessage = async ({ data: { offset, length } }) => {
+        try {
+          if (length > BLOCK) throw new Error("Range too large");
+          const part = await read(offset, length);
+          port.postMessage(part, [part.buffer]);
+        } catch { port.postMessage(null); }
+      };
+      port.postMessage({ size, type });
+    };
+    currentMedia = { key, respond };
+    const dispose = () => {
+      if (currentMedia?.key === key) currentMedia = null;
+      media.removeAttribute("src");
+      media.load();
+    };
+    signal.addEventListener("abort", dispose, { once: true });
+    media.addEventListener("error", () => {
+      if (signal.aborted) return;
+      signal.removeEventListener("abort", dispose);
+      dispose();
+      body.classList.remove("media");
+      media.remove();
+      fallback();
+    }, { once: true });
+    body.classList.add("media");
+    body.appendChild(media);
+    media.src = "/__preview/" + key;
+  }
+
   async function loadPreview(path, size, type, body, token) {
     // In the middle of the viewer: a ring that fills, the share in it, what loads and how much.
     const note = document.createElement("div");
@@ -412,15 +502,34 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
         body.textContent = "This file is too large to preview. Download it to open it.";
         return;
       }
-      try {
-        const full = await loadPreview(path, Number(size), type, body, token);
-        if (type === "text/plain" && !token.signal.aborted) showText(full, name, q, body, actions, false);
-      } catch (e) {
-        if (token.signal.aborted) return;
-        body.className = "phone-viewer-body note";
-        body.textContent = e?.name === "PasswordException" ? "Download this PDF to enter its password."
-          : "Could not show this file. Download it to open it.";
+      const fallback = async () => {
+        try {
+          const full = await loadPreview(path, Number(size), type, body, token);
+          if (type === "text/plain" && !token.signal.aborted) showText(full, name, q, body, actions, false);
+        } catch (e) {
+          if (token.signal.aborted) return;
+          body.className = "phone-viewer-body note";
+          body.textContent = e?.name === "PasswordException" ? "Download this PDF to enter its password."
+            : "Could not show this file. Download it to open it.";
+        }
+      };
+      if (id && Number(size) > 0 && path.startsWith(ROOT + "/") && window.__botSupports("previewRanges")) {
+        const read = ranges(path, id, Number(size), token.signal);
+        if (pdf && Number(size) > 128 * 1024) {
+          try {
+            const { showPDF } = await import("./pdf-viewer.js");
+            await showPDF({ size: Number(size), read }, body, token.signal);
+            return;
+          } catch {
+            if (token.signal.aborted) return;
+          }
+        }
+        if (/^(audio|video)\//.test(type) && navigator.serviceWorker?.controller && crypto.randomUUID) {
+          streamMedia(Number(size), type, read, body, token.signal, fallback);
+          return;
+        }
       }
+      await fallback();
       return;
     }
     if (mime.startsWith("image/") && rest) {

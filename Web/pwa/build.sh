@@ -83,6 +83,8 @@ grep -qF 'button.classList.toggle("bot-older"' "$PANEL_JS"
 # scroll position or interleaving shell history. Older hosts ignore recent.
 sedi 's/requestId: request.id, cursor: chat.historyCursor,/requestId: request.id, cursor: chat.historyCursor, recent: request.initial \&\& savedFor(chat)?.offset == null \&\& !chat.bashHistory.length,/' "$PANEL_JS"
 grep -qF 'recent: request.initial && savedFor(chat)?.offset == null' "$PANEL_JS"
+sedi 's/if (!post({ type: "loadTranscript", id: chat.id, sessionId: chat.sessionId,/if (!botRequestHistory(chat, request, { type: "loadTranscript", id: chat.id, sessionId: chat.sessionId,/' "$PANEL_JS"
+grep -qF 'if (!botRequestHistory(chat, request,' "$PANEL_JS"
 
 # Let users pick files while connecting and keep the draft until the upload finishes.
 sedi 's/^  async function stashFile(chat, file) {$/  async function stashFile(chat, file) { if (!hostReady || !connected || backgroundRestoring) return waitForFileHost(chat, file);/' "$PANEL_JS"
@@ -100,9 +102,9 @@ grep -qF 'return !globalThis.__botHidden()' "$PANEL_JS"
 grep -qF 'return workerUnread.has(chat.id)' "$PANEL_JS"
 # Keep the previous transcript on screen until its replacement has rendered.
 sedi '/^    box.prepend(fragment);$/i\
-    botFinishRefresh(chat, fragment);
+    botFinishRefresh(chat, fragment, msg, request);
 ' "$PANEL_JS"
-grep -qF '    botFinishRefresh(chat, fragment);' "$PANEL_JS"
+grep -qF '    botFinishRefresh(chat, fragment, msg, request);' "$PANEL_JS"
 sedi 's/const anchor = \[...box.children\].find((node) => node !== chat.historyNav/const anchor = [...box.children].find((node) => !chat.botPrevious?.has(node) \&\& node !== chat.historyNav/' "$PANEL_JS"
 grep -qF '!chat.botPrevious?.has(node)' "$PANEL_JS"
 

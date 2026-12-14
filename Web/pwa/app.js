@@ -435,6 +435,33 @@
   window.__botHidden = hidden;
   const push = { key: null, endpoint: null, subscribed: false, listeners: new Set() };
   let bridge = null;
+  // These reads belong to one socket and must not reach the normal replay
+  // handlers. Old hosts announce no capabilities and keep the exec path.
+  const reads = new Map();
+  let features = {}, requestNumber = 0, bridgeScope = null;
+  const readScope = () => JSON.stringify([viewScope(), local.studioCloud?.sandboxId]);
+  function cancelReads(socket) {
+    for (const read of reads.values()) if (read.socket === socket) read.finish(null);
+  }
+  window.__botRead = (frame, signal, timeout = 5000) => new Promise(resolve => {
+    const socket = bridge, scope = readScope();
+    if (!viewScope() || scope !== bridgeScope || !window.__botConnected() || signal?.aborted || reads.size >= 12) return resolve(null);
+    const history = frame.type === "loadTranscript";
+    const id = "bot-read-" + ++requestNumber;
+    const abort = () => finish(null);
+    const finish = value => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+      reads.delete(id);
+      resolve(socket === bridge && scope === readScope() && !value?.error ? value : null);
+    };
+    const timer = setTimeout(abort, timeout);
+    reads.set(id, { socket, finish });
+    signal?.addEventListener("abort", abort, { once: true });
+    try { socket.send(JSON.stringify({ ...frame, [history ? "requestId" : "reqId"]: id })); }
+    catch { abort(); }
+  });
+  window.__botSupports = key => !!features[key] && bridgeScope === readScope() && !!viewScope() && window.__botConnected();
   window.__botConnected = () => bridge?.readyState === RealWebSocket.OPEN;
   const sendBridge = (msg) => { try { if (bridge?.readyState === 1) bridge.send(JSON.stringify(msg)); } catch (_) {} };
   const RealWebSocket = window.WebSocket;
@@ -442,16 +469,33 @@
     constructor(url, protocols) {
       super(url, protocols);
       if (!/\/bot\?/.test(String(url))) return;
+      cancelReads(bridge);
+      features = {};
       bridge = this;
+      bridgeScope = readScope();
       this.addEventListener("open", () => {
         window.dispatchEvent(new Event("bot-socket"));
         sendBridge({ type: "clientState", hidden: hidden() });
         if (!mac) sendBridge({ type: "pushConfig", endpoint: push.endpoint || "" });
       });
-      this.addEventListener("close", () => { if (bridge === this) window.dispatchEvent(new Event("bot-socket")); });
+      this.addEventListener("close", () => {
+        cancelReads(this);
+        if (bridge === this) window.dispatchEvent(new Event("bot-socket"));
+      });
       this.addEventListener("message", (e) => {
         let m;
         try { m = JSON.parse(e.data); } catch (_) { return; }
+        if (m?.type === "cloudHello" && this === bridge) features = { previewRanges: m.previewRanges, searchIndex: m.searchIndex };
+        const id = m?.requestId || m?.reqId;
+        if (typeof id === "string" && id.startsWith("bot-read-")) {
+          e.stopImmediatePropagation();
+          // Oversized speculative pages go back through the normal paged
+          // reader on click, which already handles multipart responses.
+          const read = reads.get(id);
+          if (read?.socket === this) read.finish(m.type === "transcriptPart" ? null : m);
+          return;
+        }
+        if (m?.type === "daemonRestoreDone" && this === bridge) window.__botWarmActive?.();
         if (m?.type === "pushConfig") {
           push.key = m.key || null;
           push.subscribed = !!m.subscribed;
@@ -547,6 +591,7 @@
     const values = { studioCloud: state, studioCloudAuth: auth };
     if (!same) {
       values[LAST_VIEW] = null;
+      values.botVerifiedHome = null;
       const keys = ["rkChatV2", "rkChatV2Cloud", "lizardBotChatTimes"];
       if (owner) values["botChats:" + owner] = await chrome.storage.local.get(keys);
       const saved = local["botChats:" + me.id] || {};
@@ -571,7 +616,7 @@
   await Promise.all([load("/pwa/setup-script.js"), load("/bot/sandbox.js"), load("/bot/shim.js")]);
 
   // Start rendering local tabs now. Only the cloud connection waits for the
-  // workspace check. Keep a short-lived confirmation in this window, never
+  // workspace check. Share a short-lived confirmation across tabs, never
   // across accounts, projects or sandbox replacements.
   const binding = () => {
     const { user, workspaceId, projectId, sandboxId } = local.studioCloud || {};
@@ -581,9 +626,9 @@
   window.__botHomeReady = (async () => {
     const token = local.studioCloudAuth?.accessToken;
     if (!token || back || !local.studioCloud?.workspaceId) return;
-    const key = binding(), recent = session.botHome;
-    // Overlap one read with panel startup and volume checks. Only consume a
-    // running result after the workspace decision, on the same login and box.
+    const key = binding();
+    // Only overlap a read-only, authenticated metadata lookup. The socket,
+    // setup and any mutations still await the workspace decision.
     const checkBox = () => {
       const st = local.studioCloud, id = st?.sandboxId, start = Date.now();
       if (!key || key !== binding() || token !== local.studioCloudAuth?.accessToken ||
@@ -593,31 +638,65 @@
         delete window.__botInitialSandbox;
         if (wanted !== id || binding() !== key) return;
         const sb = await pending;
-        if (sb?.id === id && sb.status === "running" && !sb.deletedAt && Date.now() - start < 4000 &&
+        if (sb?.id === id && (!sb.projectId || sb.projectId === st.projectId) &&
+            sb.status === "running" && !sb.deletedAt && Date.now() - start < 4000 &&
             binding() === key && token === local.studioCloudAuth?.accessToken && viewScope()) return sb;
       };
     };
-    const age = Date.now() - recent?.at;
-    if (key && recent?.key === key && age >= 0 && age < 300000) return checkBox();
+    checkBox();
+    const fresh = recent => key && recent?.key === key && recent.at <= Date.now() && Date.now() - recent.at < 300000;
+    if (viewScope() && (fresh(session.botHome) || fresh(local.botVerifiedHome))) return;
     const signal = AbortSignal.timeout(3500);
-    const moved = await window.__botSandbox.pin(bearer(token, signal), local.studioCloud, checkBox);
+    const api = bearer(token, signal);
+    // On a return visit, start the previous candidates' volume reads with
+    // both lists. Only pick() can use them, for projects it still finds.
+    const previous = local.botVerifiedHome, pending = new Map(), volumes = [];
+    const volumePath = /^\/api\/projects\/[a-zA-Z0-9_-]+\/volumes$/;
+    if (key && viewScope() && previous?.key === key && previous.at > Date.now() - 86400000 && Array.isArray(previous.volumes)) {
+      for (const path of previous.volumes.slice(0, 6)) {
+        if (typeof path !== "string" || !volumePath.test(path) || pending.has(path)) continue;
+        const read = api("GET", path);
+        read.catch(() => {});
+        pending.set(path, read);
+      }
+    }
+    let verified = false;
+    const moved = await window.__botSandbox.pin((method, path) => {
+      if (method === "GET" && volumePath.test(path) && volumes.length < 6) volumes.push(path);
+      const result = pending.get(path) || api(method, path);
+      if (path === "/api/projects") {
+        const until = Date.now() + 15000;
+        window.__botProjects = () => binding() === key && key && Date.now() < until &&
+          token === local.studioCloudAuth?.accessToken ? result.catch(() => null) : null;
+        setTimeout(() => { delete window.__botProjects; }, 15000);
+      }
+      return result;
+    }, local.studioCloud, () => { verified = true; });
     signal.throwIfAborted();
     if (token !== local.studioCloudAuth?.accessToken || binding() !== key) return;
     if (moved) await chrome.storage.local.set({ studioCloud: moved, [LAST_VIEW]: null });
-    if (binding()) await chrome.storage.session.set({ botHome: { key: binding(), at: Date.now() } });
+    if (binding() && (verified || moved)) {
+      const proof = { key: binding(), at: Date.now(), volumes };
+      await chrome.storage.session.set({ botHome: proof });
+      chrome.storage.local.set({ botVerifiedHome: proof }).catch(() => {});
+    }
   })().catch((e) => { delete window.__botInitialSandbox; console.warn("[Lizard Bot] workspace check", e); });
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
     if (!startup.hidden && firstScope && (changes.studioCloud || changes.studioCloudAuth) && viewScope() !== firstScope) clearFirstView();
     if (changes.studioCloudAuth && !changes.studioCloudAuth.newValue?.accessToken) {
       chrome.storage.session.remove("botHome").catch(() => {});
+      chrome.storage.local.remove("botVerifiedHome").catch(() => {});
       if (local[LAST_VIEW]) chrome.storage.local.remove(LAST_VIEW).catch(() => {});
     }
   });
 
   // ---- Studio's scripts, in the order panel.html of the Mac app has them --------------------
   // /pwa/config.js tells the host it is a phone (no Mac tools): not in the Mac app.
-  for (const src of ["/bot/config.js", ...(mac ? [] : ["/pwa/config.js"]), "../cloud.js", "../prefs-sync.js", "../session-runtime.js", "/bot/worker.js", "/bot/cloud-browser.js", "/pwa/phone.js", "/pwa/desk-lists.js", "/pwa/search.js", "startup.js"]) {
+  const scripts = ["/bot/config.js", ...(mac ? [] : ["/pwa/config.js"]), "../cloud.js", "../prefs-sync.js", "../session-runtime.js", "/bot/worker.js", "/bot/cloud-browser.js", "/pwa/phone.js", "/pwa/desk-lists.js", "/pwa/search.js", "startup.js"];
+  // load() sets async=false. Queue the downloads together in execution order.
+  if (mac || !back) await Promise.all(scripts.map(load));
+  else for (const src of scripts) {
     await load(src);
     if (!mac && back && src === "../cloud.js") {
       const flow = session.studioCloudSignIn;

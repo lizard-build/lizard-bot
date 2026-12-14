@@ -72,6 +72,8 @@ pub struct HistoryRequest {
     pub paged: bool,
     /// A small opening page. Older clients and scrollback keep the full page.
     pub recent: bool,
+    /// The last snapshot the reader displayed, only on a live refresh.
+    pub after: Option<String>,
 }
 
 impl HistoryRequest {
@@ -86,7 +88,22 @@ impl HistoryRequest {
             cursor: msg.get("cursor").cloned().unwrap_or(Value::Null),
             paged: truthy(msg.get("paged")),
             recent: msg.get("recent").and_then(Value::as_bool) == Some(true),
+            after: msg.get("afterRevision").and_then(Value::as_str).filter(|s| s.len() <= 100).map(str::to_owned),
         }
+    }
+}
+
+fn revision(meta: &std::fs::Metadata) -> String {
+    format!("{}-{}-{}-{}", meta.ino(), meta.len(), meta.mtime(), meta.mtime_nsec())
+}
+
+/// A result can precede the writer flushing its journal. Wait on metadata,
+/// without locking the history index or tying up a runtime thread.
+pub async fn wait_for_write(path: &Path, previous: &str) {
+    for ms in [20, 30, 45, 65, 95, 140, 200, 280, 300, 325] {
+        let Ok(meta) = tokio::fs::metadata(path).await else { return };
+        if revision(&meta) != previous { return; }
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
     }
 }
 
@@ -180,6 +197,13 @@ fn page(indexes: &Mutex<Indexes>, req: &HistoryRequest, file: Option<PathBuf>) -
         return vec![reply];
     };
     let turns = if req.recent && req.cursor.is_null() { 3 } else { PAGE_TURNS };
+    // Capture before reading. An append during the read should trigger an
+    // extra read at worst, never suppress a newer version.
+    if req.cursor.is_null() {
+        if let Ok(meta) = file.metadata() {
+            reply["revision"] = json!(revision(&meta));
+        }
+    }
     match read_page_with_limit(indexes, &file, &req.cursor, turns) {
         Ok(page) => {
             reply["events"] = Value::Array(page.events);

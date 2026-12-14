@@ -6,21 +6,25 @@
   // session drops what it shows and reads the transcript again, now if on screen, else when shown.
   // tab: the chat that moved it (the host sends that chat's events to every app, so a tab with its
   // id already shows them). A busy tab is left alone.
-  function botFinishRefresh(chat, fragment) {
+  function botFinishRefresh(chat, fragment, msg, request) {
+    if (request.initial) chat.botRevision = msg.revision || null;
     if (!chat.botPrevious) return;
-    // A live notification can beat the transcript write. If the newest
-    // message hasn't changed, check once more after the writer catches up.
+    // A live notification can beat the transcript write. On older hosts,
+    // or if we caught an incomplete write, retry within the same 1.5s.
     if (chat.botCheckWrite) {
       chat.botCheckWrite = false;
       const last = Array.from(chat.botPrevious).reverse().find(n => n.matches?.(".msg"));
       const latest = Array.from(fragment.children).reverse().find(n => n.matches(".msg"));
-      if (!latest || last?.textContent === latest.textContent) {
+      const attempt = chat.botWriteAttempt || 0;
+      const delay = [120, 350, 1030][attempt];
+      const waited = request.afterRevision && request.afterRevision === msg.revision;
+      if ((!latest || last?.textContent === latest.textContent) && !waited && delay != null) {
         const sid = chat.sessionId;
         chat.botWriteTimer = setTimeout(() => {
           if (chats.get(chat.id) === chat && chat.sessionId === sid && !chat.historyRequest) {
-            globalThis.__botReloadChat(sid, null, false);
+            globalThis.__botReloadChat(sid, null, true, attempt + 1);
           }
-        }, 1500);
+        }, delay);
         // An empty first read can be transient. Leave the old messages in
         // place for the retry, which will take its own snapshot of them.
         if (!fragment.childNodes.length && last) {
@@ -33,7 +37,8 @@
     for (const node of chat.botPrevious || []) node.remove();
     chat.botPrevious = null;
   }
-  globalThis.__botReloadChat = (sessionId, tab, checkWrite = !!tab) => {
+  globalThis.__botReloadChat = (sessionId, tab, checkWrite = !!tab, attempt = 0) => {
+    botWarm.delete(sessionId);
     let retry = false;
     for (const chat of chats.values()) {
       if (!sessionId || chat.sessionId !== sessionId || chat.id === tab || !chat.replayed) continue;
@@ -41,6 +46,7 @@
       if (chat.turnRunning || chat.backgroundDeferred || chat.loginCard) continue;
       if (chat.permCards.size || pendingAsyncQuestion(chat) || chat.queue.length || chat.bashRuns.size) continue;
       clearTimeout(chat.botWriteTimer);
+      chat.botWriteAttempt = attempt;
       chat.botCheckWrite = checkWrite && chat.id === activeId;
       chat.historyCursor = null;
       chat.historyLoaded = false;
@@ -82,6 +88,52 @@
     return retry;
   };
 
+  // Fetch only the first page, without activating a tab, updating read
+  // receipts or rendering a hidden transcript. Never retain it across a
+  // connection or account change. Clicks can join an in-flight read.
+  const botWarm = new Map();
+  let botHoverTimer;
+  function botClearWarm() {
+    clearTimeout(botHoverTimer);
+    botWarm.clear();
+  }
+  window.addEventListener("bot-socket", botClearWarm);
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && (changes.studioCloudAuth || changes.studioCloud?.oldValue?.sandboxId !== changes.studioCloud?.newValue?.sandboxId)) botClearWarm();
+  });
+  function botWarmPage(target) {
+    const key = viewKey(target);
+    if (!key || !target.id || !globalThis.__botConnected() || target.replayed || target.turnRunning ||
+        target.backgroundDeferred || target.historyRequest || target.bashHistory?.length || savedFor(target)?.offset != null) return;
+    const sid = target.sessionId;
+    if (botWarm.has(sid)) return;
+    if (botWarm.size >= 2) botWarm.delete(botWarm.keys().next().value);
+    const page = { key, data: globalThis.__botRead({
+      type: "loadTranscript", id: target.id, agent: target.harness || "claude", sessionId: sid,
+      cwd: target.cwd, paged: true, recent: true,
+    }, null, 1800) };
+    botWarm.set(sid, page);
+    setTimeout(() => { if (botWarm.get(sid) === page) botWarm.delete(sid); }, 5000);
+  }
+  globalThis.__botWarmActive = () => botWarmPage(chats.get(activeId));
+  function botRequestHistory(chat, request, frame) {
+    if (request.initial && chat.botCheckWrite && !chat.botWriteAttempt && chat.botRevision) {
+      request.afterRevision = frame.afterRevision = chat.botRevision;
+    }
+    const sid = chat.sessionId, page = botWarm.get(sid);
+    const canUse = () => page && botWarm.get(sid) === page && page.key === viewKey(chat) &&
+      !chat.botPrevious && !chat.turnRunning && !chat.backgroundDeferred && !chat.backgroundTurnIds?.size;
+    if (!frame.recent || !canUse()) { botWarm.delete(sid); return post(frame); }
+    page.data.then(msg => {
+      if (chat.historyRequest !== request || chats.get(chat.id) !== chat || chat.sessionId !== sid) return;
+      const ok = canUse() && msg?.sessionId === sid && msg.type === "transcript" && msg.events?.length;
+      if (botWarm.get(sid) === page) botWarm.delete(sid);
+      if (ok) receiveHistoryPage(chat, { ...msg, id: chat.id, requestId: request.id });
+      else if (!post(frame)) historyFailed(chat, request);
+    });
+    return true;
+  }
+
   // Claude's sign-in on the project's Agents page (Web/bot/worker.js): nothing opens a tab or
   // finishes it by itself, so the card says to open the page and shows the field for the code.
   globalThis.__botPasteLogin = (chat) => {
@@ -122,6 +174,12 @@
       let row = cached?.row;
       if (!row || row.parentNode !== list || cached.stamp !== stamp || row.classList.contains("editing")) {
         row = chatMenuRow(entry);
+        row.addEventListener("pointerenter", e => {
+          clearTimeout(botHoverTimer);
+          if (e.pointerType !== "mouse" || target.id === activeId || navigator.connection?.saveData) return;
+          botHoverTimer = setTimeout(() => { if (row.isConnected) botWarmPage(target); }, 110);
+        });
+        row.addEventListener("pointerleave", () => clearTimeout(botHoverTimer));
         botRows.set(target, { stamp, row });
       } else if (entry.chat) {
         row.classList.toggle("active", target.id === activeId);

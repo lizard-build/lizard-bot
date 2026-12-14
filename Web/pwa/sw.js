@@ -31,10 +31,91 @@ self.addEventListener("activate", (event) => {
 
 // Serve one complete build. Fetching each script separately mixed old and new
 // files during updates and made every script wait for a slow network.
+// The media element requests ordinary same-origin HTTP byte ranges. Only
+// its own tab can answer, via the existing authenticated sandbox socket.
+// Never put a path, a credential or any of the bytes in the worker cache.
+async function preview(event, key) {
+  const req = event.request;
+  const client = event.clientId && await self.clients.get(event.clientId);
+  if (!client) return new Response(null, { status: 404 });
+  const { port1, port2 } = new MessageChannel();
+  let timer, rejectRead;
+  const close = () => {
+    clearTimeout(timer);
+    port1.close();
+    rejectRead?.(new Error("Preview closed"));
+    rejectRead = null;
+  };
+  const receive = () => new Promise((resolve, reject) => {
+    rejectRead = reject;
+    timer = setTimeout(close, 15000);
+    port1.onmessage = ({ data }) => {
+      clearTimeout(timer);
+      rejectRead = null;
+      if (data == null) reject(new Error("Preview unavailable"));
+      else resolve(data);
+    };
+  });
+  const info = receive();
+  client.postMessage({ type: "preview", key }, [port2]);
+  const meta = await info.catch(() => null);
+  if (!Number.isSafeInteger(meta?.size) || meta.size <= 0 || !/^(audio|video)\/[a-z0-9.+-]+$/i.test(meta.type)) {
+    close();
+    return new Response(null, { status: 404 });
+  }
+  const { size, type } = meta;
+  const headers = new Headers({
+    "Accept-Ranges": "bytes", "Content-Type": type, "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin",
+  });
+  let start = 0, end = size - 1;
+  const range = req.headers.get("Range");
+  if (range) {
+    const r = /^bytes=(\d*)-(\d*)$/.exec(range);
+    if (r?.[1]) {
+      start = Number(r[1]);
+      if (r[2]) end = Math.min(end, Number(r[2]));
+    } else if (r?.[2]) start = Math.max(0, size - Number(r[2]));
+    else start = size;
+    if (!Number.isSafeInteger(start) || start > end) {
+      headers.set("Content-Range", "bytes */" + size);
+      close();
+      return new Response(null, { status: 416, headers });
+    }
+    headers.set("Content-Range", "bytes " + start + "-" + end + "/" + size);
+  }
+  headers.set("Content-Length", String(end - start + 1));
+  const init = { status: range ? 206 : 200, headers };
+  if (req.method === "HEAD") { close(); return new Response(null, init); }
+  let offset = start;
+  const stream = new ReadableStream({
+    async pull(controller) {
+      try {
+        const length = Math.min(512 * 1024, end - offset + 1);
+        const next = receive();
+        port1.postMessage({ offset, length });
+        const chunk = await next;
+        if (!(chunk instanceof Uint8Array) || chunk.byteLength !== length) throw new Error("Incomplete range");
+        controller.enqueue(chunk);
+        offset += length;
+        if (offset > end) { controller.close(); close(); }
+      } catch (error) { close(); controller.error(error); }
+    },
+    cancel: close,
+  });
+  return new Response(stream, init);
+}
+
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   const url = new URL(req.url);
-  if (req.method !== "GET" || url.origin !== location.origin) return;
+  if (url.origin !== location.origin) return;
+  const range = /^\/__preview\/([0-9a-f-]{36})$/.exec(url.pathname);
+  if (range && (req.method === "GET" || req.method === "HEAD")) {
+    event.respondWith(preview(event, range[1]));
+    return;
+  }
+  if (req.method !== "GET") return;
   if (url.pathname === "/" && !url.search) {
     event.respondWith(Response.redirect(new URL(PAGE, url).href, 302));
     return;

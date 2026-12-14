@@ -1,11 +1,23 @@
 // Load PDF.js only for PDF previews. Keep one page in memory, including on a phone.
-import { getDocument, GlobalWorkerOptions } from "./pdfjs/pdf.min.js";
+import { getDocument, GlobalWorkerOptions, PDFDataRangeTransport } from "./pdfjs/pdf.min.js";
 GlobalWorkerOptions.workerSrc = "/pwa/pdfjs/pdf.worker.min.js";
 
-export async function showPDF(blob, body, signal) {
-  const data = await blob.arrayBuffer();
+export async function showPDF(source, body, signal) {
+  const options = { isEvalSupported: false, useWasm: false, useSystemFonts: true };
+  let task;
+  if (source.read) {
+    const rangeChunkSize = 128 * 1024;
+    const start = await source.read(0, Math.min(rangeChunkSize, source.size));
+    const range = new PDFDataRangeTransport(source.size, start, true);
+    range.requestDataRange = (begin, end) => {
+      source.read(begin, end - begin).then(bytes => {
+        if (!signal.aborted) range.onDataRange(begin, bytes);
+      }).catch(() => task.destroy().catch(() => {}));
+    };
+    Object.assign(options, { range, rangeChunkSize, disableAutoFetch: true, disableStream: true });
+  } else options.data = await source.arrayBuffer();
   if (signal.aborted) return;
-  const task = getDocument({ data, isEvalSupported: false, useWasm: false, useSystemFonts: true });
+  task = getDocument(options);
   let render, observer;
   signal.addEventListener("abort", () => {
     observer?.disconnect();

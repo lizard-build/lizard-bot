@@ -7,11 +7,14 @@
   const scope = () => {
     const st = local.studioCloud;
     return local.studioCloudAuth?.accessToken && st?.user?.id && st.workspaceId
-      ? JSON.stringify([st.user.id, st.workspaceId]) : null;
+      ? JSON.stringify([st.user.id, st.workspaceId, st.projectId, st.sandboxId]) : null;
   };
   const list = (v, key) => Array.isArray(v) ? v : Array.isArray(v?.[key]) ? v[key] : [];
   const api = (path) => globalThis.StudioCloud._test.api("GET", path, undefined, { timeoutMs: 15000 });
   let active = null;
+  // A view may include a routine's prompt. Keep just the last two lists
+  // in this window, and drop both on a sign-out or workspace change.
+  const cached = new Map();
 
   // "every 1h"; a daily or weekday cron as "daily 9:00" / "weekdays 9:00"; any other cron as is.
   function when(s) {
@@ -97,7 +100,7 @@
       if (!current()) return;
       const st = local.studioCloud;
       if (!owner) throw new Error("No workspace");
-      const projects = list(await api("/api/projects"), "projects")
+      const projects = list(await globalThis.__botProjects?.() || await api("/api/projects"), "projects")
         .filter((p) => (p.workspaceId || p.workspace_id) === st.workspaceId);
       if (!current()) return;
       const results = await Promise.allSettled(projects.map(async (project) => {
@@ -108,6 +111,12 @@
       if (!current()) return;
       const entries = results.flatMap((result) => result.value || []);
       entries.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+      if (results.every(r => r.status === "fulfilled")) cached.set(section, { owner, entries, at: Date.now() });
+      if (quiet && !entries.length && results.some(r => r.status === "rejected")) {
+        body.querySelector(".desk-list-note")?.remove();
+        note(body, `Couldn’t load all ${section}.`, true);
+        return;
+      }
       const previous = body.scrollTop;
       body.replaceChildren(...entries.map((item) => row(item, button, st.workspaceSlug)));
       if (results.some((r) => r.status === "rejected")) {
@@ -116,7 +125,7 @@
       if (st.workspaceSlug) actions.replaceChildren(link("Open workspace", home(st.workspaceSlug), "desk-list-more"));
       body.scrollTop = previous;
     } catch (_) {
-      if (current()) { body.replaceChildren(); note(body, `Couldn’t load ${section}.`, true); }
+      if (current()) { body.querySelector(".desk-list-note")?.remove(); note(body, `Couldn’t load ${section}.`, true); }
     } finally {
       page.loading = false;
     }
@@ -130,7 +139,12 @@
     const page = globalThis.__botSearch.viewList(button.textContent.trim());
     active = { ...page, button, owner: scope() };
     page.signal.addEventListener("abort", () => { active = null; }, { once: true });
-    load();
+    const section = button.dataset.deskTool, previous = cached.get(section);
+    if (active.owner && previous?.owner === active.owner && Date.now() - previous.at < 120000) {
+      page.body.replaceChildren(...previous.entries.map(item => row(item, button, local.studioCloud.workspaceSlug)));
+      if (!previous.entries.length) note(page.body, `No ${section} yet.`);
+      load(true);
+    } else load();
   }
 
   function mount(pending) {
@@ -148,6 +162,7 @@
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local" || (!changes.studioCloud && !changes.studioCloudAuth)) return;
+    for (const [section, value] of cached) if (value.owner !== scope()) cached.delete(section);
     if (active && scope() !== active.owner) active.close();
   });
   setInterval(() => { if (!document.hidden) load(true); }, 120000);

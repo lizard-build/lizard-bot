@@ -8,6 +8,7 @@
 // --origin: the site from elsewhere (the Docker image, say) instead of this file's own server.
 //
 //   startup   cached messages, draft, attachments and account boundaries
+//   ranges   stream video and PDF previews over the connected host
 //   sync   empty and cached chat views while connecting, paging and live refresh
 //   documents   Markdown, PDF, chat links and downloads
 //   phone   signed in: chats, the chat list, a tool ask, settings, push's frames
@@ -88,23 +89,44 @@ const KEY = "test-key-" + Math.random().toString(36).slice(2, 10);
 // A one-second 1920x1080 video on the "sandbox", for the viewer's player: bigger than any viewer.
 const FILM = readFileSync(join(ROOT, "Web/test/fixtures/tiny.mp4")).toString("base64");
 // Two pages with different shapes, so the viewer must redraw when the page changes.
-function testPDF() {
+function testPDF(padding = 0) {
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>",
     "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 600] /Resources << >> >>",
     "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 400] /Resources << >> >>",
   ];
-  let pdf = "%PDF-1.4\n", xref = "xref\n0 5\n0000000000 65535 f \n";
+  if (padding) objects.push("<< /Length " + padding + " >>\nstream\n" + "A".repeat(padding) + "\nendstream");
+  const count = objects.length + 1;
+  let pdf = "%PDF-1.4\n", xref = "xref\n0 " + count + "\n0000000000 65535 f \n";
   for (const [i, obj] of objects.entries()) {
     xref += String(pdf.length).padStart(10, "0") + " 00000 n \n";
     pdf += (i + 1) + " 0 obj\n" + obj + "\nendobj\n";
   }
-  return Buffer.from(pdf + xref + "trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n" + pdf.length + "\n%%EOF\n");
+  return Buffer.from(pdf + xref + "trailer\n<< /Size " + count + " /Root 1 0 R >>\nstartxref\n" + pdf.length + "\n%%EOF\n");
 }
 const report = testPDF(), plan = Buffer.from("# Plan\n\n**Готово**\n");
 writeFileSync(join(work, "demo-app", "report.pdf"), report);
 writeFileSync(join(work, "demo-app", "plan.md"), plan);
+writeFileSync(join(work, "demo-app", "phone-plan.md"), plan);
+writeFileSync(join(work, "demo-app", "notes.txt"), "hello phone search world");
+writeFileSync(join(work, "demo-app", "album.txt"), "phone gallery");
+const mediaFixtures = {};
+if (scenario === "ranges") {
+  const free = Buffer.alloc(8 * 1024 * 1024);
+  free.writeUInt32BE(free.length);
+  free.write("free", 4);
+  for (const [name, data, type] of [
+    ["large.pdf", testPDF(4 * 1024 * 1024), "application/pdf"],
+    ["large.mp4", Buffer.concat([Buffer.from(FILM, "base64"), free]), "video/mp4"],
+  ]) {
+    const file = join(work, "demo-app", name);
+    writeFileSync(file, data);
+    const st = statSync(file, { bigint: true });
+    const id = [st.dev, st.ino, (st.ctimeNs / 1000000000n) + "." + String(st.ctimeNs % 1000000000n).padStart(9, "0"), st.size].join(":");
+    mediaFixtures["/workspace/demo-app/" + name] = ["file", data.length, type, id].join("\t") + "\n";
+  }
+}
 writeFileSync(join(state, "key"), KEY);
 const host = spawn(HOST_BIN, ["serve", "--port", String(HOST_PORT), "--state", state], {
   env: { ...process.env, HOME: home, LIZARD_BOT_ROOT: work, PATH: join(ROOT, "Web/test/bin") + ":" + process.env.PATH },
@@ -156,6 +178,8 @@ const pageScript = `
   }
   // Opened from the Home Screen (phone, chat); signin is Safari, with the hint to install.
   ${signedIn ? `Object.defineProperty(navigator, "standalone", { get: () => true });` : ""}
+  const media = ${JSON.stringify(mediaFixtures)};
+  window.ranges = [];
   const realFetch = window.fetch.bind(window);
   const folders = {
     "/workspace": ${JSON.stringify(folderItems)},
@@ -168,12 +192,21 @@ const pageScript = `
     if (u.host !== "lizard.build") return realFetch(url, opts);
     const p = u.pathname, m = (opts?.method || "GET").toUpperCase();
     calls.push(m + " " + p);
+    if (window.holdList && (p.endsWith("/services") || p === "/api/sandbox-schedules" ||
+        (p.endsWith("/exec") && opts?.body?.includes("exec python3")))) {
+      await new Promise(r => { window.releaseList = r; });
+    }
     if (p === "/oauth/token") return json({ access_token: "signed-in-token", refresh_token: "r1", expires_in: 3600 });
     if (p === "/api/auth/me") {
       await new Promise((r) => setTimeout(r, 450));
       return json({ id: "u1", username: "yura-build" });
     }
     if (p === "/api/workspaces" && sessionStorage.holdHome) await new Promise(r => { window.releaseHome = r; });
+    if (sessionStorage.twoHomes) {
+      if (p === "/api/workspaces") return json(["w1", "w2"].map(id => ({ id, name: "Lizard Bot", role: "owner" })));
+      if (p === "/api/projects") return json([1, 2].map(i => ({ id: "p" + i, name: "Lizard Bot", workspaceId: "w" + i })));
+      if (p.endsWith("/volumes")) return json([{ name: "bot-data", lastUsedBytes: p.includes("/p1/") ? 4000 : 1 }]);
+    }
     if (p === "/api/workspaces" && ${scenario === "newaccount"}) return json([]);
     if (p === "/api/workspaces") return json([{ id: "w1", name: "Lizard Bot", slug: "lizard-bot-w1" }, { id: "w2", name: "Other" }]);
     if (p === "/api/projects") return json([{ id: "p1", name: "Lizard Bot", slug: "lizard-bot-p1", workspaceId: "w1" }]);
@@ -184,6 +217,11 @@ const pageScript = `
     if (p === "/api/sandboxes/test-box/exec") {
       // search.js: the find script, then the viewer's; anything else is the host's setup.
       const cmd = JSON.parse(opts?.body || "{}").cmd || [];
+      if (cmd[3] === "search" && /-iname| rg |grep -rliF/.test(cmd[2])) window.shellSearch = true;
+      if (media[cmd[4]]) {
+        if (/dd if=/.test(cmd[2])) { window.usedExecChunk = true; return json({ exitCode: 1 }); }
+        return json({ exitCode: 0, stdout: media[cmd[4]] });
+      }
       if (cmd[3] === "search" && /-iname/.test(cmd[2])) return json({ exitCode: 0, stdout: "name\\tf\\t/workspace/demo-app/phone-plan.md\\nchat\\tf\\t/root/.claude/projects/-workspace-demo-app/0b7e3c1a-past.jsonl\\n" });
       if (cmd[3] === "search" && / rg /.test(cmd[2])) return json({ exitCode: 0, stdout: "text\\tf\\t/workspace/demo-app/notes.txt\\n" });
       if (cmd[3] === "search" && cmd[2].startsWith("exec python3")) {
@@ -238,8 +276,10 @@ const pageScript = `
     }
     send(data) {
       const m = JSON.parse(data);
+      if (m.type === "cloudRange") window.ranges.push(m);
       if (m.type === "runtimeAttach") window.attachedChat = m.activeId;
       if (${scenario === "sync"} && m.type === "loadTranscript") {
+        (window.readHistory ??= []).push(m);
         window.notifyChange = sessionId => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({
           type: "cloudSessions", reqId: "live", sessions: [{ sessionId, updatedAt: Date.now(), tab: "another" }],
         }) }));
@@ -278,7 +318,7 @@ await new Promise((r) => (ws.onopen = r));
 await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Log.enable");
 // An iPhone 15/16 Pro with the app's opaque status bar: the page starts under it (852 - 54 pt).
 // "desktop": a computer's browser window, with a mouse and no notch.
-const DESK = scenario === "desktop" || (["startup", "files", "sync"].includes(scenario) && Number(flag("--width", 1440)) >= 900);
+const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges"].includes(scenario) && Number(flag("--width", 1440)) >= 900);
 const W = Number(flag("--width", DESK ? 1440 : 390)), H = Number(flag("--height", DESK ? 900 : 844));
 if (DESK) {
   await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
@@ -456,6 +496,42 @@ async function testDocuments() {
 }
 
 const scenarios = {
+  async ranges() {
+    await waitFor(opened, 20000);
+    await waitFor('window.__botSupports?.("previewRanges") && !!navigator.serviceWorker.controller', 20000);
+    const viewer = 'document.querySelector(".phone-viewer:not([hidden])")';
+    const close = () => evaluate(`${viewer}.querySelector(".phone-viewer-back").click()`);
+    await step("open a large PDF without downloading the middle", async () => {
+      await evaluate('window.__botSearch.view("/workspace/demo-app/large.pdf", false, "")');
+      await waitFor('!!document.querySelector(".pdf-page:not([aria-busy]) canvas")');
+      await evaluate('document.querySelector(\'button[aria-label="Next page"]\').click()');
+      await waitFor('!!document.querySelector(".pdf-page:not([aria-busy]) canvas[aria-label=\'Page 2\']")');
+      const count = await evaluate('window.ranges.reduce((n,m) => n+m.length,0)');
+      if (!count || count >= 4 * 1024 * 1024 || await evaluate("!!window.usedExecChunk")) throw Error("PDF downloaded in full");
+      await screenshot("partial-pdf");
+      await close();
+      return count + " bytes";
+    });
+    await step("stream a video, seek by range, reject invalid or expired requests", async () => {
+      await evaluate('window.ranges = []; window.__botSearch.view("/workspace/demo-app/large.mp4", false, "")');
+      await waitFor('document.querySelector(".phone-viewer video")?.readyState >= 1', 15000);
+      const state = await evaluate(`(async () => {
+        const video = document.querySelector(".phone-viewer video");
+        window.lastVideo = video.src;
+        const get = s => fetch(video.src, {headers:{Range:s}});
+        const r = await get("bytes=4-7");
+        return { streamed: video.src.includes("/__preview/"), size: window.ranges.reduce((n,m) => n + m.length,0),
+          width: video.videoWidth, status:r.status, bytes:await r.text(), cached:r.headers.get("Cache-Control"),
+          suffix: (await (await get("bytes=-9")).arrayBuffer()).byteLength, invalid:(await get("bytes=90000000-")).status };
+      })()`);
+      if (!state.streamed || state.width !== 1920 || state.status !== 206 || state.bytes !== "ftyp" || state.suffix !== 9 ||
+          state.cached !== "no-store" || state.invalid !== 416 || !state.size || await evaluate('!!window.usedExecChunk')) throw Error(JSON.stringify(state));
+      await screenshot("partial-video");
+      await close();
+      if (await evaluate('fetch(lastVideo, {headers:{Range:"bytes=0-1"}}).then(r => r.ok)')) throw Error("Preview survived close");
+      return JSON.stringify(state);
+    });
+  },
   async sync() {
     const box = 'document.querySelector(".chat-messages:not(.hidden)")';
     const preview = 'document.querySelector("#chat-stack .bot-saved-view")';
@@ -486,21 +562,30 @@ const scenarios = {
       await waitFor(`${box}.querySelectorAll(".msg-user").length === 12`);
       const lines = await evaluate(`[...${box}.querySelectorAll(".msg-user .md")].map(n => n.textContent.trim())`);
       if (!lines.every((s, i) => s === "alpha message " + (i + 1)) || lines.length !== 12) throw Error(JSON.stringify(lines));
+      if (DESK) {
+        await evaluate(`document.querySelector('.chat-menu-item[data-chat-id="beta"]').dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }))`);
+        await waitFor('window.readHistory.some(m => m.sessionId === "beta")');
+        if (!await evaluate(`${box}.textContent.includes("alpha message 12")`)) throw Error("Hover switched chats");
+      }
       await choose("beta");
       await waitFor(`${box}.textContent.includes("beta message 12") && ${saved}?.sessionId === "beta" && ${saved}.recent.some(v => v.sessionId === "alpha")`);
+      if (DESK && await evaluate('window.readHistory.filter(m => m.sessionId === "beta").length') !== 1) throw Error("Duplicate history read");
     });
     await step("a notification before the write catches up without a second notification", async () => {
       await evaluate(`window.oldBubble = ${box}.querySelector(".msg-user"); notifyChange("beta")`);
-      await waitFor(`!oldBubble.isConnected && ${box}.textContent.includes("beta message 12")`);
+      await waitFor('window.readHistory.some(m => m.sessionId === "beta" && m.afterRevision)');
+      await sleep(150);
+      if (!await evaluate(`oldBubble.isConnected && ${box}.textContent.includes("beta message 12")`)) throw Error("Replaced messages before the write");
       writeFileSync(join(home, ".claude/projects/-workspace-demo-app/beta.jsonl"), JSON.stringify({
         type: "user", sessionId: "beta", cwd: "/workspace/demo-app", timestamp: new Date().toISOString(),
         message: { role: "user", content: "beta message 13" },
       }) + "\n", { flag: "a" });
-      await waitFor(`${box}.textContent.includes("beta message 13") && ${saved}.items.some(m => m.text === "beta message 13")`);
+      await waitFor(`${box}.textContent.includes("beta message 13")`, 1100);
+      await waitFor(`${saved}.items.some(m => m.text === "beta message 13")`);
       if (await evaluate(`!!${skeleton} || ${box}.querySelectorAll(".msg-user").length !== 3`)) throw Error("Live refresh dropped or doubled messages");
     });
     await step("switch between previews before connecting, then sign out", async () => {
-      await evaluate('window.wasOpen = true; chrome.storage.session.remove("botHome")');
+      await evaluate('window.wasOpen = true; Promise.all([chrome.storage.session.remove("botHome"), chrome.storage.local.remove("botVerifiedHome")])');
       await cdp("Page.reload");
       await waitFor(`!window.wasOpen && !!window.releaseHome && ${opened} && ${preview}?.innerText.includes("beta message")`);
       await choose("alpha");
@@ -577,6 +662,16 @@ const scenarios = {
         }
         if (await evaluate('document.getElementById("composer-input").value !== "draft + early"')) throw Error("Lost chat draft");
       });
+      await step("reopen Files, Routines and Apps while their refresh is pending", async () => {
+        for (const tool of ["files", "routines", "apps"]) {
+          const label = tool === "files" ? "demo-app" : "No " + tool + " yet.";
+          await evaluate(`window.releaseList = null; window.holdList = true;
+            document.querySelector(".desk-nav [data-desk-tool=${tool}]").click()`);
+          await waitFor(`!!window.releaseList && document.querySelector(".phone-viewer:not([hidden]) .phone-viewer-body")?.innerText.includes("${label}")`);
+          await evaluate('window.holdList = false; window.releaseList(); document.querySelector(".phone-viewer-back").click()');
+          await waitFor('document.querySelector(".phone-viewer").hidden');
+        }
+      });
     }
     await step("save only safe message text and send the foreground id", async () => {
       await waitFor(opened, 20000);
@@ -588,6 +683,7 @@ const scenarios = {
     await step("read and type before workspace validation, then replace the preview", async () => {
       await evaluate(`(async () => {
         await chrome.storage.session.remove("botHome");
+        await chrome.storage.local.remove("botVerifiedHome");
         sessionStorage.holdHome = "yes";
         const saved = ${cached};
         saved.items.push({ user: false, text: "<button>stale answer</button>" });
@@ -596,7 +692,7 @@ const scenarios = {
       await cdp("Page.reload");
       await waitFor(`!!window.releaseHome && ${opened} && ${pane}?.innerText.includes("stale answer")`, 10000);
       if (!await evaluate('performance.getEntriesByName("bot-saved-view")[0]?.startTime < window.RKPanelStartup.snapshot().timings.ready')) throw Error("Missed early preview");
-      if (await evaluate(`!!${pane}.querySelector("button, a, img") || window.__lizardCalls.includes("GET /api/sandboxes/test-box")`)) throw Error("Unsafe preview or early connect");
+      if (await evaluate(`!!${pane}.querySelector("button, a, img") || !!window.attachedChat || window.__botConnected() || window.__lizardCalls.some(p => !p.startsWith("GET "))`)) throw Error("Unsafe preview or early connect");
       await evaluate('document.getElementById("composer-input").focus()');
       await type(" + edit");
       await evaluate(`(() => {
@@ -650,13 +746,28 @@ const scenarios = {
       if (buttons !== "New chat/Files/Routines/Apps") throw Error("Clickable buttons: " + buttons);
       await screenshot("long-history");
     });
+    await step("overlap previous volume reads with a fresh check of both workspaces", async () => {
+      await evaluate(`(async () => {
+        await chrome.storage.session.remove("botHome");
+        await chrome.storage.local.set({ botVerifiedHome: { ...${local}.botVerifiedHome, at: Date.now() - 360000,
+          volumes: ["/api/projects/p1/volumes", "/api/projects/p2/volumes"] } });
+        sessionStorage.holdHome = sessionStorage.twoHomes = "yes";
+      })()`);
+      await cdp("Page.reload");
+      await waitFor('!!window.releaseHome && window.__lizardCalls.filter(p => p.endsWith("/volumes")).length === 2');
+      if (await evaluate('!!window.attachedChat || window.__botConnected()')) throw Error("Connected before choosing workspace");
+      await evaluate("sessionStorage.removeItem('holdHome'); releaseHome()");
+      await waitFor(`window.attachedChat && ${local}.botVerifiedHome?.at > Date.now() - 10000`, 15000);
+      if (await evaluate('window.__lizardCalls.filter(p => p.endsWith("/volumes")).length !== 2')) throw Error("Read volumes twice");
+      await evaluate("sessionStorage.removeItem('twoHomes')");
+    });
     await step("a warm reload reuses the binding, sign-out clears the saved text", async () => {
-      await evaluate('window.oldPage = true');
+      await evaluate('window.oldPage = true; chrome.storage.session.remove("botHome")');
       await cdp("Page.reload");
       await waitFor(`!window.oldPage && window.attachedChat && ${cached}`, 15000);
       if (await evaluate('window.__lizardCalls.includes("GET /api/workspaces")')) throw Error("Checked a fresh binding twice");
       await evaluate('chrome.storage.local.remove("studioCloudAuth")');
-      await waitFor(`!${cached} && !${pane} && !window.__botNative.storage.session.botHome`);
+      await waitFor(`!${cached} && !${pane} && !window.__botNative.storage.session.botHome && !${local}.botVerifiedHome`);
     });
   },
   async files() {
@@ -1144,6 +1255,7 @@ const scenarios = {
       await evaluate(`document.querySelector(".phone-search input").focus()`);
       await type("phone");
       await waitFor(`document.querySelectorAll(".phone-search-row:not(.skeleton)").length >= 4`, 15000);
+      if (await evaluate('window.__botSupports("searchIndex") && window.shellSearch')) throw Error("Search scanned disk despite a complete index");
       const rows = await evaluate(`[...document.querySelectorAll(".phone-search-row:not(.skeleton) .phone-search-title")].map((e) => e.textContent).join(" | ")`);
       await screenshot("search-results");
       await tap(`[...document.querySelectorAll(".phone-search-row")].find((r) => r.textContent.includes("notes.txt"))`);

@@ -333,6 +333,42 @@ impl Tail {
 
 // ---- downloads --------------------------------------------------------------------------
 
+/// Read a bounded slice for the connected viewer. Pin each slice to the
+/// identity returned by Files so a replacement cannot splice two previews.
+pub fn preview_range(msg: &Value) -> Value {
+    let fields = match range_in(&root(), msg) {
+        Some(data) => json!({ "data": base64::engine::general_purpose::STANDARD.encode(data) }),
+        None => json!({ "error": "Preview unavailable" }),
+    };
+    reply("cloudRange", msg.get("reqId"), fields)
+}
+
+fn range_in(root: &Path, msg: &Value) -> Option<Vec<u8>> {
+    use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
+    let rel = Path::new(str_of(msg, "path")?).strip_prefix(WORKSPACE).ok()?;
+    if rel.starts_with(".lizard-bot") || !rel.components().all(|p| matches!(p, std::path::Component::Normal(_))) {
+        return None;
+    }
+    let root = root.canonicalize().ok()?;
+    let path = root.join(rel);
+    if path.canonicalize().ok()? != path { return None; }
+    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path).ok()?;
+    let offset = msg.get("offset")?.as_u64()?;
+    let length = msg.get("length")?.as_u64()?;
+    if length == 0 || length > FILE_CHUNK as u64 { return None; }
+    let expected = str_of(msg, "identity")?;
+    let valid = || {
+        let m = file.metadata().ok()?;
+        let key = format!("{}:{}:{}.{:09}:{}", m.dev(), m.ino(), m.ctime(), m.ctime_nsec(), m.len());
+        (m.is_file() && key == expected && offset.checked_add(length)? <= m.len()).then_some(())
+    };
+    valid()?;
+    let mut data = vec![0; length as usize];
+    file.read_exact_at(&mut data, offset).ok()?;
+    valid()?;
+    Some(data)
+}
+
 /// `cloudReadFile {reqId, path}` → `cloudFile` frames `{reqId, seq, data, done, size, name}`,
 /// up to 512 KB (before base64) in each, the last with `done: true`; or one
 /// `{reqId, done: true, error}`. As in Node, any file the host can read, up to 1 GB.
@@ -657,6 +693,26 @@ mod tests {
         assert_eq!(map_path(root, "/workspacefoo/x"), PathBuf::from("/workspacefoo/x"));
         assert_eq!(map_path(root, "/tmp/f.png"), PathBuf::from("/tmp/f.png"));
         assert_eq!(map_path(Path::new(WORKSPACE), "/workspace/a"), PathBuf::from("/workspace/a"));
+    }
+
+    #[test]
+    fn preview_slices_check_bounds_and_file_identity() {
+        use std::os::unix::fs::MetadataExt;
+        let root = test_dir("range");
+        let file = root.join("clip");
+        std::fs::write(&file, b"abcdef").unwrap();
+        let m = file.metadata().unwrap();
+        let key = format!("{}:{}:{}.{:09}:{}", m.dev(), m.ino(), m.ctime(), m.ctime_nsec(), m.len());
+        let mut req = json!({"path":"/workspace/clip","offset":1,"length":3,"identity":key});
+        assert_eq!(range_in(&root, &req).unwrap(), b"bcd");
+        req["offset"] = json!(4);
+        assert!(range_in(&root, &req).is_none());
+        req["offset"] = json!(1);
+        req["path"] = json!("/workspace/../clip");
+        assert!(range_in(&root, &req).is_none());
+        req["path"] = json!("/workspace/clip");
+        std::fs::write(file, b"another clip").unwrap();
+        assert!(range_in(&root, &req).is_none());
     }
 
     #[test]

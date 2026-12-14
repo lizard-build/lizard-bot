@@ -18,6 +18,7 @@ mod bash;
 mod shells;
 mod mcp;
 mod push;
+mod search;
 mod transcript;
 mod util;
 mod workflows;

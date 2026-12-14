@@ -52,6 +52,18 @@ function button(cls, label, icon, click) {
 }
 
 let grid = false;
+const recentFolders = new Map();
+let generation = 0;
+function forgetFolders() {
+  generation++;
+  recentFolders.clear();
+}
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local") return;
+  const st = changes.studioCloud;
+  if (changes.studioCloudAuth || (st && ["workspaceId", "projectId", "sandboxId", "user"].some(k =>
+    k === "user" ? st.oldValue?.user?.id !== st.newValue?.user?.id : st.oldValue?.[k] !== st.newValue?.[k]))) forgetFolders();
+});
 export function fileTools({ viewer, body, actions, entry, go, run, signal, mark }) {
   const { path } = entry;
   const back = viewer.querySelector(".phone-viewer-back");
@@ -152,10 +164,13 @@ export function fileTools({ viewer, body, actions, entry, go, run, signal, mark 
         }
         return;
       }
+      forgetFolders();
       if (signal.aborted || scope() !== owner) return;
       toast(item.dir ? "Folder deleted" : "File deleted");
       if (!entry.dir) { back.click(); return; }
-      items.splice(items.indexOf(item), 1);
+      const index = items.findIndex(row => row.id === item.id && row.path === item.path);
+      if (index < 0) return;
+      items.splice(index, 1);
       total--;
       render();
     } catch (error) {
@@ -246,14 +261,19 @@ export function fileTools({ viewer, body, actions, entry, go, run, signal, mark 
   }
 
   let loading = false;
-  async function loadPage() {
+  async function loadPage(refresh = false) {
     if (loading) return;
     loading = true;
     const next = rows.querySelector(".files-next");
     if (next) next.textContent = "Loading…";
     try {
-      const data = await request("list", path, items.length);
-      if (signal.aborted || scope() !== owner) return;
+      const version = generation;
+      const data = await request("list", path, refresh === true ? 0 : items.length);
+      if (signal.aborted || scope() !== owner || version !== generation) return;
+      if (refresh === true) {
+        if (busy || menu || viewer.querySelector(".files-confirm")) return;
+        items.length = 0;
+      }
       total = data.total;
       for (const item of data.items) {
         item.path = path.replace(/\/$/, "") + "/" + item.name;
@@ -263,6 +283,11 @@ export function fileTools({ viewer, body, actions, entry, go, run, signal, mark 
         items.push(item);
       }
       if (!data.items.length) total = items.length;
+      if (items.length <= 400) {
+        recentFolders.delete(path);
+        recentFolders.set(path, { owner, total, items: items.slice(), at: Date.now() });
+        if (recentFolders.size > 12) recentFolders.delete(recentFolders.keys().next().value);
+      }
       render();
     } catch (error) {
       if (signal.aborted) return;
@@ -343,12 +368,20 @@ export function fileTools({ viewer, body, actions, entry, go, run, signal, mark 
       ({ sort, direction } = position);
       filter.value = position.query;
     }
-    rows.appendChild(el("div", "files-empty", "Loading…"));
+    const previousPage = recentFolders.get(path);
+    let refresh = !!(owner && previousPage?.owner === owner && Date.now() - previousPage.at < 60000);
+    if (refresh) {
+      items.push(...previousPage.items);
+      total = previousPage.total;
+      render();
+      if (position) rows.scrollTop = position.scroll;
+    } else rows.appendChild(el("div", "files-empty", "Loading…"));
     // Restore already visited pages on Back without reading an entire large directory up front.
     let previous;
     do {
-      previous = items.length;
-      await loadPage();
+      previous = refresh ? 0 : items.length;
+      await loadPage(refresh);
+      refresh = false;
     } while (!signal.aborted && items.length > previous && items.length < total && items.length < position?.count);
     if (position && !signal.aborted) rows.scrollTop = position.scroll;
   }

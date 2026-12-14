@@ -98,6 +98,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Another copy that was opened while this one ran (Background.leaveIfAlreadyRunning).
             DistributedNotificationCenter.default().addObserver(forName: Background.showNotification, object: nil, queue: .main) { _ in
                 MainActor.assumeIsolated { MainWindow.show() }
+                // The answer only once the window is up: without one, the new copy ends this one
+                // and opens in its place (Background.leaveIfAlreadyRunning).
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    MainActor.assumeIsolated { if MainWindow.window?.isVisible == true { Background.answerShow() } }
+                }
             }
             // Logout, restart, shutdown: the app ends with the session.
             NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willPowerOffNotification, object: nil, queue: .main) { _ in
@@ -132,10 +137,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 enum MainWindow {
     static var window: NSWindow? { NSApp.windows.first { $0.identifier?.rawValue == "main" || $0.title == "Lizard Bot" } }
 
+    /// SwiftUI's openWindow for the main window (MenuBarIcon).
+    static var opener: (() -> Void)?
+
     static func show() {
         Background.windowOpen(true)
         NSApp.activate(ignoringOtherApps: true)
         if let window { window.makeKeyAndOrderFront(nil) }
+        else if let opener { opener() }
         else { NSApp.sendAction(Selector(("newWindowForTab:")), to: nil, from: nil) }
         WebPanel.shared.webView.evaluateJavaScript("document.querySelector('textarea')?.focus()", completionHandler: nil)
     }
@@ -155,9 +164,13 @@ enum MainWindow {
 struct MenuBarIcon: View {
     @ObservedObject var panel: WebPanel
     @ObservedObject var access: MacAccess
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Image(systemName: access.paused ? "pause.circle" : panel.running > 0 ? "bolt.horizontal.circle.fill" : "bolt.horizontal.circle")
+            // The menu bar icon is there from launch, window or not: it lends MainWindow the way
+            // to open the window again once SwiftUI has closed it.
+            .onAppear { MainWindow.opener = { openWindow(id: "main") } }
     }
 }
 

@@ -57,6 +57,9 @@ final class WebPanel: NSObject, ObservableObject {
         if #available(macOS 13.3, *) { webView.isInspectable = true }
         installScripts()
         load()
+        // macOS asked for the Mac's password before the sign-in came out of the Keychain: the
+        // page started signed out, and starts again with it.
+        storage.onLateSecrets = { [weak self] in self?.reload() }
     }
 
     private func load() {

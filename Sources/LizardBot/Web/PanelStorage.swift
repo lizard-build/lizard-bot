@@ -14,17 +14,59 @@ final class PanelStorage {
     /// The Lizard sign-in, and the sandbox proxy with its password (Web/bot/cloud-browser.js).
     static let secretKeys: Set<String> = ["studioCloudAuth", "lizardBotProxy"]
 
+    /// Called on the main thread when the Lizard sign-in came out of the Keychain only after the
+    /// page had started without it (macOS asked for the Mac's password): the page starts again.
+    var onLateSecrets: (() -> Void)?
+    /// Keychain reads and writes, in order, off the main thread: macOS may ask for the Mac's
+    /// password (a new build reading an item an older one made), and the app must not freeze
+    /// while it asks; at launch it would leave a bouncing Dock icon and no window.
+    nonisolated static let keychainQueue = DispatchQueue(label: "build.lizard.bot.keychain", qos: .userInitiated)
+    nonisolated static let saveQueue = DispatchQueue(label: "build.lizard.bot.storage", qos: .utility)
+
     init(folder: URL = Storage.folder, keychain: Bool = !Storage.isTest) {
         file = folder.appendingPathComponent("panel-storage.json")
         useKeychain = keychain
         local = (try? JSONSerialization.jsonObject(with: Data(contentsOf: file))) as? [String: Any] ?? [:]
-        if useKeychain {
-            for key in Self.secretKeys {
-                if let data = Keychain.read(key), let value = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) {
-                    local[key] = value
+        if useKeychain { readSecrets() }
+    }
+
+    /// The secrets for the page's first script: waits a moment for the Keychain, no longer. When
+    /// macOS asks first, the page starts signed out and again once the user answered.
+    private func readSecrets() {
+        let found = Found()
+        let done = DispatchSemaphore(value: 0)
+        let keys = Self.secretKeys.sorted()
+        Self.keychainQueue.async {
+            for key in keys { if let data = Keychain.read(key) { found.set(key, data) } }
+            done.signal()
+        }
+        if done.wait(timeout: .now() + 1.5) == .success {
+            merge(found.values, overwrite: true)
+            return
+        }
+        NSLog("[Lizard Bot] The Keychain asks for the Mac's password: starting without the Lizard sign-in for now")
+        Self.keychainQueue.async { [weak self] in
+            let values = found.values
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, self.merge(values, overwrite: false) else { return }
+                    self.onLateSecrets?()
                 }
             }
         }
+    }
+
+    /// Adds secrets read from the Keychain; a value the page has set since stays. Whether any came in.
+    @discardableResult
+    private func merge(_ values: [String: Data], overwrite: Bool) -> Bool {
+        var any = false
+        for (key, data) in values where overwrite || local[key] == nil {
+            if let value = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) {
+                local[key] = value
+                any = true
+            }
+        }
+        return any
     }
 
     /// A storageSet from the page: values set (null for removed keys) and keys removed.
@@ -45,11 +87,8 @@ final class PanelStorage {
         }
         if useKeychain {
             for key in secretsChanged {
-                if let value = local[key], let data = try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed]) {
-                    Keychain.write(key, data)
-                } else {
-                    Keychain.write(key, nil)
-                }
+                let data = local[key].flatMap { Self.jsonData($0) }
+                Self.keychainQueue.async { Keychain.write(key, data) }
             }
         }
         scheduleSave()
@@ -61,11 +100,20 @@ final class PanelStorage {
     }
 
     static func json(_ value: Any) -> String {
-        guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed]) else { return "{}" }
+        guard let data = jsonData(value) else { return "{}" }
         return String(decoding: data, as: UTF8.self)
     }
 
-    /// Writes at most every half second; a burst of patches becomes one write.
+    /// JSONSerialization raises an exception (a crash, which `try?` does not catch) for what JSON
+    /// cannot hold, such as NaN: such a value is left out instead.
+    nonisolated static func jsonData(_ value: Any, sorted: Bool = false) -> Data? {
+        let options: JSONSerialization.WritingOptions = sorted ? [.fragmentsAllowed, .sortedKeys] : [.fragmentsAllowed]
+        guard JSONSerialization.isValidJSONObject([value]) else { return nil }
+        return try? JSONSerialization.data(withJSONObject: value, options: options)
+    }
+
+    /// Writes at most every half second; a burst of patches becomes one write. The JSON is made
+    /// and written off the main thread: a big store must not hold up the window.
     private func scheduleSave() {
         guard !saving else { return }
         saving = true
@@ -74,11 +122,25 @@ final class PanelStorage {
             self.saving = false
             var copy = self.local
             if self.useKeychain { for key in Self.secretKeys { copy.removeValue(forKey: key) } }
-            guard let data = try? JSONSerialization.data(withJSONObject: copy, options: [.sortedKeys]) else { return }
-            try? data.write(to: self.file, options: [.atomic])
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: self.file.path)
+            let file = self.file, store = copy
+            Self.saveQueue.async {
+                guard let data = Self.jsonData(store, sorted: true) else {
+                    NSLog("[Lizard Bot] Storage not saved: it holds a value JSON cannot")
+                    return
+                }
+                try? data.write(to: file, options: [.atomic])
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            }
         }
     }
+}
+
+/// What the Keychain thread found (PanelStorage.readSecrets), read on the main thread.
+private final class Found: @unchecked Sendable {
+    private let lock = NSLock()
+    private var map: [String: Data] = [:]
+    func set(_ key: String, _ data: Data) { lock.lock(); map[key] = data; lock.unlock() }
+    var values: [String: Data] { lock.lock(); defer { lock.unlock() }; return map }
 }
 
 /// Generic Keychain items of this app, one per name.

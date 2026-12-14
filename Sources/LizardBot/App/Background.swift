@@ -17,6 +17,8 @@ enum Background {
     static let plistName = "build.lizard.bot.agent.plist"
     /// Another copy asks the running one to show its window.
     static let showNotification = Notification.Name("build.lizard.bot.show")
+    /// The running copy's answer: it got `showNotification` and showed its window.
+    static let shownNotification = Notification.Name("build.lizard.bot.shown")
 
     static var launchedInBackground: Bool { CommandLine.arguments.contains("--background") }
     static var agent: SMAppService { SMAppService.agent(plistName: plistName) }
@@ -59,17 +61,38 @@ enum Background {
     }
 
     /// Lizard Bot already runs (launchd started it while the user opened the app, or the other
-    /// way round): this copy asks that one to show its window, unless it was started in the
-    /// background, and ends.
+    /// way round): this copy asks that one to show its window and ends. A copy that launchd
+    /// started in the background just ends.
+    ///
+    /// The running copy answers (`shownNotification`). One that does not answer within a few
+    /// seconds is stuck, and the user would see a bouncing Dock icon and no window, however often
+    /// they opened the app: it is ended, and this copy carries on in its place. (A copy from
+    /// before the answer existed is ended too, once.)
     static func leaveIfAlreadyRunning() {
         let mine = ProcessInfo.processInfo.processIdentifier
-        guard let id = Bundle.main.bundleIdentifier,
-              NSRunningApplication.runningApplications(withBundleIdentifier: id).contains(where: { $0.processIdentifier != mine }) else { return }
-        if !launchedInBackground {
-            DistributedNotificationCenter.default().postNotificationName(showNotification, object: nil, userInfo: nil, deliverImmediately: true)
-        }
+        guard let id = Bundle.main.bundleIdentifier else { return }
+        let others = NSRunningApplication.runningApplications(withBundleIdentifier: id).filter { $0.processIdentifier != mine }
+        guard !others.isEmpty else { return }
         // Exit 0: launchd's KeepAlive (SuccessfulExit false) does not start it again.
-        exit(0)
+        if launchedInBackground { exit(0) }
+        let answered = Flag()
+        let center = DistributedNotificationCenter.default()
+        let token = center.addObserver(forName: shownNotification, object: nil, queue: nil) { _ in answered.set() }
+        center.postNotificationName(showNotification, object: nil, userInfo: nil, deliverImmediately: true)
+        let deadline = Date().addingTimeInterval(3)
+        while !answered.isSet, Date() < deadline {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.1))
+        }
+        center.removeObserver(token)
+        if answered.isSet { exit(0) }
+        NSLog("[Lizard Bot] The running copy did not answer: it ends, and this one takes its place")
+        for app in others { app.forceTerminate() }
+        // launchd starts its background copy again in a while; that one sees this copy and ends.
+    }
+
+    /// The running copy's answer to `showNotification`: its window is up.
+    static func answerShow() {
+        DistributedNotificationCenter.default().postNotificationName(shownNotification, object: nil, userInfo: nil, deliverImmediately: true)
     }
 
     /// `--service-check <file>` (CI): registers the agent, notes what macOS says, unregisters it,
@@ -125,4 +148,12 @@ enum Background {
                              Int(kAEShowShutdownDialog), Int(kAEShutDown)]
         return system.contains(Int(reason))
     }
+}
+
+/// Whether the running copy answered (Background.leaveIfAlreadyRunning).
+private final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var on = false
+    func set() { lock.lock(); on = true; lock.unlock() }
+    var isSet: Bool { lock.lock(); defer { lock.unlock() }; return on }
 }

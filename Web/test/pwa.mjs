@@ -452,14 +452,19 @@ const scenarios = {
         await tap('document.querySelector(".phone-viewer-back")');
         await screenshot("sidebar");
       });
-      await step("empty Routines and Apps remain available", async () => {
-        for (const key of ["routines", "apps"]) {
-          const button = `document.querySelector(".desk-nav [data-desk-tool=${key}]")`;
-          await tap(button);
-          await waitFor(`document.getElementById("desk-tool-list").innerText.includes("No ${key} yet.")`);
-          await tap(button);
-          if (!await evaluate(`${button}.getAttribute("aria-expanded") === "false"`)) throw Error("Did not collapse " + key);
+      await step("empty Routines and Apps open the Files window without moving the chat list", async () => {
+        const top = 'document.getElementById("chat-menu-list").getBoundingClientRect().top';
+        const before = await evaluate(top);
+        for (const name of ["Routines", "Apps"]) {
+          const tool = name.toLowerCase();
+          await tap(`document.querySelector(".desk-nav [data-desk-tool=${tool}]")`);
+          await waitFor(`document.querySelector(".phone-viewer:not([hidden]) .phone-viewer-title b")?.textContent === "${name}" &&
+            document.querySelector(".phone-viewer-body").innerText.includes("No ${tool} yet.")`);
+          if (await evaluate(top) !== before) throw Error("Chat list moved");
+          await tap('document.querySelector(".phone-viewer-back")');
+          await waitFor('document.querySelector(".phone-viewer").hidden');
         }
+        if (await evaluate('document.getElementById("composer-input").value !== "draft + early"')) throw Error("Lost chat draft");
       });
     }
     await step("save only the last view and send the foreground id", async () => {

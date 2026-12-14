@@ -59,7 +59,7 @@ export default {
       return "off";
     });
   },
-  async desklists({ step, evaluate, waitFor, screenshot, sleep }) {
+  async desklists({ step, evaluate, waitFor, screenshot, sleep, key }) {
     await step("search sits left of the close button", async () => {
       await waitFor(`document.getElementById("panel-startup")?.hidden && !!document.querySelector(".chat-menu-head .desk-search")`, 20000);
       const order = await evaluate(`[...document.querySelector(".chat-menu-head").children].filter((e) => getComputedStyle(e).display !== "none").map((e) => e.className.split(" ").pop())`);
@@ -70,6 +70,9 @@ export default {
       return order.join(" ");
     });
     const click = (key) => evaluate(`document.querySelector('.desk-nav [data-desk-tool="${key}"]').click()`);
+    const expectList = (section, title) => waitFor(`
+      document.querySelector(".phone-viewer:not([hidden]) .phone-viewer-title b")?.textContent === "${section}" &&
+      document.querySelector(".phone-viewer-body.list .desk-list-item .phone-search-title")?.textContent === "${title}"`);
     const destination = () => evaluate(`(() => {
       const original = window.open;
       try {
@@ -82,24 +85,27 @@ export default {
     await step("workspace buttons are visible before either list loads", async () => {
       const items = await evaluate('[...document.querySelectorAll(".desk-nav > button")].filter(b => b.offsetWidth).map(b => b.textContent).join("|")');
       if (items !== "New chat|Files|Routines|Apps") throw Error(items);
+      if (await evaluate('!!document.querySelector(".desk-nav [aria-expanded], .desk-nav [aria-controls]")')) throw Error("Unexpected dropdown");
       if (await evaluate('window.__lizardCalls.some(c => c.includes("sandbox-schedules") || c.endsWith("/services"))')) throw Error("Loaded inactive sections");
       await screenshot("desk-buttons");
     });
-    await step("Routines shows the schedule for this workspace", async () => {
+    await step("Routines opens the workspace schedule in the viewer and Escape closes it", async () => {
       await click("routines");
-      await waitFor('document.querySelector(".desk-list-title")?.textContent === "Morning digest"');
-      if (await evaluate('document.querySelector(".desk-list-sub").textContent !== "daily 9:00"')) throw Error("Missing schedule");
+      await expectList("Routines", "Morning digest");
+      if (await evaluate('document.querySelector(".desk-list-item .phone-search-sub").textContent !== "daily 9:00"')) throw Error("Missing schedule");
       if (await destination() !== "https://lizard.build/lizard-bot/lizard-bot") throw Error("Wrong project");
       await screenshot("desk-routines");
+      await key("Escape");
+      await waitFor('document.querySelector(".phone-viewer").hidden && !document.querySelector(".desk-list-item")');
     });
-    await step("Apps switches sections, skips other workspaces and collapses", async () => {
+    await step("Apps uses the same viewer, skips other workspaces and closes on an outside click", async () => {
       await click("apps");
-      await waitFor('document.querySelector(".desk-list-title")?.textContent === "todo-app"');
+      await expectList("Apps", "todo-app");
       if (await evaluate('document.querySelectorAll(".desk-list-item").length !== 1 || window.__lizardCalls.some(c => c.endsWith("/p9/services"))')) throw Error("Other workspace");
       if (await destination() !== "https://todo-app-x1.onlizard.com") throw Error("Wrong app");
       await screenshot("desk-apps");
-      await click("apps");
-      await waitFor('document.getElementById("desk-tool-list").hidden');
+      await evaluate('document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))');
+      await waitFor('document.querySelector(".phone-viewer").hidden && !document.querySelector(".desk-list-more")');
     });
     await step("network errors offer retry, and late results cannot replace a different section", async () => {
       await evaluate(`(() => {
@@ -118,12 +124,19 @@ export default {
       await evaluate('document.querySelector(".desk-list-note button").click()');
       await waitFor("!!window.resumeApps");
       await click("routines");
-      await waitFor('document.querySelector(".desk-list-title")?.textContent === "Morning digest"');
+      await expectList("Routines", "Morning digest");
       await evaluate("window.resumeApps()");
       await sleep(100);
-      if (await evaluate('document.querySelector(".desk-list-title").textContent !== "Morning digest"')) throw Error("Stale list");
+      if (await evaluate('document.querySelector(".desk-list-item .phone-search-title").textContent !== "Morning digest"')) throw Error("Stale list");
       await click("apps");
-      await waitFor('document.querySelector(".desk-list-title")?.textContent === "todo-app"');
+      await expectList("Apps", "todo-app");
+    });
+    await step("opening Files clears the list and Back returns directly to chat", async () => {
+      await click("files");
+      await waitFor('document.querySelector(".phone-viewer-title b").textContent === "Files"');
+      if (await evaluate('!!document.querySelector(".desk-list-item, .desk-list-more")')) throw Error("List leaked into Files");
+      await evaluate('document.querySelector(".phone-viewer-back").click()');
+      await waitFor('document.querySelector(".phone-viewer").hidden');
     });
   },
   // A sandbox from another image moves to desktop-camoufox once no chat runs: deleted, and the

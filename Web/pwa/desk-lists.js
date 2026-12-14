@@ -1,5 +1,5 @@
 "use strict";
-// Desktop workspace shortcuts. Only an expanded section asks Lizard for
+// Desktop workspace shortcuts. Only an open viewer asks Lizard for
 // its data. The chat list and the initial connection need no extra requests.
 (function () {
   if (!document.body.classList.contains("lizard-desk")) return;
@@ -11,11 +11,7 @@
   };
   const list = (v, key) => Array.isArray(v) ? v : Array.isArray(v?.[key]) ? v[key] : [];
   const api = (path) => globalThis.StudioCloud._test.api("GET", path, undefined, { timeoutMs: 15000 });
-  let active = null, request = 0, refreshing = false;
-  const panel = document.createElement("div");
-  panel.id = "desk-tool-list";
-  panel.className = "desk-list";
-  panel.hidden = true;
+  let active = null;
 
   // "every 1h"; a daily or weekday cron as "daily 9:00" / "weekdays 9:00"; any other cron as is.
   function when(s) {
@@ -36,15 +32,27 @@
     return b;
   }
 
-  function row(item, routine, workspace) {
+  function row(item, button, workspace) {
+    const routine = button.dataset.deskTool === "routines";
     const project = item.project;
     const dashboard = home(project.workspaceSlug || workspace) + "/" + encodeURIComponent(project.slug || "");
     const title = routine
       ? item.name || String(item.prompt || item.command || "Routine").replace(/\s+/g, " ").slice(0, 60)
       : item.name || project.name || "App";
-    const sub = routine ? when(item) : project.name !== title ? project.name : "";
+    const sub = routine ? when(item) : item.domain || project.name;
     const url = !routine && item.domain ? `https://${item.domain}` : dashboard;
-    const b = link("", url, "desk-list-item");
+    const b = link("", url, "phone-search-row desk-list-item");
+    const tile = document.createElement("span");
+    tile.className = "phone-search-tile";
+    tile.appendChild(button.querySelector("svg").cloneNode(true));
+    const text = document.createElement("span");
+    text.className = "phone-search-text";
+    for (const [label, value] of [["title", title], ["sub", sub]]) {
+      const el = document.createElement("span");
+      el.className = "phone-search-" + label;
+      el.textContent = value || "";
+      text.appendChild(el);
+    }
     b.title = routine
       ? [item.prompt || item.command || title, sub, item.timezone, item.lastStatus].filter(Boolean).join("\n")
       : [item.domain || title, item.status].filter(Boolean).join(" · ");
@@ -53,17 +61,14 @@
     dot.className = "desk-list-dot";
     dot.dataset.status = status;
     dot.title = status;
-    b.appendChild(dot);
-    for (const [label, value] of [["title", title], ["sub", sub]]) {
-      const el = document.createElement("span");
-      el.className = "desk-list-" + label;
-      el.textContent = value || "";
-      b.appendChild(el);
-    }
-    return b;
+    b.append(tile, text, dot);
+    const entry = document.createElement("div");
+    entry.className = "phone-viewer-entry";
+    entry.appendChild(b);
+    return entry;
   }
 
-  function note(text, retry = false) {
+  function note(body, text, retry = false) {
     const message = document.createElement("div");
     message.className = "desk-list-note";
     message.setAttribute("role", "status");
@@ -75,25 +80,18 @@
       button.onclick = () => load();
       message.appendChild(button);
     }
-    panel.appendChild(message);
-  }
-
-  function close() {
-    ++request;
-    refreshing = false;
-    active?.setAttribute("aria-expanded", "false");
-    active = null;
-    panel.hidden = true;
-    panel.replaceChildren();
+    body.appendChild(message);
   }
 
   async function load(quiet = false) {
-    if (!active || refreshing) return;
-    const id = ++request, owner = scope(), section = active.dataset.deskTool;
+    const page = active;
+    if (!page || page.loading) return;
+    const { body, actions, button, owner, signal } = page;
+    const section = button.dataset.deskTool;
     const routine = section === "routines";
-    const current = () => id === request && owner === scope();
-    refreshing = true;
-    if (!quiet) { panel.replaceChildren(); note("Loading…"); }
+    const current = () => !signal.aborted && owner === scope();
+    page.loading = true;
+    if (!quiet) { body.replaceChildren(); note(body, "Loading…"); }
     try {
       await globalThis.StudioCloud.ready;
       if (!current()) return;
@@ -110,32 +108,28 @@
       if (!current()) return;
       const entries = results.flatMap((result) => result.value || []);
       entries.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
-      const previous = panel.scrollTop;
-      panel.replaceChildren(...entries.map((item) => row(item, routine, st.workspaceSlug)));
+      const previous = body.scrollTop;
+      body.replaceChildren(...entries.map((item) => row(item, button, st.workspaceSlug)));
       if (results.some((r) => r.status === "rejected")) {
-        note(`Couldn’t load ${entries.length ? "all " : ""}${section}.`, true);
-      } else if (!entries.length) note(`No ${section} yet.`);
-      if (st.workspaceSlug) panel.appendChild(link("Open workspace", home(st.workspaceSlug), "desk-list-more"));
-      panel.scrollTop = previous;
+        note(body, `Couldn’t load ${entries.length ? "all " : ""}${section}.`, true);
+      } else if (!entries.length) note(body, `No ${section} yet.`);
+      if (st.workspaceSlug) actions.replaceChildren(link("Open workspace", home(st.workspaceSlug), "desk-list-more"));
+      body.scrollTop = previous;
     } catch (_) {
-      if (current()) { panel.replaceChildren(); note(`Couldn’t load ${section}.`, true); }
+      if (current()) { body.replaceChildren(); note(body, `Couldn’t load ${section}.`, true); }
     } finally {
-      if (id === request) refreshing = false;
+      page.loading = false;
     }
   }
 
-  function toggle(button) {
-    const wasOpen = active === button;
-    close();
-    if (wasOpen) return;
+  function open(button) {
     if (button.dataset.deskTool === "files") {
       globalThis.__botSearch.view("/workspace", true, "");
       return;
     }
-    active = button;
-    active.setAttribute("aria-expanded", "true");
-    active.after(panel);
-    panel.hidden = false;
+    const page = globalThis.__botSearch.viewList(button.textContent.trim());
+    active = { ...page, button, owner: scope() };
+    page.signal.addEventListener("abort", () => { active = null; }, { once: true });
     load();
   }
 
@@ -146,21 +140,15 @@
       button.removeAttribute("aria-busy");
       button.disabled = false;
       button.className = "desk-nav-item";
-      if (button.dataset.deskTool !== "files") {
-        button.setAttribute("aria-controls", panel.id);
-        button.setAttribute("aria-expanded", "false");
-      }
-      button.onclick = () => toggle(button);
+      button.onclick = () => open(button);
       nav.appendChild(button);
     }
-    nav.appendChild(panel);
-    if (pending && nav.contains(pending)) toggle(pending);
+    if (pending && nav.contains(pending)) open(pending);
   }
 
-  let owner = scope();
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local" || (!changes.studioCloud && !changes.studioCloudAuth)) return;
-    if (scope() !== owner) { owner = scope(); close(); }
+    if (active && scope() !== active.owner) active.close();
   });
   setInterval(() => { if (!document.hidden) load(true); }, 120000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) load(true); });

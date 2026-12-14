@@ -948,7 +948,7 @@ body.lizard-phone { font-size: var(--fs-body); }
 .phone-viewer-actions { margin-left: auto; gap: 4px; }
 .phone-viewer-entry .phone-search-row { min-width: 0; }
 .phone-viewer-entry .phone-search-title { color: var(--text-primary); }
-.phone-viewer-download, .phone-viewer-toggle, .pdf-controls button {
+.phone-viewer-download, .phone-viewer-toggle, .pdf-controls button, .desk-list-more {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -967,8 +967,8 @@ body.lizard-phone { font-size: var(--fs-body); }
 }
 .phone-viewer-download svg { width: 19px; height: 19px; }
 .phone-viewer-entry .phone-viewer-download { color: var(--text-secondary); }
-.phone-viewer-actions .phone-viewer-download { background: var(--glass); padding: 0 14px; }
-.phone-viewer-download:hover, .phone-viewer-toggle:hover, .pdf-controls button:enabled:hover { background: #ffffff17; color: white; }
+.phone-viewer-actions .phone-viewer-download, .desk-list-more { background: var(--glass); padding: 0 14px; }
+.phone-viewer-download:hover, .phone-viewer-toggle:hover, .pdf-controls button:enabled:hover, .desk-list-more:hover { background: #ffffff17; color: white; }
 .phone-viewer-body .md, .phone-viewer-text { -webkit-user-select: text; user-select: text; }
 .phone-viewer-body .md { padding: 4px 6px 16px; font-size: 15px; line-height: 1.65; }
 .phone-viewer-body .md-h { margin: 1.25em 0 0.5em; font-size: 1.2em; }
@@ -1312,6 +1312,7 @@ body.lizard-desk.chat-menu-docked .view { --chat-menu-w: 260px; }
 .desk-nav { flex: none; display: flex; flex-direction: column; padding: 0 8px 14px; max-height: 55%; overflow-y: auto; scrollbar-width: thin; }
 .desk-nav-item {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 10px;
   height: 36px;
@@ -1459,33 +1460,16 @@ body.lizard-desk.desk-collapsed .phone-status { --desk-side: 0px; }
 .lizard-desk .msg-user .bubble.editing { width: 75%; }
 .lizard-desk .msg-edit { line-height: 1.5; }
 
-/* Desktop workspace buttons stay in the same place while data loads. */
-.desk-nav > .desk-nav-item { flex-shrink: 0; }
-.desk-nav-item[aria-expanded]::after {
-  content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0;
-  margin: 0 5px 0 auto; transform: rotate(-45deg); color: var(--text-secondary);
-}
-.desk-nav-item[aria-expanded="true"] { background: rgba(255,255,255,.07); }
-.desk-nav-item[aria-expanded="true"]::after { transform: rotate(45deg); }
-.desk-list { padding: 3px 0 6px 19px; min-height: 0; max-height: 220px; overflow-y: auto; scrollbar-width: thin; }
-.desk-list[hidden] { display: none; }
-.desk-list-item {
-  display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; border: 0;
-  border-radius: 8px; padding: 0 10px; color: var(--text-primary); background: none;
-  font: 400 13px var(--font-family); text-align: left; cursor: pointer;
-}
+/* Routines and Apps share the file viewer's rows and scrolling. */
+.desk-list-item { cursor: pointer; }
 .desk-list-item:hover { background: rgba(255,255,255,.06); }
-.desk-list-note { display: flex; gap: 6px; align-items: center; padding: 7px 10px; font-size: 13px; color: var(--text-secondary); }
+.desk-list-note { display: flex; gap: 8px; align-items: center; justify-content: center; padding: 40px 16px; font-size: var(--fs-sub); color: var(--text-secondary); }
 .desk-list-note button { cursor: pointer; color: var(--text-primary); border: 0; background: none; font: inherit; text-decoration: underline; }
-.desk-list-title { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.desk-list-sub { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-secondary); font-size: 12px; text-align: right; }
-.desk-list-dot { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: #6b7280; }
+.desk-list-dot { flex: none; margin: 0 12px 0 auto; width: 8px; height: 8px; border-radius: 50%; background: #6b7280; }
 .desk-list-dot[data-status="ok"] { background: #10b981; }
 .desk-list-dot[data-status="running"] { background: #10b981; box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.25); }
 .desk-list-dot[data-status="failed"] { background: #ef4444; }
 .desk-list-dot[data-status="waiting"] { background: #f59e0b; }
-.desk-list-more { align-self: flex-start; margin: 2px 0 0 10px; padding: 3px 0; border: 0; background: none; color: var(--text-secondary); font: 400 12px var(--font-family); cursor: pointer; }
-.desk-list-more:hover { color: var(--text-primary); }
 
 /* The last view never enters the live message list or its click handlers. */
 .bot-saved-view {

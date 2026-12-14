@@ -327,8 +327,7 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
     viewer.querySelector(".phone-viewer-body").replaceChildren();
   }
 
-  async function view(path, dir, q) {
-    path = path.replace(/\/+$/, "") || "/";
+  function openViewer(title, subtitle, entry) {
     if (!viewer) {
       viewer = document.createElement("div");
       viewer.className = "phone-viewer";
@@ -347,17 +346,34 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
         }
       });
     }
-    viewer._stack = [...(viewer._stack && !viewer.hidden ? viewer._stack : []), { path, dir, q }];
+    if (!entry || viewer.hidden || !viewer._stack) viewer._stack = [];
+    if (entry) viewer._stack.push(entry);
     viewer.hidden = false;
-    const name = path.split("/").pop() || path;
-    viewer.querySelector(".phone-viewer-title b").textContent = path === ROOT ? "Files" : name;
-    viewer.querySelector(".phone-viewer-title span").textContent = path.startsWith(ROOT) ? path.slice(ROOT.length + 1, -name.length - 1) || "workspace" : path;
+    viewer.querySelector(".phone-viewer-title b").textContent = title;
+    viewer.querySelector(".phone-viewer-title span").textContent = subtitle;
     releasePreview();
     const actions = viewer.querySelector(".phone-viewer-actions");
     const token = viewer._token = new AbortController();
     const body = viewer.querySelector(".phone-viewer-body");
-    body.className = "phone-viewer-body loading";
     body.scrollTo(0, 0);
+    return { body, actions, token };
+  }
+
+  // Workspace lists use the file window, with no folder to go back to.
+  function viewList(title) {
+    const { body, actions, token } = openViewer(title, "workspace");
+    body.className = "phone-viewer-body list";
+    const back = viewer.querySelector(".phone-viewer-back");
+    back.focus({ preventScroll: true });
+    return { body, actions, signal: token.signal, close: () => { if (!token.signal.aborted) back.click(); } };
+  }
+
+  async function view(path, dir, q) {
+    path = path.replace(/\/+$/, "") || "/";
+    const name = path.split("/").pop() || path;
+    const subtitle = path.startsWith(ROOT) ? path.slice(ROOT.length + 1, -name.length - 1) || "workspace" : path;
+    const { body, actions, token } = openViewer(path === ROOT ? "Files" : name, subtitle, { path, dir, q });
+    body.className = "phone-viewer-body loading";
     let out;
     try {
       if (path === ROOT) await globalThis.StudioCloud.ready;
@@ -561,5 +577,5 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
 
   const watch = new MutationObserver(() => { if (button()) watch.disconnect(); });
   watch.observe(document.body, { childList: true, subtree: true });
-  window.__botSearch = { open, close, view, bytes };
+  window.__botSearch = { open, close, view, viewList, bytes };
 })();

@@ -68,8 +68,11 @@ const home = join(tmp, "home"), state = join(tmp, "state"), work = join(tmp, "wo
 for (const d of [home, state, join(work, "demo-app")]) mkdirSync(d, { recursive: true });
 // A chat made earlier on this sandbox (by the Mac, say): cloudSessions lists it to every app.
 mkdirSync(join(home, ".claude/projects/-workspace-demo-app"), { recursive: true });
-writeFileSync(join(home, ".claude/projects/-workspace-demo-app/0b7e3c1a-past.jsonl"),
-  JSON.stringify({ type: "user", cwd: join(work, "demo-app"), sessionId: "0b7e3c1a-past", message: { role: "user", content: "Old chat from the Mac" } }) + "\n");
+function pastChat(sessionId, content) {
+  writeFileSync(join(home, ".claude/projects/-workspace-demo-app", sessionId + ".jsonl"),
+    JSON.stringify({ type: "user", cwd: join(work, "demo-app"), sessionId, message: { role: "user", content } }) + "\n");
+}
+pastChat("0b7e3c1a-past", "Old chat from the Mac");
 // A key of this run's own: a tab left open by an earlier run can't join this host.
 const KEY = "test-key-" + Math.random().toString(36).slice(2, 10);
 // A one-second 1920x1080 video on the "sandbox", for the viewer's player: bigger than any viewer.
@@ -515,6 +518,21 @@ const scenarios = {
         } finally { local.studioCloud = st; local.studioCloudAuth = auth; }
       })()`);
       if (!safe) throw Error("Incorrect saved view scope");
+    });
+    if (staged && DESK) await step("workspace buttons stay clickable after reloading a long chat history", async () => {
+      for (let i = 0; i < 120; i++) pastChat("past-" + i, "Older chat " + i);
+      await cdp("Page.reload");
+      await waitFor(`${opened} && (() => {
+        const list = document.getElementById("chat-menu-list");
+        list.scrollTop = list.scrollHeight;
+        return list.scrollTop > 0 && list.querySelectorAll(".chat-menu-item").length >= 100;
+      })()`);
+      const buttons = await evaluate(`[...document.querySelectorAll(".desk-nav > button")].filter(b => {
+        const r = b.getBoundingClientRect();
+        return !b.disabled && b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      }).map(b => b.textContent).join("/")`);
+      if (buttons !== "New chat/Files/Routines/Apps") throw Error("Clickable buttons: " + buttons);
+      await screenshot("long-history");
     });
     await step("a warm reload reuses the binding, sign-out clears the saved text", async () => {
       await evaluate('window.oldPage = true');

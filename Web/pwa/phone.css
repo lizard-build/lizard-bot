@@ -1308,7 +1308,8 @@ body.lizard-desk.chat-menu-docked .view { --chat-menu-w: 260px; }
 .lizard-desk .chat-menu-head #new-chat-btn,
 .lizard-desk .chat-menu-head .phone-search-btn,
 .lizard-desk .chat-menu-search { display: none; }
-.desk-nav { display: flex; flex-direction: column; padding: 0 8px 14px; max-height: 55%; overflow-y: auto; scrollbar-width: thin; }
+/* A long chat history scrolls in its own list without shrinking the shortcuts. */
+.desk-nav { flex: none; display: flex; flex-direction: column; padding: 0 8px 14px; max-height: 55%; overflow-y: auto; scrollbar-width: thin; }
 .desk-nav-item {
   display: flex;
   align-items: center;

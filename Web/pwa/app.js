@@ -48,6 +48,9 @@
     }
     warn(...args);
   };
+  // Critical styles ship in panel.html. Fetch the full theme without
+  // holding the first paint or the local storage read behind it.
+  for (const link of document.querySelectorAll("link[data-panel-style]")) link.media = "all";
   const mac = window.__botMac || null;
   const PAGE = "/src/panel/panel.html";
   const REDIRECT = location.origin + "/callback";
@@ -70,11 +73,13 @@
   const desk = mac ? true : wide();
   document.body.classList.toggle("lizard-desk", desk);
   document.body.classList.toggle("lizard-phone", !desk);
+  if (desk) try { document.body.classList.toggle("desk-collapsed", !!localStorage.getItem("lizardBot.deskCollapsed")); } catch (_) {}
   if (desk) history.replaceState(null, "", PAGE + "?mode=tab&sourceWindowId=1");
   else if (new URLSearchParams(location.search).has("mode")) history.replaceState(null, "", PAGE);
   // The panel auto-focuses its empty composer on startup. That alone must
   // not keep a desktop browser in the phone layout after a resize.
   const busy = (resize = false) => !!(globalThis.__botRunning || document.getElementById("composer-input")?.value
+    || globalThis.__botView?.take?.()?.edits.size
     || (!resize && document.activeElement?.id === "composer-input")
     || document.querySelector("input:focus,textarea:focus:not(#composer-input),[contenteditable=true]:focus,.perm-card,.login-card,#attach-thumbs:not(:empty),#context-chips:not(:empty),.bot-pending-file"));
   window.__botBusy = busy;
@@ -149,24 +154,140 @@
     return pane;
   }
   window.__botView = { LAST_VIEW, viewScope, viewKey, savedFor, paintView };
-  const prefs = local.rkChatV2;
-  const initial = !back && !openChat && Array.isArray(prefs?.tabs) &&
-    savedFor(prefs.tabs.find((t) => t?.id === prefs.activeId));
-  if (initial) {
-    if (desk) try { document.body.classList.toggle("desk-collapsed", !!localStorage.getItem("lizardBot.deskCollapsed")); } catch (_) {}
-    const startup = document.getElementById("panel-startup");
-    const pane = paintView(startup, initial);
-    startup.setAttribute("aria-live", "off");
-    performance.mark("bot-saved-view");
-    const retry = document.getElementById("panel-startup-retry");
-    const observer = new MutationObserver(() => {
-      if (!startup.hidden && retry.hidden && viewScope() === initial.scope) return;
-      pane.remove();
-      startup.setAttribute("aria-live", "polite");
-      observer.disconnect();
+  // The chat list: newest activity first, open and past chats together (build.sh's hook in
+  // chat.js). A stable sort, so chats with the same time keep the panel's order.
+  // One row per Claude session: a past chat whose session is open in a tab, or listed twice (the
+  // host's list of chats can add one before the open tab has saved its session), shows once.
+  // An open tab still called "New chat" (another app's chat, open here before its name came)
+  // takes the name of the past chat it hides.
+  window.__botChatOrder = (rows, times = globalThis.__botChatTimes, selectedId) => {
+    const seen = new Set(rows.filter((r) => r.open && r.chat?.sessionId).map((r) => r.chat.sessionId));
+    const names = new Map(rows.filter((r) => !r.open && r.item?.sessionId && r.item.title).map((r) => [r.item.sessionId, r.item.title]));
+    for (const r of rows) {
+      const name = r.open && !r.chat?.titleEdited && (!r.chat?.title || r.chat.title === "New chat") && names.get(r.chat?.sessionId);
+      // The chat itself too: the panel names an unnamed chat after the next prompt sent from here.
+      if (name) { r.title = name; r.chat.title = name; }
+    }
+    // Two open chats on one conversation (until __botApplyChatBook makes them one): the one on
+    // screen is listed.
+    const openRow = new Map();
+    for (const r of rows) {
+      const sid = r.open && r.chat?.sessionId;
+      if (sid && (!openRow.has(sid) || r.chat.id === selectedId || r.chat.messagesEl?.classList.contains("hidden") === false)) openRow.set(sid, r);
+    }
+    const out = rows.filter((r) => {
+      if (r.open) return !r.chat?.sessionId || openRow.get(r.chat.sessionId) === r;
+      const id = r.item?.sessionId;
+      if (!id) return true;
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
     });
-    observer.observe(startup, { attributes: true, subtree: true, attributeFilter: ["hidden"] });
+    // The host's time for the conversation (Web/bot/worker.js), the same in every app; this app's
+    // own time only for a chat the host has not reported yet (a new one).
+    const when = (r) => {
+      const sid = r.open ? r.chat?.sessionId : r.item?.sessionId;
+      return (sid && times?.get(sid)) || r.ts || 0;
+    };
+    return out.sort((a, b) => when(b) - when(a));
+  };
+
+  // Use the same ordering and session deduplication as the full panel. Only
+  // the cloud account that owns the local preferences can open them early.
+  const startup = document.getElementById("panel-startup");
+  const firstScope = viewScope();
+  function showFirstView() {
+    const scope = firstScope, prefs = local.rkChatV2;
+    if (!scope || back || openChat || (local[LAST_VIEW]?.scope && local[LAST_VIEW].scope !== scope)) return;
+    const list = document.getElementById("first-list");
+    const menu = document.getElementById("first-menu");
+    const title = document.getElementById("first-title");
+    const messages = document.getElementById("first-messages");
+    const input = document.getElementById("first-draft");
+    const fresh = document.getElementById("first-new");
+    const compose = document.getElementById("first-compose");
+    const newRow = {};
+    const cloud = (items) => Array.isArray(items) ? items.filter((t) => t?.where === "cloud") : [];
+    const tabs = cloud(prefs?.tabs).map((tab) => ({ open: true, chat: { ...tab }, title: tab.title, ts: tab.lastActivityAt }));
+    const past = cloud(prefs?.history).map((item) => ({ open: false, item, title: item.title, ts: item.ts }));
+    const rows = window.__botChatOrder([...tabs, ...past], new Map(Object.entries(local.lizardBotChatTimes || {})), prefs?.activeId);
+    const edits = new Map();
+    let selected = null, current = null;
+    function drawer(open) {
+      if (desk) {
+        document.body.classList.toggle("desk-collapsed", !open);
+        try { localStorage.setItem("lizardBot.deskCollapsed", open ? "" : "1"); } catch (_) {}
+      } else startup.classList.toggle("first-menu-open", open);
+      menu.setAttribute("aria-expanded", String(open));
+    }
+    function select(row, button) {
+      current?.removeAttribute("aria-current");
+      current = button;
+      current?.setAttribute("aria-current", "true");
+      selected = row;
+      title.textContent = row?.title || "New chat";
+      input.disabled = !row.chat && row !== newRow;
+      input.value = edits.get(row.chat || row) ?? row.chat?.draft ?? "";
+      messages.replaceChildren();
+      const saved = savedFor(row?.chat);
+      if (saved) {
+        paintView(messages, saved);
+        performance.mark("bot-saved-view");
+      }
+      if (!desk) drawer(false);
+    }
+    const active = rows.find((r) => r.chat?.id && r.chat.id === prefs?.activeId) || rows.find((r) => r.open);
+    // Same initial page as chat.js, including all open tabs.
+    for (const row of rows.slice(0, tabs.length + 40)) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = row.title || "New chat";
+      button.onclick = () => select(row, button);
+      list.appendChild(button);
+      if (row === active) current = button;
+    }
+    if (active) select(active, current);
+    fresh.disabled = compose.disabled = menu.disabled = false;
+    compose.onclick = fresh.onclick = () => select(newRow, fresh);
+    menu.onclick = () => drawer(!startup.classList.contains("first-menu-open"));
+    document.getElementById("first-chat").onclick = (event) => {
+      if (!desk && !menu.contains(event.target)) drawer(false);
+    };
+    input.oninput = () => { if (selected) edits.set(selected.chat || selected, input.value); };
+    // The panel consumes the selection and changed drafts once, before
+    // attaching to the host. It validates each tab again against live prefs.
+    window.__botView.take = () => scope === viewScope() ? {
+      selected, edits, newRow, scroll: list.scrollTop, menu: startup.classList.contains("first-menu-open"),
+      cursor: document.activeElement === input ? [input.selectionStart, input.selectionEnd] : null,
+    } : null;
+    performance.mark("bot-first-chats");
   }
+  function clearFirstView() {
+    delete window.__botView.take;
+    const chat = document.getElementById("first-chat");
+    chat.onclick = null;
+    if (startup.hidden) {
+      startup.replaceChildren();
+      return;
+    }
+    // An account or workspace changed before the panel was ready. Keep
+    // the empty interface and any retry notice, with no private content.
+    document.getElementById("first-list").replaceChildren();
+    document.getElementById("first-messages").replaceChildren();
+    document.getElementById("first-title").textContent = "";
+    document.getElementById("first-draft").value = "";
+    for (const control of startup.querySelectorAll("textarea, button:not(#panel-startup-retry)")) {
+      control.disabled = true;
+      control.onclick = control.oninput = null;
+    }
+  }
+  showFirstView();
+  const firstObserver = new MutationObserver(() => {
+    if (!startup.hidden) return;
+    firstObserver.disconnect();
+    clearFirstView();
+  });
+  firstObserver.observe(startup, { attributes: true, attributeFilter: ["hidden"] });
   let localMirror = db ? null : local;
   function writeLocal(values, removed) {
     // The app answers a write after the ones before it: all are saved when the page starts again.
@@ -421,8 +542,7 @@
     s.onerror = () => reject(new Error("Could not load " + src));
     document.body.appendChild(s);
   });
-  await load("/bot/sandbox.js");
-  await load("/bot/shim.js");
+  await Promise.all([load("/pwa/setup-script.js"), load("/bot/sandbox.js"), load("/bot/shim.js")]);
 
   // Start rendering local tabs now. Only the cloud connection waits for the
   // workspace check. Keep a short-lived confirmation in this window, never
@@ -442,16 +562,14 @@
     const moved = await window.__botSandbox.pin(bearer(token, signal), local.studioCloud);
     signal.throwIfAborted();
     if (token !== local.studioCloudAuth?.accessToken || binding() !== key) return;
-    if (moved) {
-      document.querySelector("#panel-startup .bot-saved-view")?.remove();
-      await chrome.storage.local.set({ studioCloud: moved, [LAST_VIEW]: null });
-    }
+    if (moved) await chrome.storage.local.set({ studioCloud: moved, [LAST_VIEW]: null });
     if (binding()) await chrome.storage.session.set({ botHome: { key: binding(), at: Date.now() } });
   })().catch((e) => console.warn("[Lizard Bot] workspace check", e));
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && changes.studioCloudAuth && !changes.studioCloudAuth.newValue?.accessToken) {
+    if (area !== "local") return;
+    if (!startup.hidden && firstScope && (changes.studioCloud || changes.studioCloudAuth) && viewScope() !== firstScope) clearFirstView();
+    if (changes.studioCloudAuth && !changes.studioCloudAuth.newValue?.accessToken) {
       chrome.storage.session.remove("botHome").catch(() => {});
-      document.querySelector("#panel-startup .bot-saved-view")?.remove();
       if (local[LAST_VIEW]) chrome.storage.local.remove(LAST_VIEW).catch(() => {});
     }
   });

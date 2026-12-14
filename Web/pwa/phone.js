@@ -532,44 +532,6 @@
   }
   if (!desk) { if (document.readyState === "complete") measure(); else addEventListener("load", measure, { once: true }); }
 
-  // The chat list: newest activity first, open and past chats together (build.sh's hook in
-  // chat.js). A stable sort, so chats with the same time keep the panel's order.
-  // One row per Claude session: a past chat whose session is open in a tab, or listed twice (the
-  // host's list of chats can add one before the open tab has saved its session), shows once.
-  // An open tab still called "New chat" (another app's chat, open here before its name came)
-  // takes the name of the past chat it hides.
-  window.__botChatOrder = (rows) => {
-    const seen = new Set(rows.filter((r) => r.open && r.chat?.sessionId).map((r) => r.chat.sessionId));
-    const names = new Map(rows.filter((r) => !r.open && r.item?.sessionId && r.item.title).map((r) => [r.item.sessionId, r.item.title]));
-    for (const r of rows) {
-      const name = r.open && !r.chat?.titleEdited && (!r.chat?.title || r.chat.title === "New chat") && names.get(r.chat?.sessionId);
-      // The chat itself too: the panel names an unnamed chat after the next prompt sent from here.
-      if (name) { r.title = name; r.chat.title = name; }
-    }
-    // Two open chats on one conversation (until __botApplyChatBook makes them one): the one on
-    // screen is listed.
-    const openRow = new Map();
-    for (const r of rows) {
-      const sid = r.open && r.chat?.sessionId;
-      if (sid && (!openRow.has(sid) || r.chat.messagesEl?.classList.contains("hidden") === false)) openRow.set(sid, r);
-    }
-    const out = rows.filter((r) => {
-      if (r.open) return !r.chat?.sessionId || openRow.get(r.chat.sessionId) === r;
-      const id = r.item?.sessionId;
-      if (!id) return true;
-      if (seen.has(id)) return false;
-      seen.add(id);
-      return true;
-    });
-    // The host's time for the conversation (Web/bot/worker.js), the same in every app; this app's
-    // own time only for a chat the host has not reported yet (a new one).
-    const times = globalThis.__botChatTimes;
-    const when = (r) => {
-      const sid = r.open ? r.chat?.sessionId : r.item?.sessionId;
-      return (sid && times?.get(sid)) || r.ts || 0;
-    };
-    return out.sort((a, b) => when(b) - when(a));
-  };
   // Claude Code calls its default model "Default (recommended)": the button and menu say Default.
   function plainModel() {
     for (const root of document.querySelectorAll("#model-btn, #model-menu")) {

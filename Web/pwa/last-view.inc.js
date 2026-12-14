@@ -1,3 +1,37 @@
+  // Apply local clicks and typing before activate() tells the host which
+  // conversation is in front. Never transfer edits by row number or title.
+  function restoreFirstView() {
+    const first = globalThis.__botView.take?.();
+    if (!first) return;
+    const matches = (a, b) => a?.where === "cloud" && a.id === b.id &&
+      (a.sessionId || "") === (b.sessionId || "") && (!b.harness || a.harness === b.harness);
+    const { selected, edits, cursor, newRow } = first;
+    for (const [tab, draft] of edits) {
+      if (tab === newRow) continue;
+      const chat = chats.get(tab.id);
+      if (!matches(chat, tab)) continue;
+      chat.draft = draft;
+      if (chat.id === activeId) { els.input.value = draft; autosize(); }
+    }
+    // A new draft can be left in the background if the user switched chats.
+    if (selected === newRow || edits.get(newRow)) {
+      createChat({ where: defaultWhere(), cwd: defaultCwd(), draft: edits.get(newRow) }, { activate: selected === newRow });
+    }
+    if (selected?.item) {
+      const item = history.find((h) => matches(h, selected.item));
+      if (item) reopenFromHistory(item);
+    } else if (selected?.chat && matches(chats.get(selected.chat.id), selected.chat)) {
+      if (activeId !== selected.chat.id) setActive(selected.chat.id);
+    }
+    if (cursor && (selected === newRow || selected?.chat?.id === activeId)) {
+      els.input.focus({ preventScroll: true });
+      els.input.setSelectionRange(...cursor);
+    }
+    if (edits.size) savePrefs();
+    if (first.menu) openChatMenu({ focusSearch: false });
+    if (first.scroll) els.chatMenuList.scrollTop = first.scroll;
+  }
+
   // A read-only view of the last open conversation. It lives beside the real
   // message list, so replay, chat sync and tool handlers never consume it.
   const { LAST_VIEW, viewScope, viewKey, savedFor, paintView } = globalThis.__botView;

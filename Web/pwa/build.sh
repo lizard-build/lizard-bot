@@ -26,7 +26,7 @@ cp "$WEB/pwa/panel.html" "$OUT/src/panel/panel.html"
 
 # The chat list on a phone is one list by last activity, newest first, as in the ChatGPT app; the
 # Mac app's lists open tabs first, in tab order. chat.js stays Lizard Studio's: one hook, which
-# phone.js fills (window.__botChatOrder), and __botRenderChats to list again when the host's
+# app.js fills (window.__botChatOrder), and __botRenderChats to list again when the host's
 # times change (Web/bot/worker.js). Fail here when a new chat.js no longer has the line.
 PANEL_JS="$OUT/src/panel/chat.js"
 grep -q '^  function chatMenuEntries() {$' "$PANEL_JS" || { echo "build.sh: chatMenuEntries() not found in chat.js" >&2; exit 1; }
@@ -123,9 +123,12 @@ grep -qF 'if (sb.status !== "running") sb = await waitRunning(sb.id)' "$CLOUD_JS
 
 # app.js already loaded the shared preferences helper.
 STARTUP="$OUT/src/panel/startup.js"
-# Keep the early view until ready() has mounted the real list and draft.
-sedi 's/^    shellReady() {$/    shellReady() { if (screen.querySelector(".bot-saved-view")) return;/' "$STARTUP"
-grep -qF 'if (screen.querySelector(".bot-saved-view")) return;' "$STARTUP"
+# The document already shows the chat list. Keep it until the panel has
+# mounted its own chats, then restore any input before the host connects.
+sedi 's/^    shellReady() {$/    shellReady() { if (screen.querySelector("#first-chat")) return;/' "$STARTUP"
+grep -qF 'if (screen.querySelector("#first-chat")) return;' "$STARTUP"
+sedi 's/^          els.root.inert = false;$/          els.root.inert = false; restoreFirstView();/' "$PANEL_JS"
+grep -qF 'els.root.inert = false; restoreFirstView();' "$PANEL_JS"
 sedi 's/"activity.js", "..\/prefs-sync.js", "cloud-panel.js"/"activity.js", "cloud-panel.js"/' "$STARTUP"
 grep -qF '"activity.js", "cloud-panel.js"' "$STARTUP"
 

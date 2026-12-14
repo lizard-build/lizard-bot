@@ -320,50 +320,11 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   color: var(--text-secondary);
 }
 
-/* ---- starting and signing in ------------------------------------------------------------
-   As the ChatGPT app: the app starts on its mark alone (the words only when it is slow), and a
-   screen that wants the user (sign in, a size, an error, a paused sandbox) takes the whole
-   screen, its button a pill at the bottom. Connecting and setting up stay in the chat. */
-.lizard-phone .panel-startup { background: #000; gap: 16px; }
-/* Every layout starts on the mark and a spinner, no words. The words and Retry come only when it
-   is slow or failed; until then the message stays for screen readers alone. */
-.panel-startup .panel-startup-title { display: none; }
-.panel-startup:not(:has(#panel-startup-retry:not([hidden]))) #panel-startup-message {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-.panel-startup:has(#panel-startup-retry:not([hidden])) .panel-startup-spinner { display: none; }
-.phone-mark {
-  /* lizard-client's mark (FullScreenLoader), held still: the spinner under it moves. */
-  width: 40px;
-  height: 40px;
-  background: #10b981;
-  -webkit-mask: url("/icons/lizard.svg") center / contain no-repeat;
-  mask: url("/icons/lizard.svg") center / contain no-repeat;
-}
-/* lizard-client's spinner: a faint ring with a lighter arc. */
-.panel-startup-spinner {
-  box-sizing: border-box;
-  width: 20px;
-  height: 20px;
-  margin-top: 8px; /* + the screen's 12 px gap */
-  border: 2px solid rgba(255, 255, 255, 0.1);
-  border-top-color: rgba(255, 255, 255, 0.6);
-  border-radius: 50%;
-  animation: startup-spin 0.8s linear infinite;
-}
-.lizard-phone .panel-startup-spinner { margin-top: 20px; } /* the phone's screen has no gap */
-@keyframes startup-spin { to { transform: rotate(360deg); } }
+/* Keep connection progress in the chat. Sign-in and choices use the full screen. */
 @keyframes logo-pulse {
   0%, 100% { opacity: 0.7; transform: scale(1.08); }
   50% { opacity: 0.3; transform: scale(1); }
 }
-@media (prefers-reduced-motion: reduce) { .panel-startup-spinner { animation-duration: 2.4s; } }
-.lizard-phone .panel-startup { gap: 0; padding: 0; }
 .lizard-phone .chat-shell:has(.cloud-gate:not(.hidden) .cloud-ob-actions .cloud-btn) .chat-subbar,
 .lizard-phone .chat-shell:has(.cloud-gate:not(.hidden) .cloud-ob-actions .cloud-btn) .composer { display: none; }
 .lizard-phone .cloud-gate,
@@ -1534,13 +1495,3 @@ body.lizard-desk.desk-collapsed .phone-status { --desk-side: 0px; }
 .bot-saved-view > .msg { flex-shrink: 0; }
 body.lizard-desk .phone-status { right: 16px; left: auto; transform: none; }
 .phone-status[hidden]::before { animation: none; }
-
-/* Before panel.css loads, keep the saved exchange in the chat column. */
-.panel-startup:has(> .bot-saved-view) { background: #212121; }
-.panel-startup:has(> .bot-saved-view) :is(.phone-mark, .panel-startup-spinner) { display: none; }
-.panel-startup > .bot-saved-view { background: inherit; text-align: left; color: #eee; font: 14px/1.65 system-ui, sans-serif; }
-.panel-startup > .bot-saved-view .msg-user { display: flex; justify-content: flex-end; }
-.panel-startup > .bot-saved-view .bubble { padding: 8px 16px; background: #303030; border-radius: 20px; max-width: 75%; }
-.lizard-desk .panel-startup > .bot-saved-view { top: 52px; bottom: 110px; left: 260px; }
-.lizard-desk.desk-collapsed .panel-startup > .bot-saved-view { left: 0; }
-.lizard-phone .panel-startup > .bot-saved-view { font-size: 17px; }

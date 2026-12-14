@@ -43,10 +43,17 @@ const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/cs
 // from a blob, say). Only the local host's port is added for the bridge's WebSocket.
 const CSP = readFileSync(join(ROOT, "Web/pwa/Caddyfile"), "utf8").match(/Content-Security-Policy "([^"]+)"/)[1]
   .replace("connect-src 'self'", "connect-src 'self' ws://127.0.0.1:* http://127.0.0.1:*");
-const server = createServer((req, res) => {
+// Delay the first visit in two stages, independently of CPU and HTTP speed.
+const staged = scenario === "startup" && !flag("--origin");
+let releaseApp, releasePanel;
+const appGate = new Promise((r) => { releaseApp = r; });
+const panelGate = new Promise((r) => { releasePanel = r; });
+const server = createServer(async (req, res) => {
   const u = new URL(req.url, "http://x");
   if (u.pathname === "/") { res.writeHead(302, { Location: "/src/panel/panel.html" }); res.end(); return; }
   if (u.pathname === "/callback") { res.writeHead(302, { Location: "/src/panel/panel.html?signin=1&" + u.searchParams }); res.end(); return; }
+  if (staged && u.pathname === "/pwa/app.js") await appGate;
+  if (staged && (u.pathname === "/bot/shim.js" || u.pathname.endsWith(".css"))) await panelGate;
   const file = join(SITE, decodeURIComponent(u.pathname));
   if (!file.startsWith(SITE) || !existsSync(file) || statSync(file).isDirectory()) { res.writeHead(404); res.end(); return; }
   res.writeHead(200, { "Content-Type": TYPES[extname(file)] || "application/octet-stream", "Cache-Control": "no-cache",
@@ -104,6 +111,18 @@ const pageScript = `
   if (${scenario === "startup"}) {
     window.__botTestSeed.rkChatV2 = { activeId: "saved", tabs: [{ id: "saved", where: "cloud", harness: "claude",
       sessionId: "0b7e3c1a-past", cwd: ${JSON.stringify(join(work, "demo-app"))}, title: "Old chat from the Mac", draft: "draft" }] };
+  }
+  if (${staged}) {
+    const prefs = window.__botTestSeed.rkChatV2;
+    const scope = JSON.stringify(["u1", "w1", "p1"]);
+    window.__botTestSeed.lizardBotLastView = {
+      scope, key: JSON.stringify([scope, "claude", prefs.tabs[0].sessionId]), at: Date.now(),
+      items: [{ user: true, text: "What did we decide last time?" }, { user: false, text: "We agreed to test the new sidebar on desktop and mobile." }],
+    };
+    prefs.activeId = "other";
+    prefs.tabs.push({ id: "other", where: "cloud", harness: "claude", title: "Another chat", draft: "other draft" });
+    prefs.history = [{ id: "past", where: "cloud", title: "Fix <img> sizes", sessionId: "past-older" },
+      { id: "duplicate", where: "cloud", title: "Duplicate", sessionId: "0b7e3c1a-past" }];
   }
   // Opened from the Home Screen (phone, chat); signin is Safari, with the hint to install.
   ${signedIn ? `Object.defineProperty(navigator, "standalone", { get: () => true });` : ""}
@@ -205,7 +224,7 @@ await new Promise((r) => (ws.onopen = r));
 await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Log.enable");
 // An iPhone 15/16 Pro with the app's opaque status bar: the page starts under it (852 - 54 pt).
 // "desktop": a computer's browser window, with a mouse and no notch.
-const DESK = scenario === "desktop" || scenario === "startup";
+const DESK = scenario === "desktop" || (scenario === "startup" && Number(flag("--width", 1440)) >= 900);
 const W = Number(flag("--width", DESK ? 1440 : 390)), H = Number(flag("--height", DESK ? 900 : 844));
 if (DESK) {
   await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
@@ -385,6 +404,36 @@ const scenarios = {
     const local = "window.__botNative.storage.local";
     const cached = local + ".lizardBotLastView";
     const pane = 'document.querySelector(".bot-saved-view")';
+    if (staged) {
+      await step("paint the chat interface before any scripts or stylesheets arrive", async () => {
+        try {
+          await waitFor('document.getElementById("first-draft")?.offsetHeight && performance.getEntriesByName("first-contentful-paint").length', 5000);
+          if (await evaluate(`!!window.__botNative || !!document.querySelector(".phone-mark, .panel-startup-spinner") ||
+              !!document.querySelector("#first-side").offsetWidth !== ${DESK}`)) throw Error("Unexpected startup screen");
+          await screenshot("first-frame");
+        } finally { releaseApp(); }
+      });
+      await step("select a local chat and edit its draft while the panel scripts are stalled", async () => {
+        try {
+          await waitFor('document.querySelectorAll("#first-list button").length === 3');
+          if (await evaluate('!!window.RKPanelStartup || !!document.querySelector("#first-list img") || !!window.__lizardCalls.length')) throw Error("Panel or API ran before the local list");
+          await tap(DESK ? 'document.getElementById("first-new")' : 'document.getElementById("first-compose")');
+          await evaluate('document.getElementById("first-draft").focus()');
+          await type("unsent new chat");
+          if (!DESK) await tap('document.getElementById("first-menu")');
+          await waitFor('document.getElementById("first-list").offsetWidth > 0');
+          await screenshot("local-list");
+          await evaluate('[...document.querySelectorAll("#first-list button")].find(b => b.textContent === "Old chat from the Mac").click()');
+          await waitFor('document.getElementById("first-draft").value === "draft" && document.getElementById("first-messages").innerText.includes("new sidebar")');
+          await evaluate('document.getElementById("first-draft").focus()');
+          await type(" + early");
+          await screenshot("local-chat");
+        } finally { releasePanel(); }
+        await waitFor(opened);
+        await waitFor(`${local}.rkChatV2.tabs.some(t => t.draft === "unsent new chat")`);
+        if (await evaluate('document.getElementById("composer-input").value !== "draft + early" || !!document.querySelector("#first-draft, #first-list")')) throw Error("Initial draft or tab lost");
+      });
+    }
     await step("save only the last view and send the foreground id", async () => {
       await waitFor(opened, 20000);
       await waitFor(`${cached}?.items.some(m => m.text.includes("Old chat from the Mac"))`, 15000);

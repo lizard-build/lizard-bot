@@ -1,46 +1,21 @@
 "use strict";
-// On a computer (lizard-desk), above "New chat": what Claude made in the Lizard Bot workspace.
-//   Routines  the schedules of its sandboxes (lizard sandbox create --every/--cron/--daily-at
-//             --prompt, in the Lizard Bot project): name or prompt, when it runs, how it last did.
-//   Apps      the apps of every project in the workspace (one project per app): a click opens it.
-// Read from Lizard (GET /api/sandbox-schedules?projectId=, /api/projects/:id/services) when the
-// page starts, every 2 minutes, and when the window comes back. Hidden while both are empty.
+// Desktop workspace shortcuts. Only an expanded section asks Lizard for
+// its data. The chat list and the initial connection need no extra requests.
 (function () {
   if (!document.body.classList.contains("lizard-desk")) return;
-  const MAX = 5;
-  const CLOCK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>';
-  const APP = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M3.5 9h17"/><circle cx="6.6" cy="6.8" r=".4" fill="currentColor"/><circle cx="8.8" cy="6.8" r=".4" fill="currentColor"/></svg>';
-  let data = { routines: [], apps: [] }, loading = false;
-
-  const api = (...a) => globalThis.StudioCloud?._test?.api(...a);
-  const state = () => globalThis.StudioCloud?._test?.state || {};
-  const list = (v, k) => (Array.isArray(v) ? v : v?.[k] || []);
-
-  async function load() {
-    const st = state();
-    if (loading || !st.workspaceId || !globalThis.StudioCloud) return;
-    loading = true;
-    try {
-      const projects = list(await api("GET", "/api/projects"), "projects").filter((p) => (p.workspaceId || p.workspace_id) === st.workspaceId);
-      const routines = [], apps = [];
-      await Promise.all(projects.map(async (p) => {
-        const [sched, svc] = await Promise.all([
-          api("GET", `/api/sandbox-schedules?projectId=${encodeURIComponent(p.id)}`).catch(() => null),
-          api("GET", `/api/projects/${encodeURIComponent(p.id)}/services`).catch(() => null),
-        ]);
-        for (const s of list(sched, "schedules")) routines.push({ ...s, project: p });
-        for (const a of list(svc, "apps")) apps.push({ ...a, project: p });
-      }));
-      routines.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
-      apps.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
-      data = { routines, apps, ws: st.workspaceSlug };
-      render();
-    } catch (e) {
-      console.warn("[Lizard Bot] routines and apps", e);
-    } finally {
-      loading = false;
-    }
-  }
+  const local = globalThis.__botNative.storage.local;
+  const scope = () => {
+    const st = local.studioCloud;
+    return local.studioCloudAuth?.accessToken && st?.user?.id && st.workspaceId
+      ? JSON.stringify([st.user.id, st.workspaceId]) : null;
+  };
+  const list = (v, key) => Array.isArray(v) ? v : Array.isArray(v?.[key]) ? v[key] : [];
+  const api = (path) => globalThis.StudioCloud._test.api("GET", path, undefined, { timeoutMs: 15000 });
+  let active = null, request = 0, refreshing = false;
+  const panel = document.createElement("div");
+  panel.id = "desk-tool-list";
+  panel.className = "desk-list";
+  panel.hidden = true;
 
   // "every 1h"; a daily or weekday cron as "daily 9:00" / "weekdays 9:00"; any other cron as is.
   function when(s) {
@@ -51,68 +26,143 @@
   }
   const routineStatus = (s) => !s.enabled ? "off" : s.running ? "running" : s.lastStatus === "failed" || s.consecutiveFailures > 0 ? "failed" : s.lastRunAt ? "ok" : "waiting";
   const appStatus = (a) => (a.status === "running" || a.status === "active" || a.status === "online" ? "ok" : a.status === "paused" || a.status === "sleeping" ? "off" : a.status === "failed" || a.status === "crashed" ? "failed" : "waiting");
-  const dash = (p) => `https://lizard.build/${p.workspaceSlug || data.ws || ""}/${p.slug || ""}`;
-  const open = (url) => window.open(url, "_blank", "noopener");
-
-  function row(icon, title, sub, status, url, tip) {
+  const home = (slug) => slug ? "https://lizard.build/" + encodeURIComponent(slug) : "https://lizard.build";
+  function link(title, url, cls) {
     const b = document.createElement("button");
     b.type = "button";
-    b.className = "desk-nav-item desk-list-item";
-    b.title = tip || title;
-    b.innerHTML = icon + '<span class="desk-list-title"></span><span class="desk-list-sub"></span><span class="desk-list-dot"></span>';
-    b.querySelector(".desk-list-title").textContent = title;
-    b.querySelector(".desk-list-sub").textContent = sub;
-    b.querySelector(".desk-list-dot").dataset.status = status;
-    b.addEventListener("click", () => open(url));
+    b.className = cls;
+    b.textContent = title;
+    b.onclick = () => window.open(url, "_blank", "noopener");
     return b;
   }
 
-  function group(label, items, more) {
-    const g = document.createElement("div");
-    g.className = "desk-list";
-    const h = document.createElement("div");
-    h.className = "desk-list-label";
-    h.textContent = label;
-    g.appendChild(h);
-    for (const it of items.slice(0, MAX)) g.appendChild(it);
-    if (items.length > MAX) {
-      const m = document.createElement("button");
-      m.type = "button";
-      m.className = "desk-list-more";
-      m.textContent = `All ${items.length} in Lizard`;
-      m.addEventListener("click", () => open(more));
-      g.appendChild(m);
+  function row(item, routine, workspace) {
+    const project = item.project;
+    const dashboard = home(project.workspaceSlug || workspace) + "/" + encodeURIComponent(project.slug || "");
+    const title = routine
+      ? item.name || String(item.prompt || item.command || "Routine").replace(/\s+/g, " ").slice(0, 60)
+      : item.name || project.name || "App";
+    const sub = routine ? when(item) : project.name !== title ? project.name : "";
+    const url = !routine && item.domain ? `https://${item.domain}` : dashboard;
+    const b = link("", url, "desk-list-item");
+    b.title = routine
+      ? [item.prompt || item.command || title, sub, item.timezone, item.lastStatus].filter(Boolean).join("\n")
+      : [item.domain || title, item.status].filter(Boolean).join(" · ");
+    const status = routine ? routineStatus(item) : appStatus(item);
+    const dot = document.createElement("span");
+    dot.className = "desk-list-dot";
+    dot.dataset.status = status;
+    dot.title = status;
+    b.appendChild(dot);
+    for (const [label, value] of [["title", title], ["sub", sub]]) {
+      const el = document.createElement("span");
+      el.className = "desk-list-" + label;
+      el.textContent = value || "";
+      b.appendChild(el);
     }
-    return g;
+    return b;
   }
 
-  function render() {
+  function note(text, retry = false) {
+    const message = document.createElement("div");
+    message.className = "desk-list-note";
+    message.setAttribute("role", "status");
+    message.textContent = text;
+    if (retry) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = "Retry";
+      button.onclick = () => load();
+      message.appendChild(button);
+    }
+    panel.appendChild(message);
+  }
+
+  function close() {
+    ++request;
+    refreshing = false;
+    active?.setAttribute("aria-expanded", "false");
+    active = null;
+    panel.hidden = true;
+    panel.replaceChildren();
+  }
+
+  async function load(quiet = false) {
+    if (!active || refreshing) return;
+    const id = ++request, owner = scope(), section = active.dataset.deskTool;
+    const routine = section === "routines";
+    const current = () => id === request && owner === scope();
+    refreshing = true;
+    if (!quiet) { panel.replaceChildren(); note("Loading…"); }
+    try {
+      await globalThis.StudioCloud.ready;
+      if (!current()) return;
+      const st = local.studioCloud;
+      if (!owner) throw new Error("No workspace");
+      const projects = list(await api("/api/projects"), "projects")
+        .filter((p) => (p.workspaceId || p.workspace_id) === st.workspaceId);
+      if (!current()) return;
+      const results = await Promise.allSettled(projects.map(async (project) => {
+        const encoded = encodeURIComponent(project.id);
+        const path = routine ? `/api/sandbox-schedules?projectId=${encoded}` : `/api/projects/${encoded}/services`;
+        return list(await api(path), routine ? "schedules" : "apps").map((item) => ({ ...item, project }));
+      }));
+      if (!current()) return;
+      const entries = results.flatMap((result) => result.value || []);
+      entries.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+      const previous = panel.scrollTop;
+      panel.replaceChildren(...entries.map((item) => row(item, routine, st.workspaceSlug)));
+      if (results.some((r) => r.status === "rejected")) {
+        note(`Couldn’t load ${entries.length ? "all " : ""}${section}.`, true);
+      } else if (!entries.length) note(`No ${section} yet.`);
+      if (st.workspaceSlug) panel.appendChild(link("Open workspace", home(st.workspaceSlug), "desk-list-more"));
+      panel.scrollTop = previous;
+    } catch (_) {
+      if (current()) { panel.replaceChildren(); note(`Couldn’t load ${section}.`, true); }
+    } finally {
+      if (id === request) refreshing = false;
+    }
+  }
+
+  function toggle(button) {
+    const wasOpen = active === button;
+    close();
+    if (wasOpen) return;
+    if (button.dataset.deskTool === "files") {
+      globalThis.__botSearch.view("/workspace", true, "");
+      return;
+    }
+    active = button;
+    active.setAttribute("aria-expanded", "true");
+    active.after(panel);
+    panel.hidden = false;
+    load();
+  }
+
+  function mount(pending) {
     const nav = document.querySelector(".desk-nav");
     if (!nav) return;
-    nav.querySelector(".desk-lists")?.remove();
-    if (!data.routines.length && !data.apps.length) return;
-    const box = document.createElement("div");
-    box.className = "desk-lists";
-    const home = `https://lizard.build/${data.ws || ""}`;
-    if (data.routines.length) {
-      box.appendChild(group("Routines", data.routines.map((s) => row(CLOCK,
-        s.name || String(s.prompt || s.command || "Routine").replace(/\s+/g, " ").slice(0, 60), when(s), routineStatus(s), dash(s.project),
-        [s.prompt || s.command, when(s) + (s.timezone && s.cron ? ` (${s.timezone})` : ""), s.lastRunAt ? `last run ${new Date(s.lastRunAt).toLocaleString()}: ${s.lastStatus || ""}` : "not run yet"].filter(Boolean).join("\n"))), home));
+    for (const button of document.querySelectorAll("#first-side [data-desk-tool]")) {
+      button.removeAttribute("aria-busy");
+      button.disabled = false;
+      button.className = "desk-nav-item";
+      if (button.dataset.deskTool !== "files") {
+        button.setAttribute("aria-controls", panel.id);
+        button.setAttribute("aria-expanded", "false");
+      }
+      button.onclick = () => toggle(button);
+      nav.appendChild(button);
     }
-    if (data.apps.length) {
-      box.appendChild(group("Apps", data.apps.map((a) => row(APP, a.name, a.project?.name && a.project.name !== a.name ? a.project.name : "", appStatus(a),
-        a.domain ? `https://${a.domain}` : dash(a.project), [a.domain, a.status].filter(Boolean).join(" · "))), home));
-    }
-    nav.prepend(box);
+    nav.appendChild(panel);
+    if (pending && nav.contains(pending)) toggle(pending);
   }
 
-  // The nav comes once chat.js built the list (phone.js's deskNav): draw into it then.
-  new MutationObserver(() => { const nav = document.querySelector(".desk-nav"); if (nav && !nav.querySelector(".desk-lists") && (data.routines.length || data.apps.length)) render(); })
-    .observe(document.body, { childList: true, subtree: true });
-  // After cloud.js has its state (the workspace), then on a timer and when the window is back.
-  const start = () => { load(); setInterval(load, 120000); };
-  let tries = 0;
-  const wait = setInterval(() => { if (state().workspaceId || ++tries > 60) { clearInterval(wait); start(); } }, 1000);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
-  window.__botDeskLists = { load, get data() { return data; } };
+  let owner = scope();
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || (!changes.studioCloud && !changes.studioCloudAuth)) return;
+    if (scope() !== owner) { owner = scope(); close(); }
+  });
+  setInterval(() => { if (!document.hidden) load(true); }, 120000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) load(true); });
+  window.__botDeskLists = { mount };
 })();

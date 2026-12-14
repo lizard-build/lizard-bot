@@ -2,6 +2,7 @@
   // conversation is in front. Never transfer edits by row number or title.
   function restoreFirstView() {
     const first = globalThis.__botView.take?.();
+    globalThis.__botDeskLists?.mount(first?.tool);
     if (!first) return;
     const matches = (a, b) => a?.where === "cloud" && a.id === b.id &&
       (a.sessionId || "") === (b.sessionId || "") && (!b.harness || a.harness === b.harness);

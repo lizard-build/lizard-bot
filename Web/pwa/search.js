@@ -350,7 +350,7 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
     viewer._stack = [...(viewer._stack && !viewer.hidden ? viewer._stack : []), { path, dir, q }];
     viewer.hidden = false;
     const name = path.split("/").pop() || path;
-    viewer.querySelector(".phone-viewer-title b").textContent = name;
+    viewer.querySelector(".phone-viewer-title b").textContent = path === ROOT ? "Files" : name;
     viewer.querySelector(".phone-viewer-title span").textContent = path.startsWith(ROOT) ? path.slice(ROOT.length + 1, -name.length - 1) || "workspace" : path;
     releasePreview();
     const actions = viewer.querySelector(".phone-viewer-actions");
@@ -359,8 +359,11 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
     body.className = "phone-viewer-body loading";
     body.scrollTo(0, 0);
     let out;
-    try { out = await run(VIEW, [path], 30); }
-    catch (e) {
+    try {
+      if (path === ROOT) await globalThis.StudioCloud.ready;
+      if (token.signal.aborted) return;
+      out = await run(VIEW, [path], 30);
+    } catch (e) {
       if (token.signal.aborted) return;
       body.className = "phone-viewer-body note";
       body.textContent = e?.message || String(e);
@@ -376,6 +379,7 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
     if (head[0] === "dir") {
       body.classList.add("list");
       for (const entry of rest.split("\n").filter(Boolean)) {
+        if (path === ROOT && entry === ".lizard-bot/") continue;
         const isDir = entry.endsWith("/");
         const file = entry.replace(/\/$/, "");
         const child = path.replace(/\/$/, "") + "/" + file;

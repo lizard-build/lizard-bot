@@ -38,6 +38,8 @@
       #first-side strong { display: flex; gap: 10px; align-items: center; padding: 0 10px; height: 62px; font-size: 17px; }
       #first-side strong::before { content: ""; width: 18px; height: 20px; background: #10b981; mask: url(/icons/lizard.svg) center/contain no-repeat; }
       #panel-startup svg { width: 18px; height: 18px; vertical-align: middle; }
+      #first-side [data-desk-tool] { display: flex; align-items: center; gap: 10px; flex: none; }
+      #first-side [data-desk-tool][aria-busy] { background: #303030; }
       #first-new svg { margin-right: 10px; }
       #first-side small { display: block; margin: 18px 10px 6px; color: #969ca5; font-size: 13px; }
       #first-list { flex: 1; overflow: auto; }
@@ -69,7 +71,7 @@
         body:not(.lizard-desk) #first-chat { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
         body:not(.lizard-desk) #first-chat header { height: calc(env(safe-area-inset-top) + 56px); padding: env(safe-area-inset-top) 14px 0; }
         body:not(.lizard-desk) #first-draft { height: 96px; width: calc(100% - 20px); background: #1c1c1e; }
-        body:not(.lizard-desk) #first-side { display: none; }
+        body:not(.lizard-desk) #first-side, body:not(.lizard-desk) #first-side [data-desk-tool] { display: none; }
         body:not(.lizard-desk) #panel-startup :is(#first-menu, #first-compose) {
           display: grid; place-items: center; flex: 0 0 40px; height: 40px; padding: 0; background: #1c1c1e; border-radius: 50%;
         }
@@ -115,6 +117,9 @@
       <aside id="first-side">
         <strong>Lizard Bot</strong>
         <button id="first-new" type="button" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/><path d="M17.6 3.4a2 2 0 0 1 2.9 2.9L12 14.8l-3.8.9.9-3.8z"/></svg>New chat</button>
+        <button type="button" data-desk-tool="files" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>Files</span></button>
+        <button type="button" data-desk-tool="routines" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span>Routines</span></button>
+        <button type="button" data-desk-tool="apps" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M3.5 9h17"/><circle cx="6.6" cy="6.8" r=".4" fill="currentColor"/><circle cx="8.8" cy="6.8" r=".4" fill="currentColor"/></svg><span>Apps</span></button>
         <small>Chats</small>
         <nav id="first-list" aria-label="Chats"></nav>
       </aside>

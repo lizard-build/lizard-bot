@@ -152,6 +152,7 @@ const pageScript = `
       const cmd = JSON.parse(opts?.body || "{}").cmd || [];
       if (cmd[3] === "search" && /-iname/.test(cmd[2])) return json({ exitCode: 0, stdout: "name\\tf\\t/workspace/demo-app/phone-plan.md\\nchat\\tf\\t/root/.claude/projects/-workspace-demo-app/0b7e3c1a-past.jsonl\\n" });
       if (cmd[3] === "search" && / rg /.test(cmd[2])) return json({ exitCode: 0, stdout: "text\\tf\\t/workspace/demo-app/notes.txt\\n" });
+      if (cmd[3] === "search" && cmd[4] === "/workspace") return json({ exitCode: 0, stdout: "dir\\n.lizard-bot/\\ndemo-app/\\n" });
       if (cmd[3] === "search" && cmd[4] === "/workspace/demo-app") return json({ exitCode: 0, stdout: "dir\\nplan.md\\nreport.pdf\\n" });
       if (cmd[3] === "search" && cmd[4] === "/workspace/demo-app/plan.md") return json({ exitCode: 0, stdout: "file\\t${plan.length}\\ttext/markdown\\n" + ${JSON.stringify(plan.toString())} });
       if (cmd[3] === "search" && cmd[4] === "/workspace/demo-app/report.pdf") {
@@ -410,6 +411,8 @@ const scenarios = {
           await waitFor('document.getElementById("first-draft")?.offsetHeight && performance.getEntriesByName("first-contentful-paint").length', 5000);
           if (await evaluate(`!!window.__botNative || !!document.querySelector(".phone-mark, .panel-startup-spinner") ||
               !!document.querySelector("#first-side").offsetWidth !== ${DESK}`)) throw Error("Unexpected startup screen");
+          const tools = await evaluate('[...document.querySelectorAll("#first-side [data-desk-tool]")].filter(b => b.offsetWidth).map(b => b.textContent).join("/")');
+          if (tools !== (DESK ? "Files/Routines/Apps" : "")) throw Error("Initial tools " + tools);
           await screenshot("first-frame");
         } finally { releaseApp(); }
       });
@@ -428,10 +431,32 @@ const scenarios = {
           await evaluate('document.getElementById("first-draft").focus()');
           await type(" + early");
           await screenshot("local-chat");
+          if (DESK) await tap('document.querySelector("#first-side [data-desk-tool=files]")');
         } finally { releasePanel(); }
         await waitFor(opened);
         await waitFor(`${local}.rkChatV2.tabs.some(t => t.draft === "unsent new chat")`);
         if (await evaluate('document.getElementById("composer-input").value !== "draft + early" || !!document.querySelector("#first-draft, #first-list")')) throw Error("Initial draft or tab lost");
+      });
+    }
+    if (staged && DESK) {
+      await step("Files opens the workspace from an early click and navigates folders", async () => {
+        await waitFor('document.querySelector(".phone-viewer-body")?.innerText.includes("demo-app")');
+        if (await evaluate('document.querySelector(".phone-viewer-body").innerText.includes(".lizard-bot")')) throw Error("Internal files in workspace");
+        await tap('document.querySelector(".phone-viewer-body .phone-search-row")');
+        await waitFor('document.querySelector(".phone-viewer-body").innerText.includes("report.pdf")');
+        await tap('document.querySelector(".phone-viewer-back")');
+        await waitFor('document.querySelector(".phone-viewer-title b").textContent === "Files"');
+        await tap('document.querySelector(".phone-viewer-back")');
+        await screenshot("sidebar");
+      });
+      await step("empty Routines and Apps remain available", async () => {
+        for (const key of ["routines", "apps"]) {
+          const button = `document.querySelector(".desk-nav [data-desk-tool=${key}]")`;
+          await tap(button);
+          await waitFor(`document.getElementById("desk-tool-list").innerText.includes("No ${key} yet.")`);
+          await tap(button);
+          if (!await evaluate(`${button}.getAttribute("aria-expanded") === "false"`)) throw Error("Did not collapse " + key);
+        }
       });
     }
     await step("save only the last view and send the foreground id", async () => {
@@ -529,7 +554,7 @@ const scenarios = {
           mid: Math.round((box.left + box.right) / 2 - (menu.right + innerWidth) / 2), bubbleRight: Math.round(box.right - bubble.right),
           replyLeft: Math.round(reply.left - box.left), bubbleW: Math.round(bubble.width) };
       })()`);
-      if (m.groups || m.nav !== "New chat" || m.phone || m.menu < 200 || m.box > 800 || Math.abs(m.mid) > 2 || m.bubbleRight > 2 || Math.abs(m.replyLeft) > 2 || m.bubbleW > 400) throw new Error(JSON.stringify(m));
+      if (m.groups || m.nav !== "New chat/Files/Routines/Apps" || m.phone || m.menu < 200 || m.box > 800 || Math.abs(m.mid) > 2 || m.bubbleRight > 2 || Math.abs(m.replyLeft) > 2 || m.bubbleW > 400) throw new Error(JSON.stringify(m));
       return JSON.stringify(m);
     });
     await step("a cloud that stops answering keeps the chats on screen, and comes back", async () => {

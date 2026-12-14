@@ -59,8 +59,6 @@ export default {
       return "off";
     });
   },
-  // The list's top: search left of close, then the Lizard Bot workspace's routines and apps
-  // (only that workspace's), then New chat.
   async desklists({ step, evaluate, waitFor, screenshot, sleep }) {
     await step("search sits left of the close button", async () => {
       await waitFor(`document.getElementById("panel-startup")?.hidden && !!document.querySelector(".chat-menu-head .desk-search")`, 20000);
@@ -71,15 +69,61 @@ export default {
       await evaluate(`document.querySelector(".phone-search-close").click()`);
       return order.join(" ");
     });
-    await step("routines and apps above New chat", async () => {
-      await waitFor(`document.querySelectorAll(".desk-list-item").length === 2`, 20000);
-      await sleep(300);
-      await screenshot("desk-lists");
-      const nav = await evaluate(`[...document.querySelectorAll(".desk-nav .desk-list-label, .desk-nav .desk-list-title, .desk-nav > .desk-nav-item span")].map((e) => e.textContent).join("|")`);
-      if (nav !== "Routines|Morning digest|Apps|todo-app|New chat") throw new Error(nav);
-      const sub = await evaluate(`[...document.querySelectorAll(".desk-list-sub")].map((e) => e.textContent).join("|")`);
-      if (!sub.startsWith("daily 9:00")) throw new Error(sub);
-      return nav + " / " + sub;
+    const click = (key) => evaluate(`document.querySelector('.desk-nav [data-desk-tool="${key}"]').click()`);
+    const destination = () => evaluate(`(() => {
+      const original = window.open;
+      try {
+        let url = "";
+        window.open = (target) => { url = target; };
+        document.querySelector(".desk-list-item").click();
+        return url;
+      } finally { window.open = original; }
+    })()`);
+    await step("workspace buttons are visible before either list loads", async () => {
+      const items = await evaluate('[...document.querySelectorAll(".desk-nav > button")].filter(b => b.offsetWidth).map(b => b.textContent).join("|")');
+      if (items !== "New chat|Files|Routines|Apps") throw Error(items);
+      if (await evaluate('window.__lizardCalls.some(c => c.includes("sandbox-schedules") || c.endsWith("/services"))')) throw Error("Loaded inactive sections");
+      await screenshot("desk-buttons");
+    });
+    await step("Routines shows the schedule for this workspace", async () => {
+      await click("routines");
+      await waitFor('document.querySelector(".desk-list-title")?.textContent === "Morning digest"');
+      if (await evaluate('document.querySelector(".desk-list-sub").textContent !== "daily 9:00"')) throw Error("Missing schedule");
+      if (await destination() !== "https://lizard.build/lizard-bot/lizard-bot") throw Error("Wrong project");
+      await screenshot("desk-routines");
+    });
+    await step("Apps switches sections, skips other workspaces and collapses", async () => {
+      await click("apps");
+      await waitFor('document.querySelector(".desk-list-title")?.textContent === "todo-app"');
+      if (await evaluate('document.querySelectorAll(".desk-list-item").length !== 1 || window.__lizardCalls.some(c => c.endsWith("/p9/services"))')) throw Error("Other workspace");
+      if (await destination() !== "https://todo-app-x1.onlizard.com") throw Error("Wrong app");
+      await screenshot("desk-apps");
+      await click("apps");
+      await waitFor('document.getElementById("desk-tool-list").hidden');
+    });
+    await step("network errors offer retry, and late results cannot replace a different section", async () => {
+      await evaluate(`(() => {
+        const original = window.fetch;
+        let attempts = 0;
+        window.fetch = async (url, ...args) => {
+          if (String(url).endsWith("/p2/services")) {
+            if (++attempts === 1) throw Error("Test offline");
+            if (attempts === 2) await new Promise(r => { window.resumeApps = r; });
+          }
+          return original(url, ...args);
+        };
+      })()`);
+      await click("apps");
+      await waitFor('!!document.querySelector(".desk-list-note button")');
+      await evaluate('document.querySelector(".desk-list-note button").click()');
+      await waitFor("!!window.resumeApps");
+      await click("routines");
+      await waitFor('document.querySelector(".desk-list-title")?.textContent === "Morning digest"');
+      await evaluate("window.resumeApps()");
+      await sleep(100);
+      if (await evaluate('document.querySelector(".desk-list-title").textContent !== "Morning digest"')) throw Error("Stale list");
+      await click("apps");
+      await waitFor('document.querySelector(".desk-list-title")?.textContent === "todo-app"');
     });
   },
   // A sandbox from another image moves to desktop-camoufox once no chat runs: deleted, and the

@@ -212,7 +212,18 @@
     const past = cloud(prefs?.history).map((item) => ({ open: false, item, title: item.title, ts: item.ts }));
     const rows = window.__botChatOrder([...tabs, ...past], new Map(Object.entries(local.lizardBotChatTimes || {})), prefs?.activeId);
     const edits = new Map();
-    let selected = null, current = null;
+    let selected = null, current = null, tool = null;
+    // The same buttons move into the full sidebar. Remember an early click
+    // only until this user selects another section or chat.
+    function chooseTool(button) {
+      tool?.removeAttribute("aria-busy");
+      tool = button;
+      tool?.setAttribute("aria-busy", "true");
+    }
+    if (desk) for (const button of startup.querySelectorAll("[data-desk-tool]")) {
+      button.disabled = false;
+      button.onclick = () => chooseTool(tool === button ? null : button);
+    }
     function drawer(open) {
       if (desk) {
         document.body.classList.toggle("desk-collapsed", !open);
@@ -221,6 +232,7 @@
       menu.setAttribute("aria-expanded", String(open));
     }
     function select(row, button) {
+      chooseTool(null);
       current?.removeAttribute("aria-current");
       current = button;
       current?.setAttribute("aria-current", "true");
@@ -257,7 +269,7 @@
     // The panel consumes the selection and changed drafts once, before
     // attaching to the host. It validates each tab again against live prefs.
     window.__botView.take = () => scope === viewScope() ? {
-      selected, edits, newRow, scroll: list.scrollTop, menu: startup.classList.contains("first-menu-open"),
+      selected, edits, newRow, tool, scroll: list.scrollTop, menu: startup.classList.contains("first-menu-open"),
       cursor: document.activeElement === input ? [input.selectionStart, input.selectionEnd] : null,
     } : null;
     performance.mark("bot-first-chats");

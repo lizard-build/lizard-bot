@@ -235,6 +235,7 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
     mp3: "audio/mpeg", m4a: "audio/mp4", wav: "audio/wav", aac: "audio/aac", ogg: "audio/ogg" };
   const mediaType = (path, mime) => (/^(video|audio)\//.test(mime || "") ? mime : MEDIA_TYPES[(path.split(".").pop() || "").toLowerCase()] || "");
   function bytes(b64) {
+    if (typeof Uint8Array.fromBase64 === "function") return Uint8Array.fromBase64(b64.trim());
     const bin = atob(b64.trim());
     const out = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
@@ -556,5 +557,5 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
 
   const watch = new MutationObserver(() => { if (button()) watch.disconnect(); });
   watch.observe(document.body, { childList: true, subtree: true });
-  window.__botSearch = { open, close, view };
+  window.__botSearch = { open, close, view, bytes };
 })();

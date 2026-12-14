@@ -128,9 +128,13 @@ for line in 'const nextAuth = await tokenRequest' 'globalThis.__botSignIn(nextAu
   [ "$(grep -cF "$line" "$CLOUD_JS")" = 1 ] || exit 1
 done
 sedi 's/mode: "local", user: undefined/mode: "local", lastUserId: state.user?.id, user: undefined/' "$CLOUD_JS"
+# Decode downloads the same way as file previews, without calling JS for each byte.
+CLOUD_PANEL="$OUT/src/panel/cloud-panel.js"
+sedi 's/d.parts.map((b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)))/d.parts.map(globalThis.__botSearch.bytes)/' "$CLOUD_PANEL"
+grep -qF 'd.parts.map(globalThis.__botSearch.bytes)' "$CLOUD_PANEL"
 # A patch that breaks a script stops the page from starting ("Couldn't open chats"): fail here.
 if command -v node >/dev/null; then
-  for f in "$PANEL_JS" "$CLOUD_JS" "$OUT"/bot/*.js "$OUT"/pwa/*.js "$WEB/pwa/sw.js"; do node --check "$f" || { echo "build.sh: $f no longer parses" >&2; exit 1; }; done
+  for f in "$PANEL_JS" "$CLOUD_JS" "$CLOUD_PANEL" "$OUT"/bot/*.js "$OUT"/pwa/*.js "$WEB/pwa/sw.js"; do node --check "$f" || { echo "build.sh: $f no longer parses" >&2; exit 1; }; done
 fi
 cp "$WEB/pwa/manifest.webmanifest" "$OUT/manifest.webmanifest"
 

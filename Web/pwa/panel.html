@@ -22,6 +22,28 @@
     <link rel="stylesheet" href="startup.css" />
     <link rel="stylesheet" href="/bot/bot.css" />
     <link rel="stylesheet" href="/pwa/phone.css" />
+    <!-- Fetch in parallel. app.js and startup.js still run each script in order. -->
+    <link rel="preload" as="script" href="/bot/sandbox.js" />
+    <link rel="preload" as="script" href="/bot/shim.js" />
+    <link rel="preload" as="script" href="/bot/config.js" />
+    <link rel="preload" as="script" href="../cloud.js" />
+    <link rel="preload" as="script" href="../prefs-sync.js" />
+    <link rel="preload" as="script" href="../session-runtime.js" />
+    <link rel="preload" as="script" href="/bot/worker.js" />
+    <link rel="preload" as="script" href="/bot/cloud-browser.js" />
+    <link rel="preload" as="script" href="/pwa/phone.js" />
+    <link rel="preload" as="script" href="/pwa/desk-lists.js" />
+    <link rel="preload" as="script" href="/pwa/search.js" />
+    <link rel="preload" as="script" href="startup.js" />
+    <link rel="preload" as="style" href="panel.css" />
+    <link rel="preload" as="script" href="window-mode.js" />
+    <link rel="preload" as="script" href="icons.js" />
+    <link rel="preload" as="script" href="render.js" />
+    <link rel="preload" as="script" href="a2ui.js" />
+    <link rel="preload" as="script" href="activity.js" />
+    <link rel="preload" as="script" href="cloud-panel.js" />
+    <link rel="preload" as="script" href="chat.js" />
+    <link rel="preload" as="script" href="panel.js" />
   </head>
   <body class="lizard-bot lizard-phone">
     <div id="panel-startup" class="panel-startup" role="status" aria-live="polite">

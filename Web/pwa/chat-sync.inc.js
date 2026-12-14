@@ -241,7 +241,7 @@
           if (msg.data) r.parts.push(msg.data);
           if (msg.done) {
             botReads.delete(msg.reqId);
-            const bytes = r.parts.map((b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
+            const bytes = r.parts.map(globalThis.__botSearch.bytes);
             const type = /\.svg$/i.test(path) ? "image/svg+xml" : "";
             r.done(URL.createObjectURL(new Blob(bytes, type ? { type } : {})));
           }

@@ -318,6 +318,19 @@ async function macPanel() {
 async function testDocuments() {
   await waitFor(opened, 20000);
   await waitFor('!!window.__botDownload && !!window.__botSearch', 10000);
+  // Include bytes above 127 and padding. Older WebKit versions use the loop.
+  await evaluate(`(() => {
+    const original = Uint8Array.fromBase64;
+    const check = () => {
+      const bytes = window.__botSearch.bytes("  AH+A/w==  ");
+      if (bytes.join(",") !== "0,127,128,255") throw new Error("Wrong decoded bytes");
+    };
+    check();
+    if (original) {
+      try { Uint8Array.fromBase64 = undefined; check(); }
+      finally { Uint8Array.fromBase64 = original; }
+    }
+  })()`);
   await cdp("Page.setDownloadBehavior", { behavior: "allow", downloadPath: tmp });
   async function checkDownload(name, expected) {
     for (let i = 0; i < 50 && !existsSync(join(tmp, name)); i++) await sleep(100);

@@ -690,9 +690,36 @@ fn text_of(content: Option<&Value>, kind: &str) -> String {
     }
 }
 
-fn mtime_ms(path: &Path) -> Option<u64> {
-    let m = std::fs::metadata(path).ok()?;
-    (m.is_file() && m.len() > 0).then(|| (m.mtime() as u64) * 1000 + (m.mtime_nsec() as u64) / 1_000_000)
+/// The host and each reconnecting client ask for the same history. Reuse only
+/// successful reads of unchanged files. Never hold the lock during disk I/O.
+type FileStamp = (u64, u64, u64, i64, i64, i64, i64);
+type ChatCache = std::collections::HashMap<PathBuf, (FileStamp, Value)>;
+static PAST: std::sync::LazyLock<Mutex<ChatCache>> = std::sync::LazyLock::new(|| Mutex::new(ChatCache::new()));
+
+fn past_entry(path: &Path, out: &mut Vec<Value>, scan: impl FnOnce(u64) -> Option<Value>) {
+    let Ok(m) = std::fs::metadata(path) else { return };
+    if !m.is_file() || m.len() == 0 { return; }
+    let stamp = (m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec());
+    {
+        let cache = PAST.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((saved, entry)) = cache.get(path) {
+            if *saved == stamp {
+                out.push(entry.clone());
+                return;
+            }
+        }
+    }
+    let updated = (m.mtime() as u64) * 1000 + (m.mtime_nsec() as u64) / 1_000_000;
+    let Some(entry) = scan(updated) else { return };
+    // Bound both the number of paths and the size of untrusted fields we keep.
+    if entry.to_string().len() <= 8192 {
+        let mut cache = PAST.lock().unwrap_or_else(|e| e.into_inner());
+        if cache.len() >= 2048 && !cache.contains_key(path) {
+            if let Some(old) = cache.keys().next().cloned() { cache.remove(&old); }
+        }
+        cache.insert(path.to_owned(), (stamp, entry.clone()));
+    }
+    out.push(entry);
 }
 
 fn claude_chats(root: &Path, out: &mut Vec<Value>) {
@@ -702,46 +729,48 @@ fn claude_chats(root: &Path, out: &mut Vec<Value>) {
         for f in files.flatten() {
             let path = f.path();
             let Some(id) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".jsonl")).map(str::to_owned) else { continue };
-            let Some(updated) = mtime_ms(&path) else { continue };
-            let (mut cwd, mut title, mut side) = (String::new(), String::new(), false);
-            for line in head_lines(&path) {
-                let Ok(o) = serde_json::from_str::<Value>(&line) else { continue };
-                if truthy(o.get("isSidechain")) { side = true; break; }
-                if cwd.is_empty() { if let Some(c) = o.get("cwd").and_then(Value::as_str) { cwd = c.to_owned(); } }
-                if title.is_empty() && o.get("type").and_then(Value::as_str) == Some("user") && !truthy(o.get("isMeta")) {
-                    title = prompt_title(&text_of(o.pointer("/message/content"), "text"));
+            past_entry(&path, out, |updated| {
+                let (mut cwd, mut title, mut side) = (String::new(), String::new(), false);
+                for line in head_lines(&path) {
+                    let Ok(o) = serde_json::from_str::<Value>(&line) else { continue };
+                    if truthy(o.get("isSidechain")) { side = true; break; }
+                    if cwd.is_empty() { if let Some(c) = o.get("cwd").and_then(Value::as_str) { cwd = c.to_owned(); } }
+                    if title.is_empty() && o.get("type").and_then(Value::as_str) == Some("user") && !truthy(o.get("isMeta")) {
+                        title = prompt_title(&text_of(o.pointer("/message/content"), "text"));
+                    }
+                    if !cwd.is_empty() && !title.is_empty() { break; }
                 }
-                if !cwd.is_empty() && !title.is_empty() { break; }
-            }
-            if !side && !cwd.is_empty() && !title.is_empty() {
-                out.push(json!({ "agent": "claude", "sessionId": id, "cwd": cwd, "title": title, "updatedAt": updated }));
-            }
+                if !side && !cwd.is_empty() && !title.is_empty() {
+                    return Some(json!({ "agent": "claude", "sessionId": id, "cwd": cwd, "title": title, "updatedAt": updated }));
+                }
+                None
+            });
         }
     }
 }
 
-/// The lines of a Codex rollout up to its first prompt: codex writes its instructions and tools
-/// first (about 150 KB), so the first 64 KB that head_lines reads never reached a prompt and no
-/// chat made with ChatGPT had a name in the list. Only the lines that can matter are kept.
-fn codex_head(path: &Path) -> Vec<String> {
+/// Read candidate records on demand. Once the caller has the id, folder and title,
+/// its break stops file I/O too. Keep the previous byte and user record limits.
+fn codex_head(path: &Path) -> impl Iterator<Item = String> {
     const MAX: usize = 16 * 1024 * 1024;
-    let Ok(f) = File::open(path) else { return Vec::new() };
-    let (mut out, mut read, mut users) = (Vec::new(), 0, 0);
-    let mut r = BufReader::new(f);
+    let mut reader = File::open(path).ok().map(BufReader::new);
+    let (mut read, mut users) = (0, 0);
     let mut buf = Vec::new();
-    while read < MAX {
-        buf.clear();
-        match r.read_until(b'\n', &mut buf) { Ok(0) | Err(_) => break, Ok(n) => read += n }
-        let line = String::from_utf8_lossy(&buf);
-        if line.contains("\"session_meta\"") {
-            out.push(line.into_owned());
-        } else if line.contains("\"response_item\"") && line.contains("\"role\":\"user\"") {
-            out.push(line.into_owned());
-            users += 1;
-            if users >= 4 { break; }
+    std::iter::from_fn(move || {
+        let r = reader.as_mut()?;
+        while read < MAX && users < 4 {
+            buf.clear();
+            match r.read_until(b'\n', &mut buf) { Ok(0) | Err(_) => return None, Ok(n) => read += n }
+            let line = String::from_utf8_lossy(&buf);
+            if line.contains("\"session_meta\"") {
+                return Some(line.into_owned());
+            } else if line.contains("\"response_item\"") && line.contains("\"role\":\"user\"") {
+                users += 1;
+                return Some(line.into_owned());
+            }
         }
-    }
-    out
+        None
+    })
 }
 
 /// What codex itself puts in a user message ahead of the prompt: AGENTS.md, the environment.
@@ -757,26 +786,28 @@ fn codex_chats(dir: &Path, depth: usize, out: &mut Vec<Value>) {
         if depth < 3 { codex_chats(&path, depth + 1, out); continue; }
         let name = e.file_name().to_string_lossy().into_owned();
         if !name.starts_with("rollout-") || !name.ends_with(".jsonl") { continue; }
-        let Some(updated) = mtime_ms(&path) else { continue };
-        let (mut id, mut cwd, mut title) = (String::new(), String::new(), String::new());
-        for line in codex_head(&path) {
-            let Ok(o) = serde_json::from_str::<Value>(&line) else { continue };
-            let p = o.get("payload").cloned().unwrap_or(Value::Null);
-            let kind = o.get("type").and_then(Value::as_str);
-            if kind == Some("session_meta") {
-                if let Some(v) = p.get("id").and_then(Value::as_str) { id = v.to_owned(); }
-                if let Some(v) = p.get("cwd").and_then(Value::as_str) { cwd = v.to_owned(); }
+        past_entry(&path, out, |updated| {
+            let (mut id, mut cwd, mut title) = (String::new(), String::new(), String::new());
+            for line in codex_head(&path) {
+                let Ok(o) = serde_json::from_str::<Value>(&line) else { continue };
+                let p = o.get("payload").cloned().unwrap_or(Value::Null);
+                let kind = o.get("type").and_then(Value::as_str);
+                if kind == Some("session_meta") {
+                    if let Some(v) = p.get("id").and_then(Value::as_str) { id = v.to_owned(); }
+                    if let Some(v) = p.get("cwd").and_then(Value::as_str) { cwd = v.to_owned(); }
+                }
+                if title.is_empty() && kind == Some("response_item") && p.get("type").and_then(Value::as_str) == Some("message")
+                    && p.get("role").and_then(Value::as_str) == Some("user") {
+                    let text = text_of(p.get("content"), "input_text");
+                    if !codex_context(&text) { title = prompt_title(&text); }
+                }
+                if !id.is_empty() && !cwd.is_empty() && !title.is_empty() { break; }
             }
-            if title.is_empty() && kind == Some("response_item") && p.get("type").and_then(Value::as_str) == Some("message")
-                && p.get("role").and_then(Value::as_str) == Some("user") {
-                let text = text_of(p.get("content"), "input_text");
-                if !codex_context(&text) { title = prompt_title(&text); }
+            if !id.is_empty() && !cwd.is_empty() && !title.is_empty() {
+                return Some(json!({ "agent": "codex", "sessionId": id, "cwd": cwd, "title": title, "updatedAt": updated }));
             }
-            if !id.is_empty() && !cwd.is_empty() && !title.is_empty() { break; }
-        }
-        if !id.is_empty() && !cwd.is_empty() && !title.is_empty() {
-            out.push(json!({ "agent": "codex", "sessionId": id, "cwd": cwd, "title": title, "updatedAt": updated }));
-        }
+            None
+        });
     }
 }
 
@@ -1166,6 +1197,23 @@ mod tests {
         assert_eq!(prompt_title("Caveat: the messages below"), "");
         let long = "word ".repeat(40);
         assert!(prompt_title(&long).ends_with('…') && prompt_title(&long).chars().count() <= 80);
+    }
+
+    #[test]
+    fn past_entries_follow_rewrites_and_appends() {
+        let d = dir("past-changes");
+        let p = d.join("one.jsonl");
+        let mut rows = Vec::new();
+        past_entry(&p, &mut rows, |_| panic!("no file yet"));
+        write(&p, &[user("one")]);
+        past_entry(&p, &mut rows, |_| None);
+        past_entry(&p, &mut rows, |_| Some(json!("one")));
+        past_entry(&p, &mut rows, |_| panic!("unchanged file"));
+        append(&p, "more\n");
+        past_entry(&p, &mut rows, |_| Some(json!("appended")));
+        write(&p, &[user("a new title")]);
+        past_entry(&p, &mut rows, |_| Some(json!("rewritten")));
+        assert_eq!(rows, vec![json!("one"), json!("one"), json!("appended"), json!("rewritten")]);
     }
 
     #[test]

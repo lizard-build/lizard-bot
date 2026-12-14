@@ -12,7 +12,6 @@
     clear: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="currentColor"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7" stroke="#000" stroke-width="2" stroke-linecap="round"/></svg>',
     chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 4c4.4 0 8 3 8 7s-3.6 7-8 7c-1 0-2-.1-2.9-.4L5 19l1.2-3.4C4.8 14.4 4 12.8 4 11c0-4 3.6-7 8-7Z"/></svg>',
     file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>',
-    download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>',
     folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
     image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 17-5-5-9 8"/></svg>',
     back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
@@ -207,14 +206,14 @@ true`;
   // ---- the viewer: a file (text with what was found marked, or an image) or a folder ----------
   let viewer = null;
   const VIEW = `p="$1"; case "$p" in "~/"*) p="$HOME/\${p:2}" ;; esac
-if [ -d "$p" ]; then echo "dir"; ls -1Ap -- "$p" 2>/dev/null | head -400; exit 0; fi
+if [ -d "$p" ]; then echo "dir"; exit 0; fi
 [ -f "$p" ] || { echo "gone"; exit 0; }
 size=$(stat -Lc %s -- "$p"); mime=$(file -Lb --mime-type -- "$p" 2>/dev/null || echo application/octet-stream)
 case "$p" in
   *.[pP][dD][fF]) mime=application/pdf ;;
   *.md|*.markdown|*.txt|*.json|*.csv|*.tsv|*.log|*.yaml|*.yml) mime=text/plain ;;
 esac
-echo "file	$size	$mime"
+echo "file	$size	$mime	$(stat -c '%d:%i:%Z:%s' -- "$p")"
 case "$p" in *.mp4|*.m4v|*.mov|*.webm|*.mp3|*.m4a|*.wav|*.aac|*.ogg) exit 0 ;; esac
 case "$mime" in
   video/*|audio/*|application/pdf) ;;
@@ -308,17 +307,6 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
     body.appendChild(media);
   }
 
-  function downloadButton(path, label) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "phone-viewer-download";
-    button.title = "Download " + path.split("/").pop();
-    button.setAttribute("aria-label", button.title);
-    button.innerHTML = ICON.download + (label ? "<span>Download</span>" : "");
-    button.onclick = () => window.__botDownload(path);
-    return button;
-  }
-
   function releasePreview() {
     viewer._token?.abort();
     if (viewer._url) URL.revokeObjectURL(viewer._url);
@@ -339,7 +327,7 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
         const stack = viewer._stack || [];
         stack.pop();
         const prev = stack.pop();
-        if (prev) view(prev.path, prev.dir, prev.q);
+        if (prev) view(prev.path, prev.dir, prev.q, prev);
         else {
           viewer.hidden = true;
           releasePreview();
@@ -368,50 +356,47 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
     return { body, actions, signal: token.signal, close: () => { if (!token.signal.aborted) back.click(); } };
   }
 
-  async function view(path, dir, q) {
+  async function view(path, dir, q, entry = {}) {
     path = path.replace(/\/+$/, "") || "/";
     const name = path.split("/").pop() || path;
     const subtitle = path.startsWith(ROOT) ? path.slice(ROOT.length + 1, -name.length - 1) || "workspace" : path;
-    const { body, actions, token } = openViewer(path === ROOT ? "Files" : name, subtitle, { path, dir, q });
-    body.className = "phone-viewer-body loading";
-    let out;
+    Object.assign(entry, { path, dir, q });
+    const { body, actions, token } = openViewer(entry.trash ? "Trash" : path === ROOT ? "Files" : name, subtitle, entry);
+    body.className = dir ? "phone-viewer-body" : "phone-viewer-body loading";
+    const go = (child, folder, trash = false) => {
+      const index = viewer._stack.findIndex(e => e.path === child && !!e.trash === trash);
+      if (index >= 0) {
+        const [previous] = viewer._stack.splice(index);
+        return view(child, folder, q, previous);
+      }
+      return view(child, folder, q, { trash });
+    };
+    let out, files;
     try {
-      if (path === ROOT) await globalThis.StudioCloud.ready;
+      const [{ fileTools }] = await Promise.all([import("./files.js"), path === ROOT && globalThis.StudioCloud.ready]);
       if (token.signal.aborted) return;
+      files = fileTools({ viewer, body, actions, entry, go, run, signal: token.signal, mark });
+      if (dir) return await files.folder();
       out = await run(VIEW, [path], 30);
+      if (token.signal.aborted) return;
+      if (out.trim() === "dir") {
+        entry.dir = true;
+        return await files.folder();
+      }
     } catch (e) {
       if (token.signal.aborted) return;
       body.className = "phone-viewer-body note";
       body.textContent = e?.message || String(e);
-      if (!dir) actions.appendChild(downloadButton(path, true));
+      if (!entry.dir) files?.preview();
       return;
     }
-    if (token.signal.aborted) return;
     const nl = out.indexOf("\n");
     const head = (nl < 0 ? out : out.slice(0, nl)).split("\t");
     const rest = nl < 0 ? "" : out.slice(nl + 1);
     body.className = "phone-viewer-body";
     if (head[0] === "gone") { body.className += " note"; body.textContent = "This file is gone."; return; }
-    if (head[0] === "dir") {
-      body.classList.add("list");
-      for (const entry of rest.split("\n").filter(Boolean)) {
-        if (path === ROOT && entry === ".lizard-bot/") continue;
-        const isDir = entry.endsWith("/");
-        const file = entry.replace(/\/$/, "");
-        const child = path.replace(/\/$/, "") + "/" + file;
-        const label = isDir ? "Folder" : /\.pdf$/i.test(file) ? "PDF" : /\.md$/i.test(file) ? "Markdown" : "File";
-        const item = row(isDir ? ICON.folder : isImage(entry) ? ICON.image : ICON.file, mark(file, q), label, () => view(child, isDir, q));
-        const line = document.createElement("div");
-        line.className = "phone-viewer-entry";
-        line.appendChild(item);
-        if (!isDir) line.appendChild(downloadButton(child, false));
-        body.appendChild(line);
-      }
-      if (!body.children.length) { body.className = "phone-viewer-body note"; body.textContent = "Empty folder"; }
-      return;
-    }
-    const [, size, mime] = head;
-    actions.appendChild(downloadButton(path, true));
+    const [, size, mime, id] = head;
+    files.preview(id);
     if (head[0] !== "file" || !mime || !Number.isSafeInteger(Number(size))) {
       body.className += " note";
       body.textContent = "Could not read this file.";
@@ -564,6 +549,7 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
   const shown = (e) => e && !e.hidden;
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || !document.body.classList.contains("lizard-desk")) return;
+    if (shown(viewer) && viewer.querySelector(".files-menu, dialog[open]")) return;
     if (shown(viewer)) viewer.querySelector(".phone-viewer-back").click();
     else if (shown(screen)) close();
     else return;
@@ -571,6 +557,7 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
   }, true);
   document.addEventListener("pointerdown", (e) => {
     if (!document.body.classList.contains("lizard-desk")) return;
+    if (shown(viewer) && viewer.querySelector(".files-menu, dialog[open]")) return;
     if (shown(viewer)) { if (!viewer.contains(e.target)) { viewer._stack = []; viewer.querySelector(".phone-viewer-back").click(); e.preventDefault(); } }
     else if (shown(screen) && !screen.contains(e.target)) { close(); e.preventDefault(); }
   }, true);

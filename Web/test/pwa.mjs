@@ -108,6 +108,17 @@ for (let i = 0; i < 50; i++) { try { if ((await fetch(`http://127.0.0.1:${HOST_P
 // ---- Lizard's API, and the signed-in start ----------------------------------------------------
 const { seed } = await import("./mock.mjs");
 const signedIn = !["signin", "site", "newaccount"].includes(scenario);
+const folderItems = [
+  { name: "demo-app", dir: true },
+  ...(scenario === "files" ? [
+    { name: "Clips.zip", size: 11503612 }, { name: "Design", dir: true },
+    { name: "Highlights.mp4", size: 94531760 }, { name: "Launch notes.md", size: 1240 },
+    { name: "Project plan.pdf", size: 3502486 }, { name: "Research", dir: true },
+    { name: "Summer in Lisbon.jpg", size: 2545657 }, { name: "Team photos", dir: true },
+    { name: 'The <draft> & "final" ' + "version ".repeat(12) + ".txt", size: 52 },
+    ...Array.from({ length: 18 }, (_, i) => ({ name: "Wallpaper " + (i + 1) + ".png", size: 2345680 + i * 111213 })),
+  ] : []),
+];
 const pageScript = `
 (() => {
   ${signedIn ? `window.__botTestSeed = ${JSON.stringify(seed(KEY))};` : ""}
@@ -130,6 +141,11 @@ const pageScript = `
   // Opened from the Home Screen (phone, chat); signin is Safari, with the hint to install.
   ${signedIn ? `Object.defineProperty(navigator, "standalone", { get: () => true });` : ""}
   const realFetch = window.fetch.bind(window);
+  const folders = {
+    "/workspace": ${JSON.stringify(folderItems)},
+    "/workspace/demo-app": [{ name: "plan.md", size: ${plan.length} }, { name: "report.pdf", size: ${report.length} }],
+  };
+  const trash = [];
   const calls = window.__lizardCalls = [];
   const json = (v, status = 200) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
   window.fetch = async (url, opts) => {
@@ -155,8 +171,25 @@ const pageScript = `
       const cmd = JSON.parse(opts?.body || "{}").cmd || [];
       if (cmd[3] === "search" && /-iname/.test(cmd[2])) return json({ exitCode: 0, stdout: "name\\tf\\t/workspace/demo-app/phone-plan.md\\nchat\\tf\\t/root/.claude/projects/-workspace-demo-app/0b7e3c1a-past.jsonl\\n" });
       if (cmd[3] === "search" && / rg /.test(cmd[2])) return json({ exitCode: 0, stdout: "text\\tf\\t/workspace/demo-app/notes.txt\\n" });
-      if (cmd[3] === "search" && cmd[4] === "/workspace") return json({ exitCode: 0, stdout: "dir\\n.lizard-bot/\\ndemo-app/\\n" });
-      if (cmd[3] === "search" && cmd[4] === "/workspace/demo-app") return json({ exitCode: 0, stdout: "dir\\nplan.md\\nreport.pdf\\n" });
+      if (cmd[3] === "search" && cmd[2].startsWith("exec python3")) {
+        const [, , , , , op, path] = cmd;
+        const ok = data => json({ exitCode: 0, stdout: JSON.stringify(data) });
+        if (op === "move") {
+          const parent = path.slice(0, path.lastIndexOf("/")), list = folders[parent];
+          const index = list.findIndex(item => parent + "/" + item.name === path);
+          if (index < 0) return ok({ error: "Missing file" });
+          trash.push({ ...list.splice(index, 1)[0], parent, slot: "slot" });
+          return ok({ slot: "slot" });
+        }
+        if (op === "restore") {
+          const item = trash.pop();
+          folders[item.parent].push(item);
+          return ok({ parent: item.parent });
+        }
+        const list = op === "trash" ? trash : folders[path] || [];
+        const items = list.map((item, i) => ({ id: "entry-" + i, modified: 1765212600000 - i * 61230000, ...item }));
+        return ok({ items, total: items.length, writable: true });
+      }
       if (cmd[3] === "search" && cmd[4] === "/workspace/demo-app/plan.md") return json({ exitCode: 0, stdout: "file\\t${plan.length}\\ttext/markdown\\n" + ${JSON.stringify(plan.toString())} });
       if (cmd[3] === "search" && cmd[4] === "/workspace/demo-app/report.pdf") {
         return json({ exitCode: 0, stdout: /dd if=/.test(cmd[2]) ? "${report.toString("base64")}" : "file\\t${report.length}\\tapplication/pdf\\n" });
@@ -228,7 +261,7 @@ await new Promise((r) => (ws.onopen = r));
 await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Log.enable");
 // An iPhone 15/16 Pro with the app's opaque status bar: the page starts under it (852 - 54 pt).
 // "desktop": a computer's browser window, with a mouse and no notch.
-const DESK = scenario === "desktop" || (scenario === "startup" && Number(flag("--width", 1440)) >= 900);
+const DESK = scenario === "desktop" || (["startup", "files"].includes(scenario) && Number(flag("--width", 1440)) >= 900);
 const W = Number(flag("--width", DESK ? 1440 : 390)), H = Number(flag("--height", DESK ? 900 : 844));
 if (DESK) {
   await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
@@ -373,7 +406,8 @@ async function testDocuments() {
   const click = (selector) => evaluate(`document.querySelector('${selector}').click()`);
   await evaluate(`window.__botSearch.view("/workspace/demo-app/", true, "")`);
   await waitFor('document.querySelectorAll(".phone-viewer-entry").length === 2');
-  await click('.phone-viewer-entry .phone-viewer-download');
+  await click('.phone-viewer-entry .files-more');
+  await click('.files-menu .files-download');
   await checkDownload("plan.md", plan);
   await click('.phone-viewer-entry .phone-search-row');
   await waitFor('!!document.querySelector(".phone-viewer .md strong")');
@@ -387,7 +421,8 @@ async function testDocuments() {
   await waitFor('!!document.querySelector(".pdf-page:not([aria-busy]) canvas[aria-label=\'Page 2\']")');
   await click('button[aria-label="Zoom in"]');
   await waitFor('document.querySelector(".pdf-page canvas").offsetWidth > document.querySelector(".pdf-page").clientWidth');
-  await click('.phone-viewer-actions .phone-viewer-download');
+  await click('.phone-viewer-actions .files-more');
+  await click('.files-menu .files-download');
   await checkDownload("report.pdf", report);
   await click('.phone-viewer-back');
   await click('.phone-viewer-back');
@@ -546,6 +581,79 @@ const scenarios = {
       if (await evaluate('window.__lizardCalls.includes("GET /api/workspaces")')) throw Error("Checked a fresh binding twice");
       await evaluate('chrome.storage.local.remove("studioCloudAuth")');
       await waitFor(`!${cached} && !${pane} && !window.__botNative.storage.session.botHome`);
+    });
+  },
+  async files() {
+    const click = async selector => {
+      if (!await evaluate(`!!document.querySelector('${selector}')`)) throw Error("Missing " + selector);
+      await evaluate(`document.querySelector('${selector}').click()`);
+    };
+    const count = 'document.querySelectorAll(".files-entry").length';
+    const filter = text => evaluate(`(() => {
+      const input = document.querySelector(".files-filter input");
+      input.value = ${JSON.stringify(text)};
+      input.dispatchEvent(new Event("input"));
+    })()`);
+    await step("Files shows metadata and keeps actions behind More", async () => {
+      await waitFor(opened);
+      if (DESK) await click(".desk-nav [data-desk-tool=files]");
+      else await evaluate('window.__botSearch.view("/workspace", true, "")');
+      await waitFor(`${count} === ${folderItems.length}`);
+      await sleep(330);
+      if (await evaluate('!!document.querySelector(".files-menu, .phone-viewer-download, .files-name draft") || document.querySelector(".files-rows").scrollWidth > document.querySelector(".files-rows").clientWidth')) throw Error("Unexpected layout");
+      await screenshot("files");
+      await click(".files-more");
+      if (!await evaluate('document.querySelector(".files-menu").textContent === "DownloadDelete"')) throw Error("Missing actions");
+      await screenshot("menu");
+      await key("Escape");
+      if (await evaluate('!!document.querySelector(".files-menu") || document.querySelector(".phone-viewer").hidden')) throw Error("Escape closed Files");
+    });
+    await step("sort by size, filter locally, switch views and use the path bar", async () => {
+      await click(".files-columns .files-size button");
+      if (!await evaluate('document.querySelector(".files-open .files-name").textContent === "Highlights.mp4"')) throw Error("Wrong order");
+      await filter("DEMO");
+      if (await evaluate(count) !== 1) throw Error("Filter");
+      await click(".files-open");
+      await waitFor(`${count} === 2`);
+      await click(".files-path button");
+      await waitFor(`${count} === 1 && document.querySelector(".files-filter input").value === "DEMO"`);
+      await filter("");
+      await click(".files-columns .files-name button");
+      await click(".files-modes button:last-child");
+      await screenshot("icons");
+      if (!await evaluate('document.querySelector(".files-body").classList.contains("files-grid")')) throw Error("No grid");
+      await click(".files-modes button:first-child");
+    });
+    await step("the last menu opens inside the window, Cancel keeps the file", async () => {
+      await evaluate('document.querySelector(".files-entry:last-child").scrollIntoView({block:"end"})');
+      await sleep(120);
+      await click(".files-entry:last-child .files-more");
+      const fits = await evaluate(`(() => {
+        const box = document.querySelector(".phone-viewer").getBoundingClientRect();
+        const m = document.querySelector(".files-menu").getBoundingClientRect();
+        return m.left >= box.left && m.right <= box.right && m.top >= box.top && m.bottom <= box.bottom;
+      })()`);
+      if (!fits) throw Error("Menu clipped");
+      await click(".files-trash");
+      await screenshot("confirm");
+      await click(".files-confirm button");
+      if (await evaluate(count) !== folderItems.length) throw Error("Cancel moved an item");
+    });
+    await step("move a test file to Trash and restore it", async () => {
+      await filter("Clips.zip");
+      await click(".files-more");
+      await click(".files-trash");
+      await click(".files-confirm .danger");
+      await waitFor(`${count} === 0`);
+      await click(".files-bin");
+      await waitFor('document.querySelector(".files-open .files-name")?.textContent === "Clips.zip"');
+      await click(".files-more");
+      await click(".files-restore");
+      await waitFor(`${count} === 0`);
+      await click(".phone-viewer-back");
+      await waitFor('document.querySelector(".files-open .files-name")?.textContent === "Clips.zip"');
+      await click(".phone-viewer-back");
+      if (await evaluate('!document.querySelector(".phone-viewer").hidden || !!document.querySelector(".files-footer, .files-menu, .files-confirm")')) throw Error("Files did not close");
     });
   },
   async documents() { await step("preview and download documents", testDocuments); },

@@ -228,7 +228,7 @@
   };
   const botFiles = new Map(); // path -> Promise of an object URL
   const botReads = new Map(); // reqId -> { parts, done, fail }
-  function botReadFile(path) {
+  function botReadFile(path, limit = 25 * 1024 * 1024) {
     if (botFiles.has(path)) return botFiles.get(path);
     const read = new Promise((done, fail) => {
       const cloud = globalThis.StudioCloudPanel;
@@ -238,26 +238,38 @@
           const r = msg?.type === "cloudFile" && botReads.get(msg.reqId);
           if (!r) return take(msg);
           if (msg.error) { botReads.delete(msg.reqId); r.fail(new Error(msg.error)); return true; }
-          if (msg.size > 25 * 1024 * 1024) { botReads.delete(msg.reqId); r.fail(new Error("too large to show")); return true; }
+          if (msg.size > r.limit) { botReads.delete(msg.reqId); r.fail(new Error("too large to show")); return true; }
           if (msg.data) r.parts.push(msg.data);
           if (msg.done) {
             botReads.delete(msg.reqId);
             const bytes = r.parts.map(globalThis.__botSearch.bytes);
-            const type = /\.svg$/i.test(path) ? "image/svg+xml" : "";
-            r.done(URL.createObjectURL(new Blob(bytes, type ? { type } : {})));
+            r.done(URL.createObjectURL(new Blob(bytes, { type: r.type })));
           }
           return true;
         };
         cloud.__botReads = true;
       }
       const reqId = "botimg-" + newId();
-      botReads.set(reqId, { parts: [], done, fail });
+      const type = /\.svg$/i.test(path) ? "image/svg+xml" : /\.zip$/i.test(path) ? "application/zip" : "";
+      botReads.set(reqId, { parts: [], done, fail, type, limit });
       if (!post({ type: "cloudReadFile", reqId, path, where: "cloud" })) { botReads.delete(reqId); fail(new Error("not connected")); }
     });
     botFiles.set(path, read);
     read.catch(() => setTimeout(() => botFiles.delete(path), 15000));
     return read;
   }
+  // Finish reading the temporary ZIP before Files releases it in the sandbox.
+  globalThis.__botDownloadArchive = async (path, name) => {
+    const url = await botReadFile(path, 256 * 1024 * 1024);
+    botFiles.delete(path);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  };
   function botShowPictures(root) {
     for (const link of root.querySelectorAll?.("a.path[data-path]:not([data-bot-picture])") || []) {
       const path = link.dataset.path;

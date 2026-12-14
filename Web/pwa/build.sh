@@ -19,6 +19,15 @@ cp -R "$WEB/studio/src" "$OUT/src"
 cp -R "$WEB/studio/icons" "$OUT/icons"
 cp -R "$WEB/bot" "$OUT/bot"
 for f in app.js phone.js desk-lists.js search.js pdf-viewer.js phone.css config.js setup-script.js; do cp "$WEB/pwa/$f" "$OUT/pwa/"; done
+# The viewer loads this module on demand. Send the sandbox program as a
+# separate argument to python3, alongside the requested path.
+{
+  printf 'const fileProgram = String.raw`'
+  cat "$WEB/pwa/files.py"
+  printf '`;\n'
+  cat "$WEB/pwa/files.js"
+} > "$OUT/pwa/files.js"
+cat "$WEB/pwa/files.css" >> "$OUT/pwa/phone.css"
 cp -R "$WEB/pwa/icons" "$OUT/pwa/icons"
 # Mozilla pdfjs-dist 5.7.284, legacy/build/*.min.mjs served as JS modules on older WebKit.
 cp -R "$WEB/pwa/pdfjs" "$OUT/pwa/pdfjs"

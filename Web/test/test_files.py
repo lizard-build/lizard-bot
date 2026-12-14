@@ -1,7 +1,9 @@
-"""Run with python3 -B Web/test/test_files.py. All moves use disposable fixtures."""
+"""Run with python3 -B Web/test/test_files.py. All tests use disposable fixtures."""
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 import zipfile
 
@@ -17,13 +19,12 @@ class WorkspaceFiles(unittest.TestCase):
         self.root.mkdir()
         files.ROOT = self.root
         files.PRIVATE = self.root / ".lizard-bot"
-        files.TRASH = files.PRIVATE / "trash"
         files.PRIVATE.mkdir()
 
-    def move(self, path):
-        return files.main("move", str(path), files.identity(path.lstat()))["slot"]
+    def delete(self, path):
+        return files.main("delete", str(path), files.identity(path.lstat()))
 
-    def test_move_restore_and_conflict(self):
+    def test_delete_from_listing_without_creating_trash(self):
         name = "a 'quoted' $file\nwith emoji 🦎.md"
         path = self.root / name
         path.write_bytes(b"contents")
@@ -32,19 +33,25 @@ class WorkspaceFiles(unittest.TestCase):
         item = listing["items"][0]
         self.assertEqual(item["name"], name)
         self.assertEqual(item["size"], 8)
-        slot = files.main("move", str(path), item["id"])["slot"]
+        files.main("delete", str(path), item["id"])
         self.assertFalse(path.exists())
-        self.assertEqual(files.main("trash", "")["items"][0]["slot"], slot)
-        path.write_bytes(b"new")
-        with self.assertRaisesRegex(ValueError, "already exists"):
-            files.main("restore", slot)
-        self.assertEqual(path.read_bytes(), b"new")
-        path.rename(self.root / "new")
-        files.main("restore", slot)
-        self.assertEqual(path.read_bytes(), b"contents")
-        self.assertEqual(files.main("trash", "")["total"], 0)
+        self.assertEqual(list(files.PRIVATE.iterdir()), [])
 
-    def test_folder_round_trip_and_zip(self):
+    def test_delete_from_preview(self):
+        folder = self.root / "a" / "b"
+        folder.mkdir(parents=True)
+        path = folder / "plan.md"
+        path.write_text("plan")
+        view = (Path(files.__file__).parent / "search.js").read_text().split("const VIEW = `", 1)[1].split("`;", 1)[0]
+        output = subprocess.check_output(["bash", "-c", view, "search", str(path)], text=True)
+        identity = output.splitlines()[0].split("\t")[3]
+        files.main("delete", str(path), identity)
+        self.assertEqual(list(folder.iterdir()), [])
+
+    def test_folder_zip_and_delete_preserve_link_targets_and_old_trash(self):
+        previous = files.PRIVATE / "trash" / "old" / "item"
+        previous.parent.mkdir(parents=True)
+        previous.write_text("keep")
         folder = self.root / "New folder"
         folder.mkdir()
         (folder / "Empty").mkdir()
@@ -58,8 +65,10 @@ class WorkspaceFiles(unittest.TestCase):
                 self.assertFalse(any("link" in name for name in z.namelist()))
         finally:
             files.main("release", key)
-        files.main("restore", self.move(folder))
-        self.assertEqual((folder / "demo.pdf").read_bytes(), b"test")
+        self.delete(folder)
+        self.assertFalse(folder.exists())
+        self.assertEqual(previous.read_text(), "keep")
+        self.assertEqual(list(previous.parent.parent.iterdir()), [previous.parent])
 
     def test_protected_paths_and_replaced_files(self):
         outside = self.root.parent / "other"
@@ -68,19 +77,35 @@ class WorkspaceFiles(unittest.TestCase):
         alias.symlink_to(outside)
         private = files.PRIVATE / "state"
         private.write_text("private")
-        for item in (outside, self.root, alias, files.PRIVATE, private, self.root / ".." / "other"):
+        link = self.root / "alias"
+        link.symlink_to(files.PRIVATE)
+        for item in (outside, self.root, alias, files.PRIVATE, private, link / "state", self.root / ".." / "other"):
             with self.assertRaises(ValueError):
-                self.move(item)
-        with self.assertRaises(ValueError):
-            files.main("restore", "../state")
+                self.delete(item)
+        self.assertEqual(outside.read_text(), "outside")
+        self.assertEqual(private.read_text(), "private")
         old = self.root / "old"
         old.write_text("old")
         identity = files.identity(old.stat())
         old.rename(self.root / "renamed")
         old.write_text("new")
         with self.assertRaisesRegex(ValueError, "changed"):
-            files.main("move", str(old), identity)
+            files.main("delete", str(old), identity)
         self.assertEqual(old.read_text(), "new")
+
+    def test_changes_within_one_second(self):
+        folder = self.root / "project"
+        folder.mkdir()
+        added = folder / "new"
+        added.write_text("keep")
+        # A filesystem may give back the same timestamp for consecutive writes.
+        # Simulate a distinct earlier tick without depending on its clock.
+        info = folder.stat()
+        previous = SimpleNamespace(st_dev=info.st_dev, st_ino=info.st_ino, st_size=info.st_size,
+                                   st_ctime_ns=info.st_ctime_ns - 1)
+        with self.assertRaisesRegex(ValueError, "changed"):
+            files.main("delete", str(folder), files.identity(previous))
+        self.assertEqual(added.read_text(), "keep")
 
 
 if __name__ == "__main__":

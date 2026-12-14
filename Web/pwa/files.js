@@ -5,8 +5,7 @@ const svg = (paths) => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" 
 const icons = {
   more: svg('<g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></g>'),
   download: svg('<path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>'),
-  trash: svg('<path d="M3 6h18M9 6V3h6v3M5 6l1 13a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-13M10 10v7m4-7v7"/>'),
-  restore: svg('<path d="M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l3 2"/>'),
+  delete: svg('<path d="M3 6h18M9 6V3h6v3M5 6l1 13a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-13M10 10v7m4-7v7"/>'),
   list: svg('<path d="M8 5h13M8 12h13M8 19h13M3 5h.5M3 12h.5M3 19h.5"/>'),
   grid: svg('<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>'),
   search: svg('<circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>'),
@@ -54,7 +53,7 @@ function button(cls, label, icon, click) {
 
 let grid = false;
 export function fileTools({ viewer, body, actions, entry, go, run, signal, mark }) {
-  const { path, trash } = entry;
+  const { path } = entry;
   const back = viewer.querySelector(".phone-viewer-back");
   const scope = () => {
     const local = globalThis.__botNative.storage.local, st = local.studioCloud;
@@ -117,18 +116,20 @@ export function fileTools({ viewer, body, actions, entry, go, run, signal, mark 
     if (menu && rows && rows.scrollTop !== menuScroll) dismiss();
   }, watch);
 
-  function confirmMove(item) {
+  function confirmDelete(item) {
     const dialog = el("dialog", "files-confirm");
     dialog.setAttribute("aria-labelledby", "files-question");
-    const title = el("h3", "", "Move “" + item.name + "” to Trash?");
+    dialog.setAttribute("aria-describedby", "files-warning");
+    const title = el("h3", "", "Permanently delete “" + item.name + "”?");
     title.id = "files-question";
-    const hint = el("p", "", item.dir ? "You can restore this folder and its contents from Trash." : "You can restore this file from Trash.");
+    const hint = el("p", "", item.dir ? "This deletes everything in the folder. You can’t undo this." : "You can’t undo this.");
+    hint.id = "files-warning";
     const controls = el("div", "files-confirm-actions");
     const cancel = button("", "Cancel", null, () => dialog.close());
     cancel.autofocus = true;
-    controls.append(cancel, button("danger", "Move to Trash", null, () => {
+    controls.append(cancel, button("danger", "Delete", null, () => {
       dialog.close();
-      perform(item, "move");
+      perform(item, "delete");
     }));
     dialog.append(title, hint, controls);
     dialog.onclose = () => dialog.remove();
@@ -141,9 +142,9 @@ export function fileTools({ viewer, body, actions, entry, go, run, signal, mark 
     busy = true;
     viewer.setAttribute("aria-busy", "true");
     try {
+      if (op === "archive") toast("Preparing ZIP…");
+      const { key } = await request(op, item.path, item.id);
       if (op === "archive") {
-        toast("Preparing ZIP…");
-        const { key } = await request("archive", item.path, item.id);
         try {
           if (scope() === owner) await globalThis.__botDownloadArchive("/tmp/lizard-files-" + key + ".zip", item.name + ".zip");
         } finally {
@@ -151,10 +152,8 @@ export function fileTools({ viewer, body, actions, entry, go, run, signal, mark 
         }
         return;
       }
-      if (op === "restore") await request("restore", item.slot);
-      else await request("move", item.path, item.id);
       if (signal.aborted || scope() !== owner) return;
-      toast(op === "restore" ? "Restored to " + item.parent : "Moved to Trash");
+      toast(item.dir ? "Folder deleted" : "File deleted");
       if (!entry.dir) { back.click(); return; }
       items.splice(items.indexOf(item), 1);
       total--;
@@ -184,12 +183,9 @@ export function fileTools({ viewer, body, actions, entry, go, run, signal, mark 
         choice.append(label);
         menu.appendChild(choice);
       };
-      if (trash) action("Restore", "restore", () => perform(item, "restore"));
-      else {
-        if (!item.dir) action("Download", "download", () => globalThis.__botDownload(item.path));
-        else if (item.writable) action("Download ZIP", "download", () => perform(item, "archive"));
-        if (item.writable) action("Delete", "trash", () => confirmMove(item));
-      }
+      if (!item.dir) action("Download", "download", () => globalThis.__botDownload(item.path));
+      else if (item.writable) action("Download ZIP", "download", () => perform(item, "archive"));
+      if (item.writable) action("Delete", "delete", () => confirmDelete(item));
       viewer.appendChild(menu);
       const bounds = viewer.getBoundingClientRect(), at = b.getBoundingClientRect();
       const scale = bounds.width / viewer.offsetWidth;
@@ -211,9 +207,9 @@ export function fileTools({ viewer, body, actions, entry, go, run, signal, mark 
 
   let rows, header, counter, filter, total = 0;
   let sort = "name", direction = 1;
-  function navigate(...args) {
+  function navigate(child, folder) {
     entry.position = { scroll: rows.scrollTop, count: items.length, query: filter.value, sort, direction };
-    go(...args);
+    go(child, folder);
   }
   function render() {
     dismiss();
@@ -227,22 +223,19 @@ export function fileTools({ viewer, body, actions, entry, go, run, signal, mark 
     const fragment = document.createDocumentFragment();
     for (const item of shown) {
       const line = el("div", "phone-viewer-entry files-entry");
-      const open = button("phone-search-row files-open", item.name, item.icon, () => {
-        if (trash) line.querySelector(".files-more").click();
-        else navigate(item.path, item.dir);
-      });
-      open.title = trash ? item.path : item.name;
+      const open = button("phone-search-row files-open", item.name, item.icon, () => navigate(item.path, item.dir));
+      open.title = item.name;
       const name = el("span", "files-name");
       name.innerHTML = mark(item.name, query || entry.q);
       const date = el("span", "files-date", dateFormat.format(item.modified));
       const size = el("span", "files-size", item.dir ? "—" : sizeLabel(item.size));
-      const kind = el("span", "files-kind", trash ? item.parent : item.kind);
+      const kind = el("span", "files-kind", item.kind);
       open.append(name, date, size, kind);
       line.appendChild(open);
-      if (trash || !item.dir || item.writable) line.appendChild(more(item));
+      if (!item.dir || item.writable) line.appendChild(more(item));
       fragment.appendChild(line);
     }
-    if (!shown.length && items.length >= total) fragment.appendChild(el("div", "files-empty", query ? "No matches" : trash ? "Trash is empty" : "Empty folder"));
+    if (!shown.length && items.length >= total) fragment.appendChild(el("div", "files-empty", query ? "No matches" : "Empty folder"));
     if (items.length < total) fragment.appendChild(button("files-next", "Load more", null, loadPage));
     rows.replaceChildren(fragment);
     counter.textContent = query || items.length < total ? shown.length + " of " + total : total + (total === 1 ? " item" : " items");
@@ -259,11 +252,11 @@ export function fileTools({ viewer, body, actions, entry, go, run, signal, mark 
     const next = rows.querySelector(".files-next");
     if (next) next.textContent = "Loading…";
     try {
-      const data = await request(trash ? "trash" : "list", path, items.length);
+      const data = await request("list", path, items.length);
       if (signal.aborted || scope() !== owner) return;
       total = data.total;
       for (const item of data.items) {
-        item.path = (item.parent || path).replace(/\/$/, "") + "/" + item.name;
+        item.path = path.replace(/\/$/, "") + "/" + item.name;
         item.writable = workspace && data.writable && !item.link;
         const ext = item.name.split(".").pop().toLowerCase();
         [item.kind, item.icon] = item.dir ? ["Folder", "folder"] : item.link ? ["Alias", "file"] : types.get(ext) || ["Document", "file"];
@@ -305,14 +298,14 @@ export function fileTools({ viewer, body, actions, entry, go, run, signal, mark 
     filter = el("input", "");
     filter.type = "search";
     filter.placeholder = "Search";
-    filter.setAttribute("aria-label", trash ? "Search Trash" : "Search this folder");
+    filter.setAttribute("aria-label", "Search this folder");
     filter.oninput = render;
     search.appendChild(filter);
     actions.append(modes, search);
 
     header = el("div", "files-columns");
     header.setAttribute("role", "row");
-    for (const [key, label] of [["name", "Name"], ["modified", trash ? "Date Deleted" : "Date Modified"], ["size", "Size"], ["kind", trash ? "Original Location" : "Kind"]]) {
+    for (const [key, label] of [["name", "Name"], ["modified", "Date Modified"], ["size", "Size"], ["kind", "Kind"]]) {
       const col = el("div", "files-" + (key === "modified" ? "date" : key));
       col.dataset.key = key;
       col.setAttribute("role", "columnheader");
@@ -335,19 +328,13 @@ export function fileTools({ viewer, body, actions, entry, go, run, signal, mark 
         const ancestor = "/" + parts.slice(0, i + 1).join("/");
         const crumb = button("", part, null, () => navigate(ancestor, true));
         crumb.title = ancestor;
-        if (!trash && ancestor === path) crumb.disabled = true;
+        if (ancestor === path) crumb.disabled = true;
         crumbs.appendChild(crumb);
       }
-      if (trash) crumbs.appendChild(el("span", "", "Trash"));
     } else crumbs.textContent = path;
     counter = el("span", "files-count");
     counter.setAttribute("role", "status");
     footer.append(crumbs, counter);
-    if (workspace && !trash) {
-      const bin = button("files-bin", "Trash", "trash", () => navigate(ROOT, true, true));
-      bin.append("Trash");
-      footer.appendChild(bin);
-    }
     viewer.appendChild(footer);
     crumbs.scrollLeft = crumbs.scrollWidth;
     title.title = path;
@@ -355,7 +342,7 @@ export function fileTools({ viewer, body, actions, entry, go, run, signal, mark 
     if (position) {
       ({ sort, direction } = position);
       filter.value = position.query;
-    } else if (trash) { sort = "modified"; direction = -1; }
+    }
     rows.appendChild(el("div", "files-empty", "Loading…"));
     // Restore already visited pages on Back without reading an entire large directory up front.
     let previous;

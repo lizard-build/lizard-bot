@@ -145,7 +145,6 @@ const pageScript = `
     "/workspace": ${JSON.stringify(folderItems)},
     "/workspace/demo-app": [{ name: "plan.md", size: ${plan.length} }, { name: "report.pdf", size: ${report.length} }],
   };
-  const trash = [];
   const calls = window.__lizardCalls = [];
   const json = (v, status = 200) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
   window.fetch = async (url, opts) => {
@@ -172,25 +171,22 @@ const pageScript = `
       if (cmd[3] === "search" && /-iname/.test(cmd[2])) return json({ exitCode: 0, stdout: "name\\tf\\t/workspace/demo-app/phone-plan.md\\nchat\\tf\\t/root/.claude/projects/-workspace-demo-app/0b7e3c1a-past.jsonl\\n" });
       if (cmd[3] === "search" && / rg /.test(cmd[2])) return json({ exitCode: 0, stdout: "text\\tf\\t/workspace/demo-app/notes.txt\\n" });
       if (cmd[3] === "search" && cmd[2].startsWith("exec python3")) {
-        const [, , , , , op, path] = cmd;
+        const [, , , , , op, path, id] = cmd;
         const ok = data => json({ exitCode: 0, stdout: JSON.stringify(data) });
-        if (op === "move") {
+        if (op === "delete") {
           const parent = path.slice(0, path.lastIndexOf("/")), list = folders[parent];
           const index = list.findIndex(item => parent + "/" + item.name === path);
-          if (index < 0) return ok({ error: "Missing file" });
-          trash.push({ ...list.splice(index, 1)[0], parent, slot: "slot" });
-          return ok({ slot: "slot" });
+          if (index < 0 || id !== "entry-" + index) return ok({ error: "This item changed." });
+          list.splice(index, 1);
+          delete folders[path];
+          return ok({});
         }
-        if (op === "restore") {
-          const item = trash.pop();
-          folders[item.parent].push(item);
-          return ok({ parent: item.parent });
-        }
-        const list = op === "trash" ? trash : folders[path] || [];
+        if (op !== "list") return ok({ error: "Unexpected operation " + op });
+        const list = folders[path] || [];
         const items = list.map((item, i) => ({ id: "entry-" + i, modified: 1765212600000 - i * 61230000, ...item }));
         return ok({ items, total: items.length, writable: true });
       }
-      if (cmd[3] === "search" && cmd[4] === "/workspace/demo-app/plan.md") return json({ exitCode: 0, stdout: "file\\t${plan.length}\\ttext/markdown\\n" + ${JSON.stringify(plan.toString())} });
+      if (cmd[3] === "search" && cmd[4] === "/workspace/demo-app/plan.md") return json({ exitCode: 0, stdout: "file\\t${plan.length}\\ttext/markdown\\tentry-0\\n" + ${JSON.stringify(plan.toString())} });
       if (cmd[3] === "search" && cmd[4] === "/workspace/demo-app/report.pdf") {
         return json({ exitCode: 0, stdout: /dd if=/.test(cmd[2]) ? "${report.toString("base64")}" : "file\\t${report.length}\\tapplication/pdf\\n" });
       }
@@ -600,7 +596,7 @@ const scenarios = {
       else await evaluate('window.__botSearch.view("/workspace", true, "")');
       await waitFor(`${count} === ${folderItems.length}`);
       await sleep(330);
-      if (await evaluate('!!document.querySelector(".files-menu, .phone-viewer-download, .files-name draft") || document.querySelector(".files-rows").scrollWidth > document.querySelector(".files-rows").clientWidth')) throw Error("Unexpected layout");
+      if (await evaluate('!!document.querySelector(".files-menu, .files-bin, .phone-viewer-download, .files-name draft") || document.querySelector(".files-rows").scrollWidth > document.querySelector(".files-rows").clientWidth')) throw Error("Unexpected layout");
       await screenshot("files");
       await click(".files-more");
       if (!await evaluate('document.querySelector(".files-menu").textContent === "DownloadDelete"')) throw Error("Missing actions");
@@ -634,24 +630,47 @@ const scenarios = {
         return m.left >= box.left && m.right <= box.right && m.top >= box.top && m.bottom <= box.bottom;
       })()`);
       if (!fits) throw Error("Menu clipped");
-      await click(".files-trash");
+      await click(".files-delete");
+      if (!await evaluate('document.activeElement.textContent === "Cancel" && document.querySelector(".files-confirm").textContent.includes("Permanently delete")')) throw Error("Missing warning or unsafe focus");
       await screenshot("confirm");
       await click(".files-confirm button");
-      if (await evaluate(count) !== folderItems.length) throw Error("Cancel moved an item");
+      if (await evaluate(count) !== folderItems.length) throw Error("Cancel deleted an item");
     });
-    await step("move a test file to Trash and restore it", async () => {
+    await step("delete a file after confirmation and reopen the folder", async () => {
       await filter("Clips.zip");
       await click(".files-more");
-      await click(".files-trash");
+      await click(".files-delete");
       await click(".files-confirm .danger");
       await waitFor(`${count} === 0`);
-      await click(".files-bin");
-      await waitFor('document.querySelector(".files-open .files-name")?.textContent === "Clips.zip"');
-      await click(".files-more");
-      await click(".files-restore");
-      await waitFor(`${count} === 0`);
       await click(".phone-viewer-back");
-      await waitFor('document.querySelector(".files-open .files-name")?.textContent === "Clips.zip"');
+      await evaluate('window.__botSearch.view("/workspace", true, "")');
+      await waitFor(`${count} === ${folderItems.length - 1}`);
+      if (await evaluate('document.querySelector(".files-rows").textContent.includes("Clips.zip")')) throw Error("File returned");
+    });
+    await step("delete from the preview and return to the current folder", async () => {
+      await filter("demo-app");
+      await click(".files-open");
+      await waitFor(`${count} === 2`);
+      await click(".files-open");
+      await waitFor('!!document.querySelector(".phone-viewer-actions .files-more")');
+      await click(".phone-viewer-actions .files-more");
+      await click(".files-delete");
+      await click(".files-confirm .danger");
+      await waitFor(`${count} === 1 && document.querySelector(".files-open .files-name").textContent === "report.pdf"`);
+      await click(".phone-viewer-back");
+      await waitFor('document.querySelector(".files-open .files-name")?.textContent === "demo-app"');
+    });
+    await step("warn about the folder contents and delete from icon view", async () => {
+      await click(".files-modes button:last-child");
+      await click(".files-more");
+      if (!await evaluate('document.querySelector(".files-menu").textContent === "Download ZIPDelete"')) throw Error("Missing folder actions");
+      await click(".files-delete");
+      if (!await evaluate('document.querySelector(".files-confirm").textContent.includes("everything in the folder")')) throw Error("Missing folder warning");
+      await screenshot("confirm-folder");
+      await click(".files-confirm .danger");
+      await waitFor(`${count} === 0`);
+      await filter("");
+      await waitFor(`${count} === ${folderItems.length - 2}`);
       await click(".phone-viewer-back");
       if (await evaluate('!document.querySelector(".phone-viewer").hidden || !!document.querySelector(".files-footer, .files-menu, .files-confirm")')) throw Error("Files did not close");
     });

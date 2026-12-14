@@ -5,12 +5,10 @@ from pathlib import Path
 import re
 import stat
 import sys
-import time
 import uuid
 
 ROOT = Path("/workspace")
 PRIVATE = ROOT / ".lizard-bot"
-TRASH = PRIVATE / "trash"
 PAGE = 400
 
 
@@ -20,7 +18,9 @@ def public(path):
 
 
 def identity(info):
-    return f"{info.st_dev}:{info.st_ino}:{info.st_ctime_ns // 1_000_000_000}:{info.st_size}"
+    # Match the preview's stat output, including changes within the same second.
+    seconds, nanos = divmod(info.st_ctime_ns, 1_000_000_000)
+    return f"{info.st_dev}:{info.st_ino}:{seconds}.{nanos:09d}:{info.st_size}"
 
 
 def entry(path, name):
@@ -40,56 +40,31 @@ def listing(path, start):
     return dict(items=items, total=len(names), writable=path == ROOT or public(path))
 
 
-def trash_dir():
-    if PRIVATE.is_symlink() or TRASH.is_symlink():
-        raise ValueError("Trash is unavailable.")
-
-
-def trashed(start):
-    trash_dir()
-    slots = sorted((p for p in TRASH.iterdir() if p.is_dir() and not p.is_symlink()
-                    and (p / "item").exists()), reverse=True) if TRASH.exists() else []
-    items = []
-    for slot in slots[start:start + PAGE]:
-        path = Path(json.loads((slot / "origin").read_text()))
-        item = entry(slot / "item", path.name)
-        item.update(slot=slot.name, parent=str(path.parent), modified=int(slot.stat().st_mtime * 1000))
-        items.append(item)
-    return dict(items=items, total=len(slots))
-
-
-def move_to_trash(path, expected):
-    trash_dir()
-    if not public(path) or not (path.is_file() or path.is_dir()):
-        raise ValueError("Only files and folders in this workspace can move to Trash.")
-    if identity(path.lstat()) != expected:
-        raise ValueError("This item changed. Reopen the folder and try again.")
-    slot = TRASH / f"{time.time_ns()}-{uuid.uuid4().hex}"
-    slot.mkdir(mode=0o700, parents=True)
-    (slot / "origin").write_text(json.dumps(str(path)))
-    path.rename(slot / "item")
-    return dict(slot=slot.name)
-
-
-def restore(key):
-    import subprocess
-    trash_dir()
-    if not re.fullmatch(r"[0-9]+-[a-f0-9]{32}", key):
-        raise ValueError("Invalid Trash item.")
-    slot = TRASH / key
-    source = slot / "item"
-    if slot.is_symlink() or source.is_symlink() or (slot / "origin").is_symlink():
-        raise ValueError("Cannot restore a link.")
-    path = Path(json.loads((slot / "origin").read_text()))
-    if not public(path) or not path.parent.is_dir():
-        raise ValueError("The original folder is unavailable.")
-    # Never overwrite a newer file, even if it appeared during this request.
-    subprocess.run(["mv", "-nT", "--", source, path], check=True)
-    if source.exists():
-        raise ValueError("An item with this name already exists in the original folder.")
-    (slot / "origin").unlink()
-    slot.rmdir()
-    return dict(parent=str(path.parent))
+def delete(path, expected):
+    import shutil
+    if not public(path):
+        raise ValueError("You can only delete files and folders in this workspace.")
+    # Keep the parent open for both the identity check and deletion. Never
+    # follow a link if a directory changes while the dialog is open.
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    parent = os.open(ROOT, flags)
+    try:
+        for part in path.parent.relative_to(ROOT).parts:
+            child = os.open(part, flags, dir_fd=parent)
+            os.close(parent)
+            parent = child
+        info = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+        if identity(info) != expected:
+            raise ValueError("This item changed. Reopen the folder and try again.")
+        if stat.S_ISREG(info.st_mode):
+            os.unlink(path.name, dir_fd=parent)
+        elif stat.S_ISDIR(info.st_mode):
+            shutil.rmtree(path.name, dir_fd=parent)
+        else:
+            raise ValueError("You can only delete files and folders.")
+    finally:
+        os.close(parent)
+    return {}
 
 
 def archive(path, expected):
@@ -128,12 +103,8 @@ def main(action, value, extra=""):
     path = Path(os.path.expanduser(value))
     if action == "list":
         return listing(path, int(extra or 0))
-    if action == "trash":
-        return trashed(int(extra or 0))
-    if action == "move":
-        return move_to_trash(path, extra)
-    if action == "restore":
-        return restore(value)
+    if action == "delete":
+        return delete(path, extra)
     if action == "archive":
         return archive(path, extra)
     if action == "release" and re.fullmatch(r"[a-f0-9]{32}", value):

@@ -213,7 +213,7 @@ case "$p" in
   *.[pP][dD][fF]) mime=application/pdf ;;
   *.md|*.markdown|*.txt|*.json|*.csv|*.tsv|*.log|*.yaml|*.yml) mime=text/plain ;;
 esac
-echo "file	$size	$mime	$(stat -c '%d:%i:%Z:%s' -- "$p")"
+echo "file	$size	$mime	$([ ! -L "$p" ] && LC_ALL=C stat -c '%d:%i:%.9Z:%s' -- "$p")"
 case "$p" in *.mp4|*.m4v|*.mov|*.webm|*.mp3|*.m4a|*.wav|*.aac|*.ogg) exit 0 ;; esac
 case "$mime" in
   video/*|audio/*|application/pdf) ;;
@@ -361,15 +361,15 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
     const name = path.split("/").pop() || path;
     const subtitle = path.startsWith(ROOT) ? path.slice(ROOT.length + 1, -name.length - 1) || "workspace" : path;
     Object.assign(entry, { path, dir, q });
-    const { body, actions, token } = openViewer(entry.trash ? "Trash" : path === ROOT ? "Files" : name, subtitle, entry);
+    const { body, actions, token } = openViewer(path === ROOT ? "Files" : name, subtitle, entry);
     body.className = dir ? "phone-viewer-body" : "phone-viewer-body loading";
-    const go = (child, folder, trash = false) => {
-      const index = viewer._stack.findIndex(e => e.path === child && !!e.trash === trash);
+    const go = (child, folder) => {
+      const index = viewer._stack.findIndex(e => e.path === child);
       if (index >= 0) {
         const [previous] = viewer._stack.splice(index);
         return view(child, folder, q, previous);
       }
-      return view(child, folder, q, { trash });
+      return view(child, folder, q);
     };
     let out, files;
     try {

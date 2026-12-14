@@ -16,7 +16,7 @@ final class PanelStorage {
 
     /// Called on the main thread when the Lizard sign-in came out of the Keychain only after the
     /// page had started without it (macOS asked for the Mac's password): the page starts again.
-    var onLateSecrets: (() -> Void)?
+    var onLateSecrets: (@MainActor () -> Void)?
     /// Keychain reads and writes, in order, off the main thread: macOS may ask for the Mac's
     /// password (a new build reading an item an older one made), and the app must not freeze
     /// while it asks; at launch it would leave a bouncing Dock icon and no window.

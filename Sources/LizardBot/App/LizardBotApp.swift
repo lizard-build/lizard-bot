@@ -138,7 +138,7 @@ enum MainWindow {
     static var window: NSWindow? { NSApp.windows.first { $0.identifier?.rawValue == "main" || $0.title == "Lizard Bot" } }
 
     /// SwiftUI's openWindow for the main window (MenuBarIcon).
-    static var opener: (() -> Void)?
+    static var opener: (@MainActor () -> Void)?
 
     static func show() {
         Background.windowOpen(true)

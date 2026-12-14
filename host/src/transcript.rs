@@ -70,6 +70,8 @@ pub struct HistoryRequest {
     pub cursor: Value,
     /// Every panel today asks for pages; without it the whole file goes, oldest first.
     pub paged: bool,
+    /// A small opening page. Older clients and scrollback keep the full page.
+    pub recent: bool,
 }
 
 impl HistoryRequest {
@@ -83,6 +85,7 @@ impl HistoryRequest {
             request_id: msg.get("requestId").cloned().unwrap_or(Value::Null),
             cursor: msg.get("cursor").cloned().unwrap_or(Value::Null),
             paged: truthy(msg.get("paged")),
+            recent: msg.get("recent").and_then(Value::as_bool) == Some(true),
         }
     }
 }
@@ -176,7 +179,8 @@ fn page(indexes: &Mutex<Indexes>, req: &HistoryRequest, file: Option<PathBuf>) -
         reply["missing"] = json!(true);
         return vec![reply];
     };
-    match read_page(indexes, &file, &req.cursor) {
+    let turns = if req.recent && req.cursor.is_null() { 3 } else { PAGE_TURNS };
+    match read_page_with_limit(indexes, &file, &req.cursor, turns) {
         Ok(page) => {
             reply["events"] = Value::Array(page.events);
             reply["nextCursor"] = page.next.map_or(Value::Null, |end| json!({ "kind": "claude", "end": end }));
@@ -197,7 +201,7 @@ fn page(indexes: &Mutex<Indexes>, req: &HistoryRequest, file: Option<PathBuf>) -
 /// Pages go newest first: the last turns now, earlier ones when the panel scrolls up. Each
 /// real user turn carries `historyTurnIndex`, counted as rewind counts, so editing an old
 /// message cuts the right line.
-fn read_page(indexes: &Mutex<Indexes>, file: &Path, cursor: &Value) -> io::Result<Page> {
+fn read_page_with_limit(indexes: &Mutex<Indexes>, file: &Path, cursor: &Value, limit: u64) -> io::Result<Page> {
     let mut indexes = lock(indexes);
     // Put back only after a good read, so a failed one starts from scratch next time.
     let old = indexes.take(file);
@@ -214,7 +218,7 @@ fn read_page(indexes: &Mutex<Indexes>, file: &Path, cursor: &Value) -> io::Resul
         bytes += index.lines[start].size;
         if index.lines[start].turn > 0 {
             turns += 1;
-            if turns >= PAGE_TURNS || bytes > PAGE_BYTES {
+            if turns >= limit || bytes > PAGE_BYTES {
                 break;
             }
         }
@@ -856,6 +860,10 @@ mod tests {
         json!({ "type": "system", "subtype": "local_command", "content": text }).to_string()
     }
 
+    fn read_page(indexes: &Mutex<Indexes>, file: &Path, cursor: &Value) -> io::Result<Page> {
+        read_page_with_limit(indexes, file, cursor, PAGE_TURNS)
+    }
+
     fn req(cursor: Value) -> HistoryRequest {
         HistoryRequest::from_msg("chat", &json!({ "type": "loadTranscript", "id": "chat", "sessionId": "s", "cwd": "/w",
             "requestId": "r1", "cursor": cursor, "paged": true }))
@@ -876,6 +884,14 @@ mod tests {
         }
         write(&path, &lines);
         let cache = Mutex::new(Indexes::new());
+
+        let recent = HistoryRequest::from_msg("chat", &json!({ "sessionId": "s", "paged": true, "recent": true }));
+        let first = page(&cache, &recent, Some(path.clone()));
+        assert_eq!(numbers(first[0]["events"].as_array().unwrap()), vec![68, 69, 70]);
+        assert_eq!(first[0]["totalTurns"], 70);
+        let earlier = req(first[0]["nextCursor"].clone());
+        let prior = page(&cache, &earlier, Some(path.clone()));
+        assert_eq!(numbers(prior[0]["events"].as_array().unwrap()), (38..=67).collect::<Vec<_>>());
 
         let frames = page(&cache, &req(Value::Null), Some(path.clone()));
         assert_eq!(frames.len(), 1);

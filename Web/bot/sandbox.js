@@ -21,10 +21,10 @@
   }
   // pick(): the one whose "Lizard Bot" project holds the chats' volume (the biggest in use when
   // there are more), else the oldest. Returns { w, p } and remembers it for home().
-  async function pick(call, workspaces) {
+  async function pick(call, workspaces, projectsRequest) {
     const all = owned(workspaces || list(await call("GET", "/api/workspaces"), "workspaces"));
     if (!all.length) return null;
-    const projects = list(await call("GET", "/api/projects"), "projects").filter((p) => p.name === "Lizard Bot");
+    const projects = list(await (projectsRequest || call("GET", "/api/projects")), "projects").filter((p) => p.name === "Lizard Bot");
     const VOLUME = globalThis.__STUDIO_CLOUD__?.volume || "bot-data";
     // Compare all candidates only after every volume request succeeded.
     // Promise.all preserves the workspace order for equal scores.
@@ -56,11 +56,17 @@
   }
   // An app that saved another workspace (made before home() existed) moves to the home one, with
   // its sandbox when it runs, else cloud.js makes one there. Returns the new studioCloud or null.
-  async function pin(call, state) {
-    const workspaces = list(await call("GET", "/api/workspaces"), "workspaces");
+  async function pin(call, state, onOwned) {
+    // Both lists are account-wide. Only a choice between workspaces
+    // needs the second result, and must still see any error it returned.
+    const workspacesRequest = call("GET", "/api/workspaces");
+    const projects = call("GET", "/api/projects");
+    projects.catch(() => {});
+    const workspaces = list(await workspacesRequest, "workspaces");
     const candidates = owned(workspaces);
+    if (candidates.some(w => w.id === state?.workspaceId)) onOwned?.();
     if (!candidates.length || (candidates.length === 1 && candidates[0].id === state?.workspaceId)) return null;
-    const h = await pick(call, workspaces);
+    const h = await pick(call, workspaces, projects);
     if (!h || !state?.workspaceId || h.w.id === state.workspaceId) return null;
     const found = await find(call, h);
     const project = found?.p || h.p;

@@ -33,11 +33,33 @@
     if (first.scroll) els.chatMenuList.scrollTop = first.scroll;
   }
 
-  // A read-only view of the last open conversation. It lives beside the real
+  // A read-only preview or placeholder. It lives beside the real
   // message list, so replay, chat sync and tool handlers never consume it.
-  const { LAST_VIEW, viewScope, viewKey, savedFor, paintView } = globalThis.__botView;
+  const { LAST_VIEW, viewScope, viewKey, recentViews, savedFor, paintView, paintSkeleton } = globalThis.__botView;
   const localView = globalThis.__botNative.storage.local;
-  let savedPane = null, savedWatch = null, saveViewTimer = 0;
+  let savedPane = null, savedWatch = null, savedBox = null, savedKey = null, saveViewTimer = 0;
+  // Keep the original on-disk format for the latest chat. Bound all eight
+  // together, including on devices where storage falls back to localStorage.
+  function writeViews(views) {
+    if (!views.length) {
+      if (localView[LAST_VIEW]) chrome.storage.local.remove(LAST_VIEW).catch(() => {});
+      return;
+    }
+    let left = 64000;
+    const [latest, ...recent] = views.slice(0, 8).filter(v => {
+      const size = v.items.reduce((n, m) => n + m.text.length, 0);
+      if (size > left) return false;
+      left -= size;
+      return true;
+    });
+    if (latest) chrome.storage.local.set({ [LAST_VIEW]: { ...latest, recent } }).catch(() => {});
+  }
+  function forgetViews(matches) {
+    const entries = recentViews(), keep = entries.filter(v => !matches(v));
+    if (entries.length === keep.length) return;
+    if (savedKey && entries.some(v => v.key === savedKey && matches(v))) hideLastView();
+    writeViews(keep);
+  }
   // Only visible prose. No HTML, links with their targets, images, permission
   // buttons, file contents from context chips or tool output.
   function viewText(row) {
@@ -47,6 +69,7 @@
   const viewRows = (box) => [...box.querySelectorAll(":scope > .msg-user:not(.queued), :scope > .msg-assistant")];
   function saveLastView() {
     clearTimeout(saveViewTimer);
+    saveViewTimer = 0;
     const chat = chats.get(activeId);
     const key = viewKey(chat);
     if (!key || savedPane || !hostReady || backgroundRestoring || chat.historyRequest ||
@@ -69,14 +92,14 @@
     // At the bottom prefer the newest messages, including a long final reply.
     while (items.length > 1 && budget < 0) budget += (first < 0 ? items.shift() : items.pop()).text.length;
     if (!items.length) {
-      if (chat.historyLoaded && localView[LAST_VIEW]?.key === key) clearLastView();
+      if (chat.historyLoaded) forgetViews(v => v.key === key);
       return;
     }
     const offset = first < 0 ? null : Math.round(rows[first].getBoundingClientRect().top - top);
     const saved = { key, scope: viewScope(), sessionId: chat.sessionId, items, offset };
     const old = localView[LAST_VIEW];
     if (old?.key === key && old.at > Date.now() - 86400000 && old.offset === offset && JSON.stringify(old.items) === JSON.stringify(items)) return;
-    chrome.storage.local.set({ [LAST_VIEW]: { ...saved, at: Date.now() } }).catch(() => {});
+    writeViews([{ ...saved, at: Date.now() }, ...recentViews().filter(v => v.key !== key)]);
   }
   function saveLastViewSoon() {
     clearTimeout(saveViewTimer);
@@ -86,7 +109,7 @@
     savedWatch?.disconnect();
     savedWatch = null;
     savedPane?.remove();
-    savedPane = null;
+    savedPane = savedBox = savedKey = null;
   }
   function clearLastView() {
     hideLastView();
@@ -94,15 +117,16 @@
     if (localView[LAST_VIEW]) chrome.storage.local.remove(LAST_VIEW).catch(() => {});
   }
   function syncLastView() {
-    const chat = chats.get(activeId), saved = savedFor(chat);
-    if (!saved) {
+    const chat = chats.get(activeId), key = viewKey(chat);
+    if (savedKey !== key || savedBox !== chat?.messagesEl) hideLastView();
+    if (!key || !resumableSessionId(chat)) {
       hideLastView();
       return;
     }
-    const box = chat.messagesEl;
-    if (chat.historyLoaded || chat.historyError || chat.turnRunning || chat.queue?.length ||
+    const box = chat.messagesEl, saved = savedFor(chat);
+    if (chat.historyLoaded || chat.historyError || chat.queue?.length ||
         chat.permCards?.size || chat.loginCard || box.querySelector(".msg, .perm-card, .session-failure")) {
-      if (savedPane && chat.historyLoaded && saved.offset != null && !chat.turnRunning) {
+      if (savedPane && chat.historyLoaded && saved?.offset != null && !chat.turnRunning) {
         // Restore the location only if we can still identify the message.
         const anchor = saved.items[0];
         const matches = viewRows(box).filter((r) => r.classList.contains("msg-user") === anchor?.user &&
@@ -116,10 +140,13 @@
       return;
     }
     if (savedPane) return;
-    savedPane = paintView(els.stack, saved);
+    savedBox = box;
+    savedKey = key;
+    savedPane = saved ? paintView(els.stack, saved) : paintSkeleton(els.stack);
     // The worker can replace the whole active list while reconnecting.
     savedWatch = new MutationObserver(syncLastView);
-    savedWatch.observe(els.stack, { subtree: true, childList: true });
+    savedWatch.observe(els.stack, { childList: true });
+    savedWatch.observe(box, { childList: true });
   }
   window.addEventListener("rk-chat-view", () => { syncLastView(); saveLastViewSoon(); });
   document.addEventListener("scroll", (e) => {

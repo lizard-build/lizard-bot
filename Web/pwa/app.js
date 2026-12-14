@@ -114,7 +114,7 @@
     Object.assign(local, JSON.parse(JSON.stringify(window.__botTestSeed)));
     if (db) await new Promise((r) => { const tx = db.transaction(STORE, "readwrite"); for (const [k, v] of Object.entries(local)) tx.objectStore(STORE).put(v, k); tx.oncomplete = r; tx.onerror = r; });
   }
-  // Show the last conversation as soon as local storage is open. Use the
+  // Show recent conversations as soon as local storage is open. Use the
   // same scope and text-only renderer before and after the panel mounts.
   const LAST_VIEW = "lizardBotLastView";
   function viewScope() {
@@ -128,13 +128,26 @@
     return scope && chat?.where === "cloud" && chat.sessionId
       ? JSON.stringify([scope, chat.harness, chat.sessionId]) : null;
   }
+  function recentViews() {
+    const latest = local[LAST_VIEW], scope = viewScope();
+    if (!scope || latest?.scope !== scope) return [];
+    const { recent, ...first } = latest;
+    return [first, ...(Array.isArray(recent) ? recent.slice(0, 7) : [])].filter(saved =>
+      saved?.key && saved.scope === scope && saved.at > Date.now() - 86400000 &&
+      Array.isArray(saved.items) && saved.items.length && saved.items.length <= 10 &&
+      saved.items.every(m => typeof m?.text === "string" && m.text.length <= 8000));
+  }
   function savedFor(chat) {
-    const saved = local[LAST_VIEW];
-    if (!saved?.key || saved.scope !== viewScope() || saved.key !== viewKey(chat) ||
-        !(saved.at > Date.now() - 86400000) || !Array.isArray(saved.items) ||
-        !saved.items.length || saved.items.length > 10 ||
-        !saved.items.every((m) => typeof m?.text === "string" && m.text.length <= 8000)) return null;
-    return saved;
+    const key = viewKey(chat);
+    return key && recentViews().find(saved => saved.key === key);
+  }
+  function paintSkeleton(parent) {
+    const pane = document.createElement("div");
+    pane.className = "bot-skeleton";
+    pane.setAttribute("aria-hidden", "true");
+    pane.innerHTML = "<span></span><span><i></i><i></i><i></i></span><span></span><span><i></i><i></i><i></i><i></i></span>";
+    parent.prepend(pane);
+    return pane;
   }
   function paintView(parent, saved) {
     const div = (cls) => { const node = document.createElement("div"); node.className = cls; return node; };
@@ -153,7 +166,7 @@
     pane.scrollTop = saved.offset == null ? pane.scrollHeight : Math.max(0, -saved.offset);
     return pane;
   }
-  window.__botView = { LAST_VIEW, viewScope, viewKey, savedFor, paintView };
+  window.__botView = { LAST_VIEW, viewScope, viewKey, recentViews, savedFor, paintView, paintSkeleton };
   // The chat list: newest activity first, open and past chats together (build.sh's hook in
   // chat.js). A stable sort, so chats with the same time keep the panel's order.
   // One row per Claude session: a past chat whose session is open in a tab, or listed twice (the
@@ -241,11 +254,12 @@
       input.disabled = !row.chat && row !== newRow;
       input.value = edits.get(row.chat || row) ?? row.chat?.draft ?? "";
       messages.replaceChildren();
-      const saved = savedFor(row?.chat);
+      const chat = row.chat || row.item;
+      const saved = savedFor(chat);
       if (saved) {
         paintView(messages, saved);
         performance.mark("bot-saved-view");
-      }
+      } else if (viewKey(chat)) paintSkeleton(messages);
       if (!desk) drawer(false);
     }
     const active = rows.find((r) => r.chat?.id && r.chat.id === prefs?.activeId) || rows.find((r) => r.open);
@@ -568,15 +582,30 @@
     const token = local.studioCloudAuth?.accessToken;
     if (!token || back || !local.studioCloud?.workspaceId) return;
     const key = binding(), recent = session.botHome;
+    // Overlap one read with panel startup and volume checks. Only consume a
+    // running result after the workspace decision, on the same login and box.
+    const checkBox = () => {
+      const st = local.studioCloud, id = st?.sandboxId, start = Date.now();
+      if (!key || key !== binding() || token !== local.studioCloudAuth?.accessToken ||
+          !viewScope() || st.takenOver || local.studioCloudAuth.expiresAt < start + 60000) return;
+      const pending = bearer(token, AbortSignal.timeout(3500))("GET", "/api/sandboxes/" + encodeURIComponent(id)).catch(() => null);
+      window.__botInitialSandbox = async wanted => {
+        delete window.__botInitialSandbox;
+        if (wanted !== id || binding() !== key) return;
+        const sb = await pending;
+        if (sb?.id === id && sb.status === "running" && !sb.deletedAt && Date.now() - start < 4000 &&
+            binding() === key && token === local.studioCloudAuth?.accessToken && viewScope()) return sb;
+      };
+    };
     const age = Date.now() - recent?.at;
-    if (key && recent?.key === key && age >= 0 && age < 300000) return;
+    if (key && recent?.key === key && age >= 0 && age < 300000) return checkBox();
     const signal = AbortSignal.timeout(3500);
-    const moved = await window.__botSandbox.pin(bearer(token, signal), local.studioCloud);
+    const moved = await window.__botSandbox.pin(bearer(token, signal), local.studioCloud, checkBox);
     signal.throwIfAborted();
     if (token !== local.studioCloudAuth?.accessToken || binding() !== key) return;
     if (moved) await chrome.storage.local.set({ studioCloud: moved, [LAST_VIEW]: null });
     if (binding()) await chrome.storage.session.set({ botHome: { key: binding(), at: Date.now() } });
-  })().catch((e) => console.warn("[Lizard Bot] workspace check", e));
+  })().catch((e) => { delete window.__botInitialSandbox; console.warn("[Lizard Bot] workspace check", e); });
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
     if (!startup.hidden && firstScope && (changes.studioCloud || changes.studioCloudAuth) && viewScope() !== firstScope) clearFirstView();

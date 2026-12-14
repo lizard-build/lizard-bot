@@ -393,36 +393,31 @@
     }, true);
   }
 
-  // The cloud's waiting screens (waking, setting up, connecting) stay off the chat on a phone
-  // (phone.css); this pill says what is going on until the chat's cloud is up.
-  const status = document.createElement("div");
-  status.className = "phone-status";
-  status.hidden = true;
-  status.setAttribute("role", "status");
-  let statusTimer = 0;
-  window.addEventListener("bot-socket", watchCloud);
+  // Keep connection recovery independent of the message placeholders. Only
+  // watch the two cloud screens, never the stream of tokens in the chat.
+  let plainConnecting = false;
   function watchCloud() {
-    if (!status.isConnected) document.body.appendChild(status);
-    const gate = [...document.querySelectorAll(".chat-shell .cloud-gate, #chat-onboarding.cloud-mode")].find((g) => !g.classList.contains("hidden") && g.querySelector(".cloud-ob"));
-    const connecting = gate && !gate.querySelector(".cloud-ob-actions .cloud-btn");
-    // Then the open chat's history, still on its way.
-    const loading = !connecting && [...document.querySelectorAll(".chat-messages:not(.hidden) .history-more")].some((b) => b.disabled && !b.hidden);
-    const waiting = connecting || loading;
-    const title = connecting ? gate.querySelector("h2")?.textContent || "" : "";
-    const text = loading ? "Loading" : /wak/i.test(title) ? "Waking up" : /set/i.test(title) ? "Starting"
-      : globalThis.__botConnected?.() ? "Syncing" : "Connecting";
-    // Only real changes: this runs from a MutationObserver, which its own writes would wake.
-    if (waiting && status.textContent !== text) status.textContent = text;
-    if (!waiting) {
-      clearTimeout(statusTimer);
-      statusTimer = 0;
-      if (!status.hidden) status.hidden = true;
-    } else if (!statusTimer && status.hidden) {
-      statusTimer = setTimeout(() => { statusTimer = 0; status.hidden = false; }, 800);
-    }
-    if (document.body.classList.contains("phone-connecting") !== !!connecting) document.body.classList.toggle("phone-connecting", !!connecting);
+    const gate = [...document.querySelectorAll(".chat-shell .cloud-gate, #chat-onboarding.cloud-mode")].find(g =>
+      !g.classList.contains("hidden") && g.querySelector(".cloud-ob"));
+    const connecting = !!gate && !gate.querySelector(".cloud-ob-actions .cloud-btn");
+    plainConnecting = connecting && !globalThis.__botConnected?.() && !/wak|set/i.test(gate.querySelector("h2")?.textContent || "");
+    document.body.classList.toggle("phone-connecting", connecting);
   }
-  new MutationObserver(watchCloud).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+  const cloudWatch = new MutationObserver(watchCloud);
+  function watchGates() {
+    const gate = document.querySelector(".chat-shell .cloud-gate");
+    const onboarding = document.getElementById("chat-onboarding");
+    if (!gate || !onboarding) return;
+    mounting.disconnect();
+    for (const node of [gate, onboarding]) {
+      cloudWatch.observe(node, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+    }
+    watchCloud();
+  }
+  const mounting = new MutationObserver(watchGates);
+  mounting.observe(document.body, { childList: true, subtree: true });
+  watchGates();
+  window.addEventListener("bot-socket", watchCloud);
 
   // A connection that does not come back by itself. Chrome slows or freezes a tab left in the
   // background, and the app could come back to "Connecting…" for good, until a reload. On screen,
@@ -434,7 +429,7 @@
     const now = Date.now(), step = Math.min(now - lastTick, 5000);
     lastTick = now;
     // Only plain connecting: waking a paused sandbox or setting one up may rightly take minutes.
-    if (document.hidden || !document.body.classList.contains("phone-connecting") || status.textContent !== "Connecting") { waitedMs = 0; nudged = false; return; }
+    if (document.hidden || !plainConnecting) { waitedMs = 0; nudged = false; return; }
     waitedMs += step;
     if (waitedMs >= 20000 && !nudged) { nudged = true; globalThis.StudioCloud?.reconnectCloud?.(); return; }
     if (waitedMs < 75000 || globalThis.__botBusy?.()) return;

@@ -53,9 +53,36 @@ sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => r
 
 # Save the latest complete exchange, even when the user never scrolls.
 sedi 's/^  function endTurn(chat, result) {$/  function endTurn(chat, result) { if (chat.id === activeId) saveLastViewSoon();/' "$PANEL_JS"
-sedi 's/^  function resetChatSession(chat) {$/  function resetChatSession(chat) { if (viewKey(chat) === localView[LAST_VIEW]?.key) clearLastView();/' "$PANEL_JS"
+sedi 's/^  function resetChatSession(chat) {$/  function resetChatSession(chat) { forgetViews(v => v.key === viewKey(chat));/' "$PANEL_JS"
+sedi 's/^    const fromId = activeId;$/    const fromId = activeId; if (fromId \&\& fromId !== id \&\& saveViewTimer) saveLastView();/' "$PANEL_JS"
 grep -qF 'if (chat.id === activeId) saveLastViewSoon();' "$PANEL_JS"
-grep -qF 'if (viewKey(chat) === localView[LAST_VIEW]?.key)' "$PANEL_JS"
+grep -qF 'forgetViews(v => v.key === viewKey(chat))' "$PANEL_JS"
+grep -qF 'fromId !== id && saveViewTimer' "$PANEL_JS"
+
+# Both layouts show one heading. The sidebar still renders all chat entries.
+sedi '/^  function renderTabs() {$/,/^  }$/s/^    for (const id of order) {$/    for (const id of order) { if (id !== activeId) continue;/' "$PANEL_JS"
+grep -qF 'for (const id of order) { if (id !== activeId) continue;' "$PANEL_JS"
+sedi '/^  function renderChatMenuList() {$/,/^  }$/ {
+  /^    list.innerHTML = "";$/d
+  s/^    if (!rows.length) {$/    if (!rows.length) { list.replaceChildren();/
+  /^    let bucket = null;$/,/^    list.scrollTop = scrollTop;$/c\
+    const visibleCount = rows.filter((entry) => entry.open).length + historyVisibleLimit;\
+    botPaintRows(list, rows.slice(0, visibleCount));\
+    if (list.scrollTop !== scrollTop) list.scrollTop = scrollTop;
+}' "$PANEL_JS"
+grep -qF 'botPaintRows(list, rows.slice(0, visibleCount))' "$PANEL_JS"
+
+# Keep actionable history errors and the older-page button. Placeholder
+# messages live outside the transcript so replay and scrolling ignore them.
+sedi 's/chat.historyRequest ? "Loading messages…"/chat.historyRequest ? ""/
+  s/^    chat.messagesEl.prepend(button);$/    button.classList.toggle("bot-older", !!chat.historyCursor); chat.messagesEl.prepend(button); if (chat.id === activeId \&\& !chat.historyLoaded) syncLastView();/
+  /if (chat.backgroundDeferred) els.input.placeholder = "Loading messages…";/d
+  s/"Loading chats…"/""/g' "$PANEL_JS"
+grep -qF 'button.classList.toggle("bot-older"' "$PANEL_JS"
+# Fetch the newest three turns first. Keep the usual page when restoring a
+# scroll position or interleaving shell history. Older hosts ignore recent.
+sedi 's/requestId: request.id, cursor: chat.historyCursor,/requestId: request.id, cursor: chat.historyCursor, recent: request.initial \&\& savedFor(chat)?.offset == null \&\& !chat.bashHistory.length,/' "$PANEL_JS"
+grep -qF 'recent: request.initial && savedFor(chat)?.offset == null' "$PANEL_JS"
 
 # Let users pick files while connecting and keep the draft until the upload finishes.
 sedi 's/^  async function stashFile(chat, file) {$/  async function stashFile(chat, file) { if (!hostReady || !connected || backgroundRestoring) return waitForFileHost(chat, file);/' "$PANEL_JS"
@@ -73,9 +100,9 @@ grep -qF 'return !globalThis.__botHidden()' "$PANEL_JS"
 grep -qF 'return workerUnread.has(chat.id)' "$PANEL_JS"
 # Keep the previous transcript on screen until its replacement has rendered.
 sedi '/^    box.prepend(fragment);$/i\
-    botFinishRefresh(chat);
+    botFinishRefresh(chat, fragment);
 ' "$PANEL_JS"
-grep -qF '    botFinishRefresh(chat);' "$PANEL_JS"
+grep -qF '    botFinishRefresh(chat, fragment);' "$PANEL_JS"
 sedi 's/const anchor = \[...box.children\].find((node) => node !== chat.historyNav/const anchor = [...box.children].find((node) => !chat.botPrevious?.has(node) \&\& node !== chat.historyNav/' "$PANEL_JS"
 grep -qF '!chat.botPrevious?.has(node)' "$PANEL_JS"
 
@@ -127,6 +154,8 @@ sedi '/^  const ready = new Promise((resolve) => {$/,/^  });$/ {
   s/^  });$/  }));/
 }' "$CLOUD_JS"
 grep -qF 'const ready = globalThis.__botHomeReady.then' "$CLOUD_JS"
+sedi 's/let sb = known ? await sandboxInfo(state.sandboxId) : null;/let sb = known ? (await globalThis.__botInitialSandbox?.(state.sandboxId) || await sandboxInfo(state.sandboxId)) : null;/' "$CLOUD_JS"
+grep -qF 'await globalThis.__botInitialSandbox?.(state.sandboxId)' "$CLOUD_JS"
 sedi 's/try { sb = await waitRunning(sb.id); }/try { if (sb.status !== "running") sb = await waitRunning(sb.id); }/' "$CLOUD_JS"
 grep -qF 'if (sb.status !== "running") sb = await waitRunning(sb.id)' "$CLOUD_JS"
 

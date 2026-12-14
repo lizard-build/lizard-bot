@@ -8,6 +8,7 @@
 // --origin: the site from elsewhere (the Docker image, say) instead of this file's own server.
 //
 //   startup   cached messages, draft, attachments and account boundaries
+//   sync   empty and cached chat views while connecting, paging and live refresh
 //   documents   Markdown, PDF, chat links and downloads
 //   phone   signed in: chats, the chat list, a tool ask, settings, push's frames
 //   signin  signed out: Lizard's sign-in and back, then the account's sandbox is taken over
@@ -73,6 +74,15 @@ function pastChat(sessionId, content) {
     JSON.stringify({ type: "user", cwd: join(work, "demo-app"), sessionId, message: { role: "user", content } }) + "\n");
 }
 pastChat("0b7e3c1a-past", "Old chat from the Mac");
+if (scenario === "sync") {
+  for (const id of ["alpha", "beta"]) {
+    const events = Array.from({ length: 12 }, (_, i) => JSON.stringify({
+      type: "user", sessionId: id, cwd: "/workspace/demo-app", timestamp: new Date().toISOString(),
+      message: { role: "user", content: id + " message " + (i + 1) },
+    }));
+    writeFileSync(join(home, ".claude/projects/-workspace-demo-app", id + ".jsonl"), events.join("\n") + "\n");
+  }
+}
 // A key of this run's own: a tab left open by an earlier run can't join this host.
 const KEY = "test-key-" + Math.random().toString(36).slice(2, 10);
 // A one-second 1920x1080 video on the "sandbox", for the viewer's player: bigger than any viewer.
@@ -122,6 +132,12 @@ const folderItems = [
 const pageScript = `
 (() => {
   ${signedIn ? `window.__botTestSeed = ${JSON.stringify(seed(KEY))};` : ""}
+  if (${scenario === "sync"}) {
+    sessionStorage.holdHome = "yes";
+    window.__botTestSeed.rkChatV2 = { activeId: "alpha", history: [], tabs: ["alpha", "beta"].map(id => ({
+      id, sessionId: id, where: "cloud", harness: "claude", title: "Chat " + id, cwd: ${JSON.stringify(join(work, "demo-app"))},
+    })) };
+  }
   if (${scenario === "startup"}) {
     window.__botTestSeed.rkChatV2 = { activeId: "saved", tabs: [{ id: "saved", where: "cloud", harness: "claude",
       sessionId: "0b7e3c1a-past", cwd: ${JSON.stringify(join(work, "demo-app"))}, title: "Old chat from the Mac", draft: "draft" }] };
@@ -223,6 +239,11 @@ const pageScript = `
     send(data) {
       const m = JSON.parse(data);
       if (m.type === "runtimeAttach") window.attachedChat = m.activeId;
+      if (${scenario === "sync"} && m.type === "loadTranscript") {
+        window.notifyChange = sessionId => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({
+          type: "cloudSessions", reqId: "live", sessions: [{ sessionId, updatedAt: Date.now(), tab: "another" }],
+        }) }));
+      }
       super.send(data);
     }
   };
@@ -257,7 +278,7 @@ await new Promise((r) => (ws.onopen = r));
 await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Log.enable");
 // An iPhone 15/16 Pro with the app's opaque status bar: the page starts under it (852 - 54 pt).
 // "desktop": a computer's browser window, with a mouse and no notch.
-const DESK = scenario === "desktop" || (["startup", "files"].includes(scenario) && Number(flag("--width", 1440)) >= 900);
+const DESK = scenario === "desktop" || (["startup", "files", "sync"].includes(scenario) && Number(flag("--width", 1440)) >= 900);
 const W = Number(flag("--width", DESK ? 1440 : 390)), H = Number(flag("--height", DESK ? 900 : 844));
 if (DESK) {
   await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
@@ -435,6 +456,61 @@ async function testDocuments() {
 }
 
 const scenarios = {
+  async sync() {
+    const box = 'document.querySelector(".chat-messages:not(.hidden)")';
+    const preview = 'document.querySelector("#chat-stack .bot-saved-view")';
+    const skeleton = 'document.querySelector("#chat-stack .bot-skeleton")';
+    const saved = 'window.__botNative.storage.local.lizardBotLastView';
+    const choose = async id => {
+      if (!DESK) {
+        await evaluate('document.getElementById("menu-btn").click()');
+        await sleep(450);
+      }
+      const row = `document.querySelector('.chat-menu-item[data-chat-id="${id}"]')`;
+      await waitFor(`!!${row}`);
+      await evaluate(`${row}.click()`);
+      if (!DESK) await sleep(450);
+    };
+    await step("only message outlines until the first history arrives", async () => {
+      await waitFor(`${opened} && !!window.releaseHome && !!${skeleton}?.offsetHeight`);
+      await sleep(1050);
+      if (await evaluate(`!!document.querySelector(".phone-status, .bot-saved-view") || /Connecting|Syncing|Loading messages/.test(document.body.innerText)`)) throw Error("Visible loading text");
+      await screenshot("skeleton");
+      await evaluate("releaseHome()");
+      await waitFor(`!${skeleton} && ${box}?.textContent.includes("alpha message 12")`);
+      if (await evaluate(`${box}.querySelectorAll(".msg-user").length`) !== 3) throw Error("Opening page too large");
+      await waitFor(`${saved}?.sessionId === "alpha"`);
+    });
+    await step("scrollback fills in earlier turns exactly once", async () => {
+      await evaluate(`${box}.querySelector(".history-more").click()`);
+      await waitFor(`${box}.querySelectorAll(".msg-user").length === 12`);
+      const lines = await evaluate(`[...${box}.querySelectorAll(".msg-user .md")].map(n => n.textContent.trim())`);
+      if (!lines.every((s, i) => s === "alpha message " + (i + 1)) || lines.length !== 12) throw Error(JSON.stringify(lines));
+      await choose("beta");
+      await waitFor(`${box}.textContent.includes("beta message 12") && ${saved}?.sessionId === "beta" && ${saved}.recent.some(v => v.sessionId === "alpha")`);
+    });
+    await step("a notification before the write catches up without a second notification", async () => {
+      await evaluate(`window.oldBubble = ${box}.querySelector(".msg-user"); notifyChange("beta")`);
+      await waitFor(`!oldBubble.isConnected && ${box}.textContent.includes("beta message 12")`);
+      writeFileSync(join(home, ".claude/projects/-workspace-demo-app/beta.jsonl"), JSON.stringify({
+        type: "user", sessionId: "beta", cwd: "/workspace/demo-app", timestamp: new Date().toISOString(),
+        message: { role: "user", content: "beta message 13" },
+      }) + "\n", { flag: "a" });
+      await waitFor(`${box}.textContent.includes("beta message 13") && ${saved}.items.some(m => m.text === "beta message 13")`);
+      if (await evaluate(`!!${skeleton} || ${box}.querySelectorAll(".msg-user").length !== 3`)) throw Error("Live refresh dropped or doubled messages");
+    });
+    await step("switch between previews before connecting, then sign out", async () => {
+      await evaluate('window.wasOpen = true; chrome.storage.session.remove("botHome")');
+      await cdp("Page.reload");
+      await waitFor(`!window.wasOpen && !!window.releaseHome && ${opened} && ${preview}?.innerText.includes("beta message")`);
+      await choose("alpha");
+      await waitFor(`${preview}?.innerText.includes("alpha message")`);
+      if (await evaluate(`!!${skeleton} || ${preview}.innerText.includes("beta message") || document.querySelectorAll(".bot-saved-view").length !== 1`)) throw Error("Wrong cached chat");
+      await screenshot("cached");
+      await evaluate('chrome.storage.local.remove("studioCloudAuth")');
+      await waitFor(`!${saved} && !${preview} && !${skeleton}`);
+    });
+  },
   async startup() {
     const local = "window.__botNative.storage.local";
     const cached = local + ".lizardBotLastView";
@@ -455,11 +531,15 @@ const scenarios = {
           await waitFor('document.querySelectorAll("#first-list button").length === 3');
           if (await evaluate('!!window.RKPanelStartup || !!document.querySelector("#first-list img") || !!window.__lizardCalls.length')) throw Error("Panel or API ran before the local list");
           await tap(DESK ? 'document.getElementById("first-new")' : 'document.getElementById("first-compose")');
+          if (await evaluate('!!document.querySelector("#first-messages .bot-skeleton, #first-messages .bot-saved-view")')) throw Error("New chat has a placeholder");
           await evaluate('document.getElementById("first-draft").focus()');
           await type("unsent new chat");
           if (!DESK) await tap('document.getElementById("first-menu")');
           await waitFor('document.getElementById("first-list").offsetWidth > 0');
           await screenshot("local-list");
+          await evaluate('[...document.querySelectorAll("#first-list button")].find(b => b.textContent.startsWith("Fix <img>")).click()');
+          await waitFor('!!document.querySelector("#first-messages .bot-skeleton")?.offsetWidth && !document.querySelector("#first-messages .bot-saved-view")');
+          await screenshot("early-skeleton");
           await evaluate('[...document.querySelectorAll("#first-list button")].find(b => b.textContent === "Old chat from the Mac").click()');
           await waitFor('document.getElementById("first-draft").value === "draft" && document.getElementById("first-messages").innerText.includes("new sidebar")');
           await evaluate('document.getElementById("first-draft").focus()');
@@ -498,7 +578,7 @@ const scenarios = {
         if (await evaluate('document.getElementById("composer-input").value !== "draft + early"')) throw Error("Lost chat draft");
       });
     }
-    await step("save only the last view and send the foreground id", async () => {
+    await step("save only safe message text and send the foreground id", async () => {
       await waitFor(opened, 20000);
       await waitFor(`${cached}?.items.some(m => m.text.includes("Old chat from the Mac"))`, 15000);
       if (await evaluate("window.attachedChat") !== "saved") throw Error("Active chat not sent to host");
@@ -710,16 +790,16 @@ const scenarios = {
     await step("a cloud that stops answering keeps the chats on screen, and comes back", async () => {
       const look = () => evaluate(`({ cover: [...document.querySelectorAll(".cloud-gate, #chat-onboarding, .session-failure")].some((g) => g.offsetParent),
         list: !!document.getElementById("chat-menu").offsetWidth, chat: document.body.innerText.includes("hello from the computer"),
-        pill: !document.querySelector(".phone-status")?.hidden && document.querySelector(".phone-status")?.textContent })`);
+        connecting: document.body.classList.contains("phone-connecting"), pill: !!document.querySelector(".phone-status, .bot-skeleton") })`);
       host.kill("SIGSTOP");
       let during = null;
       try {
         const until = Date.now() + 150000;
-        while (Date.now() < until) { await sleep(3000); const l = await look(); if (l.pill) { during = l; break; } }
+        while (Date.now() < until) { await sleep(3000); const l = await look(); if (l.connecting) { during = l; break; } }
         await screenshot("desk-dropped");
       } finally { host.kill("SIGCONT"); }
-      if (!during || during.cover || !during.list || !during.chat) throw new Error("while away: " + JSON.stringify(during));
-      await waitFor(`document.querySelector(".phone-status").hidden`, 90000);
+      if (!during || during.cover || during.pill || !during.list || !during.chat) throw new Error("while away: " + JSON.stringify(during));
+      await waitFor(`!document.body.classList.contains("phone-connecting") && window.__botConnected()`, 90000);
       const after = await look();
       if (after.cover || !after.chat) throw new Error("after: " + JSON.stringify(after));
       return "while away " + JSON.stringify(during);
@@ -1158,28 +1238,27 @@ const scenarios = {
       await waitFor(`!!document.querySelector("#settings-body .phone-push-row .settings-switch")`, 5000);
       return await screenshot("settings");
     });
-    await step("a waiting cloud screen stays off the chat, a pill says it instead", async () => {
+    await step("a reconnect leaves the messages visible without a status pill", async () => {
       await evaluate(`(() => { const g = document.querySelector(".chat-shell .cloud-gate"); g.dataset.was = g.innerHTML; g.classList.remove("hidden");
         g.innerHTML = '<div class="cloud-ob"><div class="cloud-ob-content"><h2>Waking your sandbox</h2></div><div class="cloud-ob-actions"></div></div>'; })()`);
-      await waitFor(`!document.querySelector(".phone-status").hidden && getComputedStyle(document.querySelector(".chat-shell .cloud-gate")).display === "none"`, 5000);
+      await waitFor(`document.body.classList.contains("phone-connecting") && !document.querySelector(".phone-status") && getComputedStyle(document.querySelector(".chat-shell .cloud-gate")).display === "none"`, 5000);
       await sleep(300);
       await screenshot("waking");
-      const text = await evaluate(`document.querySelector(".phone-status").textContent`);
+      if (await evaluate('!!document.querySelector(".phone-status, .bot-skeleton")')) throw Error("Covered the current chat");
       await evaluate(`(() => { const g = document.querySelector(".chat-shell .cloud-gate"); g.classList.add("hidden"); g.innerHTML = g.dataset.was; })()`);
-      await waitFor(`document.querySelector(".phone-status").hidden`, 5000);
-      // A chat's history on its way: the same pill, not a line of its own.
+      await waitFor(`!document.body.classList.contains("phone-connecting") && !document.querySelector(".phone-status")`, 5000);
+      // No extra loading text on top of visible messages.
       await evaluate(`(() => { const m = document.querySelector(".chat-messages:not(.hidden)"); const b = document.createElement("button");
         b.className = "history-more phone-test"; b.disabled = true; b.textContent = "Loading messages…"; m.prepend(b); })()`);
-      await waitFor(`document.querySelector(".phone-status").textContent === "Loading" && !document.querySelector(".phone-status").hidden && getComputedStyle(document.querySelector(".phone-test")).display === "none"`, 5000);
+      await waitFor(`!document.querySelector(".phone-status") && getComputedStyle(document.querySelector(".phone-test")).display === "none"`, 5000);
       await evaluate(`document.querySelector(".phone-test").remove()`);
-      await waitFor(`document.querySelector(".phone-status").hidden`, 5000);
+      await waitFor(`!document.body.classList.contains("phone-connecting") && !document.querySelector(".phone-status")`, 5000);
       // The startup overlay's waiting screen too.
       await evaluate(`(() => { const o = document.getElementById("chat-onboarding"); o.dataset.was = o.innerHTML; o.dataset.cls = o.className; o.className = "chat-onboarding cloud-mode";
         o.innerHTML = '<div class="cloud-ob"><div class="cloud-ob-content"><h2>Connecting to the cloud</h2></div><div class="cloud-ob-actions"></div></div>'; })()`);
-      await waitFor(`!document.querySelector(".phone-status").hidden && getComputedStyle(document.getElementById("chat-onboarding")).display === "none"`, 5000);
+      await waitFor(`document.body.classList.contains("phone-connecting") && !document.querySelector(".phone-status") && getComputedStyle(document.getElementById("chat-onboarding")).display === "none"`, 5000);
       await evaluate(`(() => { const o = document.getElementById("chat-onboarding"); o.className = o.dataset.cls; o.innerHTML = o.dataset.was; })()`);
-      await waitFor(`document.querySelector(".phone-status").hidden`, 5000);
-      return text;
+      await waitFor(`!document.body.classList.contains("phone-connecting") && !document.querySelector(".phone-status")`, 5000);
     });
     await step("a phone gets no Mac tools", async () => {
       return await evaluate(`window.__botNative.call("browserOp", { op: "mac_shell" }).then((r) => r.error)`);

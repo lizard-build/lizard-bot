@@ -6,18 +6,42 @@
   // session drops what it shows and reads the transcript again, now if on screen, else when shown.
   // tab: the chat that moved it (the host sends that chat's events to every app, so a tab with its
   // id already shows them). A busy tab is left alone.
-  function botFinishRefresh(chat) {
+  function botFinishRefresh(chat, fragment) {
+    if (!chat.botPrevious) return;
+    // A live notification can beat the transcript write. If the newest
+    // message hasn't changed, check once more after the writer catches up.
+    if (chat.botCheckWrite) {
+      chat.botCheckWrite = false;
+      const last = Array.from(chat.botPrevious).reverse().find(n => n.matches?.(".msg"));
+      const latest = Array.from(fragment.children).reverse().find(n => n.matches(".msg"));
+      if (!latest || last?.textContent === latest.textContent) {
+        const sid = chat.sessionId;
+        chat.botWriteTimer = setTimeout(() => {
+          if (chats.get(chat.id) === chat && chat.sessionId === sid && !chat.historyRequest) {
+            globalThis.__botReloadChat(sid, null, false);
+          }
+        }, 1500);
+        // An empty first read can be transient. Leave the old messages in
+        // place for the retry, which will take its own snapshot of them.
+        if (!fragment.childNodes.length && last) {
+          chat.botPrevious = null;
+          return;
+        }
+      }
+    }
     // Live events can arrive while the host reads the file. Keep those nodes.
     for (const node of chat.botPrevious || []) node.remove();
     chat.botPrevious = null;
   }
-  globalThis.__botReloadChat = (sessionId, tab) => {
+  globalThis.__botReloadChat = (sessionId, tab, checkWrite = !!tab) => {
     let retry = false;
     for (const chat of chats.values()) {
       if (!sessionId || chat.sessionId !== sessionId || chat.id === tab || !chat.replayed) continue;
       if (chat.historyRequest) { retry = true; continue; }
       if (chat.turnRunning || chat.backgroundDeferred || chat.loginCard) continue;
       if (chat.permCards.size || pendingAsyncQuestion(chat) || chat.queue.length || chat.bashRuns.size) continue;
+      clearTimeout(chat.botWriteTimer);
+      chat.botCheckWrite = checkWrite && chat.id === activeId;
       chat.historyCursor = null;
       chat.historyLoaded = false;
       chat.historySeen.clear();
@@ -48,10 +72,12 @@
       chat.previews.clear();
       chat.previewServer.clear();
       chat.transcriptAgentId = null;
+      chat.turnIndexCounter = 0;
       chat._bashIdx = 0;
       chat.empty = false;
       chat.replayed = false;
-      if (chat.id === activeId) { renderTurnStatus(chat); maybeReplay(chat); syncComposer(); }
+      // receiveHistoryPage syncs the composer once the new page is ready.
+      if (chat.id === activeId) maybeReplay(chat);
     }
     return retry;
   };
@@ -83,6 +109,33 @@
   // A chat in the middle of something (a turn, a queue, a question, a sign-in) is left alone.
   const botBusy = (chat) => !!(chat.turnRunning || chat.queue?.length || chat.permCards?.size || chat.bashRuns?.size
     || chat.loginCard || chat.historyRequest || chat.moving);
+  // A sync often changes just one row. Keep the buttons and their event
+  // handlers only while the exact chat or history object still owns them.
+  const botRows = new WeakMap();
+  function botPaintRows(list, entries) {
+    let next = list.firstChild;
+    for (const entry of entries) {
+      const target = entry.chat || entry.item;
+      const stamp = JSON.stringify([entry.open, target.id, entry.title, entry.cwd, target.where, target.moving,
+        target.bookmarkColor, entry.ts && relTime(entry.ts)]);
+      const cached = botRows.get(target);
+      let row = cached?.row;
+      if (!row || row.parentNode !== list || cached.stamp !== stamp || row.classList.contains("editing")) {
+        row = chatMenuRow(entry);
+        botRows.set(target, { stamp, row });
+      } else if (entry.chat) {
+        row.classList.toggle("active", target.id === activeId);
+        paintTabDot(row, entry.chat);
+      }
+      if (row !== next) list.insertBefore(row, next);
+      next = row.nextSibling;
+    }
+    while (next) {
+      const extra = next;
+      next = next.nextSibling;
+      extra.remove();
+    }
+  }
   function botOpenFor(sid) {
     if (!sid) return null;
     for (const c of chats.values()) if (c.sessionId === sid) return c;
@@ -120,7 +173,7 @@
   globalThis.__botApplyChatBook = () => {
     const book = globalThis.__botChatBook;
     if (!book || !mounted) return;
-    if (book.removed.has(localView[LAST_VIEW]?.sessionId)) clearLastView();
+    if (book.removed.size || book.moved.size) forgetViews(v => book.removed.has(v.sessionId) || book.moved.has(v.sessionId));
     let changed = false;
     // A conversation a chat left for a new one (an edit of its first prompt): the chat or past
     // entry here that holds the old one holds the new one now. Followed to the end of the chain.
@@ -320,7 +373,7 @@
     const same = (x) => x.id === id || (sid && x.sessionId === sid);
     for (const c of [...chats.values()]) if (same(c)) closeChat(c.id);
     history = history.filter((h) => !same(h));
-    if (sid && sid === localView[LAST_VIEW]?.sessionId) clearLastView();
+    if (sid) forgetViews(v => v.sessionId === sid);
     if (sid) globalThis.__botForget?.({ sessionId: sid });
     renderTabs();
     savePrefs();

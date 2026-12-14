@@ -336,6 +336,24 @@ async fn history_pages_and_resume() {
     assert_eq!(page["events"][0]["historyItemId"], "thr-old-u2");
     assert_eq!(page["nextCursor"], Value::Null);
 
+    // A compact first page still leaves the full scrollback accessible.
+    h.send(json!({ "type": "loadTranscript", "id": "h", "sessionId": "thr-old", "recent": true }));
+    let page = h.next("transcript", ty("transcript")).await;
+    assert_eq!(page["events"].as_array().unwrap().len(), 6);
+    assert_eq!(page["events"][0]["historyTurnId"], "thr-old-t5");
+    assert_eq!(page["nextCursor"], json!({ "kind": "turns", "value": "3" }));
+    h.send(json!({ "type": "loadTranscript", "id": "h", "sessionId": "thr-old", "cursor": page["nextCursor"], "recent": true }));
+    let page = h.next("transcript", ty("transcript")).await;
+    assert_eq!(page["events"].as_array().unwrap().len(), 8);
+    assert_eq!(page["events"][7]["historyTurnId"], "thr-old-t4");
+    assert_eq!(page["nextCursor"], Value::Null);
+
+    h.send(json!({ "type": "loadTranscript", "id": "h", "sessionId": "thr-old", "recent": true, "excludeTurnIds": ["thr-old-t7"] }));
+    let page = h.next("transcript", ty("transcript")).await;
+    assert_eq!(page["events"].as_array().unwrap().len(), 6);
+    assert_eq!(page["events"][0]["historyTurnId"], "thr-old-t4");
+    assert_eq!(page["events"][5]["historyTurnId"], "thr-old-t6");
+
     // A thread with no rollout says so with a code the panel acts on.
     let cwd = h.cwd.clone();
     h.send(json!({ "type": "start", "id": "gone", "agent": "codex", "cwd": cwd, "resume": "missing" }));

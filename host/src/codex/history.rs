@@ -96,7 +96,7 @@ impl Inner {
         // no Codex turn index.
         let (mut cursor, mut removed, mut target, mut seen) = (Value::Null, Vec::<Value>::new(), None, HashSet::new());
         loop {
-            let (turns, next) = self.transcript_page(&thread, &cursor).await?;
+            let (turns, next) = self.transcript_page(&thread, &cursor, 5).await?;
             for turn in turns.iter().rev() {
                 removed.push(turn.get("id").cloned().unwrap_or(Value::Null));
                 if turn.get("id") == Some(turn_id) {
@@ -171,10 +171,10 @@ impl Inner {
 
     /// One page of a thread, newest turns first by the server's own cursor (so a new turn can't
     /// shift an older page), oldest first within the page.
-    pub(super) async fn transcript_page(&self, thread: &str, cursor: &Value) -> Result<(Vec<Value>, Value), String> {
+    async fn transcript_page(&self, thread: &str, cursor: &Value, limit: usize) -> Result<(Vec<Value>, Value), String> {
         let legacy = text(cursor, "kind") == Some("legacy");
         if !legacy {
-            let mut p = json!({ "threadId": thread, "limit": 5, "sortDirection": "desc", "itemsView": "full" });
+            let mut p = json!({ "threadId": thread, "limit": limit, "sortDirection": "desc", "itemsView": "full" });
             put(&mut p, "cursor", field(cursor, "value").cloned().unwrap_or(Value::Null));
             match self.rpc("thread/turns/list", p, 60_000).await {
                 Ok(res) => {
@@ -198,7 +198,7 @@ impl Inner {
             turns.len()
         };
         let end = if field(cursor, "through").is_some() { boundary + 1 } else { boundary }.min(turns.len());
-        let start = end.saturating_sub(5);
+        let start = end.saturating_sub(limit);
         let next = if start > 0 { json!({ "kind": "legacy", "before": turns[start]["id"] }) } else { Value::Null };
         Ok((turns[start..end].to_vec(), next))
     }
@@ -211,7 +211,11 @@ impl Inner {
         let thread = session.as_str().map(str::to_owned).unwrap_or_else(|| session.to_string());
         let page = async {
             self.start_app_server().await?;
-            self.transcript_page(&thread, &cursor).await
+            // Leave room for turns already replayed from the live journal.
+            let excluded = msg.get("excludeTurnIds").and_then(Value::as_array).map_or(0, Vec::len);
+            let recent = msg.get("recent").and_then(Value::as_bool) == Some(true) && cursor.is_null();
+            let limit = if recent { (3 + excluded).min(5) } else { 5 };
+            self.transcript_page(&thread, &cursor, limit).await
         }.await;
         let (turns, next) = match page {
             Ok(p) => p,

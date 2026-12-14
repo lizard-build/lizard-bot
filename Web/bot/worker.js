@@ -192,16 +192,17 @@
   // the connection was down. Not on this page's first list: its tabs have just read the host.
   let listsSeen = 0;
   const reloads = new Map();
-  function reloadSoon(sid, tab) {
+  function reloadSoon(sid, tab, delay = 0) {
     clearTimeout(reloads.get(sid));
-    // A moment later: claude writes the prompt it just got, and the reply's last lines.
+    // Coalesce notifications in the same task. Only wait if the panel or
+    // an earlier request is still busy. A late disk write is checked on receipt.
     reloads.set(sid, setTimeout(() => {
-      if (!panelUp()) { reloadSoon(sid, tab); return; }
+      if (!panelUp()) { reloadSoon(sid, tab, 250); return; }
       reloads.delete(sid);
       quietly("reading a chat again", () => {
-        if (globalThis.__botReloadChat?.(sid, tab)) reloadSoon(sid, tab);
+        if (globalThis.__botReloadChat?.(sid, tab)) reloadSoon(sid, tab, 250);
       });
-    }, 1500));
+    }, delay));
   }
   function noteChatTimes(list, live) {
     if (!Array.isArray(list)) return;

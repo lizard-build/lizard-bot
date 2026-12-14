@@ -39,8 +39,22 @@ done
 # start. head and tail copy it as it is.
 at=$(grep -an '^  function chatMenuEntries() {$' "$PANEL_JS" | cut -d: -f1)
 [ "$(printf '%s\n' "$at" | wc -l | tr -d ' ')" = 1 ] || { echo "build.sh: chatMenuEntries() is not in chat.js exactly once" >&2; exit 1; }
-{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/chat-sync.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
+{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
 sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => renderChatMenuList(); function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; } function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
+
+# Save the latest complete exchange, even when the user never scrolls.
+sedi 's/^  function endTurn(chat, result) {$/  function endTurn(chat, result) { if (chat.id === activeId) saveLastViewSoon();/' "$PANEL_JS"
+sedi 's/^  function resetChatSession(chat) {$/  function resetChatSession(chat) { if (viewKey(chat) === localView[LAST_VIEW]?.key) clearLastView();/' "$PANEL_JS"
+grep -qF 'if (chat.id === activeId) saveLastViewSoon();' "$PANEL_JS"
+grep -qF 'if (viewKey(chat) === localView[LAST_VIEW]?.key)' "$PANEL_JS"
+
+# Let users pick files while connecting and keep the draft until the upload finishes.
+sedi 's/^  async function stashFile(chat, file) {$/  async function stashFile(chat, file) { if (!hostReady || !connected || backgroundRestoring) return waitForFileHost(chat, file);/' "$PANEL_JS"
+sedi 's/^  async function sendPrompt() {$/  async function sendPrompt() { if (pendingFiles.size) return globalThis.__botPhone.toast("Wait for the attachment or cancel it to send.");/' "$PANEL_JS"
+sedi 's/^      case "fileStashed":$/      case "fileStashed": if (String(msg.reqId).startsWith("pending:") \&\& !finishPendingFile(msg.reqId)) break;/' "$PANEL_JS"
+for line in 'return waitForFileHost(chat, file)' 'if (pendingFiles.size)' '!finishPendingFile(msg.reqId)'; do
+  grep -qF "$line" "$PANEL_JS"
+done
 
 # The worker excludes replay, exit and interrupted turns. The panel's own unseen flag
 # also gets set by endTurn(null) and by restored background sessions.
@@ -97,6 +111,30 @@ grep -qF 'if (msg.paste) globalThis.__botPasteLogin?.(chat); }' "$PANEL_JS" || {
 # cloud.js's "no answer for 45 s" fired on a connection that was fine and dropped it again and
 # again while the tab was away. Count pings that got no answer instead: four in a row is gone.
 CLOUD_JS="$OUT/src/cloud.js"
+# Read the authoritative workspace before connectHost drains its queue. The
+# panel and draft use local storage independently of the worker's ready promise.
+sedi '/^  const ready = new Promise((resolve) => {$/,/^  });$/ {
+  s/^  const ready = new Promise((resolve) => {$/  const ready = globalThis.__botHomeReady.then(() => new Promise((resolve) => {/
+  s/^  });$/  }));/
+}' "$CLOUD_JS"
+grep -qF 'const ready = globalThis.__botHomeReady.then' "$CLOUD_JS"
+sedi 's/try { sb = await waitRunning(sb.id); }/try { if (sb.status !== "running") sb = await waitRunning(sb.id); }/' "$CLOUD_JS"
+grep -qF 'if (sb.status !== "running") sb = await waitRunning(sb.id)' "$CLOUD_JS"
+
+# app.js already loaded the shared preferences helper.
+STARTUP="$OUT/src/panel/startup.js"
+# Keep the early view until ready() has mounted the real list and draft.
+sedi 's/^    shellReady() {$/    shellReady() { if (screen.querySelector(".bot-saved-view")) return;/' "$STARTUP"
+grep -qF 'if (screen.querySelector(".bot-saved-view")) return;' "$STARTUP"
+sedi 's/"activity.js", "..\/prefs-sync.js", "cloud-panel.js"/"activity.js", "cloud-panel.js"/' "$STARTUP"
+grep -qF '"activity.js", "cloud-panel.js"' "$STARTUP"
+
+# Let a compatible host skip completed background journals. Older hosts ignore activeId.
+RUNTIME="$OUT/src/session-runtime.js"
+sedi 's/function create(windowId) {/function create(windowId, options) {/; s/|| create(windowId);/|| create(windowId, options);/; s/type: "runtimeAttach", windowId }/type: "runtimeAttach", windowId, activeId: options.lazyReplay ? options.activeId : undefined }/' "$RUNTIME"
+for line in 'function create(windowId, options)' '|| create(windowId, options);' 'activeId: options.lazyReplay ? options.activeId : undefined'; do
+  grep -qF "$line" "$RUNTIME"
+done
 for line in 'let opened = false, pongs = false, lastPong = 0;' 'if (pongs && Date.now() - lastPong > PING_MS \* 2 + 5000)' '        if (msg.type === "cloudPong") return;'; do
   grep -q "$line" "$CLOUD_JS" || { echo "build.sh: '$line' not found in cloud.js" >&2; exit 1; }
 done
@@ -134,7 +172,7 @@ sedi 's/d.parts.map((b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)))
 grep -qF 'd.parts.map(globalThis.__botSearch.bytes)' "$CLOUD_PANEL"
 # A patch that breaks a script stops the page from starting ("Couldn't open chats"): fail here.
 if command -v node >/dev/null; then
-  for f in "$PANEL_JS" "$CLOUD_JS" "$CLOUD_PANEL" "$OUT"/bot/*.js "$OUT"/pwa/*.js "$WEB/pwa/sw.js"; do node --check "$f" || { echo "build.sh: $f no longer parses" >&2; exit 1; }; done
+  for f in "$PANEL_JS" "$CLOUD_JS" "$CLOUD_PANEL" "$RUNTIME" "$STARTUP" "$OUT"/bot/*.js "$OUT"/pwa/*.js "$WEB/pwa/sw.js"; do node --check "$f" || { echo "build.sh: $f no longer parses" >&2; exit 1; }; done
 fi
 cp "$WEB/pwa/manifest.webmanifest" "$OUT/manifest.webmanifest"
 

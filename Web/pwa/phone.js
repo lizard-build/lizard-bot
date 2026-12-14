@@ -399,6 +399,8 @@
   status.className = "phone-status";
   status.hidden = true;
   status.setAttribute("role", "status");
+  let statusTimer = 0;
+  window.addEventListener("bot-socket", watchCloud);
   function watchCloud() {
     if (!status.isConnected) document.body.appendChild(status);
     const gate = [...document.querySelectorAll(".chat-shell .cloud-gate, #chat-onboarding.cloud-mode")].find((g) => !g.classList.contains("hidden") && g.querySelector(".cloud-ob"));
@@ -407,10 +409,17 @@
     const loading = !connecting && [...document.querySelectorAll(".chat-messages:not(.hidden) .history-more")].some((b) => b.disabled && !b.hidden);
     const waiting = connecting || loading;
     const title = connecting ? gate.querySelector("h2")?.textContent || "" : "";
-    const text = loading ? "Loading" : /wak/i.test(title) ? "Waking up" : /set/i.test(title) ? "Starting" : "Connecting";
+    const text = loading ? "Loading" : /wak/i.test(title) ? "Waking up" : /set/i.test(title) ? "Starting"
+      : globalThis.__botConnected?.() ? "Syncing" : "Connecting";
     // Only real changes: this runs from a MutationObserver, which its own writes would wake.
     if (waiting && status.textContent !== text) status.textContent = text;
-    if (status.hidden === !!waiting) status.hidden = !waiting;
+    if (!waiting) {
+      clearTimeout(statusTimer);
+      statusTimer = 0;
+      if (!status.hidden) status.hidden = true;
+    } else if (!statusTimer && status.hidden) {
+      statusTimer = setTimeout(() => { statusTimer = 0; status.hidden = false; }, 800);
+    }
     if (document.body.classList.contains("phone-connecting") !== !!connecting) document.body.classList.toggle("phone-connecting", !!connecting);
   }
   new MutationObserver(watchCloud).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
@@ -438,7 +447,7 @@
   let hiddenAt = 0;
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) { hiddenAt = Date.now(); return; }
-    if (hiddenAt && Date.now() - hiddenAt > 30000 && document.body.classList.contains("phone-connecting")) globalThis.StudioCloud?.reconnectCloud?.();
+    if (hiddenAt && Date.now() - hiddenAt > 30000 && !globalThis.__botConnected?.() && document.body.classList.contains("phone-connecting")) globalThis.StudioCloud?.reconnectCloud?.();
     hiddenAt = 0;
   });
 

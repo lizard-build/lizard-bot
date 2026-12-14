@@ -763,7 +763,7 @@ impl Hub {
                 }
                 self.pause("asked by the user");
             }
-            "runtimeAttach" => self.attach(),
+            "runtimeAttach" => self.attach(str_of(&msg, "activeId").filter(|s| !s.is_empty())),
             "start" => self.start(&id, &msg, false),
             "prompt" => self.prompt(&id, &msg),
             "interrupt" => {
@@ -889,7 +889,7 @@ impl Hub {
     }
 
     /// What a (re)connecting app needs: the chats that live here, then each running turn so far.
-    fn attach(&mut self) {
+    fn attach(&mut self, active: Option<&str>) {
         // One chat per conversation: an app that opens every chat here would list a copy for
         // each chat that once held it.
         let tabs = self.canonical_tabs();
@@ -901,7 +901,7 @@ impl Hub {
             "turnIds": [], "turnStartedAt": s.turn_started_at, "failed": s.failed,
         })).collect();
         let mut sessions = sessions;
-        sessions.extend(self.codex_router.snapshot());
+        sessions.extend(self.codex_router.snapshot(active));
         self.send(json!({ "type": "daemonSnapshot", "sessions": sessions }));
         let claude = which("claude");
         self.send(json!({ "type": "ready", "version": PROTOCOL, "build": BUILD, "home": home(), "claudePath": claude,
@@ -910,8 +910,12 @@ impl Hub {
             self.send(m);
         }
         let mut replay: Vec<String> = self.codex_router.ready();
-        replay.extend(self.sessions.values().flat_map(|s| s.journal.clone()));
-        replay.extend(self.codex_router.journals());
+        // A new client can open inactive conversations from disk. Keep the
+        // live state and any outstanding permission cards on every device.
+        replay.extend(self.sessions.values().filter(|s| active.is_none() || active == Some(s.id.as_str())
+            || s.running || s.failed || !s.perm_pending.is_empty() || s.session_id.is_none())
+            .flat_map(|s| s.journal.iter().cloned()));
+        replay.extend(self.codex_router.journals(active));
         if let Some(conn) = self.origin {
             for text in replay {
                 self.send_text_to(conn, text);

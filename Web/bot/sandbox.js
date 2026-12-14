@@ -26,16 +26,18 @@
     if (!all.length) return null;
     const projects = list(await call("GET", "/api/projects"), "projects").filter((p) => p.name === "Lizard Bot");
     const VOLUME = globalThis.__STUDIO_CLOUD__?.volume || "bot-data";
-    let best = null;
-    for (const w of all) {
+    // Compare all candidates only after every volume request succeeded.
+    // Promise.all preserves the workspace order for equal scores.
+    const ranked = await Promise.all(all.map(async (w) => {
       const p = projects.find((p) => (p.workspaceId || p.workspace_id) === w.id);
       // A failed lookup is not an empty volume. A partial ranking could
       // switch the active account to a workspace without its chats.
       const vols = p && all.length > 1 ? list(await call("GET", `/api/projects/${p.id}/volumes`), "volumes") : [];
       const v = vols.find((v) => v.name === VOLUME);
       const score = v ? 1 + Number(v.lastUsedBytes || v.usedBytes || 0) : 0;
-      if (!best || score > best.score) best = { w, p, score };
-    }
+      return { w, p, score };
+    }));
+    const best = ranked.reduce((a, b) => b.score > a.score ? b : a);
     if (best) {
       globalThis.__botHomeId = best.w.id;
       best.projects = projects.filter((p) => (p.workspaceId || p.workspace_id) === best.w.id);

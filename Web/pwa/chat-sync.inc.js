@@ -120,6 +120,7 @@
   globalThis.__botApplyChatBook = () => {
     const book = globalThis.__botChatBook;
     if (!book || !mounted) return;
+    if (book.removed.has(localView[LAST_VIEW]?.sessionId)) clearLastView();
     let changed = false;
     // A conversation a chat left for a new one (an edit of its first prompt): the chat or past
     // entry here that holds the old one holds the new one now. Followed to the end of the chain.
@@ -307,9 +308,62 @@
     const same = (x) => x.id === id || (sid && x.sessionId === sid);
     for (const c of [...chats.values()]) if (same(c)) closeChat(c.id);
     history = history.filter((h) => !same(h));
+    if (sid && sid === localView[LAST_VIEW]?.sessionId) clearLastView();
     if (sid) globalThis.__botForget?.({ sessionId: sid });
     renderTabs();
     savePrefs();
     renderChatMenuList();
     return true;
   };
+
+  // Images and text live in the composer already. A binary file needs a
+  // path from the host. Keep the File in memory until this chat reconnects.
+  const pendingFiles = new Map();
+  function finishPendingFile(reqId) {
+    const entry = pendingFiles.get(reqId);
+    if (!entry) return false;
+    clearTimeout(entry.timeout);
+    entry.chip.remove();
+    pendingFiles.delete(reqId);
+    return entry.valid();
+  }
+  function waitForFileHost(chat, file) {
+    const scope = viewScope(), sid = chat.sessionId;
+    if (!scope || chat.where !== "cloud" || file.size > MAX_STASH_BYTES) {
+      globalThis.__botPhone.toast(file.size > MAX_STASH_BYTES ? "This file is too large." : "Connect before attaching this file.");
+      return;
+    }
+    const reqId = "pending:" + newId();
+    const valid = () => activeId === chat.id && viewScope() === scope &&
+      chats.get(chat.id)?.where === "cloud" && chats.get(chat.id)?.sessionId === sid;
+    const chip = el("button", "ctx-chip bot-pending-file");
+    chip.type = "button";
+    chip.title = "Cancel attachment";
+    chip.append(el("span", "ctx-chip-label", file.name + " · Waiting for connection"), " ×");
+    els.contextChips.before(chip);
+    chip.onclick = () => finishPendingFile(reqId);
+    const failed = () => {
+      if (finishPendingFile(reqId)) globalThis.__botPhone.toast("Couldn’t attach the file. Try again.");
+    };
+    pendingFiles.set(reqId, { valid, chip, timeout: setTimeout(failed, 60000) });
+    const upload = async () => {
+      if (!pendingFiles.has(reqId)) return;
+      if (!valid()) { finishPendingFile(reqId); return; }
+      if (!connected || !hostReady || backgroundRestoring || !globalThis.__botConnected()) {
+        setTimeout(upload, 150);
+        return;
+      }
+      if (hostVersion < 23) { failed(); return; }
+      chip.firstChild.textContent = file.name + " · Uploading";
+      try {
+        const data = bytesToBase64(new Uint8Array(await file.arrayBuffer()));
+        if (!pendingFiles.has(reqId)) return;
+        if (!valid() || !connected || !hostReady || backgroundRestoring ||
+            !post({ type: "stashFile", id: chat.id, reqId, name: file.name, data })) failed();
+      } catch (_) { failed(); }
+    };
+    upload();
+  }
+  window.addEventListener("rk-chat-view", () => {
+    for (const [id, entry] of pendingFiles) if (!entry.valid()) finishPendingFile(id);
+  });

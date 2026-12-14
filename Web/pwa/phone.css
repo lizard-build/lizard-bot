@@ -1512,3 +1512,35 @@ body.lizard-desk.desk-collapsed .phone-status { --desk-side: 0px; }
 .desk-list-dot[data-status="waiting"] { background: #f59e0b; }
 .desk-list-more { align-self: flex-start; margin: 2px 0 0 38px; padding: 2px 0; border: 0; background: none; color: var(--text-secondary); font: 400 12px var(--font-family); cursor: pointer; }
 .desk-list-more:hover { color: var(--text-primary); }
+
+/* The last view never enters the live message list or its click handlers. */
+.bot-saved-view {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 12px max(24px, calc((100% - var(--desk-col, 780px)) / 2));
+  background: var(--bg-primary);
+}
+.lizard-desk .bot-saved-view { background: #212121; }
+.lizard-phone .bot-saved-view {
+  padding: calc(var(--phone-top) + 70px) 16px calc(var(--composer-h, 120px) + 32px);
+}
+.bot-saved-view .md { white-space: pre-wrap; overflow-wrap: anywhere; }
+.bot-saved-view > .msg { flex-shrink: 0; }
+body.lizard-desk .phone-status { right: 16px; left: auto; transform: none; }
+.phone-status[hidden]::before { animation: none; }
+
+/* Before panel.css loads, keep the saved exchange in the chat column. */
+.panel-startup:has(> .bot-saved-view) { background: #212121; }
+.panel-startup:has(> .bot-saved-view) :is(.phone-mark, .panel-startup-spinner) { display: none; }
+.panel-startup > .bot-saved-view { background: inherit; text-align: left; color: #eee; font: 14px/1.65 system-ui, sans-serif; }
+.panel-startup > .bot-saved-view .msg-user { display: flex; justify-content: flex-end; }
+.panel-startup > .bot-saved-view .bubble { padding: 8px 16px; background: #303030; border-radius: 20px; max-width: 75%; }
+.lizard-desk .panel-startup > .bot-saved-view { top: 52px; bottom: 110px; left: 260px; }
+.lizard-desk.desk-collapsed .panel-startup > .bot-saved-view { left: 0; }
+.lizard-phone .panel-startup > .bot-saved-view { font-size: 17px; }

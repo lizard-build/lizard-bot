@@ -7,6 +7,7 @@
 //
 // --origin: the site from elsewhere (the Docker image, say) instead of this file's own server.
 //
+//   startup   cached messages, draft, attachments and account boundaries
 //   documents   Markdown, PDF, chat links and downloads
 //   phone   signed in: chats, the chat list, a tool ask, settings, push's frames
 //   signin  signed out: Lizard's sign-in and back, then the account's sandbox is taken over
@@ -100,6 +101,10 @@ const signedIn = !["signin", "site", "newaccount"].includes(scenario);
 const pageScript = `
 (() => {
   ${signedIn ? `window.__botTestSeed = ${JSON.stringify(seed(KEY))};` : ""}
+  if (${scenario === "startup"}) {
+    window.__botTestSeed.rkChatV2 = { activeId: "saved", tabs: [{ id: "saved", where: "cloud", harness: "claude",
+      sessionId: "0b7e3c1a-past", cwd: ${JSON.stringify(join(work, "demo-app"))}, title: "Old chat from the Mac", draft: "draft" }] };
+  }
   // Opened from the Home Screen (phone, chat); signin is Safari, with the hint to install.
   ${signedIn ? `Object.defineProperty(navigator, "standalone", { get: () => true });` : ""}
   const realFetch = window.fetch.bind(window);
@@ -115,6 +120,7 @@ const pageScript = `
       await new Promise((r) => setTimeout(r, 450));
       return json({ id: "u1", username: "yura-build" });
     }
+    if (p === "/api/workspaces" && sessionStorage.holdHome) await new Promise(r => { window.releaseHome = r; });
     if (p === "/api/workspaces" && ${scenario === "newaccount"}) return json([]);
     if (p === "/api/workspaces") return json([{ id: "w1", name: "Lizard Bot", slug: "lizard-bot-w1" }, { id: "w2", name: "Other" }]);
     if (p === "/api/projects") return json([{ id: "p1", name: "Lizard Bot", slug: "lizard-bot-p1", workspaceId: "w1" }]);
@@ -162,6 +168,11 @@ const pageScript = `
       if (u.hostname === "test-box-8790.local") url = "ws://127.0.0.1:${HOST_PORT}" + u.pathname + u.search;
       super(url, protocols);
     }
+    send(data) {
+      const m = JSON.parse(data);
+      if (m.type === "runtimeAttach") window.attachedChat = m.activeId;
+      super.send(data);
+    }
   };
 })();`;
 
@@ -194,7 +205,7 @@ await new Promise((r) => (ws.onopen = r));
 await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Log.enable");
 // An iPhone 15/16 Pro with the app's opaque status bar: the page starts under it (852 - 54 pt).
 // "desktop": a computer's browser window, with a mouse and no notch.
-const DESK = scenario === "desktop";
+const DESK = scenario === "desktop" || scenario === "startup";
 const W = Number(flag("--width", DESK ? 1440 : 390)), H = Number(flag("--height", DESK ? 900 : 844));
 if (DESK) {
   await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
@@ -370,6 +381,76 @@ async function testDocuments() {
 }
 
 const scenarios = {
+  async startup() {
+    const local = "window.__botNative.storage.local";
+    const cached = local + ".lizardBotLastView";
+    const pane = 'document.querySelector(".bot-saved-view")';
+    await step("save only the last view and send the foreground id", async () => {
+      await waitFor(opened, 20000);
+      await waitFor(`${cached}?.items.some(m => m.text.includes("Old chat from the Mac"))`, 15000);
+      if (await evaluate("window.attachedChat") !== "saved") throw Error("Active chat not sent to host");
+      const saved = await evaluate(cached);
+      if (/test-token|test-key-|accessToken|bridgeKey/.test(JSON.stringify(saved))) throw Error("Saved credentials");
+    });
+    await step("read and type before workspace validation, then replace the preview", async () => {
+      await evaluate(`(async () => {
+        await chrome.storage.session.remove("botHome");
+        sessionStorage.holdHome = "yes";
+        const saved = ${cached};
+        saved.items.push({ user: false, text: "<button>stale answer</button>" });
+        await chrome.storage.local.set({ lizardBotLastView: saved });
+      })()`);
+      await cdp("Page.reload");
+      await waitFor(`!!window.releaseHome && ${opened} && ${pane}?.innerText.includes("stale answer")`, 10000);
+      if (!await evaluate('performance.getEntriesByName("bot-saved-view")[0]?.startTime < window.RKPanelStartup.snapshot().timings.ready')) throw Error("Missed early preview");
+      if (await evaluate(`!!${pane}.querySelector("button, a, img") || window.__lizardCalls.includes("GET /api/sandboxes/test-box")`)) throw Error("Unsafe preview or early connect");
+      await evaluate('document.getElementById("composer-input").focus()');
+      await type(" + edit");
+      await evaluate(`(() => {
+        const pick = document.getElementById("file-input");
+        const dt = new DataTransfer();
+        dt.items.add(new File(["%PDF-1.4"], "test.pdf", { type: "application/pdf" }));
+        pick.files = dt.files;
+        pick.dispatchEvent(new Event("change"));
+      })()`);
+      await waitFor('!!document.querySelector(".bot-pending-file")');
+      await evaluate('document.getElementById("send-btn").click()');
+      if (!await evaluate('document.getElementById("composer-input").value.includes("edit")')) throw Error("Sent before upload");
+      await screenshot("saved-view");
+      await evaluate("sessionStorage.removeItem('holdHome'); releaseHome()");
+      await waitFor(`!${pane} && document.querySelector(".chat-messages:not(.hidden)")?.innerText.includes("Old chat from the Mac")`, 20000);
+      await waitFor('!document.querySelector(".bot-pending-file") && document.getElementById("context-chips").innerText.includes("test.pdf")');
+      const draft = await evaluate('document.getElementById("composer-input").value');
+      if (!draft.includes("draft") || !draft.includes("edit")) throw Error("Lost draft after restore");
+      await waitFor(`${cached} && !JSON.stringify(${cached}).includes("stale answer")`);
+    });
+    await step("ignore a saved view from a different account, workspace or chat", async () => {
+      const safe = await evaluate(`(() => {
+        const local = ${local}, st = local.studioCloud, tab = local.rkChatV2.tabs.find(t => t.id === local.rkChatV2.activeId);
+        const read = window.__botView.savedFor;
+        if (!read(tab) || read({ ...tab, sessionId: "different" })) return false;
+        const auth = local.studioCloudAuth;
+        try {
+          local.studioCloud = { ...st, user: { id: "other" } };
+          if (read(tab)) return false;
+          local.studioCloud = { ...st, workspaceId: "other" };
+          if (read(tab)) return false;
+          local.studioCloud = st;
+          local.studioCloudAuth = { ...auth, expiresAt: Date.now() - 1 };
+          return !read(tab);
+        } finally { local.studioCloud = st; local.studioCloudAuth = auth; }
+      })()`);
+      if (!safe) throw Error("Incorrect saved view scope");
+    });
+    await step("a warm reload reuses the binding, sign-out clears the saved text", async () => {
+      await evaluate('window.oldPage = true');
+      await cdp("Page.reload");
+      await waitFor(`!window.oldPage && window.attachedChat && ${cached}`, 15000);
+      if (await evaluate('window.__lizardCalls.includes("GET /api/workspaces")')) throw Error("Checked a fresh binding twice");
+      await evaluate('chrome.storage.local.remove("studioCloudAuth")');
+      await waitFor(`!${cached} && !${pane} && !window.__botNative.storage.session.botHome`);
+    });
+  },
   async documents() { await step("preview and download documents", testDocuments); },
   async desktop() {
     await step("opens signed in and connects", async () => {

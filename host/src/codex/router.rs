@@ -58,6 +58,14 @@ fn id_of(v: &Value) -> Option<String> {
 }
 
 impl Chat {
+    // Only a submitted, finished turn with a durable thread can come from
+    // history. Running turns (including pending approvals) still need replay.
+    fn replay_on_attach(&self, active: Option<&str>) -> bool {
+        active.is_none() || active == Some(self.id.as_str()) || self.running || self.failed
+            || !self.submitted || self.session_id.as_deref().unwrap_or("").is_empty()
+            || self.turn_ids.is_empty() || !self.prompts.is_empty()
+    }
+
     fn journal(&mut self, body: String) {
         if body.len() > MAX_JOURNAL_BYTES {
             return;
@@ -259,13 +267,15 @@ impl Router {
     }
 
     /// The Codex chats for the daemonSnapshot frame.
-    pub fn snapshot(&self) -> Vec<Value> {
+    pub fn snapshot(&self, active: Option<&str>) -> Vec<Value> {
         self.chats.iter().map(|c| json!({
             "id": c.id, "agent": "codex",
             "spec": { "cwd": c.spec.get("cwd"), "model": c.spec.get("model"), "effort": c.spec.get("effort"),
                       "permissionMode": c.spec.get("permissionMode") },
             "started": c.started, "running": c.running, "submitted": c.submitted, "sessionId": c.session_id,
-            "turnIds": c.turn_ids, "turnStartedAt": c.turn_started_at, "failed": c.failed,
+            // The panel excludes only turns we actually send. Opening a deferred
+            // tab must read its latest answer too.
+            "turnIds": if c.replay_on_attach(active) { c.turn_ids.as_slice() } else { &[] }, "turnStartedAt": c.turn_started_at, "failed": c.failed,
         })).collect()
     }
 
@@ -276,14 +286,14 @@ impl Router {
     }
 
     /// Every Codex chat's frames since its last prompt, the prompt first.
-    pub fn journals(&self) -> Vec<String> {
-        self.chats.iter().flat_map(|c| c.journal.iter().cloned()).collect()
+    pub fn journals(&self, active: Option<&str>) -> Vec<String> {
+        self.chats.iter().filter(|c| c.replay_on_attach(active)).flat_map(|c| c.journal.iter().cloned()).collect()
     }
 
     /// `ready` then `journals`.
     pub fn replay(&self) -> Vec<String> {
         let mut all = self.ready();
-        all.extend(self.journals());
+        all.extend(self.journals(None));
         all
     }
 
@@ -327,7 +337,7 @@ mod tests {
         r.record(&json!({ "type": "promptResult", "id": "c", "requestId": "p1", "ok": true }));
         r.record(&json!({ "type": "transcript", "id": "c", "events": [] }));
         r.record(&json!({ "type": "event", "id": "c", "turnId": "t1", "data": { "type": "result", "is_error": false } }));
-        let snap = r.snapshot();
+        let snap = r.snapshot(None);
         assert_eq!(snap[0]["sessionId"], "thr");
         assert_eq!(snap[0]["turnIds"], json!(["t1"]));
         assert_eq!(snap[0]["running"], false);
@@ -339,15 +349,24 @@ mod tests {
         assert!(replay[1].contains("[1]"));
         assert!(replay[2].contains("backgroundPrompt"));
         assert!(!replay.iter().any(|t| t.contains("\"transcript\"")));
+        // An older client and the active tab still get the full turn.
+        assert_eq!(r.journals(Some("c")), r.journals(None));
+        assert_eq!(r.snapshot(Some("c")), snap);
+        assert!(r.journals(Some("other")).is_empty());
+        assert_eq!(r.snapshot(Some("other"))[0]["turnIds"], json!([]));
+        assert_eq!(r.snapshot(Some("other"))[0]["sessionId"], "thr");
         // The next prompt starts a fresh journal.
         r.claims(&json!({ "type": "prompt", "id": "c", "text": "again", "promptRequestId": "p2" }));
         assert!(r.running());
+        r.record(&json!({ "type": "turnStarted", "id": "c", "turnId": "t2" }));
+        r.record(&json!({ "type": "permission", "id": "c", "requestId": "q" }));
+        assert!(r.journals(Some("other")).iter().any(|s| s.contains("permission")));
         r.record(&json!({ "type": "promptResult", "id": "c", "requestId": "p2", "ok": false, "error": "no" }));
         let replay = r.replay();
         assert!(!replay.iter().any(|t| t.contains("again")));
         r.record(&json!({ "type": "exit", "id": "c", "agent": "codex", "code": 1 }));
-        assert_eq!(r.snapshot()[0]["failed"], true);
-        assert_eq!(r.snapshot()[0]["started"], false);
+        assert_eq!(r.snapshot(None)[0]["failed"], true);
+        assert_eq!(r.snapshot(None)[0]["started"], false);
     }
 
     #[test]
@@ -355,9 +374,9 @@ mod tests {
         let mut r = Router::new();
         r.claims(&json!({ "type": "start", "id": "c", "agent": "codex", "cwd": "/w" }));
         r.claims(&json!({ "type": "restartSession", "id": "c", "agent": "codex", "model": "x" }));
-        assert_eq!(r.snapshot()[0]["spec"]["cwd"], "/w");
+        assert_eq!(r.snapshot(None)[0]["spec"]["cwd"], "/w");
         r.claims(&json!({ "type": "stop", "id": "c", "agent": "codex" }));
-        assert!(r.snapshot().is_empty());
+        assert!(r.snapshot(None).is_empty());
     }
 
     #[test]

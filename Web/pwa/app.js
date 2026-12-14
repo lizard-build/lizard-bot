@@ -72,13 +72,16 @@
   document.body.classList.toggle("lizard-phone", !desk);
   if (desk) history.replaceState(null, "", PAGE + "?mode=tab&sourceWindowId=1");
   else if (new URLSearchParams(location.search).has("mode")) history.replaceState(null, "", PAGE);
-  const busy = () => !!(globalThis.__botRunning || document.getElementById("composer-input")?.value.trim()
-    || document.querySelector("input:focus,textarea:focus,[contenteditable=true]:focus,.perm-card,.login-card"));
+  // The panel auto-focuses its empty composer on startup. That alone must
+  // not keep a desktop browser in the phone layout after a resize.
+  const busy = (resize = false) => !!(globalThis.__botRunning || document.getElementById("composer-input")?.value
+    || (!resize && document.activeElement?.id === "composer-input")
+    || document.querySelector("input:focus,textarea:focus:not(#composer-input),[contenteditable=true]:focus,.perm-card,.login-card,#attach-thumbs:not(:empty),#context-chips:not(:empty),.bot-pending-file"));
   window.__botBusy = busy;
   let resized = 0;
   addEventListener("resize", () => {
     clearTimeout(resized);
-    resized = setTimeout(() => { if (!mac && wide() !== desk && !busy()) location.reload(); }, 500);
+    resized = setTimeout(() => { if (!mac && wide() !== desk && !busy(true)) location.reload(); }, 500);
   });
 
   // ---- storage ------------------------------------------------------------------------------
@@ -94,16 +97,75 @@
   } catch (e) { console.warn("[Lizard Bot] No IndexedDB, keeping storage in localStorage", e); }
   const readLocal = () => new Promise((resolve, reject) => {
     if (!db) { try { resolve(JSON.parse(localStorage.getItem("lizardBot.local")) || {}); } catch (_) { resolve({}); } return; }
-    const out = {};
-    const req = db.transaction(STORE).objectStore(STORE).openCursor();
-    req.onsuccess = () => { const c = req.result; if (c) { out[c.key] = c.value; c.continue(); } else resolve(out); };
-    req.onerror = () => reject(req.error);
+    const tx = db.transaction(STORE);
+    const store = tx.objectStore(STORE);
+    const keys = store.getAllKeys(), values = store.getAll();
+    tx.oncomplete = () => resolve(Object.fromEntries(keys.result.map((key, i) => [key, values.result[i]])));
+    tx.onabort = () => reject(tx.error);
   });
   const local = mac ? mac.storage.local : await readLocal();
   // Web/test/pwa.mjs starts the page signed in, as mock.mjs does for the Mac app's tests.
   if (!mac && window.__botTestSeed && !Object.keys(local).length) {
     Object.assign(local, JSON.parse(JSON.stringify(window.__botTestSeed)));
     if (db) await new Promise((r) => { const tx = db.transaction(STORE, "readwrite"); for (const [k, v] of Object.entries(local)) tx.objectStore(STORE).put(v, k); tx.oncomplete = r; tx.onerror = r; });
+  }
+  // Show the last conversation as soon as local storage is open. Use the
+  // same scope and text-only renderer before and after the panel mounts.
+  const LAST_VIEW = "lizardBotLastView";
+  function viewScope() {
+    const st = local.studioCloud, auth = local.studioCloudAuth;
+    if (!auth?.accessToken || (auth.expiresAt && auth.expiresAt <= Date.now()) ||
+        !st?.user?.id || !st.workspaceId || !st.projectId || st.mode !== "cloud") return null;
+    return JSON.stringify([st.user.id, st.workspaceId, st.projectId]);
+  }
+  function viewKey(chat) {
+    const scope = viewScope();
+    return scope && chat?.where === "cloud" && chat.sessionId
+      ? JSON.stringify([scope, chat.harness, chat.sessionId]) : null;
+  }
+  function savedFor(chat) {
+    const saved = local[LAST_VIEW];
+    if (!saved?.key || saved.scope !== viewScope() || saved.key !== viewKey(chat) ||
+        !(saved.at > Date.now() - 86400000) || !Array.isArray(saved.items) ||
+        !saved.items.length || saved.items.length > 10 ||
+        !saved.items.every((m) => typeof m?.text === "string" && m.text.length <= 8000)) return null;
+    return saved;
+  }
+  function paintView(parent, saved) {
+    const div = (cls) => { const node = document.createElement("div"); node.className = cls; return node; };
+    const pane = div("bot-saved-view");
+    pane.setAttribute("aria-label", "Saved messages");
+    for (const { user, text } of saved.items) {
+      const row = div(user ? "msg msg-user" : "msg msg-assistant");
+      const body = div(user ? "bubble" : "assistant-body");
+      const content = div("md");
+      content.textContent = text;
+      body.appendChild(content);
+      row.appendChild(body);
+      pane.appendChild(row);
+    }
+    parent.prepend(pane);
+    pane.scrollTop = saved.offset == null ? pane.scrollHeight : Math.max(0, -saved.offset);
+    return pane;
+  }
+  window.__botView = { LAST_VIEW, viewScope, viewKey, savedFor, paintView };
+  const prefs = local.rkChatV2;
+  const initial = !back && !openChat && Array.isArray(prefs?.tabs) &&
+    savedFor(prefs.tabs.find((t) => t?.id === prefs.activeId));
+  if (initial) {
+    if (desk) try { document.body.classList.toggle("desk-collapsed", !!localStorage.getItem("lizardBot.deskCollapsed")); } catch (_) {}
+    const startup = document.getElementById("panel-startup");
+    const pane = paintView(startup, initial);
+    startup.setAttribute("aria-live", "off");
+    performance.mark("bot-saved-view");
+    const retry = document.getElementById("panel-startup-retry");
+    const observer = new MutationObserver(() => {
+      if (!startup.hidden && retry.hidden && viewScope() === initial.scope) return;
+      pane.remove();
+      startup.setAttribute("aria-live", "polite");
+      observer.disconnect();
+    });
+    observer.observe(startup, { attributes: true, subtree: true, attributeFilter: ["hidden"] });
   }
   let localMirror = db ? null : local;
   function writeLocal(values, removed) {
@@ -226,6 +288,7 @@
   window.__botHidden = hidden;
   const push = { key: null, endpoint: null, subscribed: false, listeners: new Set() };
   let bridge = null;
+  window.__botConnected = () => bridge?.readyState === RealWebSocket.OPEN;
   const sendBridge = (msg) => { try { if (bridge?.readyState === 1) bridge.send(JSON.stringify(msg)); } catch (_) {} };
   const RealWebSocket = window.WebSocket;
   window.WebSocket = class extends RealWebSocket {
@@ -234,9 +297,11 @@
       if (!/\/bot\?/.test(String(url))) return;
       bridge = this;
       this.addEventListener("open", () => {
+        window.dispatchEvent(new Event("bot-socket"));
         sendBridge({ type: "clientState", hidden: hidden() });
         if (!mac) sendBridge({ type: "pushConfig", endpoint: push.endpoint || "" });
       });
+      this.addEventListener("close", () => { if (bridge === this) window.dispatchEvent(new Event("bot-socket")); });
       this.addEventListener("message", (e) => {
         let m;
         try { m = JSON.parse(e.data); } catch (_) { return; }
@@ -303,7 +368,13 @@
       changed();
     },
   };
-  if (!mac) try { push.endpoint = (await currentSubscription())?.endpoint || null; } catch (_) {}
+  // Notification setup must not block the composer. If a socket won the
+  // race, send the endpoint once discovered so its subscription is checked.
+  if (!mac) currentSubscription().then((sub) => {
+    if (!sub || push.endpoint) return;
+    push.endpoint = sub.endpoint;
+    sendBridge({ type: "pushConfig", endpoint: push.endpoint });
+  }).catch(() => {});
 
   // ---- the sandbox the Mac app made: /bot/sandbox.js ----------------------------------------
   async function adopt(pick) {
@@ -328,6 +399,7 @@
     delete state.lastUserId;
     const values = { studioCloud: state, studioCloudAuth: auth };
     if (!same) {
+      values[LAST_VIEW] = null;
       const keys = ["rkChatV2", "rkChatV2Cloud", "lizardBotChatTimes"];
       if (owner) values["botChats:" + owner] = await chrome.storage.local.get(keys);
       const saved = local["botChats:" + me.id] || {};
@@ -350,21 +422,43 @@
     document.body.appendChild(s);
   });
   await load("/bot/sandbox.js");
-  const token = local.studioCloudAuth?.accessToken;
-  if (token && !back && local.studioCloud?.workspaceId) try {
+  await load("/bot/shim.js");
+
+  // Start rendering local tabs now. Only the cloud connection waits for the
+  // workspace check. Keep a short-lived confirmation in this window, never
+  // across accounts, projects or sandbox replacements.
+  const binding = () => {
+    const { user, workspaceId, projectId, sandboxId } = local.studioCloud || {};
+    return user?.id && workspaceId && projectId && sandboxId && local.studioCloudAuth?.accessToken
+      ? JSON.stringify([user.id, workspaceId, projectId, sandboxId]) : null;
+  };
+  window.__botHomeReady = (async () => {
+    const token = local.studioCloudAuth?.accessToken;
+    if (!token || back || !local.studioCloud?.workspaceId) return;
+    const key = binding(), recent = session.botHome;
+    const age = Date.now() - recent?.at;
+    if (key && recent?.key === key && age >= 0 && age < 300000) return;
     const signal = AbortSignal.timeout(3500);
     const moved = await window.__botSandbox.pin(bearer(token, signal), local.studioCloud);
     signal.throwIfAborted();
+    if (token !== local.studioCloudAuth?.accessToken || binding() !== key) return;
     if (moved) {
-      console.info("[Lizard Bot] moving to the account's Lizard Bot workspace", local.studioCloud.workspaceId, "->", moved.workspaceId);
-      local.studioCloud = moved;
-      await writeLocal({ studioCloud: moved }, []);
+      document.querySelector("#panel-startup .bot-saved-view")?.remove();
+      await chrome.storage.local.set({ studioCloud: moved, [LAST_VIEW]: null });
     }
-  } catch (e) { console.warn("[Lizard Bot] workspace check", e); }
+    if (binding()) await chrome.storage.session.set({ botHome: { key: binding(), at: Date.now() } });
+  })().catch((e) => console.warn("[Lizard Bot] workspace check", e));
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes.studioCloudAuth && !changes.studioCloudAuth.newValue?.accessToken) {
+      chrome.storage.session.remove("botHome").catch(() => {});
+      document.querySelector("#panel-startup .bot-saved-view")?.remove();
+      if (local[LAST_VIEW]) chrome.storage.local.remove(LAST_VIEW).catch(() => {});
+    }
+  });
 
   // ---- Studio's scripts, in the order panel.html of the Mac app has them --------------------
   // /pwa/config.js tells the host it is a phone (no Mac tools): not in the Mac app.
-  for (const src of ["/bot/shim.js", "/bot/config.js", ...(mac ? [] : ["/pwa/config.js"]), "../cloud.js", "../prefs-sync.js", "../session-runtime.js", "/bot/worker.js", "/bot/cloud-browser.js", "/pwa/phone.js", "/pwa/desk-lists.js", "/pwa/search.js", "startup.js"]) {
+  for (const src of ["/bot/config.js", ...(mac ? [] : ["/pwa/config.js"]), "../cloud.js", "../prefs-sync.js", "../session-runtime.js", "/bot/worker.js", "/bot/cloud-browser.js", "/pwa/phone.js", "/pwa/desk-lists.js", "/pwa/search.js", "startup.js"]) {
     await load(src);
     if (!mac && back && src === "../cloud.js") {
       const flow = session.studioCloudSignIn;

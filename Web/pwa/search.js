@@ -657,7 +657,7 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
   // back (the viewer, then search), and a click beside the window closes it.
   const shown = (e) => e && !e.hidden;
   document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || !document.body.classList.contains("lizard-desk")) return;
+    if (e.key !== "Escape" || !document.body.classList.contains("lizard-desk") || e.target.closest?.(".phone-toast")) return;
     if (shown(viewer) && viewer.querySelector(".files-menu, dialog[open]")) return;
     if (shown(viewer)) viewer.querySelector(".phone-viewer-back").click();
     else if (shown(screen)) close();
@@ -665,7 +665,7 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
     e.preventDefault();
   }, true);
   document.addEventListener("pointerdown", (e) => {
-    if (!document.body.classList.contains("lizard-desk")) return;
+    if (!document.body.classList.contains("lizard-desk") || e.target.closest?.(".phone-toast")) return;
     if (shown(viewer) && viewer.querySelector(".files-menu, dialog[open]")) return;
     if (shown(viewer)) { if (!viewer.contains(e.target)) { viewer._stack = []; viewer.querySelector(".phone-viewer-back").click(); e.preventDefault(); } }
     else if (shown(screen) && !screen.contains(e.target)) { close(); e.preventDefault(); }

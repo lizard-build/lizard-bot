@@ -73,7 +73,7 @@ export function fileTools({ viewer, body, actions, entry, go, run, signal, mark 
       ? JSON.stringify([st.user.id, st.workspaceId, st.projectId, st.sandboxId]) : null;
   };
   const owner = scope();
-  const toast = text => globalThis.__botPhone.toast(text);
+  const { toast } = globalThis.__botPhone;
   let menu, trigger, menuScroll, busy = false;
   const items = [];
   const workspace = path === ROOT || path.startsWith(ROOT + "/");
@@ -153,8 +153,8 @@ export function fileTools({ viewer, body, actions, entry, go, run, signal, mark 
     if (busy || signal.aborted || !owner || scope() !== owner) return;
     busy = true;
     viewer.setAttribute("aria-busy", "true");
+    const finish = op === "archive" ? toast("Preparing ZIP…", "loading") : null;
     try {
-      if (op === "archive") toast("Preparing ZIP…");
       const { key } = await request(op, item.path, item.id);
       if (op === "archive") {
         try {
@@ -166,7 +166,7 @@ export function fileTools({ viewer, body, actions, entry, go, run, signal, mark 
       }
       forgetFolders();
       if (signal.aborted || scope() !== owner) return;
-      toast(item.dir ? "Folder deleted" : "File deleted");
+      toast(item.dir ? "Folder deleted" : "File deleted", "success");
       if (!entry.dir) { back.click(); return; }
       const index = items.findIndex(row => row.id === item.id && row.path === item.path);
       if (index < 0) return;
@@ -174,8 +174,9 @@ export function fileTools({ viewer, body, actions, entry, go, run, signal, mark 
       total--;
       render();
     } catch (error) {
-      if (scope() === owner) toast(error.message);
+      if (scope() === owner) toast(error.message, "error");
     } finally {
+      finish?.();
       busy = false;
       if (!signal.aborted) viewer.removeAttribute("aria-busy");
     }
@@ -293,7 +294,7 @@ export function fileTools({ viewer, body, actions, entry, go, run, signal, mark 
       if (signal.aborted) return;
       if (items.length) {
         if (next) next.textContent = "Retry";
-        toast(error.message);
+        toast(error.message, "error");
       } else {
         const message = el("div", "files-empty", error.message);
         message.appendChild(button("", "Retry", null, loadPage));

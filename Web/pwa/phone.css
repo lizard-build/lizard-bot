@@ -278,18 +278,69 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
 /* ---- the web app's own notes ------------------------------------------------------------- */
 .phone-toast {
   position: fixed;
-  left: 16px;
-  right: 16px;
-  bottom: calc(max(10px, var(--phone-bottom)) + 88px);
-  z-index: 100;
-  padding: 12px 16px;
+  top: calc(var(--phone-top) + 16px);
+  inset-inline: 0;
+  margin-inline: auto;
+  width: max-content;
+  max-width: min(384px, 100% - 32px);
+  z-index: 500;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 9px 9px 15px;
+  border: 1px solid #ffffff20;
   border-radius: 14px;
-  background: #2a2a2a;
-  color: var(--text-primary);
-  line-height: 1.4;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
-  animation: settings-fade 0.2s ease-out;
+  background: #252527;
+  color: #fafafa;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  box-shadow: 0 8px 24px #0004, 0 2px 6px #0003;
 }
+/* Keep the view switch and search field usable in the phone's full-screen viewer. */
+.lizard-phone .phone-viewer:not([hidden]) ~ .phone-toast { top: calc(var(--phone-top) + 60px); }
+.phone-toast span {
+  min-width: 0;
+  max-height: 30vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.phone-toast svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.phone-toast[data-type="success"] > svg { color: #34d399; }
+.phone-toast[data-type="error"] > svg { color: #ff8585; }
+.phone-toast button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  padding: 0;
+  background: none;
+  color: #ababaf;
+  cursor: pointer;
+}
+.phone-toast button::after { content: ""; position: absolute; inset: -8px; }
+.phone-toast button svg { width: 16px; height: 16px; }
+.phone-toast button:is(:hover, :focus-visible) { background: #ffffff12; color: #fff; }
+.phone-toast button:focus-visible { outline: 2px solid currentColor; }
+@media (prefers-reduced-motion: no-preference) {
+  .phone-toast { animation: toast-in 220ms cubic-bezier(.22, 1, .36, 1); }
+  .phone-toast[data-type="loading"] > svg { animation: toast-spin 850ms linear infinite; }
+}
+@keyframes toast-in { from { transform: translateY(-12px) scale(.97); opacity: 0; } }
+@keyframes toast-spin { to { transform: rotate(1turn); } }
 .phone-install {
   position: fixed;
   left: 10px;

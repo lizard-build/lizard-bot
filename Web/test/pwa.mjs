@@ -838,6 +838,39 @@ const scenarios = {
       await waitFor(`${count} === ${folderItems.length - 1}`);
       if (await evaluate('document.querySelector(".files-rows").textContent.includes("Clips.zip")')) throw Error("File returned");
     });
+    await step("close the compact top toast without closing Files", async () => {
+      await waitFor('document.querySelector(".phone-toast[data-type=success] [role=status]")?.textContent === "File deleted"');
+      await sleep(300);
+      const box = await evaluate(`(() => {
+        const r = document.querySelector(".phone-toast").getBoundingClientRect();
+        const top = ${DESK} ? 0 : document.querySelector(".phone-viewer-bar").getBoundingClientRect().bottom;
+        return { top: r.top - top, width: r.width, offset: r.x + r.width / 2 - innerWidth / 2 };
+      })()`);
+      if (box.top < 0 || box.top > 32 || box.width > 240 || Math.abs(box.offset) > 1) throw Error(JSON.stringify(box));
+      await screenshot("file-deleted");
+      await tap('document.querySelector(".phone-toast button")');
+      await waitFor('!document.querySelector(".phone-toast")');
+      if (await evaluate('document.querySelector(".phone-viewer").hidden')) throw Error("Dismissed Files");
+      return box;
+    });
+    await step("wrap long errors and let Escape dismiss a focused notification", async () => {
+      const safe = await evaluate(`(() => {
+        const text = "<b>test</b> " + "x".repeat(130);
+        const focus = document.activeElement;
+        const finish = window.__botPhone.toast("Preparing ZIP…", "loading");
+        window.__botPhone.toast(text, "error");
+        finish();
+        const toast = document.querySelector(".phone-toast[data-type=error]");
+        const status = toast.querySelector("[role=status]");
+        return document.activeElement === focus && !status.children.length && status.textContent === text &&
+          toast.offsetWidth <= Math.min(384, innerWidth - 32) && status.scrollWidth <= status.clientWidth;
+      })()`);
+      if (!safe) throw Error("Unexpected toast layout or focus change");
+      await evaluate('document.querySelector(".phone-toast button").focus()');
+      await key("Escape");
+      await waitFor('!document.querySelector(".phone-toast")');
+      if (await evaluate('document.querySelector(".phone-viewer").hidden')) throw Error("Escape dismissed Files");
+    });
     await step("delete from the preview and return to the current folder", async () => {
       await filter("demo-app");
       await click(".files-open");
@@ -864,6 +897,20 @@ const scenarios = {
       await waitFor(`${count} === ${folderItems.length - 2}`);
       await click(".phone-viewer-back");
       if (await evaluate('!document.querySelector(".phone-viewer").hidden || !!document.querySelector(".files-footer, .files-menu, .files-confirm")')) throw Error("Files did not close");
+    });
+    await step("the latest toast replaces the previous one and goes away on its own", async () => {
+      if (!await evaluate(`(() => {
+        const t = document.querySelectorAll(".phone-toast");
+        return t.length === 1 && t[0].querySelector("[role=status]").textContent === "Folder deleted";
+      })()`)) throw Error("Expected one confirmation");
+      await sleep(300);
+      if (!await evaluate(`(() => {
+        const inset = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--phone-top")) || 0;
+        const top = document.querySelector(".phone-toast").getBoundingClientRect().top;
+        return top >= inset && top <= inset + 32;
+      })()`)) throw Error("Toast outside the top safe area");
+      await screenshot("folder-deleted");
+      await waitFor('!document.querySelector(".phone-toast")', 5500);
     });
   },
   async documents() { await step("preview and download documents", testDocuments); },

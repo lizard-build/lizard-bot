@@ -35,7 +35,7 @@
   // back at once, and the screen jerks. So such a drag is stopped: a scroller that can still
   // scroll that way takes it, anything else does not move. A long press in the composer (picking
   // text) is left alone.
-  const SCROLLERS = ".chat-messages, .chat-menu-list, .phone-sheet, .phone-viewer-body, .phone-search-list, .phone-viewer-text, .slash-menu, .model-menu, .effort-menu, .usage-menu, .mode-menu, textarea";
+  const SCROLLERS = ".chat-messages, .chat-menu-list, .phone-sheet, .phone-viewer-body, .phone-search-list, .phone-viewer-text, .phone-toast span, .slash-menu, .model-menu, .effort-menu, .usage-menu, .mode-menu, textarea";
   let drag = null;
   document.addEventListener("touchstart", (e) => {
     const t = e.touches[0];
@@ -72,16 +72,51 @@
     bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="18" height="18" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10.3 20a2 2 0 0 0 3.4 0"/></svg>',
   };
 
-  let toastTimer = null;
-  function toast(text) {
-    document.querySelector(".phone-toast")?.remove();
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  const toastMarks = {
+    success: '<circle cx="12" cy="12" r="9.5"/><path d="m8 12 2.7 2.7 5.5-5.5"/>',
+    error: '<path d="M8 2h8l6 6v8l-6 6H8l-6-6V8zM12 8v5m0 3h.01"/>',
+    info: '<circle cx="12" cy="12" r="9.5"/><path d="M12 11v5m0-9h.01"/>',
+    loading: '<path d="M21 12a9 9 0 1 1-9-9"/>',
+  };
+  let removeToast;
+  function toast(text, type = "info") {
+    removeToast?.();
     const el = document.createElement("div");
     el.className = "phone-toast";
-    el.setAttribute("role", "status");
-    el.textContent = text;
+    el.dataset.type = type;
+    el.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${toastMarks[type] || toastMarks.info}</svg>
+      <span role="status"></span>
+      <button type="button" aria-label="Close notification"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>`;
+    const button = el.querySelector("button");
+    let timer;
+    const remove = () => {
+      clearTimeout(timer);
+      el.remove();
+      if (removeToast === remove) removeToast = null;
+    };
+    const dismiss = () => {
+      if (!el.isConnected || el.inert) return;
+      clearTimeout(timer);
+      if (still.matches) return remove();
+      el.inert = true;
+      el.animate({ opacity: [1, 0], transform: ["none", "translateY(-8px)"] }, 150).onfinish = remove;
+    };
+    const schedule = () => {
+      clearTimeout(timer);
+      if (type === "loading" || el.inert || document.activeElement === button) return;
+      if (matchMedia("(hover: hover)").matches && el.matches(":hover")) return;
+      timer = setTimeout(dismiss, type === "success" ? 3000 : 5000);
+    };
+    removeToast = remove;
+    button.onmousedown = e => e.preventDefault();
+    button.onclick = dismiss;
+    button.onkeydown = e => { if (e.key === "Escape") dismiss(); };
+    el.onpointerenter = el.onpointerleave = button.onfocus = button.onblur = schedule;
     document.body.appendChild(el);
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.remove(), 4500);
+    el.querySelector("span").textContent = text;
+    schedule();
+    return dismiss;
   }
 
   // The header's buttons read as ChatGPT's: two lines for the chat list, a pencil for a new chat.
@@ -134,7 +169,7 @@
       try {
         if (sw.classList.contains("on")) await push.disable();
         else await push.enable();
-      } catch (e) { toast(e?.message || String(e)); }
+      } catch (e) { toast(e?.message || String(e), "error"); }
       render();
     });
     push.onChange(render);
@@ -217,7 +252,7 @@
     const t = e.touches[0];
     touch = null;
     if (!t || e.touches.length > 1 || !input || !/^(TEXTAREA|INPUT)$/.test(input.tagName)) return;
-    if (e.target.closest?.(".composer, .phone-sheet, .phone-search-bar, input, textarea, select, [contenteditable]")) return;
+    if (e.target.closest?.(".composer, .phone-sheet, .phone-search-bar, .phone-toast, input, textarea, select, [contenteditable]")) return;
     touch = { x: t.clientX, y: t.clientY, input };
   }, { passive: true, capture: true });
   document.addEventListener("touchmove", (e) => {
@@ -317,7 +352,6 @@
   // arrives as many nodes at once and stays still, and so does the turn's status line, which
   // the panel moves to the end again and again.
   const ENTER = ".msg, .tool-group, .perm-card, .sys-note, .session-failure";
-  const still = matchMedia("(prefers-reduced-motion: reduce)");
   let burst = 0, burstAt = 0;
   new MutationObserver((records) => {
     if (still.matches) return;

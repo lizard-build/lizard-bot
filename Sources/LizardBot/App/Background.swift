@@ -14,7 +14,7 @@ import ServiceManagement
 ///     leaves the app alone.
 @MainActor
 enum Background {
-    static let plistName = "build.lizard.bot.agent.plist"
+    nonisolated static let plistName = "build.lizard.bot.agent.plist"
     /// Another copy asks the running one to show its window.
     static let showNotification = Notification.Name("build.lizard.bot.show")
     /// The running copy's answer: it got `showNotification` and showed its window.
@@ -26,32 +26,64 @@ enum Background {
     /// Set by "Quit Lizard Bot completely", a logout or a shutdown: the app may end.
     static var quitting = false
 
-    /// Starts at login and comes back after a crash, or not. Returns an error to show.
-    @discardableResult
-    static func setEnabled(_ on: Bool) -> String? {
-        do {
-            switch (on, agent.status) {
-            case (true, .notRegistered), (true, .notFound): try agent.register()
-            case (false, .enabled), (false, .requiresApproval): try agent.unregister()
-            default: break
+    /// SMAppService waits on the system's background-items service, which may take its time or
+    /// never answer: on a macOS 26 Mac, with a copy still in quarantine on the Desktop, register()
+    /// did not return and the launch hung there (a bouncing Dock icon, no window, 0% CPU). Every
+    /// call goes through this queue, never the main thread.
+    nonisolated static let serviceQueue = DispatchQueue(label: "build.lizard.bot.service", qos: .utility)
+    nonisolated static func makeAgent() -> SMAppService { SMAppService.agent(plistName: plistName) }
+
+    /// Starts at login and comes back after a crash, or not. Calls back on the main thread with
+    /// an error to show (nil when it went through) and the status as it is now.
+    static func setEnabled(_ on: Bool, done: @escaping @MainActor (String?, String) -> Void) {
+        serviceQueue.async {
+            let agent = makeAgent()
+            var problem: String?
+            do {
+                switch (on, agent.status) {
+                case (true, .notRegistered), (true, .notFound): try agent.register()
+                case (false, .enabled), (false, .requiresApproval): try agent.unregister()
+                default: break
+                }
+            } catch {
+                problem = error.localizedDescription
             }
-            return nil
-        } catch {
-            return error.localizedDescription
+            let text = describe(agent.status)
+            DispatchQueue.main.async { MainActor.assumeIsolated { done(problem, text) } }
         }
     }
 
     /// The first start of a version with the service: on, unless the user turned it off. A user
     /// who switched it off in System Settings leaves it "requires approval", which stays as it is.
     /// Not in the app's tests (LIZARD_BOT_PANEL_TEST): the runner's launchd would start a copy.
+    /// It runs on its own queue: the launch goes on whatever the system does with it.
     static func enableIfWanted(_ settings: AppSettings) {
-        guard settings.keepRunning, agent.status == .notRegistered,
-              ProcessInfo.processInfo.environment["LIZARD_BOT_PANEL_TEST"] == nil else { return }
-        if let error = setEnabled(true) { NSLog("[Lizard Bot] Background service: %@", error) }
+        guard settings.keepRunning, ProcessInfo.processInfo.environment["LIZARD_BOT_PANEL_TEST"] == nil else { return }
+        serviceQueue.async {
+            let agent = makeAgent()
+            let status = agent.status
+            LaunchLog.step("service: \(describe(status))")
+            guard status == .notRegistered else { return }
+            do {
+                try agent.register()
+                LaunchLog.step("service: registered")
+            } catch {
+                LaunchLog.step("service: \(error.localizedDescription)")
+                NSLog("[Lizard Bot] Background service: %@", error.localizedDescription)
+            }
+        }
     }
 
-    static var statusText: String {
-        switch agent.status {
+    /// The service's status for Settings, on the main thread.
+    static func statusText(_ done: @escaping @MainActor (String) -> Void) {
+        serviceQueue.async {
+            let text = describe(makeAgent().status)
+            DispatchQueue.main.async { MainActor.assumeIsolated { done(text) } }
+        }
+    }
+
+    nonisolated static func describe(_ status: SMAppService.Status) -> String {
+        switch status {
         case .enabled: return "On: starts at login and after a crash"
         case .requiresApproval: return "Off in System Settings → General → Login Items & Extensions"
         case .notRegistered: return "Off"
@@ -84,7 +116,11 @@ enum Background {
             RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.1))
         }
         center.removeObserver(token)
-        if answered.isSet { exit(0) }
+        if answered.isSet {
+            LaunchLog.step("another copy showed its window: this one ends")
+            exit(0)
+        }
+        LaunchLog.step("the running copy did not answer: it ends, this one goes on")
         NSLog("[Lizard Bot] The running copy did not answer: it ends, and this one takes its place")
         for app in others { app.forceTerminate() }
         // launchd starts its background copy again in a while; that one sees this copy and ends.
@@ -156,4 +192,32 @@ private final class Flag: @unchecked Sendable {
     private var on = false
     func set() { lock.lock(); on = true; lock.unlock() }
     var isSet: Bool { lock.lock(); defer { lock.unlock() }; return on }
+}
+
+/// The launch's steps with times, in ~/Library/Logs/Lizard Bot/launch.log: where a launch that
+/// never showed its window stopped.
+enum LaunchLog {
+    private static let lock = NSLock()
+    private static let url: URL = {
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Lizard Bot", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("launch.log")
+        if let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int, size > 256_000 {
+            try? FileManager.default.removeItem(at: url)
+        }
+        return url
+    }()
+
+    static func step(_ what: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        let line = Data("\(ISO8601DateFormatter().string(from: Date())) [\(ProcessInfo.processInfo.processIdentifier)] \(what)\n".utf8)
+        if let handle = try? FileHandle(forWritingTo: url) {
+            handle.seekToEndOfFile()
+            handle.write(line)
+            try? handle.close()
+        } else {
+            try? line.write(to: url)
+        }
+    }
 }

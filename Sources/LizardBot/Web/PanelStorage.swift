@@ -42,13 +42,16 @@ final class PanelStorage {
         }
         if done.wait(timeout: .now() + 1.5) == .success {
             merge(found.values, overwrite: true)
+            LaunchLog.step("storage: Keychain read")
             return
         }
+        LaunchLog.step("storage: the Keychain did not answer in 1.5 s")
         NSLog("[Lizard Bot] The Keychain asks for the Mac's password: starting without the Lizard sign-in for now")
         Self.keychainQueue.async { [weak self] in
             let values = found.values
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
+                    LaunchLog.step("storage: Keychain answered late")
                     guard let self, self.merge(values, overwrite: false) else { return }
                     self.onLateSecrets?()
                 }

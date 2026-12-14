@@ -39,8 +39,10 @@ final class WebPanel: NSObject, ObservableObject {
     private var oauthPort: UInt16 = OAuthLoopback.ports[0]
     private let test = PanelTest.fromEnvironment()
     private var retry: DispatchWorkItem?
+    private var pageLoadedOnce = false
 
     private override init() {
+        LaunchLog.step("panel: storage read")
         let config = WKWebViewConfiguration()
         // The panel keeps a few view settings of its own in localStorage (the chat list's width).
         config.websiteDataStore = .default()
@@ -49,6 +51,7 @@ final class WebPanel: NSObject, ObservableObject {
         // running at full speed with the window closed (Background).
         config.preferences.inactiveSchedulingPolicy = .none
         webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 1080, height: 760), configuration: config)
+        LaunchLog.step("panel: web view made")
         super.init()
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "bot")
         webView.uiDelegate = self
@@ -57,6 +60,7 @@ final class WebPanel: NSObject, ObservableObject {
         if #available(macOS 13.3, *) { webView.isInspectable = true }
         installScripts()
         load()
+        LaunchLog.step("panel: page loading")
         // macOS asked for the Mac's password before the sign-in came out of the Keychain: the
         // page started signed out, and starts again with it.
         storage.onLateSecrets = { [weak self] in self?.reload() }
@@ -275,6 +279,7 @@ extension WebPanel: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if !pageLoadedOnce { pageLoadedOnce = true; LaunchLog.step("panel: page loaded") }
         visibilityChanged()
     }
 

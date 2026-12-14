@@ -53,9 +53,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Lizard's palette is dark only.
         NSApp.appearance = NSAppearance(named: .darkAqua)
+        LaunchLog.step("launch \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?") from \(Bundle.main.bundlePath)\(Background.launchedInBackground ? " (background)" : "")")
         if SelfTest.requested() == nil, Background.serviceCheckRequested() == nil {
             MainActor.assumeIsolated { Background.leaveIfAlreadyRunning() }
         }
+        LaunchLog.step("will finish launching")
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -69,8 +71,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         MainActor.assumeIsolated {
+            LaunchLog.step("did finish launching")
             let panel = WebPanel.shared
             HotKey.shared.register { MainWindow.toggle() }
+            LaunchLog.step("hot key")
             Background.stayResponsive()
             Background.enableIfWanted(panel.settings)
             if Background.launchedInBackground {
@@ -96,6 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
             // Another copy that was opened while this one ran (Background.leaveIfAlreadyRunning).
+            LaunchLog.step("launched, window \(MainWindow.window?.isVisible == true ? "shown" : "not shown")")
             DistributedNotificationCenter.default().addObserver(forName: Background.showNotification, object: nil, queue: .main) { _ in
                 MainActor.assumeIsolated { MainWindow.show() }
                 // The answer only once the window is up: without one, the new copy ends this one
@@ -238,7 +243,9 @@ struct SettingsView: View {
             }
             Section("Background") {
                 Toggle("Keep running in the menu bar and start at login", isOn: $settings.keepRunning)
-                    .onChange(of: settings.keepRunning) { _, on in serviceError = Background.setEnabled(on); serviceStatus = Background.statusText }
+                    .onChange(of: settings.keepRunning) { _, on in
+                        Background.setEnabled(on) { problem, text in serviceError = problem; serviceStatus = text }
+                    }
                 Text(serviceError ?? serviceStatus)
                     .font(.caption).foregroundStyle(serviceError == nil ? Color.secondary : Color.red)
                 Text("Claude reaches this Mac only while Lizard Bot runs. With this on, closing the window or ⌘Q keeps it in the menu bar; pause Mac access or quit it there.")
@@ -250,7 +257,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear { serviceStatus = Background.statusText }
+        .onAppear { Background.statusText { serviceStatus = $0 } }
         .frame(width: 480)
         .padding(.vertical, 8)
     }

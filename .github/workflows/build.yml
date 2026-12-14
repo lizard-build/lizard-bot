@@ -104,6 +104,30 @@ jobs:
       - name: Test StudioCore
         run: swift test
 
+      # The "Lizard Bot" certificate (self-signed; secrets MAC_SIGN_P12, MAC_SIGN_PASSWORD): every
+      # build gets the same designated requirement, so macOS keeps the privacy permissions the
+      # user gave across updates. Without the secrets (a fork's pull request): ad hoc.
+      - name: Signing certificate
+        env:
+          MAC_SIGN_P12: ${{ secrets.MAC_SIGN_P12 }}
+          MAC_SIGN_PASSWORD: ${{ secrets.MAC_SIGN_PASSWORD }}
+        run: |
+          if [ -z "$MAC_SIGN_P12" ]; then echo "No signing certificate: the app is signed ad hoc"; exit 0; fi
+          KC="$RUNNER_TEMP/sign.keychain-db"
+          KP=$(openssl rand -hex 16)
+          security create-keychain -p "$KP" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KP" "$KC"
+          printf '%s' "$MAC_SIGN_P12" | base64 --decode > "$RUNNER_TEMP/sign.p12"
+          security import "$RUNNER_TEMP/sign.p12" -k "$KC" -P "$MAC_SIGN_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/sign.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KP" "$KC" > /dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          security find-certificate -c "Lizard Bot" -p "$KC" > "$RUNNER_TEMP/sign.pem"
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/sign.pem"
+          security find-identity -v -p codesigning "$KC"
+          echo "MAC_SIGN_IDENTITY=Lizard Bot" >> "$GITHUB_ENV"
+
       - name: Build the app
         run: bash scripts/bundle.sh "0.1.${{ github.run_number }}"
 
@@ -219,6 +243,19 @@ jobs:
           for s in r["steps"]:
               print(("PASS " if s["pass"] else "FAIL ") + s["name"], "|", s.get("problem") or "", "|", (s.get("error") or "")[:240])
           ' || true
+
+      # The background service (Background.swift): SMAppService registers the app's launch agent,
+      # launchd starts a copy that leaves at once, the agent is removed again.
+      - name: Background service
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          pkill -x LizardBot || true
+          plutil -p "dist/Lizard Bot.app/Contents/Library/LaunchAgents/build.lizard.bot.agent.plist"
+          "dist/Lizard Bot.app/Contents/MacOS/LizardBot" --service-check "$PWD/dist/selftest/service.json" &
+          for i in $(seq 1 40); do [ -f dist/selftest/service.json ] && break; sleep 1; done
+          cat dist/selftest/service.json
+          pkill -x LizardBot || true
 
       - uses: actions/upload-artifact@v4
         if: always()

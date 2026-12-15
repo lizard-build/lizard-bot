@@ -150,11 +150,14 @@
   function mount(pending) {
     const nav = document.querySelector(".desk-nav");
     if (!nav) return;
-    for (const button of document.querySelectorAll("#first-side [data-desk-tool]")) {
+    for (const button of document.querySelectorAll("#first-side [data-desk-tool], #first-side #first-new")) {
       button.removeAttribute("aria-busy");
       button.disabled = false;
       button.className = "desk-nav-item";
-      button.onclick = () => open(button);
+      button.removeAttribute("aria-current");
+      button.onclick = button.id === "first-new"
+        ? () => document.getElementById("new-chat-btn")?.click()
+        : () => open(button);
       nav.appendChild(button);
     }
     if (pending && nav.contains(pending)) open(pending);

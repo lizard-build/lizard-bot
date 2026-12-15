@@ -713,7 +713,7 @@
   // chat.js builds the panel after load: dress it once its parts are there.
   const watch = new MutationObserver(() => dress());
   // On a computer the list's top reads as ChatGPT's: the name with search (search.js's window)
-  // and close on its right. The workspace buttons follow New chat (desk-lists.js).
+  // and close on its right. desk-lists.js moves the shortcuts here from the first frame.
   const SEARCH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
   function deskNav() {
     const head = document.querySelector(".chat-menu-head");
@@ -723,15 +723,6 @@
     if (document.querySelector(".desk-nav")) return true;
     const nav = document.createElement("div");
     nav.className = "desk-nav";
-    const item = (icon, label, run) => {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "desk-nav-item";
-      b.innerHTML = icon + "<span>" + label + "</span>";
-      b.addEventListener("click", run);
-      nav.appendChild(b);
-    };
-    item(ICON.compose, "New chat", () => document.getElementById("new-chat-btn")?.click());
     head.after(nav);
     // Close the list (the button on its top right, or Ctrl/⌘ ⇧ S, as ChatGPT); the chat's top
     // bar then has open and new chat on its left. Remembered in this browser.

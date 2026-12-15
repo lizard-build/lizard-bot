@@ -53,7 +53,7 @@
 timeout 6 find ${ROOT} -xdev -mindepth 1 \\( -name node_modules -o -name .git -o -name .lizard-bot -o -name .cache -o -name target -o -name dist -o -name .next -o -name .venv -o -name __pycache__ -o -name lost+found \\) -prune -o -iname "*$q*" -printf 'name\\t%y\\t%p\\n' 2>/dev/null | head -50
 true`;
   const CHATS = `q="$1"
-timeout 6 grep -rliF --include='*.jsonl' -- "$q" "$HOME/.claude/projects" 2>/dev/null | head -80 | sed 's/^/chat\\tf\\t/'
+timeout 6 grep -rliF --include='*.jsonl' -- "$q" "$HOME/.claude/projects" "$HOME/.local/share/lizard-bot/grok/sessions" "$HOME/.local/share/lizard-bot/gemini/sessions" 2>/dev/null | head -80 | sed 's/^/chat\\tf\\t/'
 true`;
   // TEXT: files whose content says it (rg skips binaries; else grep).
   const TEXT = `q="$1"

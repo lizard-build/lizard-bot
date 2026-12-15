@@ -63,6 +63,8 @@
     port.onMessage.addListener((msg) => {
       if (msg?.type === "cloudSessions") { nameTabs(msg.sessions); noteChatTimes(msg.sessions, msg.reqId === "live"); }
       if (msg?.type === "cloudHello") keepHostCurrent();
+      // During rollout the web build can arrive a few minutes before the host.
+      if (msg?.type === "ready" && !msg.acp) keepHostCurrent(true);
       if (msg?.type === "chatList") quietly("chat list", () => takeChatList(msg));
       if (msg?.type === "promptElsewhere") quietly("a prompt from another app", () => globalThis.__botPromptElsewhere?.(msg));
       if (msg?.type === "event" && msg.resultAt > (resultTimes.get(msg.id) || 0)) resultTimes.set(msg.id, msg.resultAt);
@@ -140,7 +142,7 @@
     }
     port.onDisconnect?.addListener?.(() => { if (hostPost === post) hostPost = null; });
     port.postMessage = (msg) => {
-      if ((msg?.type === "start" || msg?.type === "prewarm") && msg.id) agents.set(msg.id, msg.agent === "codex" ? "codex" : "claude");
+      if ((msg?.type === "start" || msg?.type === "prewarm") && msg.id) agents.set(msg.id, msg.agent || "claude");
       if (msg?.type === "authLogin" && msg.id) { agentsLogin(msg); return; }
       if (msg?.type === "authCode" && logins.has(msg.id)) { agentsCode(msg, logins.get(msg.id)); return; }
       if (msg?.type === "authCancel" && logins.has(msg.id)) {
@@ -236,14 +238,18 @@
   // take over when none does (update-when-idle.sh). Either way the chats go on.
   const SETUP_KEY = "lizardBotSetupAt";
   let setupRunning = false;
-  async function keepHostCurrent() {
+  globalThis.__botUpdateAgents = () => {
+    globalThis.__botPhone?.toast("Checking for a host update. Try again after it connects.");
+    keepHostCurrent(true);
+  };
+  async function keepHostCurrent(requested = false) {
     const cloud = globalThis.StudioCloud?._test;
     const id = cloud?.state?.sandboxId;
     if (setupRunning || !cloud?.api || !id || typeof globalThis.__botSetupScript !== "function") return;
     setupRunning = true;
     try {
       const last = await new Promise((r) => chrome.storage.local.get([SETUP_KEY], (d) => r(Number(d?.[SETUP_KEY]) || 0)));
-      if (Date.now() - last < 3 * 3600 * 1000) return;
+      if (Date.now() - last < (requested ? 30000 : 3 * 3600 * 1000)) return;
       chrome.storage.local.set({ [SETUP_KEY]: Date.now() });
       await cloud.api("POST", `/api/sandboxes/${id}/exec`, { cmd: ["bash", "-c", globalThis.__botSetupScript(id, "https://lizard.build")], timeoutMs: 300000 },
         { timeoutMs: 320000 });

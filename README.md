@@ -2,7 +2,7 @@
 
 **[Download for Mac →](https://github.com/lizard-build/lizard-bot/releases/latest/download/Lizard-Bot.zip)** (macOS 14 or later, Apple silicon and Intel) · **[On a phone →](https://lizard-bot-os711.onlizard.com)** (a web app: iPhone with iOS 16.4 or later, Android)
 
-A Mac app for Claude Code chats that run in your own sandbox on Lizard (lizard.build), with tools that act on your Mac and its Chrome. Claude keeps working while the laptop sleeps; when you let it, it runs shell commands and AppleScript, sees the screen, clicks and types, copies files both ways and drives Chrome.
+Chat with Claude Code, ChatGPT, Grok or Gemini in your own sandbox on Lizard (lizard.build). Chats keep running while your laptop sleeps. With your permission, the app can run shell commands and AppleScript, see the screen, click and type, copy files both ways and drive Chrome.
 
 - The window is Lizard Studio's own chat panel: the same chats, history, rewind, slash commands, bash mode, git, settings and cloud screens as the Chrome extension.
 - ⌥Space anywhere brings the window up.
@@ -14,7 +14,8 @@ A Mac app for Claude Code chats that run in your own sandbox on Lizard (lizard.b
 2. Sign in with Lizard in the window, then pick a sandbox size.
 3. The app finds or creates your sandbox (workspace and project "Lizard Bot", a 50 GB volume), installs the host and connects; the window shows each step. A sandbox it has to wake takes about 10 seconds.
 4. Claude in the sandbox signs in with the login you connect on the "Lizard Bot" project's Agents page on lizard.build. Or sign in from the card the first chat shows, once.
-5. For Chrome: View → Developer → **Allow JavaScript from Apple Events**, once.
+5. In a new chat, open **Harness** next to the folder and pick an agent. Grok and Gemini use the default model and permissions of their own CLIs. Use `/login` to enter a provider API key in the password field. The sandbox stores the key in a private file on the volume. Only use a key you can share with others who have access to that sandbox. The host also reads `XAI_API_KEY` or `GEMINI_API_KEY` from the project or environment.
+6. For Chrome: View → Developer → **Allow JavaScript from Apple Events**, once.
 
 macOS asks for Accessibility (mouse and keyboard), Screen Recording (screenshots) and Automation (AppleScript) the first time a tool needs them.
 
@@ -38,7 +39,7 @@ Three parts, all in this repository:
   - The cloud browser: where the sandbox has Camoufox (the `desktop-camoufox` template, which new sandboxes use; an older one moves to it once no chat runs), the host runs `cloud_browser.py` and gives every chat the MCP server `camoufox` on 127.0.0.1 (navigate, snapshot with refs, click, type, screenshot, tabs). The window is on the sandbox's desktop, with a profile that keeps sign-ins. Settings → Cloud → Sandbox → Proxy sends all of the sandbox's traffic through a proxy (Lizard's sandbox proxy, set on the VM).
   - `mcp`: the MCP servers `mac` and `browser` that Claude starts for each chat. A tool call goes to the daemon over a Unix socket, then to the app as a `browser` frame (`mac_<tool>` or a browser op); file copies move in chunks.
 
-The sandbox starts from the `lizard-bot` template where the region has it: Chrome, Node, Python with uv, Rust, Claude Code, Codex, Gemini CLI, Grok and the host come with it, and the app copies that host instead of downloading it when the versions match. Until then the app uses a snapshot named `lizard-bot` from your account, if you made one, else the `claude` template.
+The app checks for `desktop-camoufox` first, then the `lizard-bot` template, a snapshot named `lizard-bot` in your account, and finally the `claude` template. The host starts Grok Build and Gemini CLI over ACP on the first message. When an image lacks the selected CLI, the host installs it in `~/.local` on the volume. The panel reads recent messages from disk without launching the agent.
 
 Claude's tools on the Mac:
 
@@ -75,6 +76,7 @@ How it is made (`Web/pwa`):
 Test it as an iPhone in Chrome (390 × 844, touch, the notch's safe areas):
 
 ```sh
+node Web/test/pwa.mjs harness   # Grok and Gemini with a local ACP fixture
 node Web/test/pwa.mjs phone     # also: signin, chat, together (the phone and the Mac on one host); site --origin https://lizard-bot-os711.onlizard.com
 ```
 

@@ -40,7 +40,9 @@
       #panel-startup svg { width: 18px; height: 18px; vertical-align: middle; }
       #first-side [data-desk-tool] { display: flex; align-items: center; gap: 10px; flex: none; }
       #first-side [data-desk-tool][aria-busy] { background: #303030; }
-      #first-new svg { margin-right: 10px; }
+      #panel-startup #first-new { display: flex; align-items: center; gap: 10px; flex: none; }
+      #first-new, #panel-startup #first-new { position: relative; margin-top: 10px; font-weight: 500; }
+      .lizard-desk #first-new::before { content: ""; position: absolute; inset: -6px 8px auto; height: 1px; background: #373737; }
       #first-side small { display: block; margin: 18px 10px 6px; color: #969ca5; font-size: 13px; }
       #first-list { flex: 1; overflow: auto; }
       #first-list button, #first-title { width: 100%; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
@@ -137,10 +139,10 @@
     <div id="panel-startup">
       <aside id="first-side">
         <strong>Lizard Bot</strong>
-        <button id="first-new" type="button" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/><path d="M17.6 3.4a2 2 0 0 1 2.9 2.9L12 14.8l-3.8.9.9-3.8z"/></svg>New chat</button>
         <button type="button" data-desk-tool="files" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>Files</span></button>
         <button type="button" data-desk-tool="routines" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span>Routines</span></button>
         <button type="button" data-desk-tool="apps" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M3.5 9h17"/><circle cx="6.6" cy="6.8" r=".4" fill="currentColor"/><circle cx="8.8" cy="6.8" r=".4" fill="currentColor"/></svg><span>Apps</span></button>
+        <button id="first-new" type="button" disabled><svg viewBox="0 0 18 18" aria-hidden="true"><rect width="18" height="18" rx="5" fill="#fff"/><path d="M9 4.5v9M4.5 9h9" stroke="#181818" stroke-width="1.5" stroke-linecap="round"/></svg><span>New chat</span></button>
         <small>Chats</small>
         <nav id="first-list" aria-label="Chats"></nav>
       </aside>

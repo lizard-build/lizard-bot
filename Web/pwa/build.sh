@@ -48,8 +48,19 @@ done
 # start. head and tail copy it as it is.
 at=$(grep -an '^  function chatMenuEntries() {$' "$PANEL_JS" | cut -d: -f1)
 [ "$(printf '%s\n' "$at" | wc -l | tr -d ' ')" = 1 ] || { echo "build.sh: chatMenuEntries() is not in chat.js exactly once" >&2; exit 1; }
-{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
+{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
 sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => renderChatMenuList(); function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; } function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
+
+# Add the Bot host's ACP agents while leaving the pinned Studio source untouched.
+sed -f "$WEB/pwa/harness.sed" "$PANEL_JS" > "$PANEL_JS.acp" && mv "$PANEL_JS.acp" "$PANEL_JS"
+for hook in 'id: "grok", label: "Grok"' 'id: "gemini", label: "Gemini"' 'botAcpReady(msg.acp)' 'botAcpComposer(chat);' 'return botAcpLogin(chat' 'botAcp(obj?.agent)' 'botAcp(h.id) && !harnessReady[h.id]' 'botAcp(harness)) return "default"'; do
+  grep -qF "$hook" "$PANEL_JS" || { echo "Missing harness hook $hook" >&2; exit 1; }
+done
+sedi 's/^  const HARNESS_MARKS = {$/  const HARNESS_MARKS = {\
+    grok: `<path d="M20.6 1.1 13 9.6 5.2 15.2 16 4.4a9 9 0 0 0-12.2 12L2 18.1A11.1 11.1 0 0 1 17.5 2.7zM3.4 22.9l7.6-8.5 7.8-5.6L8 19.6a9 9 0 0 0 12.2-12L22 5.9A11.1 11.1 0 0 1 6.5 21.3z"\/>`,\
+    gemini: `<path d="M12 0C11 7.2 7.2 11 0 12c7.2 1 11 4.8 12 12 1-7.2 4.8-11 12-12C16.8 11 13 7.2 12 0Z"\/>`,/' "$OUT/src/panel/icons.js"
+sedi 's/harness: s.agent === "codex" ? "codex" : "claude"/harness: s.agent || "claude"/' "$OUT/src/session-runtime.js"
+grep -qF 'harness: s.agent || "claude"' "$OUT/src/session-runtime.js"
 
 # Save the latest complete exchange, even when the user never scrolls.
 sedi 's/^  function endTurn(chat, result) {$/  function endTurn(chat, result) { if (chat.id === activeId) saveLastViewSoon();/' "$PANEL_JS"

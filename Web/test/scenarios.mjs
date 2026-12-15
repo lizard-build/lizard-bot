@@ -84,7 +84,7 @@ export default {
     })()`);
     await step("workspace buttons are visible before either list loads", async () => {
       const items = await evaluate('[...document.querySelectorAll(".desk-nav > button")].filter(b => b.offsetWidth).map(b => b.textContent).join("|")');
-      if (items !== "New chat|Files|Routines|Apps") throw Error(items);
+      if (items !== "Files|Routines|Apps|New chat") throw Error(items);
       if (await evaluate('!!document.querySelector(".desk-nav [aria-expanded], .desk-nav [aria-controls]")')) throw Error("Unexpected dropdown");
       if (await evaluate('window.__lizardCalls.some(c => c.includes("sandbox-schedules") || c.endsWith("/services"))')) throw Error("Loaded inactive sections");
       await screenshot("desk-buttons");

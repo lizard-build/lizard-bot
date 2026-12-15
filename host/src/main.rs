@@ -4,6 +4,7 @@
 //!   lizard-bot-host mcp --toolset mac|browser --session <chat id> --socket <path>
 //!   lizard-bot-host version
 
+mod acp;
 mod briefing;
 mod claude_config;
 mod cloud_browser;

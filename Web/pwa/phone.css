@@ -1325,7 +1325,7 @@ body.lizard-desk {
 body.lizard-desk.chat-menu-docked .chat-shell.pushed { box-shadow: none; border-left: 1px solid rgba(255, 255, 255, 0.05); }
 body.lizard-desk.chat-menu-docked .view { --chat-menu-w: 260px; }
 
-/* The list's top: the name, then New chat and Search chats as rows. */
+/* The workspace shortcuts and New chat stay above the scrollable list. */
 .lizard-desk .chat-menu-head { padding: 14px 18px 12px; }
 .lizard-desk .chat-menu-title { font-size: 17px; font-weight: 600; }
 .lizard-desk .chat-menu-head #new-chat-btn,
@@ -1509,3 +1509,9 @@ body.lizard-desk.chat-menu-docked .chat-subbar { gap: 4px; padding-left: 10px; }
 }
 .bot-saved-view .md { white-space: pre-wrap; overflow-wrap: anywhere; }
 .bot-saved-view > .msg { flex-shrink: 0; }
+
+/* The CLI owns model selection and permissions in an ACP session. On a phone
+   the same controls live in labelled rows in the settings sheet. */
+.bot-acp #mode-btn, .bot-acp #effort-picker, .bot-acp .usage-picker,
+.bot-acp .phone-sheet-row:not(:has(#model-btn)) { display: none !important; }
+.bot-acp #model-btn:disabled { cursor: default; opacity: 1; }

@@ -8,6 +8,7 @@
 // --origin: the site from elsewhere (the Docker image, say) instead of this file's own server.
 //
 //   startup   cached messages, draft, attachments and account boundaries
+//   harness    Grok and Gemini login, selection, permission, history and reload
 //   ranges   stream video and PDF previews over the connected host
 //   sync   empty and cached chat views while connecting, paging and live refresh
 //   documents   Markdown, PDF, chat links and downloads
@@ -128,8 +129,15 @@ if (scenario === "ranges") {
   }
 }
 writeFileSync(join(state, "key"), KEY);
+const agentEnv = {};
+if (scenario === "harness") {
+  Object.assign(agentEnv, { XAI_API_KEY: "", GEMINI_API_KEY: "test-gemini" });
+  mkdirSync(join(home, ".local/bin"), { recursive: true });
+  for (const agent of ["grok", "gemini"]) writeFileSync(join(home, ".local/bin", agent),
+    '#!/bin/sh\nexec node "' + join(ROOT, "Web/test/fake-acp.mjs") + '" ' + agent + ' "$@"\n', { mode: 0o755 });
+}
 const host = spawn(HOST_BIN, ["serve", "--port", String(HOST_PORT), "--state", state], {
-  env: { ...process.env, HOME: home, LIZARD_BOT_ROOT: work, PATH: join(ROOT, "Web/test/bin") + ":" + process.env.PATH },
+  env: { ...process.env, ...agentEnv, HOME: home, LIZARD_BOT_ROOT: work, PATH: join(ROOT, "Web/test/bin") + ":" + process.env.PATH },
   stdio: ["ignore", "pipe", "pipe"],
 });
 let hostLog = "";
@@ -318,7 +326,7 @@ await new Promise((r) => (ws.onopen = r));
 await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Log.enable");
 // An iPhone 15/16 Pro with the app's opaque status bar: the page starts under it (852 - 54 pt).
 // "desktop": a computer's browser window, with a mouse and no notch.
-const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges"].includes(scenario) && Number(flag("--width", 1440)) >= 900);
+const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness"].includes(scenario) && Number(flag("--width", 1440)) >= 900);
 const W = Number(flag("--width", DESK ? 1440 : 390)), H = Number(flag("--height", DESK ? 900 : 844));
 if (DESK) {
   await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
@@ -743,7 +751,7 @@ const scenarios = {
         const r = b.getBoundingClientRect();
         return !b.disabled && b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
       }).map(b => b.textContent).join("/")`);
-      if (buttons !== "New chat/Files/Routines/Apps") throw Error("Clickable buttons: " + buttons);
+      if (buttons !== "Files/Routines/Apps/New chat") throw Error("Clickable buttons: " + buttons);
       await screenshot("long-history");
     });
     await step("overlap previous volume reads with a fresh check of both workspaces", async () => {
@@ -913,6 +921,69 @@ const scenarios = {
       await waitFor('!document.querySelector(".phone-toast")', 5500);
     });
   },
+  async harness() {
+    const send = async (value) => {
+      await evaluate('document.getElementById("composer-input").focus()');
+      await type(value);
+      await key("Enter");
+    };
+    const pick = async name => {
+      await evaluate('document.getElementById("harness-btn").click()');
+      await waitFor('document.querySelectorAll("#harness-menu .branch-item-name").length === 4');
+      const names = await evaluate('[...document.querySelectorAll("#harness-menu .branch-item-name")].map(n => n.textContent).join("/")');
+      if (names !== "Claude Code/ChatGPT/Grok/Gemini") throw Error(names);
+      await waitFor('!document.querySelector("#harness-menu")?.innerText.includes("Update")');
+      await sleep(250);
+      if (name === "Grok") await screenshot("new-chat-and-harness");
+      await evaluate('[...document.querySelectorAll("#harness-menu .branch-item-name")].find(e => e.textContent === "' + name + '").click()');
+      await waitFor('document.getElementById("harness-btn").textContent.trim() === "' + name + '"');
+    };
+    await step("Grok asks for its own key and retries the first message", async () => {
+      await waitFor(opened, 20000);
+      await waitFor('window.__botConnected() && document.getElementById("harness-btn").offsetWidth');
+      if (DESK && !await evaluate('document.querySelector(".desk-nav > button:last-child rect")?.getAttribute("fill") === "#fff"')) throw Error("Missing white New chat icon");
+      await pick("Grok");
+      await send("first grok turn");
+      await waitFor('document.querySelector(".login-card input[type=password]")');
+      await screenshot("grok-key");
+      await evaluate('document.querySelector(".login-card input").value = "test-grok"; document.querySelector(".login-submit").click()');
+      await waitFor('document.body.innerText.includes("grok says hello")');
+      if (await evaluate('JSON.stringify(localStorage).includes("test-grok") || document.body.innerText.includes("test-grok")')) throw Error("Key in UI storage");
+      if ((statSync(join(state, "grok.key")).mode & 0o777) !== 0o600) throw Error("Key is not private");
+      return screenshot("grok-reply");
+    });
+    await step("tool permission applies only once", async () => {
+      await send("ask me");
+      const yes = '[...document.querySelectorAll("button")].find(e => /Yes/.test(e.textContent) && e.offsetWidth)';
+      await waitFor(yes);
+      await evaluate(yes + ".click()");
+      await waitFor('document.body.innerText.includes("approved once")');
+    });
+    await step("Gemini starts independently and survives reload", async () => {
+      await evaluate(DESK ? 'document.querySelector(".desk-nav > button:last-child").click()' : 'document.getElementById("new-chat-btn").click()');
+      await pick("Gemini");
+      await send("first gemini turn");
+      await waitFor('document.body.innerText.includes("gemini says hello")');
+      await sleep(500);
+      await cdp("Page.reload");
+      await sleep(450);
+      await waitFor(opened, 20000);
+      await waitFor('window.__botConnected() && document.body.innerText.includes("gemini says hello")');
+      const tabs = await evaluate('new Promise(r => chrome.storage.local.get("rkChatV2", d => r(d.rkChatV2.tabs)))');
+      for (const agent of ["grok", "gemini"]) if (!tabs.some(t => t.harness === agent && t.sessionId === agent + "-session-001")) throw Error("Missing " + agent);
+      if (await evaluate('document.body.innerText.includes("grok says hello") || document.body.innerText.includes("duplicate replay")')) throw Error("Mixed agent history");
+      return screenshot("gemini-reload");
+    });
+    await step("Stop ends the CLI and the next message loads the same session", async () => {
+      await send("wait for stop");
+      await waitFor('document.body.innerText.includes("waiting to stop")');
+      await evaluate('document.getElementById("send-btn").click()');
+      await waitFor('!document.getElementById("send-btn").classList.contains("busy")');
+      await send("continue conversation");
+      await waitFor('document.body.innerText.includes("gemini says resumed")');
+      if (await evaluate('document.body.innerText.includes("duplicate replay")')) throw Error("Duplicate replay");
+    });
+  },
   async documents() { await step("preview and download documents", testDocuments); },
   async desktop() {
     await step("opens signed in and connects", async () => {
@@ -942,7 +1013,7 @@ const scenarios = {
           mid: Math.round((box.left + box.right) / 2 - (menu.right + innerWidth) / 2), bubbleRight: Math.round(box.right - bubble.right),
           replyLeft: Math.round(reply.left - box.left), bubbleW: Math.round(bubble.width) };
       })()`);
-      if (m.groups || m.nav !== "New chat/Files/Routines/Apps" || m.phone || m.menu < 200 || m.box > 800 || Math.abs(m.mid) > 2 || m.bubbleRight > 2 || Math.abs(m.replyLeft) > 2 || m.bubbleW > 400) throw new Error(JSON.stringify(m));
+      if (m.groups || m.nav !== "Files/Routines/Apps/New chat" || m.phone || m.menu < 200 || m.box > 800 || Math.abs(m.mid) > 2 || m.bubbleRight > 2 || Math.abs(m.replyLeft) > 2 || m.bubbleW > 400) throw new Error(JSON.stringify(m));
       return JSON.stringify(m);
     });
     await step("a cloud that stops answering keeps the chats on screen, and comes back", async () => {

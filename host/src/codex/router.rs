@@ -95,7 +95,7 @@ impl Router {
         }
         let id = id_of(msg);
         let agent = match msg.get("agent").and_then(Value::as_str) {
-            Some(a @ ("claude" | "codex")) => a.to_owned(),
+            Some(a @ ("claude" | "codex" | "grok" | "gemini")) => a.to_owned(),
             _ => id.as_ref().and_then(|i| self.agents.get(i)).cloned().unwrap_or_else(|| "claude".into()),
         };
         if let Some(i) = &id {

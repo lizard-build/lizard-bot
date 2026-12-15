@@ -303,7 +303,7 @@
     for (const [sid, e] of book.chats) {
       if (open.has(sid) || listed.has(sid)) continue;
       history.push({ id: "cloud-" + sid, title: String(e.title || ""), titleEdited: !!e.titleEdited, where: "cloud", cwd: e.cwd || null,
-        harness: e.agent === "codex" ? "codex" : "claude", sessionId: sid, ts: e.updatedAt || Date.now() });
+        harness: e.agent || "claude", sessionId: sid, ts: e.updatedAt || Date.now() });
       changed = true;
     }
     if (!changed) return;

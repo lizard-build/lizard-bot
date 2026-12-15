@@ -27,6 +27,11 @@ keep() {
   rm -f "$home"; ln -s "$vol" "$home"
 }
 for d in .claude .config .ssh .local; do keep "$d" dir; done
+# Preserve CLI logins and native session files when the sandbox changes.
+# Keep an existing image-local profile intact if both copies already exist.
+for d in .grok .gemini; do
+  if [ ! -e "$HOME/$d" ] || [ ! -e "$B/home/$d" ]; then keep "$d" dir; fi
+done
 for f in .claude.json .gitconfig; do keep "$f" file; done
 # Kept only once the volume has them (moved in from Lizard Studio, say): toolchains, npm, shell history.
 for x in .cargo .rustup .npm .npmrc .bash_history .codex; do if [ -e "$B/home/$x" ]; then keep "$x" dir; fi; done

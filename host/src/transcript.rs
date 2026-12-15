@@ -39,6 +39,9 @@ pub fn find(session_id: &str, cwd: Option<&str>) -> Option<PathBuf> {
     if session_id.is_empty() || session_id.contains('/') || session_id.contains("..") {
         return None;
     }
+    if let Some(path) = crate::acp::transcript(session_id) {
+        return path.is_file().then_some(path);
+    }
     let root = home().join(".claude").join("projects");
     if let Some(cwd) = cwd {
         let dir: String = cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
@@ -750,7 +753,7 @@ fn past_entry(path: &Path, out: &mut Vec<Value>, scan: impl FnOnce(u64) -> Optio
     out.push(entry);
 }
 
-fn claude_chats(root: &Path, out: &mut Vec<Value>) {
+fn message_chats(root: &Path, agent: &str, out: &mut Vec<Value>) {
     let Ok(dirs) = std::fs::read_dir(root) else { return };
     for dir in dirs.flatten() {
         let Ok(files) = std::fs::read_dir(dir.path()) else { continue };
@@ -769,7 +772,7 @@ fn claude_chats(root: &Path, out: &mut Vec<Value>) {
                     if !cwd.is_empty() && !title.is_empty() { break; }
                 }
                 if !side && !cwd.is_empty() && !title.is_empty() {
-                    return Some(json!({ "agent": "claude", "sessionId": id, "cwd": cwd, "title": title, "updatedAt": updated }));
+                    return Some(json!({ "agent": agent, "sessionId": id, "cwd": cwd, "title": title, "updatedAt": updated }));
                 }
                 None
             });
@@ -841,7 +844,10 @@ fn codex_chats(dir: &Path, depth: usize, out: &mut Vec<Value>) {
 
 pub fn past_chats() -> Vec<Value> {
     let mut out = Vec::new();
-    claude_chats(&home().join(".claude").join("projects"), &mut out);
+    message_chats(&home().join(".claude").join("projects"), "claude", &mut out);
+    for agent in crate::acp::AGENTS {
+        message_chats(&crate::acp::root(agent), agent, &mut out);
+    }
     let codex = std::env::var_os("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".codex"));
     codex_chats(&codex.join("sessions"), 0, &mut out);
     out.sort_by_key(|c| std::cmp::Reverse(c.get("updatedAt").and_then(Value::as_u64).unwrap_or(0)));
@@ -1267,7 +1273,7 @@ mod tests {
         std::fs::write(proj.join("side.jsonl"), r#"{"type":"user","isSidechain":true,"cwd":"/w","message":{"content":"x"}}"#).unwrap();
         std::fs::write(proj.join("empty.jsonl"), "").unwrap();
         let mut out = Vec::new();
-        claude_chats(&dir.join("projects"), &mut out);
+        message_chats(&dir.join("projects"), "claude", &mut out);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0]["sessionId"], "s1");
         assert_eq!(out[0]["title"], "build the phone app");

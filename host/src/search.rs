@@ -92,20 +92,23 @@ fn allowed(root: &Path, partial: &mut bool) -> Option<HashSet<PathBuf>> {
 }
 
 impl Index {
-    fn refresh(&mut self, root: &Path, history: &Path) {
+    fn refresh(&mut self, root: &Path, histories: &[PathBuf]) {
         let mut old = std::mem::take(self);
         let permits = allowed(root, &mut self.partial[1]);
         let start = Instant::now();
-        for (chat, base) in [(false, root), (true, history)] {
-            let mut budget = MAX_TEXT;
+        let mut chat_budget = MAX_TEXT;
+        let mut chat_count = 0;
+        let mut file_budget = MAX_TEXT;
+        let mut file_count = 0;
+        for (chat, base) in std::iter::once((false, root)).chain(histories.iter().map(|dir| (true, dir.as_path()))) {
+            let (budget, count) = if chat { (&mut chat_budget, &mut chat_count) } else { (&mut file_budget, &mut file_count) };
             let mut stack = vec![(base.to_owned(), true)];
             let device = base.metadata().map(|m| m.dev()).unwrap_or(0);
-            let mut count = 0;
             'dirs: while let Some((dir, content)) = stack.pop() {
                 let Ok(entries) = fs::read_dir(dir) else { continue };
                 for entry in entries.flatten() {
-                    count += 1;
-                    if count > MAX_ITEMS || start.elapsed() > Duration::from_secs(3) {
+                    *count += 1;
+                    if *count > MAX_ITEMS || start.elapsed() > Duration::from_secs(3) {
                         if chat { self.partial[2] = true; } else { self.partial[..2].fill(true); }
                         break 'dirs;
                     }
@@ -118,7 +121,7 @@ impl Index {
                     if dir { stack.push((path.clone(), content && !SKIP_TEXT.contains(&name.as_str()))); }
                     if chat {
                         if !meta.is_file() || !name.ends_with(".jsonl") { continue; }
-                        if !add(&mut self.chats, &mut old.chats, &path, name, &meta, &mut budget) { self.partial[2] = true; }
+                        if !add(&mut self.chats, &mut old.chats, &path, name, &meta, budget) { self.partial[2] = true; }
                         continue;
                     }
                     let Ok(rel) = path.strip_prefix(base) else { continue };
@@ -126,7 +129,7 @@ impl Index {
                     self.names.push((name.to_lowercase(), key.clone(), dir));
                     if !content || !meta.is_file() || meta.len() > 1048576 || permits.as_ref().is_some_and(|p| !p.contains(&path))
                         || [".jsonl", ".lock", "-lock.json", ".map"].iter().any(|ext| name.ends_with(ext)) { continue; }
-                    if !add(&mut self.files, &mut old.files, &path, key, &meta, &mut budget) { self.partial[1] = true; }
+                    if !add(&mut self.files, &mut old.files, &path, key, &meta, budget) { self.partial[1] = true; }
                 }
             }
         }
@@ -160,7 +163,9 @@ pub fn search(msg: &Value) -> Value {
     let q = util::str_of(msg, "query").unwrap_or_default();
     let age = if q.is_empty() { 2 } else { 20 };
     if index.updated.is_none_or(|time| time.elapsed() > Duration::from_secs(age)) {
-        index.refresh(&cloud_files::root(), &util::home().join(".claude/projects"));
+        let mut histories = vec![util::home().join(".claude/projects")];
+        histories.extend(crate::acp::AGENTS.map(|agent| crate::acp::root(agent).join("sessions")));
+        index.refresh(&cloud_files::root(), &histories);
     }
     cloud_files::reply("cloudSearch", msg.get("reqId"), index.lookup(q))
 }
@@ -178,11 +183,16 @@ mod tests {
         fs::write(space.join(".lizard-bot/token"), "зАмЕтка").unwrap();
         fs::write(space.join("brief.md"), "Заметка for you").unwrap();
         fs::write(history.join("one.jsonl"), "заметка").unwrap();
+        let acp = root.join("other");
+        fs::create_dir_all(&acp).unwrap();
+        fs::write(acp.join("grok-123.jsonl"), "another agent").unwrap();
+        let histories = [history, acp];
         let mut index = Index::default();
-        index.refresh(&space, &history);
+        index.refresh(&space, &histories);
+        assert_eq!(index.lookup("another agent")["rows"], json!([["chat","f","grok-123.jsonl"]]));
         assert_eq!(index.lookup("заметка")["rows"], json!([["chat","f","one.jsonl"],["text","f","/workspace/brief.md"]]));
         fs::write(space.join("brief.md"), "new words").unwrap();
-        index.refresh(&space, &history);
+        index.refresh(&space, &histories);
         assert_eq!(index.lookup("заметка")["rows"].as_array().unwrap().len(), 1);
         assert_eq!(index.lookup("NEW")["rows"][0][2], "/workspace/brief.md");
         assert_eq!(index.lookup("ew")["rows"][0][2], "/workspace/brief.md");

@@ -1,12 +1,12 @@
 //! `lizard-bot-host serve`: the daemon in the Lizard Bot sandbox.
 //!
-//! One WebSocket client at a time (the Mac app) on `/bot?k=<key>`; one `claude` process per
-//! chat, driven with stream-json. All state lives in one loop task fed by events, so nothing
+//! WebSocket clients share chats over `/bot?k=<key>`. Claude uses stream-json, Codex
+//! uses app-server, and Gemini and Grok use ACP. One loop task owns the state, so nothing
 //! here needs a lock: the WebSocket, the children's output, the MCP relay and the timers only
 //! send it messages.
 
 use crate::mcp::op_timeout_ms;
-use crate::transcript;
+use crate::{acp, transcript};
 use crate::util::{home, now_ms, obj, read_json, same_secret, str_of, string_of, write_private};
 use crate::log;
 
@@ -90,6 +90,7 @@ type Tx = mpsc::UnboundedSender<Ev>;
 
 struct Session {
     id: String,
+    agent: String,
     cwd: String,
     model: Option<String>,
     effort: Option<String>,
@@ -668,6 +669,21 @@ impl Hub {
             }
             return;
         }
+        // Keep vendor-specific operations out of Claude's command and login handlers.
+        let agent = str_of(&msg, "agent").or_else(|| self.sessions.get(&id).map(|s| s.agent.as_str())).unwrap_or("claude");
+        if kind == "acpKey" {
+            let ok = acp::save_key(&self.opts.state, agent, str_of(&msg, "key").unwrap_or(""));
+            if ok && self.sessions.get(&id).is_some_and(|s| s.agent == agent && !s.running) {
+                self.kill(&id);
+            }
+            self.send(json!({ "type": "authDone", "id": id, "ok": ok,
+                "message": if ok { "Key saved." } else { "Could not save the key" } }));
+            return;
+        }
+        if acp::AGENTS.contains(&agent) && matches!(kind.as_str(), "remoteControl" | "listSkills" | "authLogin" | "authCode" | "authCancel" | "refreshModels" | "rewind") {
+            self.send(json!({ "type": "error", "id": id, "message": "This operation is unavailable for this agent." }));
+            return;
+        }
         match kind.as_str() {
             "cloudPing" => self.send(json!({ "type": "cloudPong", "at": now_ms() })),
             // The web app on a phone (Web/pwa): whether it is on screen, and its push subscription.
@@ -786,9 +802,9 @@ impl Hub {
             "restartSession" => {
                 // The panel sends the whole wanted trio (model, effort, mode), not what changed.
                 let (cwd, resume) = self.sessions.get(&id).map(|s| (Some(s.cwd.clone()), s.session_id.clone())).unwrap_or((None, None));
-                self.send_all(json!({ "type": "interrupted", "id": id }));
-                let mut m = json!({ "id": id, "cwd": cwd, "model": msg.get("model"), "effort": msg.get("effort"),
+                let mut m = json!({ "id": id, "agent": agent, "cwd": cwd, "model": msg.get("model"), "effort": msg.get("effort"),
                     "permissionMode": msg.get("permissionMode"), "resume": resume });
+                self.send_all(json!({ "type": "interrupted", "id": id }));
                 if m["cwd"].is_null() { m["cwd"] = json!(""); }
                 self.start(&id, &m, true);
             }
@@ -904,7 +920,7 @@ impl Hub {
         let tabs = self.canonical_tabs();
         let sessions: Vec<Value> = self.sessions.values()
             .filter(|s| s.session_id.as_ref().map_or(true, |sid| tabs.get(sid) == Some(&s.id))).map(|s| json!({
-            "id": s.id, "agent": "claude",
+            "id": s.id, "agent": s.agent,
             "spec": { "cwd": s.cwd, "model": s.model, "effort": s.effort, "permissionMode": s.mode },
             "started": s.started, "running": s.running, "submitted": s.submitted, "sessionId": s.session_id,
             "turnIds": [], "turnStartedAt": s.turn_started_at, "failed": s.failed,
@@ -914,7 +930,7 @@ impl Hub {
         self.send(json!({ "type": "daemonSnapshot", "sessions": sessions }));
         let claude = which("claude");
         self.send(json!({ "type": "ready", "version": PROTOCOL, "build": BUILD, "home": home(), "claudePath": claude,
-            "ok": claude.is_some(), "user": std::env::var("USER").ok() }));
+            "ok": claude.is_some(), "user": std::env::var("USER").ok(), "acp": acp::AGENTS }));
         if let Some(m) = self.models.clone() {
             self.send(m);
         }
@@ -1013,13 +1029,19 @@ impl Hub {
     fn start(&mut self, id: &str, msg: &Value, restart: bool) {
         let cwd = string_of(msg, "cwd").unwrap_or_default();
         let resume = string_of(msg, "resume");
+        let agent = str_of(msg, "agent").unwrap_or("claude");
+        let acp = acp::AGENTS.contains(&agent);
+        if (!acp && agent != "claude") || resume.as_deref().is_some_and(|sid| !acp::matches_agent(agent, sid)) {
+            self.send(json!({ "type": "error", "id": id, "message": "The selected agent cannot resume this conversation." }));
+            return;
+        }
         if !restart {
             if let Some(s) = self.sessions.get(id) {
                 // An idle claude with the same settings is kept too: another app opening the
                 // chat (under the id chatList gave it) must not restart it.
                 let same = string_of(msg, "model") == s.model && string_of(msg, "effort") == s.effort
                     && string_of(msg, "permissionMode").unwrap_or_else(|| "default".into()) == s.mode;
-                if s.stdin.is_some() && (s.running || same) && (cwd.is_empty() || s.cwd == cwd)
+                if s.agent == agent && s.stdin.is_some() && (s.running || same) && (cwd.is_empty() || s.cwd == cwd)
                     && (resume.is_none() || s.session_id.is_none() || resume == s.session_id) {
                     let m = json!({ "type": "started", "id": id, "cwd": s.cwd, "model": s.model, "effort": s.effort, "permissionMode": s.mode });
                     self.send_chat(id, m);
@@ -1028,6 +1050,10 @@ impl Hub {
             }
         }
         let mode = string_of(msg, "permissionMode").unwrap_or_else(|| "default".into());
+        if acp && mode != "default" {
+            self.send(json!({ "type": "error", "id": id, "message": "This agent uses its own permission settings." }));
+            return;
+        }
         if !["default", "manual", "acceptEdits", "auto", "bypassPermissions", "dontAsk", "plan"].contains(&mode.as_str()) {
             self.send(json!({ "type": "error", "id": id, "code": "INVALID_PERMISSION_MODE", "message": "This permission setting is not supported by Claude Code." }));
             return;
@@ -1062,7 +1088,7 @@ impl Hub {
         self.opened_cwds.insert(cwd.clone());
         self.cwd_by_id.insert(id.to_owned(), cwd.clone());
         let s = Session {
-            id: id.to_owned(), cwd, model: string_of(msg, "model"), effort: string_of(msg, "effort"), mode,
+            id: id.to_owned(), agent: agent.to_owned(), cwd, model: string_of(msg, "model"), effort: string_of(msg, "effort"), mode,
             submitted: resume.is_some(), session_id: resume, replaces: None, gen: 0, pid: None, stdin: None, kill: None, started: false, running: false,
             failed: false, saw_init: false, resumed: false, pending_prompt: None, perm_pending: HashMap::new(),
             ctrl_pending: HashMap::new(), rc_on, rc_rearm: false,
@@ -1126,6 +1152,32 @@ impl Hub {
         // The relay token rides in this file, so it is owner-only and never on argv.
         let mut servers = json!({ "mac": server("mac"), "browser": server("browser") });
         if let Some(cb) = &self.cloud_browser { servers["camoufox"] = cb.clone(); }
+        if let Some(s) = self.sessions.get_mut(id).filter(|s| acp::AGENTS.contains(&s.agent.as_str())) {
+            // Reuse the host's chat, permission and replay channels. No CLI process or
+            // network request until a prompt arrives, including on restore of old tabs.
+            let options = acp::Options {
+                agent: s.agent.clone(), cwd: s.cwd.clone(), state: self.opts.state.clone(),
+                resume: s.session_id.clone(), servers,
+            };
+            let (input, rx) = mpsc::unbounded_channel();
+            let (kill, stop) = oneshot::channel();
+            s.gen = gen;
+            s.started = true;
+            s.saw_init = false;
+            s.stdin = Some(input);
+            s.kill = Some(kill);
+            let (tx, tab) = (self.tx.clone(), id.to_owned());
+            tokio::spawn(async move {
+                let emit = |line| { let _ = tx.send(Ev::Claude { id: tab.clone(), gen, line }); };
+                tokio::select! {
+                    _ = acp::run(options, rx, emit) => (),
+                    _ = stop => (),
+                }
+            });
+            let started = json!({ "type": "started", "id": id, "agent": s.agent, "cwd": s.cwd, "model": s.model, "permissionMode": s.mode });
+            self.send_chat(id, started);
+            return;
+        }
         let config = json!({ "mcpServers": servers });
         if let Err(e) = write_private(&mcp_path, config.to_string().as_bytes()) {
             log!("mcp config for {id}: {e}");
@@ -1275,11 +1327,15 @@ impl Hub {
         }
         let line = json!({ "type": "user", "message": { "role": "user", "content": content } });
         let Some(s) = self.sessions.get_mut(id) else {
-            self.send(json!({ "type": "error", "id": id, "message": "No active Claude session. Start one first." }));
+            self.send(json!({ "type": "error", "id": id, "message": "No active session. Start one first." }));
             return;
         };
+        if str_of(msg, "agent").is_some_and(|a| a != s.agent) {
+            self.send(json!({ "type": "error", "id": id, "message": "The chat changed agents. Reopen it before sending." }));
+            return;
+        }
         if s.stdin.is_none() {
-            self.send(json!({ "type": "error", "id": id, "message": "No active Claude session. Start one first." }));
+            self.send(json!({ "type": "error", "id": id, "message": "No active session. Start one first." }));
             return;
         }
         if !s.running {
@@ -1313,7 +1369,7 @@ impl Hub {
         if let (Some(sid), Some(title)) = (s.session_id.clone(), s.title.clone()) {
             // tab: the chat that moved it. An app with that tab got its events; one with the same
             // conversation in another tab reads it again (Web/pwa/chat-sync.inc.js).
-            let entry = json!({ "agent": "claude", "sessionId": sid, "cwd": s.cwd, "title": title, "updatedAt": now_ms(), "tab": id });
+            let entry = json!({ "agent": s.agent, "sessionId": sid, "cwd": s.cwd, "title": title, "updatedAt": now_ms(), "tab": id });
             self.book.touch(entry.clone());
             self.send_all(json!({ "type": "cloudSessions", "reqId": "live", "sessions": [entry] }));
         }
@@ -1497,7 +1553,7 @@ impl Hub {
     /// Remote Control (claude.ai and the phone app join the chat): a control request to claude.
     fn remote_control(&mut self, id: &str, msg: &Value) {
         if !self.sessions.get(id).map(|s| s.stdin.is_some()).unwrap_or(false) {
-            self.send(json!({ "type": "remoteControl", "id": id, "ok": false, "enabled": false, "error": "No active Claude session. Start one first." }));
+            self.send(json!({ "type": "remoteControl", "id": id, "ok": false, "enabled": false, "error": "No active session. Start one first." }));
             return;
         }
         let enabled = msg.get("enabled").and_then(Value::as_bool) != Some(false);
@@ -1513,7 +1569,7 @@ impl Hub {
         if let Some(s) = self.sessions.get_mut(id) { s.ctrl_pending.insert(rid.clone(), (enabled, name)); }
         if !self.write_child(id, json!({ "type": "control_request", "request_id": rid, "request": request })) {
             if let Some(s) = self.sessions.get_mut(id) { s.ctrl_pending.remove(&rid); }
-            self.send(json!({ "type": "remoteControl", "id": id, "ok": false, "enabled": false, "error": "No active Claude session. Start one first." }));
+            self.send(json!({ "type": "remoteControl", "id": id, "ok": false, "enabled": false, "error": "No active session. Start one first." }));
             return;
         }
         // Claude answers when the bridge to claude.ai is up, and a dead child never does.

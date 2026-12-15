@@ -3,6 +3,7 @@
 //! here keeps state; only the model cache read touches the disk.
 
 use crate::util::obj;
+pub use crate::util::iso_ms;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::path::Path;
@@ -710,23 +711,6 @@ pub fn truncate_deep(v: &Value, budget: usize) -> Value {
         Value::Object(o) => Value::Object(o.iter().map(|(k, x)| (k.clone(), truncate_deep(x, budget))).collect()),
         _ => v.clone(),
     }
-}
-
-/// Milliseconds since the epoch as an ISO 8601 date (`Date.toISOString`).
-pub fn iso_ms(ms: i64) -> String {
-    let days = ms.div_euclid(86_400_000);
-    let rem = ms.rem_euclid(86_400_000);
-    // Howard Hinnant's civil_from_days.
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + if month <= 2 { 1 } else { 0 };
-    format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z", rem / 3_600_000, rem / 60_000 % 60, rem / 1000 % 60, rem % 1000)
 }
 
 #[cfg(test)]

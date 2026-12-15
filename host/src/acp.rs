@@ -57,6 +57,31 @@ fn key(opts: &Options, name: &str) -> Option<String> {
         .or_else(|| std::env::var(name).ok()).filter(|v| !v.trim().is_empty())
 }
 
+/// Grok's profile on the mounted volume, when the setup made one. The agent and its
+/// sign-in use the same folder, so a sign-in reaches every Grok chat.
+fn grok_home(state: &Path) -> Option<PathBuf> {
+    state.parent().map(|p| p.join("home/.grok")).filter(|p| p.is_dir())
+}
+
+/// `grok login --device-auth`, which prints a link and a code and waits for the user to
+/// confirm them in a browser. Installs the CLI first when the image lacks it.
+pub async fn grok_login(state: &Path) -> Result<Command> {
+    let bin = executable("grok", true).await?;
+    let mut cmd = Command::new(bin);
+    cmd.args(["login", "--device-auth"]).current_dir(home());
+    if let Some(path) = grok_home(state) { cmd.env("GROK_HOME", path); }
+    Ok(cmd)
+}
+
+/// The device link and its code, once the CLI has printed the whole line.
+pub fn device_link(out: &str) -> Option<(String, String)> {
+    let done = &out[..out.rfind('\n')?];
+    let url = done.split_whitespace().find(|w| w.starts_with("https://") && w.contains("user_code="))?;
+    let code = url.split("user_code=").nth(1)?.split('&').next()?;
+    let valid = !code.is_empty() && code.len() <= 32 && code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    valid.then(|| (url.to_owned(), code.to_owned()))
+}
+
 // Older desktop images have Node but neither agent. Install only the chosen CLI,
 // once on the persistent volume. Concurrency is per host, including other tabs.
 static INSTALL: Mutex<()> = Mutex::const_new(());
@@ -191,8 +216,7 @@ impl Client {
         }
         // A template may have its own ~/.grok/bin. Use the existing profile
         // on the mounted volume even when that directory already exists.
-        let profile = opts.state.parent().map(|p| p.join("home/.grok"));
-        if let Some(path) = profile.filter(|p| !gemini && p.is_dir()) {
+        if let Some(path) = grok_home(&opts.state).filter(|_| !gemini) {
             cmd.env("GROK_HOME", path);
         }
         let mut child = cmd.current_dir(&cwd).stdin(Stdio::piped()).stdout(Stdio::piped())
@@ -422,6 +446,16 @@ mod tests {
         for id in ["grok-../test", "grok-", "gemini-a/b", "not-an-agent", "gemini-.."] {
             assert!(transcript(id).is_none());
         }
+    }
+
+    #[test]
+    fn device_link_waits_for_the_whole_line() {
+        let out = "\nTo sign in, open this URL in your browser:\n\n  https://accounts.x.ai/oauth2/device?user_code=P8JX-4HWK";
+        assert!(device_link(out).is_none());
+        let (url, code) = device_link(&format!("{out}\n\nConfirm this code")).unwrap();
+        assert_eq!(url, "https://accounts.x.ai/oauth2/device?user_code=P8JX-4HWK");
+        assert_eq!(code, "P8JX-4HWK");
+        assert!(device_link("https://x.test/device?user_code=<b>\n").is_none());
     }
 
     #[test]

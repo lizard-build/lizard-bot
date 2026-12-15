@@ -29,7 +29,7 @@ s/^  function cycleMode() {$/  function cycleMode() {\
     if (botAcp(activeHarness())) return;/
 s/^  function toggleModelMenu() {$/  function toggleModelMenu() {\
     if (botAcp(activeHarness())) return;/
-s/^        card._status.textContent = card._auto ? /        card._status.textContent = botAcp(chat.harness) ? "Key saved." : card._auto ? /
+s/^        card._status.textContent = card._auto ? /        card._status.textContent = botAcp(chat.harness) ? message || "Key saved." : card._auto ? /
 s/^  function startLogin(chat, opts) {$/  function startLogin(chat, opts) {\
     if (botAcp(chat.harness)) return botAcpLogin(chat, !!opts?.expired);/
 s/^        const deadBody = authDead ? chat.currentAssistantBody : null;$/        if (botAcp(chat.harness) \&\& d.is_error \&\& !authDead) systemNote(chat, d.result, "warn");\
@@ -37,5 +37,10 @@ s/^        const deadBody = authDead ? chat.currentAssistantBody : null;$/      
 /^    if (rc) {$/,/^    }$/s/if (chat.harness === "codex")/if (chat.harness !== "claude")/
 s/^    if (chat.turnRunning || chat.sessionFailure || !connected || !hostReady) {$/    if (botAcp(chat.harness) \&\& hostReady \&\& !harnessReady[chat.harness]) return globalThis.__botUpdateAgents();\
     if (chat.turnRunning || chat.sessionFailure || !connected || !hostReady) {/
-/^  function post(obj) {$/,/^  }$/s/^    if (port) {$/    if (botAcp(obj?.agent) \&\& !harnessReady[obj.agent] \&\& ["start", "restartSession", "prompt", "backgroundQueue", "acpKey", "prewarm"].includes(obj.type)) return false;\
+/^  function post(obj) {$/,/^  }$/s/^    if (port) {$/    if (botAcp(obj?.agent) \&\& !harnessReady[obj.agent] \&\& ["start", "restartSession", "prompt", "backgroundQueue", "acpKey", "authLogin", "prewarm"].includes(obj.type)) return false;\
     if (port) {/
+# Grok's sign-in is a device code, as ChatGPT's: show the code and a way to cancel.
+/^  function loginShowUrl(chat, url, code) {$/,/^  }$/{
+  s/if (chat.harness === "codex") {/if (chat.harness !== "claude") {/
+  s/card._status.textContent = code ? "Open the sign-in page and enter this code:"/card._status.textContent = chat.harness === "grok" ? "Open the sign-in page and check that it shows this code:" : code ? "Open the sign-in page and enter this code:"/
+}

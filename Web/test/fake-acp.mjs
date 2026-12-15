@@ -1,8 +1,21 @@
 // Both CLIs speak ACP on stdio. Exercise the real daemon without calling a model.
 import { createInterface } from "node:readline";
 import { strict as assert } from "node:assert";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 const [agent, ...args] = process.argv.slice(2);
+// `grok login --device-auth` saves the sign-in where the agent reads it.
+const grokAuth = join(process.env.GROK_HOME || join(process.env.HOME, ".grok"), "auth.json");
+if (agent === "grok" && args[0] === "login") {
+  assert.deepEqual(args, ["login", "--device-auth"]);
+  process.stderr.write("\nTo sign in, open this URL in your browser:\n\n  https://accounts.x.ai/oauth2/device?user_code=TEST-C0DE\n\n"
+    + "Confirm this code in your browser:\n\n  TEST-C0DE\n\n\x1b[90mOnly continue with a code you requested.\x1b[0m\n\nWaiting for authorization...\n");
+  await new Promise((r) => setTimeout(r, 1500));
+  mkdirSync(join(grokAuth, ".."), { recursive: true });
+  writeFileSync(grokAuth, "{}");
+  process.exit(0);
+}
 assert.deepEqual(args, agent === "grok" ? ["agent", "stdio"] : ["--acp"]);
 const sid = "session-001"; // The providers are allowed to use identical IDs.
 const send = (m) => console.log(JSON.stringify({ jsonrpc: "2.0", ...m }));
@@ -20,8 +33,9 @@ for await (const line of createInterface({ input: process.stdin })) {
     send({ id, result: {} });
   } else if (method === "session/new" || method === "session/load") {
     const key = process.env[agent === "grok" ? "XAI_API_KEY" : "GEMINI_API_KEY"];
-    if (!key) { send({ id, error: { code: -32000, message: "Authentication required" } }); continue; }
-    assert.equal(key, "test-" + agent);
+    const signedIn = agent === "grok" && existsSync(grokAuth);
+    if (!key && !signedIn) { send({ id, error: { code: -32000, message: "Authentication required" } }); continue; }
+    if (key) assert.equal(key, "test-" + agent);
     assert.ok(authenticated);
     assert.equal(params.cwd, process.cwd());
     for (const name of ["browser", "mac"]) assert.ok(params.mcpServers.some((s) => s.name === name && s.command && s.env.length));

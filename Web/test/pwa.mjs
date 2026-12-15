@@ -938,19 +938,33 @@ const scenarios = {
       await evaluate('[...document.querySelectorAll("#harness-menu .branch-item-name")].find(e => e.textContent === "' + name + '").click()');
       await waitFor('document.getElementById("harness-btn").textContent.trim() === "' + name + '"');
     };
-    await step("Grok asks for its own key and retries the first message", async () => {
+    await step("Grok signs in with a Grok account and retries the first message", async () => {
       await waitFor(opened, 20000);
       await waitFor('window.__botConnected() && document.getElementById("harness-btn").offsetWidth');
       if (DESK && !await evaluate('document.querySelector(".desk-nav > button:last-child rect")?.getAttribute("fill") === "#fff"')) throw Error("Missing white New chat icon");
       await pick("Grok");
       await send("first grok turn");
-      await waitFor('document.querySelector(".login-card input[type=password]")');
+      const signIn = '[...document.querySelectorAll(".login-card .login-open")].find(b => b.textContent === "Sign in with Grok")';
+      await waitFor(signIn + ' && document.querySelector(".login-card input[type=password]")');
+      await screenshot("grok-connect");
+      await evaluate(signIn + ".click()");
+      await waitFor('document.querySelector(".login-device-code")?.textContent === "TEST-C0DE"');
+      if (!await evaluate('[...document.querySelectorAll(".login-card .login-open")].some(b => b.textContent === "Open sign-in page")')) throw Error("Missing sign-in link");
+      await screenshot("grok-code");
+      await waitFor('document.body.innerText.includes("grok says hello")');
+      if (!existsSync(join(home, ".grok/auth.json"))) throw Error("Sign-in not saved");
+      return screenshot("grok-reply");
+    });
+    await step("Grok also takes an API key, kept only in the sandbox", async () => {
+      await send("/login");
+      // The first Enter picks /login from the command menu; the second sends it.
+      await key("Enter");
+      await waitFor('document.querySelectorAll(".login-card input[type=password]").length === 1');
       await screenshot("grok-key");
       await evaluate('document.querySelector(".login-card input").value = "test-grok"; document.querySelector(".login-submit").click()');
-      await waitFor('document.body.innerText.includes("grok says hello")');
+      await waitFor('document.body.innerText.includes("Key saved.")');
       if (await evaluate('JSON.stringify(localStorage).includes("test-grok") || document.body.innerText.includes("test-grok")')) throw Error("Key in UI storage");
       if ((statSync(join(state, "grok.key")).mode & 0o777) !== 0o600) throw Error("Key is not private");
-      return screenshot("grok-reply");
     });
     await step("tool permission applies only once", async () => {
       await send("ask me");

@@ -66,6 +66,8 @@ enum Ev {
     Codex(Value),
     AuthOutput(u64, String),
     AuthExit(u64, Option<i32>),
+    /// The login could not start (no CLI, a failed install).
+    AuthFailed(u64, String),
     ModelsDone(Result<Value, String>),
     /// A control request we sent claude (Remote Control) got no answer in time.
     CtrlTimeout { id: String, rid: String },
@@ -152,10 +154,11 @@ struct Client {
     seen: u64,
 }
 
-/// `claude auth login` while it runs: the chat that asked, a way to stop it, its stdin.
+/// `claude auth login` or `grok login` while it runs: the chat that asked, a way to stop it, its stdin.
 struct Auth {
     gen: u64,
     id: String,
+    grok: bool,
     kill: Option<oneshot::Sender<()>>,
     stdin: mpsc::UnboundedSender<String>,
 }
@@ -520,6 +523,7 @@ impl Hub {
                 },
                 Ev::AuthOutput(gen, text) => if self.auth.as_ref().map(|a| a.gen) == Some(gen) { self.auth_output(text) },
                 Ev::AuthExit(gen, code) => if self.auth.as_ref().map(|a| a.gen) == Some(gen) { self.auth_exit(code) },
+                Ev::AuthFailed(gen, message) => if self.auth.as_ref().map(|a| a.gen) == Some(gen) { self.auth_failed(message) },
                 Ev::ModelsDone(result) => {
                     self.models_running = false;
                     match result {
@@ -680,7 +684,9 @@ impl Hub {
                 "message": if ok { "Key saved." } else { "Could not save the key" } }));
             return;
         }
-        if acp::AGENTS.contains(&agent) && matches!(kind.as_str(), "remoteControl" | "listSkills" | "authLogin" | "authCode" | "authCancel" | "refreshModels" | "rewind") {
+        // Grok signs in with its account (`grok login`); the other ACP agent only takes a key.
+        let grok_login = agent == "grok" && matches!(kind.as_str(), "authLogin" | "authCancel");
+        if acp::AGENTS.contains(&agent) && !grok_login && matches!(kind.as_str(), "remoteControl" | "listSkills" | "authLogin" | "authCode" | "authCancel" | "refreshModels" | "rewind") {
             self.send(json!({ "type": "error", "id": id, "message": "This operation is unavailable for this agent." }));
             return;
         }
@@ -863,7 +869,7 @@ impl Hub {
             }
             "loadTranscript" => self.load_transcript(&id, &msg),
             "refreshModels" => self.refresh_models(string_of(&msg, "cwd")),
-            "authLogin" => self.auth_login(&id),
+            "authLogin" => self.auth_login(&id, grok_login),
             "authCode" => {
                 if let Some(auth) = &self.auth {
                     let _ = auth.stdin.send(format!("{}\n", str_of(&msg, "code").unwrap_or("").trim()));
@@ -1709,7 +1715,7 @@ impl Hub {
         });
     }
 
-    fn auth_login(&mut self, id: &str) {
+    fn auth_login(&mut self, id: &str, grok: bool) {
         // Another chat's sign-in is in progress: tell it before taking over, or its card waits.
         if let Some(old) = self.auth.take() {
             if old.id != id {
@@ -1717,46 +1723,55 @@ impl Hub {
             }
             if let Some(kill) = old.kill { let _ = kill.send(()); }
         }
-        let mut cmd = Command::new("claude");
-        cmd.args(["auth", "login", "--claudeai"]).current_dir(home());
-        crate::briefing::apply_env(&mut cmd);
-        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
-        let mut child = match cmd.spawn() {
-            Ok(c) => c,
-            Err(e) => {
-                self.send(json!({ "type": "authDone", "id": id, "ok": false, "message": format!("Failed to start login: {e}") }));
-                return;
-            }
-        };
         self.auth_buf.clear();
         self.auth_url_sent = false;
         self.auth_rejected = None;
         let gen = self.next_gen;
         self.next_gen += 1;
-        let (kill_tx, kill_rx) = oneshot::channel::<()>();
+        let (kill_tx, mut kill_rx) = oneshot::channel::<()>();
         let (in_tx, mut in_rx) = mpsc::unbounded_channel::<String>();
-        self.auth = Some(Auth { gen, id: id.to_owned(), kill: Some(kill_tx), stdin: in_tx });
-        let mut stdin = child.stdin.take().unwrap();
+        self.auth = Some(Auth { gen, id: id.to_owned(), grok, kill: Some(kill_tx), stdin: in_tx });
+        let (tx, state) = (self.tx.clone(), self.opts.state.clone());
         tokio::spawn(async move {
-            while let Some(line) = in_rx.recv().await {
-                if stdin.write_all(line.as_bytes()).await.is_err() { break; }
-                let _ = stdin.flush().await;
-            }
-        });
-        for stream in [child.stdout.take().map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Unpin + Send>),
-                       child.stderr.take().map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Unpin + Send>)].into_iter().flatten() {
-            let tx = self.tx.clone();
+            // Grok's CLI may still need installing; a cancel meanwhile ends the wait.
+            let cmd = if grok {
+                tokio::select! {
+                    c = acp::grok_login(&state) => c.map_err(|e| format!("{e:#}")),
+                    _ = &mut kill_rx => { let _ = tx.send(Ev::AuthExit(gen, Some(-9))); return; }
+                }
+            } else {
+                let mut cmd = Command::new("claude");
+                cmd.args(["auth", "login", "--claudeai"]).current_dir(home());
+                crate::briefing::apply_env(&mut cmd);
+                Ok(cmd)
+            };
+            let child = cmd.and_then(|mut cmd| {
+                cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+                cmd.spawn().map_err(|e| format!("Failed to start login: {e}"))
+            });
+            let mut child = match child {
+                Ok(c) => c,
+                Err(message) => { let _ = tx.send(Ev::AuthFailed(gen, message)); return; }
+            };
+            let mut stdin = child.stdin.take().unwrap();
             tokio::spawn(async move {
-                let mut stream = stream;
-                let mut buf = vec![0u8; 4096];
-                while let Ok(n) = stream.read(&mut buf).await {
-                    if n == 0 { break; }
-                    let _ = tx.send(Ev::AuthOutput(gen, String::from_utf8_lossy(&buf[..n]).into_owned()));
+                while let Some(line) = in_rx.recv().await {
+                    if stdin.write_all(line.as_bytes()).await.is_err() { break; }
+                    let _ = stdin.flush().await;
                 }
             });
-        }
-        let tx = self.tx.clone();
-        tokio::spawn(async move {
+            for stream in [child.stdout.take().map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Unpin + Send>),
+                           child.stderr.take().map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Unpin + Send>)].into_iter().flatten() {
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let mut stream = stream;
+                    let mut buf = vec![0u8; 4096];
+                    while let Ok(n) = stream.read(&mut buf).await {
+                        if n == 0 { break; }
+                        let _ = tx.send(Ev::AuthOutput(gen, String::from_utf8_lossy(&buf[..n]).into_owned()));
+                    }
+                });
+            }
             let code = tokio::select! {
                 s = child.wait() => s.ok().and_then(|s| s.code()),
                 _ = kill_rx => { let _ = child.kill().await; Some(-9) }
@@ -1767,7 +1782,17 @@ impl Hub {
 
     fn auth_output(&mut self, text: String) {
         self.auth_buf.push_str(&text);
-        let Some(id) = self.auth.as_ref().map(|a| a.id.clone()) else { return };
+        let Some((id, grok)) = self.auth.as_ref().map(|a| (a.id.clone(), a.grok)) else { return };
+        if grok {
+            // The link already carries the code; the card shows it so the user can match it.
+            if !self.auth_url_sent {
+                if let Some((url, code)) = acp::device_link(&self.auth_buf) {
+                    self.auth_url_sent = true;
+                    self.send(json!({ "type": "authUrl", "id": id, "url": url, "code": code }));
+                }
+            }
+            return;
+        }
         if !self.auth_url_sent {
             if let Some(url) = self.auth_buf.split_whitespace().find(|w| w.starts_with("http") && w.contains("oauth")) {
                 self.auth_url_sent = true;
@@ -1785,11 +1810,25 @@ impl Hub {
     }
 
     fn auth_exit(&mut self, code: Option<i32>) {
-        let Some(Auth { id, .. }) = self.auth.take() else { return };
+        let Some(Auth { id, grok, .. }) = self.auth.take() else { return };
         let ok = code == Some(0);
+        if grok {
+            // Same as a saved key: an idle Grok process restarts with the new sign-in.
+            if ok && self.sessions.get(&id).is_some_and(|s| s.agent == "grok" && !s.running) {
+                self.kill(&id);
+            }
+            let message = if ok { "Signed in.".to_owned() } else if code == Some(-9) { "Sign-in canceled".to_owned() } else { grok_failure(&self.auth_buf) };
+            self.send(json!({ "type": "authDone", "id": id, "ok": ok, "message": message }));
+            return;
+        }
         let tail: String = self.auth_buf.trim().chars().rev().take(300).collect::<Vec<_>>().into_iter().rev().collect();
         let message = if ok { String::new() } else { self.auth_rejected.take().unwrap_or(if tail.is_empty() { format!("login exited with code {code:?}") } else { tail }) };
         self.send(json!({ "type": "authDone", "id": id, "ok": ok, "message": message }));
+    }
+
+    fn auth_failed(&mut self, message: String) {
+        let Some(Auth { id, .. }) = self.auth.take() else { return };
+        self.send(json!({ "type": "authDone", "id": id, "ok": false, "message": message }));
     }
 
     // ---- the sandbox's life ------------------------------------------------------------------
@@ -1859,6 +1898,23 @@ impl Hub {
 // ---- helpers ----------------------------------------------------------------------------------
 
 
+
+/// Why `grok login` gave up, from its last line ("Authorization denied…"), without the color codes.
+fn grok_failure(out: &str) -> String {
+    let plain: String = {
+        let mut text = String::new();
+        let mut chars = out.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '\u{1b}' {
+                if chars.peek() == Some(&'[') { while let Some(n) = chars.next() { if n.is_ascii_alphabetic() { break; } } }
+            } else { text.push(c); }
+        }
+        text
+    };
+    let line = plain.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("Waiting for")).last().unwrap_or("");
+    let line: String = line.trim_end_matches('.').chars().take(200).collect();
+    if line.is_empty() { "Grok sign-in did not finish".into() } else { line }
+}
 
 fn which(name: &str) -> Option<PathBuf> {
     std::env::var_os("PATH").and_then(|paths| std::env::split_paths(&paths).map(|p| p.join(name)).find(|p| p.is_file()))

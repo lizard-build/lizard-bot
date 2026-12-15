@@ -109,7 +109,7 @@
     async function agentsLogin(msg) {
       const cloud = globalThis.StudioCloud?._test;
       const st = cloud?.state || {};
-      if (!cloud?.api || !st.projectId || await agentOf(msg.id) !== "claude") return post(msg);
+      if (!cloud?.api || !st.projectId || (msg.agent || await agentOf(msg.id)) !== "claude") return post(msg);
       try {
         const r = await cloud.api("POST", `/api/projects/${st.projectId}/agents/credentials/claude/login`, {});
         if (!r?.loginId || !r?.url) throw new Error("Lizard gave no sign-in link");

@@ -23,7 +23,7 @@ struct LizardBotApp: App {
             // ⌘Q closes the window and keeps Mac access (Background); the menu bar's
             // "Quit Lizard Bot completely" ends it.
             CommandGroup(replacing: .appTermination) {
-                Button(panel.settings.keepRunning ? "Close Lizard Bot (stays in the menu bar)" : "Quit Lizard Bot") { NSApp.terminate(nil) }
+                Button(panel.settings.keepRunning ? "Close Lizard Bot (keeps running)" : "Quit Lizard Bot") { NSApp.terminate(nil) }
                     .keyboardShortcut("q")
                 if panel.settings.keepRunning {
                     Button("Quit Lizard Bot completely") { MainWindow.quitCompletely() }
@@ -77,20 +77,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             LaunchLog.step("hot key")
             Background.stayResponsive()
             Background.enableIfWanted(panel.settings)
+            Background.showInDock()
             if Background.launchedInBackground {
-                // Started at login or after a crash: the menu bar only. SwiftUI opens its window
-                // on launch; it closes once it is there.
-                Background.windowOpen(false)
+                // Started at login or after a crash: no window. SwiftUI opens its window on
+                // launch; it closes once it is there.
                 DispatchQueue.main.async { MainActor.assumeIsolated { MainWindow.window?.close() } }
-            } else {
-                Background.windowOpen(true)
             }
             let center = NotificationCenter.default
             center.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
                 let closing = note.object as? NSWindow
                 MainActor.assumeIsolated {
                     guard let closing, closing == MainWindow.window else { return }
-                    if WebPanel.shared.settings.keepRunning { Background.windowOpen(false) }
                     DispatchQueue.main.async { MainActor.assumeIsolated { WebPanel.shared.visibilityChanged() } }
                 }
             }
@@ -126,7 +123,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return .terminateNow
             }
             MainWindow.window?.close()
-            Background.windowOpen(false)
             return .terminateCancel
         }
     }
@@ -146,7 +142,7 @@ enum MainWindow {
     static var opener: (@MainActor () -> Void)?
 
     static func show() {
-        Background.windowOpen(true)
+        Background.showInDock()
         NSApp.activate(ignoringOtherApps: true)
         if let window { window.makeKeyAndOrderFront(nil) }
         else if let opener { opener() }
@@ -172,10 +168,42 @@ struct MenuBarIcon: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Image(systemName: access.paused ? "pause.circle" : panel.running > 0 ? "bolt.horizontal.circle.fill" : "bolt.horizontal.circle")
+        Image(nsImage: MenuBarImage.make(paused: access.paused, working: panel.running > 0))
             // The menu bar icon is there from launch, window or not: it lends MainWindow the way
             // to open the window again once SwiftUI has closed it.
             .onAppear { MainWindow.opener = { openWindow(id: "main") } }
+    }
+}
+
+/// The menu bar icon's picture: the Lizard mark (Resources/MenuBarIcon.pdf, drawn from
+/// Web/studio/icons/lizard.svg), with a dot while Claude works; the pause symbol while Mac access
+/// is paused. A template image: macOS colours it for the menu bar.
+@MainActor
+enum MenuBarImage {
+    private static let mark: NSImage? = Bundle.main.url(forResource: "MenuBarIcon", withExtension: "pdf").flatMap(NSImage.init(contentsOf:))
+    private static var made: [String: NSImage] = [:]
+
+    static func make(paused: Bool, working: Bool) -> NSImage {
+        let key = paused ? "paused" : working ? "working" : "idle"
+        if let image = made[key] { return image }
+        let image: NSImage
+        if let mark, !paused {
+            image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
+                mark.draw(in: rect)
+                if working {
+                    NSColor.black.setFill()
+                    NSBezierPath(ovalIn: NSRect(x: rect.maxX - 6, y: rect.minY, width: 6, height: 6)).fill()
+                }
+                return true
+            }
+        } else {
+            let name = paused ? "pause.circle" : working ? "bolt.horizontal.circle.fill" : "bolt.horizontal.circle"
+            image = NSImage(systemSymbolName: name, accessibilityDescription: nil) ?? NSImage()
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "Lizard Bot"
+        made[key] = image
+        return image
     }
 }
 
@@ -242,13 +270,13 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Background") {
-                Toggle("Keep running in the menu bar and start at login", isOn: $settings.keepRunning)
+                Toggle("Keep running when the window closes, and start at login", isOn: $settings.keepRunning)
                     .onChange(of: settings.keepRunning) { _, on in
                         Background.setEnabled(on) { problem, text in serviceError = problem; serviceStatus = text }
                     }
                 Text(serviceError ?? serviceStatus)
                     .font(.caption).foregroundStyle(serviceError == nil ? Color.secondary : Color.red)
-                Text("Claude reaches this Mac only while Lizard Bot runs. With this on, closing the window or ⌘Q keeps it in the menu bar; pause Mac access or quit it there.")
+                Text("Claude reaches this Mac only while Lizard Bot runs. With this on, closing the window or ⌘Q keeps it running in the Dock and the menu bar. Quit in the Dock's menu ends it.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("App") {

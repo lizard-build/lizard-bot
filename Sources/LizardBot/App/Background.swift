@@ -4,12 +4,13 @@ import ServiceManagement
 /// Lizard Bot keeps running without its window: Claude's Mac and Chrome tools reach this Mac as
 /// long as the app runs, and the app is what holds the connection (the panel's page).
 ///
-///   - At login, and after a crash, launchd starts it with --background: the menu bar icon, no
-///     window, no Dock icon. The agent is Contents/Library/LaunchAgents/build.lizard.bot.agent.plist
+///   - At login, and after a crash, launchd starts it with --background: the Dock and menu bar
+///     icons, no window. The agent is Contents/Library/LaunchAgents/build.lizard.bot.agent.plist
 ///     (scripts/bundle.sh), registered with SMAppService; macOS lists it under System Settings →
 ///     General → Login Items & Extensions, where the user can turn it off.
-///   - Closing the window, or ⌘Q, leaves the app in the menu bar. "Quit Lizard Bot completely"
-///     in the menu bar ends it (until the next login).
+///   - Closing the window, or ⌘Q, leaves the app running, in the Dock and the menu bar: a click
+///     on either opens the window again. Quit in the Dock's menu, or "Quit Lizard Bot completely"
+///     in the menu bar, ends it (until the next login).
 ///   - The page runs while the window is closed: WebKit does not suspend it (WebPanel) and App Nap
 ///     leaves the app alone.
 @MainActor
@@ -169,20 +170,17 @@ enum Background {
                                                          reason: "Lizard Bot keeps the connection for Claude's Mac tools")
     }
 
-    /// Dock icon and app menu while the window is open; only the menu bar icon without it.
-    static func windowOpen(_ open: Bool) {
-        NSApp.setActivationPolicy(open ? .regular : .accessory)
+    /// The Dock icon and the app menu, with the window open or not: a closed window must not
+    /// look like a quit app.
+    static func showInDock() {
+        if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
     }
 
-    /// ⌘Q and the app menu's Quit: a quit the system asks for (logout, restart, shutdown) ends
-    /// the app; one from the user closes the window and keeps Mac access.
+    /// ⌘Q and the app menu's Quit close the window and keep Mac access. A quit sent as an Apple
+    /// event ends the app: the Dock's Quit, Activity Monitor, a logout, restart or shutdown.
     static func systemIsQuitting() -> Bool {
-        guard let event = NSAppleEventManager.shared().currentAppleEvent,
-              event.eventClass == AEEventClass(kCoreEventClass), event.eventID == AEEventID(kAEQuitApplication),
-              let reason = event.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason))?.enumCodeValue else { return false }
-        let system: [Int] = [Int(kAELogOut), Int(kAEReallyLogOut), Int(kAEShowRestartDialog), Int(kAERestart),
-                             Int(kAEShowShutdownDialog), Int(kAEShutDown)]
-        return system.contains(Int(reason))
+        guard let event = NSAppleEventManager.shared().currentAppleEvent else { return false }
+        return event.eventClass == AEEventClass(kCoreEventClass) && event.eventID == AEEventID(kAEQuitApplication)
     }
 }
 

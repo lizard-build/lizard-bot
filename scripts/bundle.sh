@@ -29,6 +29,8 @@ for s in 16 32 128 256 512; do
   sips -z $((s * 2)) $((s * 2)) Resources/AppIcon.png --out "$SET/icon_${s}x${s}@2x.png" >/dev/null
 done
 iconutil -c icns "$SET" -o "$APP/Contents/Resources/AppIcon.icns"
+# The menu bar icon: the Lizard mark as a vector template (from Web/studio/icons/lizard.svg).
+cp Resources/MenuBarIcon.pdf "$APP/Contents/Resources/MenuBarIcon.pdf"
 
 # The window shows the web app's site (Web/pwa, served by Lizard): the app carries no copy of it.
 

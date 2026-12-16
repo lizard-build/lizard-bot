@@ -1507,7 +1507,9 @@ body.lizard-desk.chat-menu-docked .chat-subbar { gap: 4px; padding-left: 10px; }
 .lizard-phone .bot-saved-view {
   padding: calc(var(--phone-top) + 70px) 16px calc(var(--composer-h, 120px) + 32px);
 }
-.bot-saved-view .md { white-space: pre-wrap; overflow-wrap: anywhere; }
+.bot-saved-view .md { overflow-wrap: anywhere; }
+.bot-saved-view .bot-plain { white-space: pre-wrap; }
+.bot-saved-view .bot-link { color: var(--other-blue); }
 .bot-saved-view > .msg { flex-shrink: 0; }
 
 /* The CLI owns model selection and permissions in an ACP session. On a phone

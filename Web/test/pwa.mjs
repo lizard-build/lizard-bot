@@ -76,6 +76,12 @@ function pastChat(sessionId, content) {
     JSON.stringify({ type: "user", cwd: join(work, "demo-app"), sessionId, message: { role: "user", content } }) + "\n");
 }
 pastChat("0b7e3c1a-past", "Old chat from the Mac");
+// A reply with a layout: the saved view must keep it after a reload, not flatten it to text.
+const LAID_OUT = "## Builder pods\n\n| Pod | 4 vCPU |\n|---|---:|\n| wb7x8 | 0.92 |\n| 7cnzp | 1.28 |\n\n" +
+  "2. **Run spread** is as big as the server gap\n3. See `render.js` and [docs](https://example.com/a)\n\n```js\nconst x = 1;\n```";
+if (scenario === "startup") writeFileSync(join(home, ".claude/projects/-workspace-demo-app/0b7e3c1a-past.jsonl"), JSON.stringify({
+  type: "assistant", sessionId: "0b7e3c1a-past", message: { role: "assistant", content: [{ type: "text", text: LAID_OUT }] },
+}) + "\n", { flag: "a" });
 if (scenario === "sync") {
   for (const id of ["alpha", "beta"]) {
     const events = Array.from({ length: 12 }, (_, i) => JSON.stringify({
@@ -177,7 +183,8 @@ const pageScript = `
     const scope = JSON.stringify(["u1", "w1", "p1"]);
     window.__botTestSeed.lizardBotLastView = {
       scope, key: JSON.stringify([scope, "claude", prefs.tabs[0].sessionId]), at: Date.now(),
-      items: [{ user: true, text: "What did we decide last time?" }, { user: false, text: "We agreed to test the new sidebar on desktop and mobile." }],
+      items: [{ user: true, text: "What did we decide last time?" }, { user: false, text: "We agreed to test the new sidebar on desktop and mobile.",
+        md: [["p", "We agreed to test the ", ["strong", "new sidebar"], " on desktop and mobile."], ["table", ["tbody", ["tr", ["td", "desktop"], ["td:right", "1.28"]]]]] }],
     };
     prefs.activeId = "other";
     prefs.tabs.push({ id: "other", where: "cloud", harness: "claude", title: "Another chat", draft: "other draft" });
@@ -635,6 +642,13 @@ const scenarios = {
           await screenshot("early-skeleton");
           await evaluate('[...document.querySelectorAll("#first-list button")].find(b => b.textContent === "Old chat from the Mac").click()');
           await waitFor('document.getElementById("first-draft").value === "draft" && document.getElementById("first-messages").innerText.includes("new sidebar")');
+          // The saved layout, styled by panel.html alone while every stylesheet is held back.
+          const early = await evaluate(`(() => {
+            const m = document.getElementById("first-messages"), cell = m.querySelector(".md-table td:last-child");
+            return [m.querySelector(".msg-assistant strong")?.textContent, cell?.style.textAlign, cell && getComputedStyle(cell).borderTopStyle,
+              !!m.querySelector(".msg-user .bot-plain")].join("|");
+          })()`);
+          if (early !== "new sidebar|right|solid|true") throw Error("Early saved layout: " + early);
           await evaluate('document.getElementById("first-draft").focus()');
           await type(" + early");
           await screenshot("local-chat");
@@ -687,6 +701,29 @@ const scenarios = {
       if (await evaluate("window.attachedChat") !== "saved") throw Error("Active chat not sent to host");
       const saved = await evaluate(cached);
       if (/test-token|test-key-|accessToken|bridgeKey/.test(JSON.stringify(saved))) throw Error("Saved credentials");
+    });
+    await step("a saved reply keeps its table, list, heading and code after a reload", async () => {
+      await waitFor(`${cached}?.items.some(m => JSON.stringify(m.md || "").includes("md-table") || JSON.stringify(m.md || "").includes('"table"'))`, 15000);
+      const md = JSON.stringify(await evaluate(`${cached}.items.find(m => m.md && JSON.stringify(m.md).includes('"table"')).md`));
+      if (/example\.com|https?:|data-path|class=|style=/.test(md)) throw Error("Saved a link target or attributes: " + md);
+      await evaluate(`(async () => {
+        await chrome.storage.session.remove("botHome");
+        await chrome.storage.local.remove("botVerifiedHome");
+        sessionStorage.holdHome = "yes";
+      })()`);
+      await cdp("Page.reload");
+      await waitFor(`!!window.releaseHome && !!${pane}?.querySelector("table.md-table")`, 10000);
+      const shape = await evaluate(`(() => {
+        const p = ${pane}, cell = p.querySelector(".md-table td:last-child"), list = p.querySelector("ol.md-list");
+        return [p.querySelector("h2.md-h")?.textContent, p.querySelectorAll(".md-table tr").length, cell?.textContent, cell?.style.textAlign,
+          list?.start, list?.querySelector("strong")?.textContent, p.querySelector("code.inline")?.textContent,
+          p.querySelector("pre.code-block code")?.textContent, !p.querySelector("a") && p.querySelector(".bot-link")?.textContent,
+          getComputedStyle(p.querySelector(".md-table td")).borderTopStyle, getComputedStyle(p.querySelector(".md:not(.bot-plain)")).whiteSpace].join("|");
+      })()`);
+      if (shape !== "Builder pods|3|0.92|right|2|Run spread|render.js|const x = 1;|docs|solid|normal") throw Error("Saved layout: " + shape);
+      await screenshot("saved-layout");
+      await evaluate("sessionStorage.removeItem('holdHome'); releaseHome()");
+      await waitFor(`!${pane} && !!document.querySelector(".chat-messages:not(.hidden) table.md-table")`, 20000);
     });
     await step("read and type before workspace validation, then replace the preview", async () => {
       await evaluate(`(async () => {

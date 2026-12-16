@@ -115,7 +115,7 @@
     if (db) await new Promise((r) => { const tx = db.transaction(STORE, "readwrite"); for (const [k, v] of Object.entries(local)) tx.objectStore(STORE).put(v, k); tx.oncomplete = r; tx.onerror = r; });
   }
   // Show recent conversations as soon as local storage is open. Use the
-  // same scope and text-only renderer before and after the panel mounts.
+  // same scope and renderer before and after the panel mounts.
   const LAST_VIEW = "lizardBotLastView";
   function viewScope() {
     const st = local.studioCloud, auth = local.studioCloudAuth;
@@ -128,6 +128,75 @@
     return scope && chat?.where === "cloud" && chat.sessionId
       ? JSON.stringify([scope, chat.harness, chat.sessionId]) : null;
   }
+  // A message's layout (tables, headings, lists, code) is kept as tags from this list and text:
+  // no attributes, no pictures, buttons or other controls, and a link is only its colored text.
+  // paintView gives the tags the classes render.js uses, so the panel's styles apply.
+  const VIEW_TAGS = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "hr",
+    "table", "thead", "tbody", "tr", "th", "td", "pre", "code", "strong", "em", "del", "br", "div", "span"]);
+  const VIEW_SAME = { b: "strong", i: "em", s: "del", a: "span" };
+  const VIEW_SKIP = new Set(["button", "img", "svg", "input", "textarea", "select", "video", "audio", "canvas",
+    "iframe", "script", "style", "template", "picture", "object", "embed"]);
+  const VIEW_TOKEN = /^([a-z][a-z0-6]*)(?::([a-z0-9-]{1,24}))?$/;
+  const VIEW_DEPTH = 30, VIEW_NODES = 2000;
+  function viewTree(roots, limit = 8000) {
+    let left = limit, count = 0;
+    const walk = (node, out, depth) => {
+      if (left <= 0 || count >= VIEW_NODES) return;
+      if (node.nodeType === Node.TEXT_NODE) {
+        const text = node.data.slice(0, left);
+        if (!text) return;
+        left -= text.length;
+        if (typeof out.at(-1) === "string") out[out.length - 1] += text;
+        else { count++; out.push(text); }
+        return;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE || node.hidden) return;
+      const tag = VIEW_SAME[node.localName] || node.localName;
+      if (VIEW_SKIP.has(tag) || depth >= VIEW_DEPTH) return;
+      if (!VIEW_TAGS.has(tag)) {
+        for (const child of node.childNodes) walk(child, out, depth);
+        return;
+      }
+      count++;
+      let token = tag;
+      if (tag === "ol" && node.start > 1 && node.start < 1e6) token += ":" + node.start;
+      else if ((tag === "th" || tag === "td") && /^(left|center|right)$/.test(node.style.textAlign)) token += ":" + node.style.textAlign;
+      else if (node.localName === "a") token += ":link";
+      else if (tag === "span" && /^tok-[a-z]{1,20}$/.test(node.className)) token += ":" + node.className;
+      const kids = [];
+      for (const child of node.childNodes) walk(child, kids, depth + 1);
+      out.push([token, ...kids]);
+    };
+    const out = [];
+    for (const root of roots) for (const child of root.childNodes) walk(child, out, 0);
+    return out;
+  }
+  function validTree(nodes) {
+    let count = 0;
+    const ok = (list, depth) => depth <= VIEW_DEPTH && list.every((node) => {
+      if (++count > VIEW_NODES) return false;
+      if (typeof node === "string") return node.length <= 8000;
+      return Array.isArray(node) && typeof node[0] === "string" &&
+        VIEW_TAGS.has(VIEW_TOKEN.exec(node[0])?.[1]) && ok(node.slice(1), depth + 1);
+    });
+    return Array.isArray(nodes) && ok(nodes, 0);
+  }
+  const VIEW_CLASS = { h1: "md-h", h2: "md-h", h3: "md-h", h4: "md-h", h5: "md-h", h6: "md-h", ul: "md-list",
+    ol: "md-list", blockquote: "md-quote", hr: "md-hr", table: "md-table", pre: "code-block" };
+  function paintTree(parent, nodes) {
+    for (const node of nodes) {
+      if (typeof node === "string") { parent.append(node); continue; }
+      const [, tag, extra = ""] = VIEW_TOKEN.exec(node[0]);
+      const el = document.createElement(tag);
+      const cls = VIEW_CLASS[tag] || (tag === "code" && parent.localName !== "pre" ? "inline" : "") ||
+        (tag === "span" && (extra === "link" ? "bot-link" : /^tok-[a-z]+$/.test(extra) ? extra : ""));
+      if (cls) el.className = cls;
+      if (tag === "ol" && /^\d+$/.test(extra)) el.start = Number(extra);
+      if ((tag === "th" || tag === "td") && /^(left|center|right)$/.test(extra)) el.style.textAlign = extra;
+      paintTree(el, node.slice(1));
+      parent.append(el);
+    }
+  }
   function recentViews() {
     const latest = local[LAST_VIEW], scope = viewScope();
     if (!scope || latest?.scope !== scope) return [];
@@ -135,7 +204,7 @@
     return [first, ...(Array.isArray(recent) ? recent.slice(0, 7) : [])].filter(saved =>
       saved?.key && saved.scope === scope && saved.at > Date.now() - 86400000 &&
       Array.isArray(saved.items) && saved.items.length && saved.items.length <= 10 &&
-      saved.items.every(m => typeof m?.text === "string" && m.text.length <= 8000));
+      saved.items.every(m => typeof m?.text === "string" && m.text.length <= 8000 && (m.md === undefined || validTree(m.md))));
   }
   function savedFor(chat) {
     const key = viewKey(chat);
@@ -153,11 +222,12 @@
     const div = (cls) => { const node = document.createElement("div"); node.className = cls; return node; };
     const pane = div("bot-saved-view");
     pane.setAttribute("aria-label", "Saved messages");
-    for (const { user, text } of saved.items) {
+    for (const { user, text, md } of saved.items) {
       const row = div(user ? "msg msg-user" : "msg msg-assistant");
       const body = div(user ? "bubble" : "assistant-body");
-      const content = div("md");
-      content.textContent = text;
+      const content = div(md ? "md" : "md bot-plain");
+      if (md) paintTree(content, md);
+      else content.textContent = text;
       body.appendChild(content);
       row.appendChild(body);
       pane.appendChild(row);
@@ -166,7 +236,7 @@
     pane.scrollTop = saved.offset == null ? pane.scrollHeight : Math.max(0, -saved.offset);
     return pane;
   }
-  window.__botView = { LAST_VIEW, viewScope, viewKey, recentViews, savedFor, paintView, paintSkeleton };
+  window.__botView = { LAST_VIEW, viewScope, viewKey, recentViews, savedFor, paintView, paintSkeleton, viewTree };
   // The chat list: newest activity first, open and past chats together (build.sh's hook in
   // chat.js). A stable sort, so chats with the same time keep the panel's order.
   // One row per Claude session: a past chat whose session is open in a tab, or listed twice (the

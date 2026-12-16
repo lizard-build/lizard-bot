@@ -1430,10 +1430,22 @@ body.lizard-desk.chat-menu-docked .chat-subbar {
 .lizard-desk .composer-box {
   border: 0;
   border-radius: 28px;
+  padding: 10px;
   background: #303030;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.04), 0 8px 24px rgba(0, 0, 0, 0.18);
 }
-.lizard-desk .composer-input { font-size: 14px; padding: 14px 10px 4px; }
+.lizard-desk .composer-input { font-size: 14px; padding: 8px 10px 4px; }
+/* The round buttons follow the box's corner: 10 px in plus an 18 px button radius is the box's
+   28 px. Studio's 26 px buttons, 8 px in and 6 px up, pressed into the curve. */
+.lizard-desk .composer-toolbar { padding-top: 0; }
+.lizard-desk .composer-toolbar .attach-file-btn { width: 36px; height: 36px; border-radius: 18px; }
+.lizard-desk .composer-toolbar .usage-picker { width: 36px; height: 36px; }
+.lizard-desk .composer-toolbar .send-btn { width: 36px; height: 36px; }
+.lizard-desk .composer-toolbar .send-btn svg { width: 18px; height: 18px; }
+/* Both sit on the text's first line, so they take the text's padding. */
+.lizard-desk .slash-ghost { padding: 8px 10px 4px; }
+.lizard-desk .bash-pill { left: 10px; top: 8px; }
+.lizard-desk .composer-box.bash-active .composer-input { padding-left: 60px; }
 .lizard-desk .chat-menu-list .chat-menu-item .chat-menu-row-title { font-size: 14px; font-weight: 400; color: var(--text-primary); }
 .lizard-desk .chat-menu-foot .chat-menu-foot-btn { font-size: 14px; border-radius: 10px; }
 

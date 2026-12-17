@@ -132,6 +132,9 @@ struct Session {
     /// When this chat took its conversation (start): of two chats on one conversation, the
     /// later is the one every app opens it under (chatList's `tab`).
     took_at: u64,
+    /// The last prompts' promptIds, newest last: an app whose connection dropped as it sent one
+    /// looks here (attach) to tell a prompt the host got from one it must send again.
+    prompt_ids: Vec<String>,
 }
 
 struct Pending {
@@ -929,7 +932,7 @@ impl Hub {
             "id": s.id, "agent": s.agent,
             "spec": { "cwd": s.cwd, "model": s.model, "effort": s.effort, "permissionMode": s.mode },
             "started": s.started, "running": s.running, "submitted": s.submitted, "sessionId": s.session_id,
-            "turnIds": [], "turnStartedAt": s.turn_started_at, "failed": s.failed,
+            "turnIds": [], "turnStartedAt": s.turn_started_at, "failed": s.failed, "promptIds": s.prompt_ids,
         })).collect();
         let mut sessions = sessions;
         sessions.extend(self.codex_router.snapshot(active));
@@ -1066,6 +1069,7 @@ impl Hub {
         }
         let rc_on = self.sessions.get(id).and_then(|s| s.rc_on.clone());
         let title = self.sessions.get(id).and_then(|s| s.title.clone());
+        let prompt_ids = self.sessions.get(id).map(|s| s.prompt_ids.clone()).unwrap_or_default();
         self.kill(id);
         // The same conversation opened in another app (from its history): one claude per
         // conversation, or the two would each write turns the other never saw. An idle one
@@ -1099,6 +1103,7 @@ impl Hub {
             failed: false, saw_init: false, resumed: false, pending_prompt: None, perm_pending: HashMap::new(),
             ctrl_pending: HashMap::new(), rc_on, rc_rearm: false,
             journal: Vec::new(), turn_started_at: 0, last_result_at: 0, stderr: String::new(), title, took_at: now_ms(),
+            prompt_ids,
         };
         self.sessions.insert(id.to_owned(), s);
         self.spawn(id);
@@ -1355,7 +1360,20 @@ impl Hub {
         s.running = true;
         s.failed = false;
         s.submitted = true;
-        self.write_child(id, line);
+        // promptAck tells the app that sent it the prompt arrived. A connection that drops as it
+        // goes may lose the ack too: the app then finds the id in attach's promptIds, or sends
+        // the prompt again (Web/pwa/resend.inc.js).
+        let prompt_id = string_of(msg, "promptId");
+        if self.write_child(id, line) {
+            if let Some(pid) = prompt_id {
+                if let Some(s) = self.sessions.get_mut(id) {
+                    s.prompt_ids.push(pid.clone());
+                    let extra = s.prompt_ids.len().saturating_sub(16);
+                    s.prompt_ids.drain(..extra);
+                }
+                self.send(json!({ "type": "promptAck", "id": id, "promptId": pid }));
+            }
+        }
         // The other apps show the prompt in this chat too, before its reply streams in: each app
         // draws the prompts it sends itself, so another app on the same chat showed the reply
         // run on into the last one, without the words that asked it (Web/pwa/chat-sync.inc.js).

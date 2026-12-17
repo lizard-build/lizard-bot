@@ -48,7 +48,7 @@ done
 # start. head and tail copy it as it is.
 at=$(grep -an '^  function chatMenuEntries() {$' "$PANEL_JS" | cut -d: -f1)
 [ "$(printf '%s\n' "$at" | wc -l | tr -d ' ')" = 1 ] || { echo "build.sh: chatMenuEntries() is not in chat.js exactly once" >&2; exit 1; }
-{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
+{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/resend.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
 sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => renderChatMenuList(); function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; } function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
 
 # Add the Bot host's ACP agents while leaving the pinned Studio source untouched.
@@ -149,6 +149,41 @@ grep -qF "$EXIT_LINE" "$PANEL_JS" || { echo "build.sh: the exit card's condition
 sedi 's/^          if (chat.suppressExitNote || chat.sessionFailure || msg.quiet) {$/          if (chat.suppressExitNote || chat.sessionFailure || msg.quiet || (msg.where === "cloud" \&\& !chat.turnRunning)) {/' "$PANEL_JS"
 grep -qF '|| msg.quiet || (msg.where === "cloud" && !chat.turnRunning)) {' "$PANEL_JS" || { echo "build.sh: the exit card patch did not apply" >&2; exit 1; }
 
+# A dropped connection is not a chat that stopped: the host's claude goes on with the turn, and
+# the panel connects again and takes the chat back from the host's snapshot (its port's
+# onDisconnect keeps the chats; backgroundRestoreEnd says "Host disconnected mid-turn." only when
+# the host no longer has the chat). cloud.js still ended every cloud chat first, so a chat with a
+# turn running showed "Claude Code couldn't connect" over a turn that was fine. Without a helper
+# on this computer (always, here) the whole port closes right after: leave the chats to that.
+CLOUD_JS="$OUT/src/cloud.js"
+[ "$(grep -c '^        endCloudChats();$' "$CLOUD_JS")" = 1 ] || { echo "build.sh: the cloud's onDisconnect endCloudChats() not found in cloud.js" >&2; exit 1; }
+sedi 's/^        endCloudChats();$/        if (!localGone) endCloudChats();/' "$CLOUD_JS"
+grep -qF '        if (!localGone) endCloudChats();' "$CLOUD_JS" || { echo "build.sh: the endCloudChats patch did not apply" >&2; exit 1; }
+# A prompt that went into a connection already dead goes again after the reconnect
+# (Web/pwa/resend.inc.js): each cloud prompt carries a promptId, the host acks it (promptAck)
+# and lists each chat's last ids in its snapshot, which session-runtime.js passes on.
+for line in '    if (!post({ type: "prompt", id: chat.id, text: sentText, images, messageId })) {' '  function onHostMessage(msg) {' \
+    '        if (!chat.backgroundDeferred && chat.started && !chat.turnRunning && !state.failed && !chat.permCards.size) dispatchNextQueued(chat);' \
+    '    chat.historyLoaded = true;' '      const restoredIds = new Set(backgroundRestoreStates.map((state) => state.id));'; do
+  [ "$(grep -acF -- "$line" "$PANEL_JS")" = 1 ] || { echo "build.sh: '$line' is not in chat.js exactly once" >&2; exit 1; }
+done
+sedi 's/^    if (!post({ type: "prompt", id: chat.id, text: sentText, images, messageId })) {$/    if (!post({ type: "prompt", id: chat.id, text: sentText, images, messageId, promptId: botPromptOut(chat, { text, contexts: contexts.slice(), attachments: attachments.slice(), silent }) })) { botUnacked.delete(chat.id);/' "$PANEL_JS"
+sedi 's/^  function onHostMessage(msg) {$/  function onHostMessage(msg) { if (botPromptHeard(msg)) return;/' "$PANEL_JS"
+sedi 's/^        if (!chat.backgroundDeferred \&\& chat.started \&\& !chat.turnRunning \&\& !state.failed \&\& !chat.permCards.size) dispatchNextQueued(chat);$/        botCheckLost(chat, state);\
+&/' "$PANEL_JS"
+sedi 's/^    chat.historyLoaded = true;$/    chat.historyLoaded = true; setTimeout(() => botResendLost(chat), 0);/' "$PANEL_JS"
+sedi 's/^      const restoredIds = new Set(backgroundRestoreStates.map((state) => state.id));$/& if (!backgroundRestorePartial) botForgetMissing(restoredIds);/' "$PANEL_JS"
+for line in 'promptId: botPromptOut(chat, {' 'function onHostMessage(msg) { if (botPromptHeard(msg)) return;' '        botCheckLost(chat, state);' 'chat.historyLoaded = true; setTimeout(() => botResendLost(chat), 0);' 'if (!backgroundRestorePartial) botForgetMissing(restoredIds);'; do
+  grep -qF -- "$line" "$PANEL_JS" || { echo "build.sh: the resend patch '$line' did not apply" >&2; exit 1; }
+done
+RUNTIME="$OUT/src/session-runtime.js"
+for line in '        s.turnIds = new Set(state.turnIds || []);' '    fromDaemon: !!s.fromDaemon });'; do
+  [ "$(grep -cF -- "$line" "$RUNTIME")" = 1 ] || { echo "build.sh: '$line' is not in session-runtime.js exactly once" >&2; exit 1; }
+done
+sedi 's/^        s.turnIds = new Set(state.turnIds || \[\]);$/& s.promptIds = state.promptIds;/' "$RUNTIME"
+sedi 's/^    fromDaemon: !!s.fromDaemon });$/    fromDaemon: !!s.fromDaemon, promptIds: s.promptIds });/' "$RUNTIME"
+grep -qF 's.promptIds = state.promptIds;' "$RUNTIME" && grep -qF 'promptIds: s.promptIds });' "$RUNTIME" || { echo "build.sh: the promptIds patch did not apply" >&2; exit 1; }
+
 # Claude's sign-in on the project's Agents page (Web/bot/worker.js) sends authUrl with paste:
 # the card shows the code field at once (__botPasteLogin, Web/pwa/chat-sync.inc.js).
 AUTH_LINE='        if (chat) loginShowUrl(chat, msg.url, msg.code);'
@@ -159,7 +194,6 @@ grep -qF 'if (msg.paste) globalThis.__botPasteLogin?.(chat); }' "$PANEL_JS" || {
 # A tab in the background runs its timers once a minute (Chrome's intensive throttling), so
 # cloud.js's "no answer for 45 s" fired on a connection that was fine and dropped it again and
 # again while the tab was away. Count pings that got no answer instead: four in a row is gone.
-CLOUD_JS="$OUT/src/cloud.js"
 # Read the authoritative workspace before connectHost drains its queue. The
 # panel and draft use local storage independently of the worker's ready promise.
 sedi '/^  const ready = new Promise((resolve) => {$/,/^  });$/ {
@@ -184,7 +218,6 @@ sedi 's/"activity.js", "..\/prefs-sync.js", "cloud-panel.js"/"activity.js", "clo
 grep -qF '"activity.js", "cloud-panel.js"' "$STARTUP"
 
 # Let a compatible host skip completed background journals. Older hosts ignore activeId.
-RUNTIME="$OUT/src/session-runtime.js"
 sedi 's/function create(windowId) {/function create(windowId, options) {/; s/|| create(windowId);/|| create(windowId, options);/; s/type: "runtimeAttach", windowId }/type: "runtimeAttach", windowId, activeId: options.lazyReplay ? options.activeId : undefined }/' "$RUNTIME"
 for line in 'function create(windowId, options)' '|| create(windowId, options);' 'activeId: options.lazyReplay ? options.activeId : undefined'; do
   grep -qF "$line" "$RUNTIME"

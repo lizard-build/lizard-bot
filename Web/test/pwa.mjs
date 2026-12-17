@@ -16,6 +16,8 @@
 //   signin  signed out: Lizard's sign-in and back, then the account's sandbox is taken over
 //   chat    the Mac app's chat scenario (scenarios.mjs), on the phone
 //   site    a deployed site (--origin https://…): the service worker keeps the build, no CSP errors
+//   drop    the connection to the host drops: in the middle of a turn, with a prompt lost on the
+//           way, and with a prompt the host got before its ack came back
 //   together  the phone and the Mac app's panel on one host at once: neither takes it from the
 //             other, both list the sandbox's past chats, an ask shows on both and leaves both when
 //             answered, and a Mac tool from the phone's chat runs on the Mac
@@ -281,9 +283,18 @@ const pageScript = `
       const u = new URL(url);
       if (u.hostname === "test-box-8790.local") url = "ws://127.0.0.1:${HOST_PORT}" + u.pathname + u.search;
       super(url, protocols);
+      (window.__bridges ??= []).push(this);
     }
     send(data) {
       const m = JSON.parse(data);
+      // "drop": the connection dies with the next prompt, before it ("lost") or after it ("heard").
+      if (m.type === "prompt" && window.__dropPrompt) {
+        const how = window.__dropPrompt;
+        window.__dropPrompt = null;
+        if (how === "heard") super.send(data);
+        this.close();
+        return;
+      }
       if (m.type === "cloudRange") window.ranges.push(m);
       if (m.type === "runtimeAttach") window.attachedChat = m.activeId;
       if (${scenario === "sync"} && m.type === "loadTranscript") {
@@ -1506,6 +1517,74 @@ const scenarios = {
     });
     await step("a phone gets no Mac tools", async () => {
       return await evaluate(`window.__botNative.call("browserOp", { op: "mac_shell" }).then((r) => r.error)`);
+    });
+  },
+  async drop() {
+    const chat = `document.querySelector(".chat-messages:not(.hidden)")`;
+    const count = (sel, text) => evaluate(`[...${chat}.querySelectorAll(${JSON.stringify(sel)})].filter((m) => m.textContent.includes(${JSON.stringify(text)})).length`);
+    // The error card, even for a moment: the restore after a reconnect draws the chat again and
+    // took a card away with it, so a look at the end alone missed it.
+    const card = `window.__cardSeen || !!document.querySelector(".session-failure") || document.body.innerText.includes("couldn't connect")`;
+    const transcript = (text) => readdirSync(join(home, ".claude/projects"), { recursive: true }).filter((f) => String(f).endsWith(".jsonl"))
+      .flatMap((f) => readFileSync(join(home, ".claude/projects", String(f)), "utf8").split("\n"))
+      .filter((l) => l.includes('"type":"user"') && l.includes(text)).length;
+    await step("opens signed in and connects", async () => {
+      await waitFor(opened, 20000);
+      await waitFor(`document.body.innerText.includes("workspace") && window.__bridges?.at(-1)?.readyState === 1`, 15000);
+      await evaluate(`new MutationObserver(() => { if (document.querySelector(".session-failure")) window.__cardSeen = true; })
+        .observe(document.body, { subtree: true, childList: true })`);
+      await evaluate(`document.querySelector("textarea").focus()`);
+      await type("hello before the drops");
+      await key("Enter");
+      await waitFor(`document.body.innerText.includes("You said: hello before the drops")`, 20000);
+      await waitFor(`!document.getElementById("send-btn").classList.contains("busy")`, 10000);
+    });
+    await step("a drop in the middle of a turn: no error card, the reply goes on", async () => {
+      await evaluate(`document.querySelector("textarea").focus()`);
+      await type("slow");
+      await key("Enter");
+      await waitFor(`${chat}.textContent.includes("This slow reply")`, 15000);
+      const before = await evaluate(`window.__bridges.length`);
+      await evaluate(`window.__bridges.at(-1).close()`);
+      await waitFor(`window.__bridges.length > ${before} && window.__bridges.at(-1).readyState === 1`, 30000);
+      await waitFor(`${chat}.textContent.includes("ends with the word done")`, 30000);
+      await waitFor(`!document.getElementById("send-btn").classList.contains("busy")`, 10000);
+      await sleep(1000);
+      await screenshot("drop-mid-turn");
+      if (await evaluate(card)) throw new Error("the error card showed");
+      const replies = await count(".msg-assistant", "ends with the word done");
+      if (replies !== 1) throw new Error(replies + " replies");
+      return "reconnected; one reply, no card";
+    });
+    await step("a prompt lost in a drop goes again, once", async () => {
+      const before = await evaluate(`window.__bridges.length`);
+      await evaluate(`window.__dropPrompt = "lost"; document.querySelector("textarea").focus()`);
+      await type("lost on the way");
+      await key("Enter");
+      await waitFor(`window.__bridges.length > ${before}`, 30000);
+      await waitFor(`document.body.innerText.includes("You said: lost on the way")`, 30000);
+      await waitFor(`!document.getElementById("send-btn").classList.contains("busy")`, 10000);
+      await sleep(2000);
+      await screenshot("drop-lost");
+      const state = { bubbles: await count(".msg-user", "lost on the way"), replies: await count(".msg-assistant", "You said: lost on the way"),
+        transcript: transcript("lost on the way"), card: await evaluate(card) };
+      if (state.bubbles !== 1 || state.replies !== 1 || state.transcript !== 1 || state.card) throw new Error(JSON.stringify(state));
+      return JSON.stringify(state);
+    });
+    await step("a prompt the host got before the drop is not sent twice", async () => {
+      const before = await evaluate(`window.__bridges.length`);
+      await evaluate(`window.__dropPrompt = "heard"; document.querySelector("textarea").focus()`);
+      await type("heard before the drop");
+      await key("Enter");
+      await waitFor(`window.__bridges.length > ${before} && window.__bridges.at(-1).readyState === 1`, 30000);
+      await waitFor(`document.body.innerText.includes("You said: heard before the drop")`, 30000);
+      await waitFor(`!document.getElementById("send-btn").classList.contains("busy")`, 10000);
+      await sleep(3000);
+      await screenshot("drop-heard");
+      const state = { bubbles: await count(".msg-user", "heard before the drop"), replies: await count(".msg-assistant", "You said: heard before the drop"),
+        transcript: transcript("heard before the drop"), card: await evaluate(card) };
+      if (state.bubbles !== 1 || state.replies !== 1 || state.transcript !== 1 || state.card) throw new Error(JSON.stringify(state));
+      return JSON.stringify(state);
     });
   },
   async newaccount() {

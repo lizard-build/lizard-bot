@@ -124,6 +124,8 @@ struct Session {
     /// The chat's frames since its last prompt (and its start), replayed to a client that
     /// connects later, as Lizard Studio's router does.
     journal: Vec<String>,
+    /// Where the message streaming now has its token frames in `journal` (compact_message).
+    stream_frames: Vec<usize>,
     turn_started_at: u64,
     last_result_at: u64,
     stderr: String,
@@ -1102,7 +1104,7 @@ impl Hub {
             submitted: resume.is_some(), session_id: resume, replaces: None, gen: 0, pid: None, stdin: None, kill: None, started: false, running: false,
             failed: false, saw_init: false, resumed: false, pending_prompt: None, perm_pending: HashMap::new(),
             ctrl_pending: HashMap::new(), rc_on, rc_rearm: false,
-            journal: Vec::new(), turn_started_at: 0, last_result_at: 0, stderr: String::new(), title, took_at: now_ms(),
+            journal: Vec::new(), stream_frames: Vec::new(), turn_started_at: 0, last_result_at: 0, stderr: String::new(), title, took_at: now_ms(),
             prompt_ids,
         };
         self.sessions.insert(id.to_owned(), s);
@@ -1351,6 +1353,7 @@ impl Hub {
         }
         if !s.running {
             s.journal.clear();
+            s.stream_frames.clear();
             s.turn_started_at = now_ms();
         }
         // Kept until claude proves it read it, so a dead --resume can hand it to a fresh session.
@@ -1486,9 +1489,16 @@ impl Hub {
                     self.last_results.insert(id.to_owned(), json!(at));
                     let _ = write_private(&self.opts.state.join("chats.json"), Value::Object(self.last_results.clone()).to_string().as_bytes());
                 }
+                let stream = if kind == "stream_event" { line.pointer("/event/type").and_then(Value::as_str).map(str::to_owned) } else { None };
+                let thinking_tokens = kind == "system" && str_of(&line, "subtype") == Some("thinking_tokens");
                 let data = if kind == "user" && line.get("message").is_some() {
                     let mut l = line.clone();
                     l["message"] = transcript::drop_result_images(l["message"].take());
+                    // The tool's own copy of its output (a picture it read, as base64): no app
+                    // reads it, and it went to every app and into the journal, megabytes a turn.
+                    if let Some(o) = l.as_object_mut() {
+                        o.remove("tool_use_result");
+                    }
                     l
                 } else {
                     line
@@ -1498,6 +1508,9 @@ impl Hub {
                     frame["resultAt"] = self.last_results[id].clone();
                 }
                 self.send_chat(id, frame);
+                if let Some(s) = self.sessions.get_mut(id) {
+                    compact_message(&mut s.journal, &mut s.stream_frames, stream.as_deref(), thinking_tokens);
+                }
             }
         }
     }
@@ -1708,6 +1721,7 @@ impl Hub {
             s.replaces = s.session_id.take().or(s.replaces.take());
         }
         s.journal.clear();
+        s.stream_frames.clear();
         self.spawn(id);
         let origin = std::mem::replace(&mut self.origin, from);
         self.prompt(id, &prompt);
@@ -2027,6 +2041,34 @@ fn done_note(id: &str, result: &Value) -> crate::push::Note {
     }
 }
 
+/// A message's token frames leave the journal once it ends (message_stop): its `assistant`
+/// events, which stay, hold every block of it whole. An app that connects reads the journal of
+/// each running turn before it shows any chat's state, and a long turn's held thousands of
+/// deltas (one 13-minute turn: 6,700 frames, 4.7 MB). message_delta and message_stop stay, as
+/// the panel counts the turn's tokens from them; message_start goes too, or the panel would take
+/// the message as streamed and skip its `assistant` events. `frames`: where the streaming
+/// message's frames are, `stream`: the frame just added's stream type.
+fn compact_message(journal: &mut Vec<String>, frames: &mut Vec<usize>, stream: Option<&str>, thinking_tokens: bool) {
+    let last = journal.len().saturating_sub(1);
+    match stream {
+        // A message that never ended (interrupted) keeps its frames.
+        Some("message_start") => *frames = vec![last],
+        Some("content_block_start" | "content_block_delta" | "content_block_stop") => frames.push(last),
+        Some("message_stop") if !frames.is_empty() => {
+            let drop: std::collections::HashSet<usize> = frames.drain(..).collect();
+            let mut i = 0;
+            journal.retain(|_| {
+                let keep = !drop.contains(&i);
+                i += 1;
+                keep
+            });
+        }
+        // Thinking's running token estimate: no app shows it.
+        _ if thinking_tokens && !frames.is_empty() => frames.push(last),
+        _ => {}
+    }
+}
+
 /// The push for a tool Claude may not use without the user's yes.
 fn ask_note(id: &str, req: &Value) -> crate::push::Note {
     let tool = str_of(req, "tool_name").unwrap_or("a tool");
@@ -2048,4 +2090,40 @@ pub fn random_hex(bytes: usize) -> String {
         let _ = f.read_exact(&mut buf);
     }
     buf.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compact_message;
+
+    #[test]
+    fn a_finished_message_keeps_its_assistant_events_and_token_count() {
+        let mut journal = Vec::new();
+        let mut frames = Vec::new();
+        let mut add = |name: &str, stream: Option<&str>, thinking: bool, journal: &mut Vec<String>, frames: &mut Vec<usize>| {
+            journal.push(name.to_owned());
+            compact_message(journal, frames, stream, thinking);
+        };
+        add("init", None, false, &mut journal, &mut frames);
+        add("start", Some("message_start"), false, &mut journal, &mut frames);
+        add("thinking-tokens", None, true, &mut journal, &mut frames);
+        add("block-start", Some("content_block_start"), false, &mut journal, &mut frames);
+        add("delta1", Some("content_block_delta"), false, &mut journal, &mut frames);
+        add("delta2", Some("content_block_delta"), false, &mut journal, &mut frames);
+        add("assistant", None, false, &mut journal, &mut frames);
+        add("block-stop", Some("content_block_stop"), false, &mut journal, &mut frames);
+        add("usage", Some("message_delta"), false, &mut journal, &mut frames);
+        add("stop", Some("message_stop"), false, &mut journal, &mut frames);
+        assert_eq!(journal, ["init", "assistant", "usage", "stop"]);
+        // The next message streams: its frames stay until it ends.
+        add("tool-result", None, false, &mut journal, &mut frames);
+        add("start2", Some("message_start"), false, &mut journal, &mut frames);
+        add("delta3", Some("content_block_delta"), false, &mut journal, &mut frames);
+        assert_eq!(journal, ["init", "assistant", "usage", "stop", "tool-result", "start2", "delta3"]);
+        // One that never ended keeps its frames when another starts.
+        add("start3", Some("message_start"), false, &mut journal, &mut frames);
+        add("delta4", Some("content_block_delta"), false, &mut journal, &mut frames);
+        add("stop3", Some("message_stop"), false, &mut journal, &mut frames);
+        assert_eq!(journal, ["init", "assistant", "usage", "stop", "tool-result", "start2", "delta3", "stop3"]);
+    }
 }

@@ -128,6 +128,28 @@
     return scope && chat?.where === "cloud" && chat.sessionId
       ? JSON.stringify([scope, chat.harness, chat.sessionId]) : null;
   }
+  // A saved message keeps the panel's own rendering of it (last-view.inc.js), so the view shows
+  // formatted at once, before the panel and its Markdown renderer load. Only formatting comes
+  // back: these tags and their classes. A template parses without running or loading anything;
+  // buttons, icons and pictures go, and other tags (links too) give up their text.
+  const VIEW_HTML_MAX = 24000;
+  const VIEW_TAGS = new Set("P H1 H2 H3 H4 H5 H6 UL OL LI STRONG B EM I DEL S CODE PRE BLOCKQUOTE HR BR TABLE THEAD TBODY TR TH TD SPAN DIV".split(" "));
+  const VIEW_DROP = new Set("BUTTON SVG SCRIPT STYLE IMG PICTURE VIDEO AUDIO IFRAME OBJECT EMBED INPUT TEXTAREA SELECT NOSCRIPT TEMPLATE LINK META FORM".split(" "));
+  function cleanView(html) {
+    const t = document.createElement("template");
+    t.innerHTML = html;
+    (function walk(parent) {
+      for (const node of [...parent.childNodes]) {
+        if (node.nodeType === Node.TEXT_NODE) continue;
+        const tag = node.nodeName.toUpperCase();
+        if (node.nodeType !== Node.ELEMENT_NODE || VIEW_DROP.has(tag)) { node.remove(); continue; }
+        walk(node);
+        if (!VIEW_TAGS.has(tag)) { node.replaceWith(...node.childNodes); continue; }
+        for (const { name } of [...node.attributes]) if (name !== "class") node.removeAttribute(name);
+      }
+    })(t.content);
+    return t.content;
+  }
   function recentViews() {
     const latest = local[LAST_VIEW], scope = viewScope();
     if (!scope || latest?.scope !== scope) return [];
@@ -135,7 +157,8 @@
     return [first, ...(Array.isArray(recent) ? recent.slice(0, 7) : [])].filter(saved =>
       saved?.key && saved.scope === scope && saved.at > Date.now() - 86400000 &&
       Array.isArray(saved.items) && saved.items.length && saved.items.length <= 10 &&
-      saved.items.every(m => typeof m?.text === "string" && m.text.length <= 8000));
+      saved.items.every(m => typeof m?.text === "string" && m.text.length <= 8000 &&
+        (m.html === undefined || typeof m.html === "string" && m.html.length <= VIEW_HTML_MAX)));
   }
   function savedFor(chat) {
     const key = viewKey(chat);
@@ -153,11 +176,14 @@
     const div = (cls) => { const node = document.createElement("div"); node.className = cls; return node; };
     const pane = div("bot-saved-view");
     pane.setAttribute("aria-label", "Saved messages");
-    for (const { user, text } of saved.items) {
+    for (const { user, text, html } of saved.items) {
       const row = div(user ? "msg msg-user" : "msg msg-assistant");
       const body = div(user ? "bubble" : "assistant-body");
       const content = div("md");
-      content.textContent = text;
+      if (html) {
+        content.classList.add("bot-saved-html");
+        content.append(cleanView(html));
+      } else content.textContent = text;
       body.appendChild(content);
       row.appendChild(body);
       pane.appendChild(row);
@@ -166,7 +192,7 @@
     pane.scrollTop = saved.offset == null ? pane.scrollHeight : Math.max(0, -saved.offset);
     return pane;
   }
-  window.__botView = { LAST_VIEW, viewScope, viewKey, recentViews, savedFor, paintView, paintSkeleton };
+  window.__botView = { LAST_VIEW, VIEW_HTML_MAX, viewScope, viewKey, recentViews, savedFor, paintView, paintSkeleton, cleanView };
   // The chat list: newest activity first, open and past chats together (build.sh's hook in
   // chat.js). A stable sort, so chats with the same time keep the panel's order.
   // One row per Claude session: a past chat whose session is open in a tab, or listed twice (the

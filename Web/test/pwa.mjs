@@ -698,6 +698,8 @@ const scenarios = {
       if (await evaluate("window.attachedChat") !== "saved") throw Error("Active chat not sent to host");
       const saved = await evaluate(cached);
       if (/test-token|test-key-|accessToken|bridgeKey/.test(JSON.stringify(saved))) throw Error("Saved credentials");
+      // The message as the panel drew it, so the preview shows it formatted.
+      if (!saved.items.some(m => /^<p>Old chat from the Mac<\/p>$/.test(m.html || ""))) throw Error("No formatting saved: " + JSON.stringify(saved.items));
     });
     await step("read and type before workspace validation, then replace the preview", async () => {
       await evaluate(`(async () => {
@@ -706,12 +708,22 @@ const scenarios = {
         sessionStorage.holdHome = "yes";
         const saved = ${cached};
         saved.items.push({ user: false, text: "<button>stale answer</button>" });
+        saved.items.push({ user: false, text: "formatted", html: '<p><strong>Bold</strong> start</p><ul><li class="x">first point</li></ul>' +
+          '<pre><code><span class="tok-kw">let</span> x = 1</code></pre><p><a href="javascript:window.__xss=1" onclick="window.__xss=2">a link</a>' +
+          '<img src="x" onerror="window.__xss=3"><button>copy</button><svg onload="window.__xss=4"></svg><script>window.__xss=5<\/script>' +
+          '<em style="color:red" onmouseover="window.__xss=6">end</em></p>' });
         await chrome.storage.local.set({ lizardBotLastView: saved });
       })()`);
       await cdp("Page.reload");
       await waitFor(`!!window.releaseHome && ${opened} && ${pane}?.innerText.includes("stale answer")`, 10000);
       if (!await evaluate('performance.getEntriesByName("bot-saved-view")[0]?.startTime < window.RKPanelStartup.snapshot().timings.ready')) throw Error("Missed early preview");
-      if (await evaluate(`!!${pane}.querySelector("button, a, img") || !!window.attachedChat || window.__botConnected() || window.__lizardCalls.some(p => !p.startsWith("GET "))`)) throw Error("Unsafe preview or early connect");
+      if (await evaluate(`!!${pane}.querySelector("button, a, img, svg, script") || !!window.attachedChat || window.__botConnected() || window.__lizardCalls.some(p => !p.startsWith("GET "))`)) throw Error("Unsafe preview or early connect");
+      const shown = await evaluate(`(() => { const md = [...${pane}.querySelectorAll(".md.bot-saved-html")].pop();
+        return { strong: md?.querySelector("p > strong")?.textContent, li: md?.querySelector("ul > li.x")?.textContent, kw: md?.querySelector("pre code .tok-kw")?.textContent,
+          link: md?.textContent.includes("a link"), attrs: [...(md?.querySelectorAll("*") || [])].some(e => [...e.attributes].some(a => a.name !== "class")),
+          xss: window.__xss, white: md && getComputedStyle(md).whiteSpace }; })()`);
+      if (shown.strong !== "Bold" || shown.li !== "first point" || shown.kw !== "let" || !shown.link || shown.attrs || shown.xss !== undefined || shown.white !== "normal")
+        throw Error("Formatted preview: " + JSON.stringify(shown));
       await evaluate('document.getElementById("composer-input").focus()');
       await type(" + edit");
       await evaluate(`(() => {

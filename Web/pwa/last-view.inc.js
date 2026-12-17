@@ -35,7 +35,7 @@
 
   // A read-only preview or placeholder. It lives beside the real
   // message list, so replay, chat sync and tool handlers never consume it.
-  const { LAST_VIEW, viewScope, viewKey, recentViews, savedFor, paintView, paintSkeleton } = globalThis.__botView;
+  const { LAST_VIEW, VIEW_HTML_MAX, viewScope, viewKey, recentViews, savedFor, paintView, paintSkeleton, cleanView } = globalThis.__botView;
   const localView = globalThis.__botNative.storage.local;
   let savedPane = null, savedWatch = null, savedBox = null, savedKey = null, saveViewTimer = 0;
   // Keep the original on-disk format for the latest chat. Bound all eight
@@ -45,9 +45,9 @@
       if (localView[LAST_VIEW]) chrome.storage.local.remove(LAST_VIEW).catch(() => {});
       return;
     }
-    let left = 64000;
+    let left = 200000;
     const [latest, ...recent] = views.slice(0, 8).filter(v => {
-      const size = v.items.reduce((n, m) => n + m.text.length, 0);
+      const size = v.items.reduce((n, m) => n + m.text.length + (m.html?.length || 0), 0);
       if (size > left) return false;
       left -= size;
       return true;
@@ -62,9 +62,15 @@
   }
   // Only visible prose. No HTML, links with their targets, images, permission
   // buttons, file contents from context chips or tool output.
+  const viewNodes = (row) => [...row.querySelectorAll(":scope > .bubble > .md, :scope > .assistant-body > .md, :scope > .assistant-body > .assistant-stream > .md")];
   function viewText(row) {
-    return [...row.querySelectorAll(":scope > .bubble > .md, :scope > .assistant-body > .md, :scope > .assistant-body > .assistant-stream > .md")]
-      .map((node) => node.innerText.trim()).filter(Boolean).join("\n");
+    return viewNodes(row).map((node) => node.innerText.trim()).filter(Boolean).join("\n");
+  }
+  // The same prose as it is drawn, with its formatting (app.js cleanView keeps only that).
+  function viewHtml(row) {
+    const holder = document.createElement("div");
+    for (const node of viewNodes(row)) holder.append(cleanView(node.innerHTML));
+    return holder.innerHTML.length <= VIEW_HTML_MAX ? holder.innerHTML : undefined;
   }
   const viewRows = (box) => [...box.querySelectorAll(":scope > .msg-user:not(.queued), :scope > .msg-assistant")];
   function saveLastView() {
@@ -86,7 +92,7 @@
       const row = rows[i];
       const text = viewText(row);
       if (!text) continue;
-      items.push({ user: row.classList.contains("msg-user"), text: text.slice(0, 8000) });
+      items.push({ user: row.classList.contains("msg-user"), text: text.slice(0, 8000), html: text.length <= 8000 ? viewHtml(row) : undefined });
       budget -= items.at(-1).text.length;
     }
     // At the bottom prefer the newest messages, including a long final reply.

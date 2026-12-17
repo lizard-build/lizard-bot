@@ -56,9 +56,10 @@ sed -f "$WEB/pwa/harness.sed" "$PANEL_JS" > "$PANEL_JS.acp" && mv "$PANEL_JS.acp
 for hook in 'id: "grok", label: "Grok"' 'id: "gemini", label: "Gemini"' 'botAcpReady(msg.acp)' 'botAcpComposer(chat);' 'return botAcpLogin(chat' 'botAcp(obj?.agent)' 'botAcp(h.id) && !harnessReady[h.id]' 'botAcp(harness)) return "default"' 'botAcp(chat.harness) ? message || "Key saved."' 'it shows this code:' '"acpKey", "authLogin"'; do
   grep -qF "$hook" "$PANEL_JS" || { echo "Missing harness hook $hook" >&2; exit 1; }
 done
+# Grok's and Gemini's marks: Lobe Icons 1.107.0 (lobehub/lobe-icons, MIT), mono, as Studio's Claude and ChatGPT.
 sedi 's/^  const HARNESS_MARKS = {$/  const HARNESS_MARKS = {\
-    grok: `<path d="M20.6 1.1 13 9.6 5.2 15.2 16 4.4a9 9 0 0 0-12.2 12L2 18.1A11.1 11.1 0 0 1 17.5 2.7zM3.4 22.9l7.6-8.5 7.8-5.6L8 19.6a9 9 0 0 0 12.2-12L22 5.9A11.1 11.1 0 0 1 6.5 21.3z"\/>`,\
-    gemini: `<path d="M12 0C11 7.2 7.2 11 0 12c7.2 1 11 4.8 12 12 1-7.2 4.8-11 12-12C16.8 11 13 7.2 12 0Z"\/>`,/' "$OUT/src/panel/icons.js"
+    grok: `<path d="M9.27 15.29l7.978-5.897c.391-.29.95-.177 1.137.272.98 2.369.542 5.215-1.41 7.169-1.951 1.954-4.667 2.382-7.149 1.406l-2.711 1.257c3.889 2.661 8.611 2.003 11.562-.953 2.341-2.344 3.066-5.539 2.388-8.42l.006.007c-.983-4.232.242-5.924 2.75-9.383.06-.082.12-.164.179-.248l-3.301 3.305v-.01L9.267 15.292M7.623 16.723c-2.792-2.67-2.31-6.801.071-9.184 1.761-1.763 4.647-2.483 7.166-1.425l2.705-1.25a7.808 7.808 0 00-1.829-1A8.975 8.975 0 005.984 5.83c-2.533 2.536-3.33 6.436-1.962 9.764 1.022 2.487-.653 4.246-2.34 6.022-.599.63-1.199 1.259-1.682 1.925l7.62-6.815"\/>`,\
+    gemini: `<path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z"\/>`,/' "$OUT/src/panel/icons.js"
 sedi 's/harness: s.agent === "codex" ? "codex" : "claude"/harness: s.agent || "claude"/' "$OUT/src/session-runtime.js"
 grep -qF 'harness: s.agent || "claude"' "$OUT/src/session-runtime.js"
 

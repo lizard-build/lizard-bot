@@ -1518,6 +1518,10 @@ body.lizard-desk.chat-menu-docked .chat-subbar { gap: 4px; padding-left: 10px; }
 }
 .bot-saved-view .md { white-space: pre-wrap; overflow-wrap: anywhere; }
 .bot-saved-view .md.bot-saved-html { white-space: normal; }
+/* One reply that two history pages cut in two (chat-sync.inc.js botJoinPage): the gap between
+   its parts, not the one between messages. */
+.chat-messages > .msg-assistant.bot-joined { margin-top: -6px; }
+.lizard-desk .chat-messages > .msg-assistant.bot-joined { margin-top: -16px; }
 .bot-saved-view > .msg { flex-shrink: 0; }
 
 /* The CLI owns model selection and permissions in an ACP session. On a phone

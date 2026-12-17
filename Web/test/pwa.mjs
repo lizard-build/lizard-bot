@@ -16,6 +16,8 @@
 //   signin  signed out: Lizard's sign-in and back, then the account's sandbox is taken over
 //   chat    the Mac app's chat scenario (scenarios.mjs), on the phone
 //   site    a deployed site (--origin https://…): the service worker keeps the build, no CSP errors
+//   pages   a chat whose last turn is long opens on its newest steps, fills the screen from the
+//           pages before, and reads as one reply
 //   drop    the connection to the host drops: in the middle of a turn, with a prompt lost on the
 //           way, and with a prompt the host got before its ack came back
 //   together  the phone and the Mac app's panel on one host at once: neither takes it from the
@@ -78,6 +80,22 @@ function pastChat(sessionId, content) {
     JSON.stringify({ type: "user", cwd: join(work, "demo-app"), sessionId, message: { role: "user", content } }) + "\n");
 }
 pastChat("0b7e3c1a-past", "Old chat from the Mac");
+if (scenario === "pages") {
+  const t = (k) => new Date(Date.UTC(2026, 11, 1, 10, 0, k)).toISOString();
+  const lines = [
+    { type: "user", message: { role: "user", content: "earlier question" }, timestamp: t(0) },
+    { type: "assistant", message: { id: "m0", role: "assistant", content: [{ type: "text", text: "earlier answer" }] }, timestamp: t(1) },
+    { type: "user", message: { role: "user", content: "build the long thing" }, timestamp: t(2) },
+  ];
+  for (let k = 1; k <= 30; k++) {
+    lines.push({ type: "assistant", message: { id: "m" + k, role: "assistant", content: [{ type: "thinking", thinking: "t".repeat(4000), signature: "s".repeat(1000) }] }, timestamp: t(2 + 2 * k) });
+    lines.push({ type: "assistant", message: { id: "m" + k, role: "assistant", content: [{ type: "text", text: "Step " + k + ": doing work" }] }, timestamp: t(2 + 2 * k) });
+    lines.push({ type: "assistant", message: { id: "m" + k, role: "assistant", content: [{ type: "tool_use", id: "tool" + k, name: "Bash", input: { command: "echo " + k } }] }, timestamp: t(2 + 2 * k) });
+    lines.push({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tool" + k, content: "out " + k + " " + "z".repeat(6000) }] }, timestamp: t(3 + 2 * k) });
+  }
+  lines.push({ type: "assistant", message: { id: "m31", role: "assistant", content: [{ type: "text", text: "All 30 steps are done." }] }, timestamp: t(70) });
+  writeFileSync(join(home, ".claude/projects/-workspace-demo-app", "long-turn.jsonl"), lines.map((l) => JSON.stringify({ ...l, sessionId: "long-turn", cwd: "/workspace/demo-app" })).join("\n") + "\n");
+}
 if (scenario === "sync") {
   for (const id of ["alpha", "beta"]) {
     const events = Array.from({ length: 12 }, (_, i) => JSON.stringify({
@@ -169,6 +187,10 @@ const pageScript = `
     window.__botTestSeed.rkChatV2 = { activeId: "alpha", history: [], tabs: ["alpha", "beta"].map(id => ({
       id, sessionId: id, where: "cloud", harness: "claude", title: "Chat " + id, cwd: ${JSON.stringify(join(work, "demo-app"))},
     })) };
+  }
+  if (${scenario === "pages"}) {
+    window.__botTestSeed.rkChatV2 = { activeId: "long", history: [], tabs: [{ id: "long", sessionId: "long-turn", where: "cloud",
+      harness: "claude", title: "Long turn", cwd: ${JSON.stringify(join(work, "demo-app"))} }] };
   }
   if (${scenario === "startup"}) {
     window.__botTestSeed.rkChatV2 = { activeId: "saved", tabs: [{ id: "saved", where: "cloud", harness: "claude",
@@ -297,6 +319,7 @@ const pageScript = `
       }
       if (m.type === "cloudRange") window.ranges.push(m);
       if (m.type === "runtimeAttach") window.attachedChat = m.activeId;
+      if (m.type === "loadTranscript") (window.__historyAsks ??= []).push({ cursor: m.cursor ?? null, pageBytes: m.pageBytes });
       if (${scenario === "sync"} && m.type === "loadTranscript") {
         (window.readHistory ??= []).push(m);
         window.notifyChange = sessionId => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({
@@ -337,7 +360,7 @@ await new Promise((r) => (ws.onopen = r));
 await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Log.enable");
 // An iPhone 15/16 Pro with the app's opaque status bar: the page starts under it (852 - 54 pt).
 // "desktop": a computer's browser window, with a mouse and no notch.
-const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness"].includes(scenario) && Number(flag("--width", 1440)) >= 900);
+const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages"].includes(scenario) && Number(flag("--width", 1440)) >= 900);
 const W = Number(flag("--width", DESK ? 1440 : 390)), H = Number(flag("--height", DESK ? 900 : 844));
 if (DESK) {
   await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
@@ -573,11 +596,13 @@ const scenarios = {
       await screenshot("skeleton");
       await evaluate("releaseHome()");
       await waitFor(`!${skeleton} && ${box}?.textContent.includes("alpha message 12")`);
-      if (await evaluate(`${box}.querySelectorAll(".msg-user").length`) !== 3) throw Error("Opening page too large");
+      // The opening page is about a screen (3 turns at most here); the rest comes after it.
+      const first = await evaluate('window.readHistory.find(m => m.sessionId === "alpha")');
+      if (!first.recent || first.pageBytes !== 48000 || first.cursor) throw Error("Opening page too large: " + JSON.stringify(first));
       await waitFor(`${saved}?.sessionId === "alpha"`);
     });
-    await step("scrollback fills in earlier turns exactly once", async () => {
-      await evaluate(`${box}.querySelector(".history-more").click()`);
+    await step("the screen fills in earlier turns by itself, exactly once", async () => {
+      // Three short turns leave the screen short: the page before comes without a scroll.
       await waitFor(`${box}.querySelectorAll(".msg-user").length === 12`);
       const lines = await evaluate(`[...${box}.querySelectorAll(".msg-user .md")].map(n => n.textContent.trim())`);
       if (!lines.every((s, i) => s === "alpha message " + (i + 1)) || lines.length !== 12) throw Error(JSON.stringify(lines));
@@ -588,7 +613,7 @@ const scenarios = {
       }
       await choose("beta");
       await waitFor(`${box}.textContent.includes("beta message 12") && ${saved}?.sessionId === "beta" && ${saved}.recent.some(v => v.sessionId === "alpha")`);
-      if (DESK && await evaluate('window.readHistory.filter(m => m.sessionId === "beta").length') !== 1) throw Error("Duplicate history read");
+      if (DESK && await evaluate('window.readHistory.filter(m => m.sessionId === "beta" && !m.cursor).length') !== 1) throw Error("Duplicate history read");
     });
     await step("a notification before the write catches up without a second notification", async () => {
       await evaluate(`window.oldBubble = ${box}.querySelector(".msg-user"); notifyChange("beta")`);
@@ -601,7 +626,10 @@ const scenarios = {
       }) + "\n", { flag: "a" });
       await waitFor(`${box}.textContent.includes("beta message 13")`, 1100);
       await waitFor(`${saved}.items.some(m => m.text === "beta message 13")`);
-      if (await evaluate(`!!${skeleton} || ${box}.querySelectorAll(".msg-user").length !== 3`)) throw Error("Live refresh dropped or doubled messages");
+      await waitFor(`${box}.querySelectorAll(".msg-user").length >= 13`);
+      await sleep(600);
+      const lines = await evaluate(`[...${box}.querySelectorAll(".msg-user .md")].map(n => n.textContent.trim())`);
+      if (await evaluate(`!!${skeleton}`) || lines.length !== 13 || !lines.every((s, i) => s === "beta message " + (i + 1))) throw Error("Live refresh dropped or doubled messages: " + JSON.stringify(lines));
     });
     await step("switch between previews before connecting, then sign out", async () => {
       await evaluate('window.wasOpen = true; Promise.all([chrome.storage.session.remove("botHome"), chrome.storage.local.remove("botVerifiedHome")])');
@@ -1529,6 +1557,39 @@ const scenarios = {
     });
     await step("a phone gets no Mac tools", async () => {
       return await evaluate(`window.__botNative.call("browserOp", { op: "mac_shell" }).then((r) => r.error)`);
+    });
+  },
+  async pages() {
+    const box = `document.querySelector(".chat-messages:not(.hidden)")`;
+    await step("a long turn opens on its newest steps, and the screen fills from the page before", async () => {
+      await waitFor(opened, 20000);
+      await waitFor(`${box}?.textContent.includes("All 30 steps are done.")`, 20000);
+      const first = await evaluate(`window.__historyAsks[0]`);
+      if (first.pageBytes !== 48000 || first.cursor) throw new Error("first ask " + JSON.stringify(first));
+      // About a screen: the newest steps, not the turn's start.
+      const early = await evaluate(`${box}.textContent`);
+      // The screen was short, so the page before came without a scroll; then the turn joined up.
+      await waitFor(`${box}.textContent.includes("build the long thing")`, 20000);
+      const asks = await evaluate(`window.__historyAsks`);
+      if (asks.length < 2 || asks[1].pageBytes !== 200000 || !asks[1].cursor) throw new Error("asks " + JSON.stringify(asks));
+      return `first page ${early.includes("Step 1:") ? "held the whole turn" : "opened mid-turn"}; ${asks.length} pages`;
+    });
+    await step("the turn reads as one reply: every step and command once, one copy footer", async () => {
+      await sleep(800);
+      const state = await evaluate(`(() => { const m = ${box}; const text = m.textContent;
+        const steps = Array.from({ length: 30 }, (_, i) => (text.match(new RegExp("Step " + (i + 1) + ": doing work", "g")) || []).length);
+        const rows = [...m.querySelectorAll(":scope > .msg-assistant")];
+        const turn = rows.filter((r) => /Step \\d+:/.test(r.textContent));
+        return { steps: steps.join(""), prompts: (text.match(/build the long thing/g) || []).length,
+          cards: m.querySelectorAll(".tool-card").length, joined: m.querySelectorAll(".bot-joined").length,
+          stray: m.querySelectorAll(".bot-continues").length, footers: turn.map((r) => r.querySelectorAll(".msg-footer").length).join(","),
+          gap: turn.length > 1 ? Math.round(turn[1].getBoundingClientRect().top - turn[0].getBoundingClientRect().bottom) : null }; })()`);
+      await evaluate(`${box}.scrollTop = 0`);
+      await sleep(300);
+      await screenshot("pages-top");
+      if (state.steps !== "1".repeat(30) || state.prompts !== 1 || state.cards !== 30 || state.joined < 1 || state.stray || /^[1-9].*,/.test(state.footers) || (state.gap !== null && state.gap > 9))
+        throw new Error(JSON.stringify(state));
+      return JSON.stringify(state);
     });
   },
   async drop() {

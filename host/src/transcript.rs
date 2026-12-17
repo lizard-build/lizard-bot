@@ -16,6 +16,8 @@ use std::sync::{Mutex, MutexGuard};
 /// Real user turns per page; a page also stops at the first turn past PAGE_BYTES.
 const PAGE_TURNS: u64 = 30;
 const PAGE_BYTES: u64 = 1_500_000;
+/// The least a page with a byte budget asks for.
+const MIN_PAGE_BYTES: u64 = 4_000;
 /// An index is a few numbers per event, so many fit; the least recently read goes first.
 const INDEX_MAX: usize = 32;
 /// The bytes just before the indexed end, checked on every read to notice a file rewritten in
@@ -75,6 +77,10 @@ pub struct HistoryRequest {
     pub paged: bool,
     /// A small opening page. Older clients and scrollback keep the full page.
     pub recent: bool,
+    /// The page's byte budget (`pageBytes`): past it, the page opens at the nearest step of a
+    /// turn, not only at a turn, so the newest messages come first and fast however long the
+    /// turn. None: whole turns, as before.
+    pub bytes: Option<u64>,
     /// The last snapshot the reader displayed, only on a live refresh.
     pub after: Option<String>,
 }
@@ -91,6 +97,7 @@ impl HistoryRequest {
             cursor: msg.get("cursor").cloned().unwrap_or(Value::Null),
             paged: truthy(msg.get("paged")),
             recent: msg.get("recent").and_then(Value::as_bool) == Some(true),
+            bytes: msg.get("pageBytes").and_then(Value::as_u64).map(|b| b.clamp(MIN_PAGE_BYTES, PAGE_BYTES)),
             after: msg.get("afterRevision").and_then(Value::as_str).filter(|s| s.len() <= 100).map(str::to_owned),
         }
     }
@@ -134,6 +141,8 @@ struct Index {
     turn_count: u64,
     /// The first event that is a turn.
     first_turn: Option<usize>,
+    /// The last line indexed is Claude's (an assistant line).
+    last_assistant: bool,
     lines: Vec<Line>,
 }
 
@@ -145,11 +154,15 @@ struct Line {
     size: u64,
     /// Its turn number, or 0 for an event that is not a turn.
     turn: u64,
+    /// A page may open here: a turn, or the first of Claude's lines after anything else (a tool
+    /// result, say). Never between a tool call and its result, or between the blocks of one
+    /// message, so every result on a page has its call on the page.
+    cut: bool,
 }
 
 impl Index {
     fn empty(ino: u64) -> Self {
-        Index { ino, offset: 0, sig: Vec::new(), turn_count: 0, first_turn: None, lines: Vec::new() }
+        Index { ino, offset: 0, sig: Vec::new(), turn_count: 0, first_turn: None, last_assistant: false, lines: Vec::new() }
     }
 }
 
@@ -189,6 +202,8 @@ struct Page {
     events: Vec<Value>,
     next: Option<usize>,
     total_turns: Option<u64>,
+    /// It opens in the middle of a turn: the turn's start is on the page before it.
+    continues: bool,
 }
 
 fn page(indexes: &Mutex<Indexes>, req: &HistoryRequest, file: Option<PathBuf>) -> Vec<Value> {
@@ -207,9 +222,12 @@ fn page(indexes: &Mutex<Indexes>, req: &HistoryRequest, file: Option<PathBuf>) -
             reply["revision"] = json!(revision(&meta));
         }
     }
-    match read_page_with_limit(indexes, &file, &req.cursor, turns) {
+    match read_page_with_limit(indexes, &file, &req.cursor, turns, req.bytes) {
         Ok(page) => {
             reply["events"] = Value::Array(page.events);
+            if page.continues {
+                reply["continues"] = json!(true);
+            }
             reply["nextCursor"] = page.next.map_or(Value::Null, |end| json!({ "kind": "claude", "end": end }));
             if let Some(n) = page.total_turns {
                 reply["totalTurns"] = json!(n);
@@ -228,7 +246,7 @@ fn page(indexes: &Mutex<Indexes>, req: &HistoryRequest, file: Option<PathBuf>) -
 /// Pages go newest first: the last turns now, earlier ones when the panel scrolls up. Each
 /// real user turn carries `historyTurnIndex`, counted as rewind counts, so editing an old
 /// message cuts the right line.
-fn read_page_with_limit(indexes: &Mutex<Indexes>, file: &Path, cursor: &Value, limit: u64) -> io::Result<Page> {
+fn read_page_with_limit(indexes: &Mutex<Indexes>, file: &Path, cursor: &Value, limit: u64, budget: Option<u64>) -> io::Result<Page> {
     let mut indexes = lock(indexes);
     // Put back only after a good read, so a failed one starts from scratch next time.
     let old = indexes.take(file);
@@ -249,13 +267,17 @@ fn read_page_with_limit(indexes: &Mutex<Indexes>, file: &Path, cursor: &Value, l
                 break;
             }
         }
+        if budget.is_some_and(|b| bytes >= b) && index.lines[start].cut {
+            break;
+        }
     }
     // A page opens on a user turn; events before the first turn go with the file's first page.
     if start > 0 && index.first_turn.map_or(true, |t| t >= start) {
         start = 0;
     }
     let events = read_events(&f, &index, start, end)?;
-    let page = Page { events, next: (start > 0).then_some(start), total_turns: asked.is_none().then_some(index.turn_count) };
+    let continues = start > 0 && start < end && index.lines[start].turn == 0;
+    let page = Page { events, next: (start > 0).then_some(start), total_turns: asked.is_none().then_some(index.turn_count), continues };
     indexes.put(file, index);
     Ok(page)
 }
@@ -319,8 +341,15 @@ fn index_lines(f: &File, index: &mut Index, to: u64) -> io::Result<()> {
         if turn > 0 && index.first_turn.is_none() {
             index.first_turn = Some(index.lines.len());
         }
-        let size = (end - start).saturating_sub(image_bytes(o.get("message")));
-        index.lines.push(Line { start, end, size, turn });
+        // What the page sends of it: its message without screenshots or thinking (event()). The
+        // line's other fields (toolUseResult, a second copy of a tool's output, above all) stay.
+        let unsent = image_bytes(o.get("message")) + thinking_bytes(o.get("message"))
+            + o.get("toolUseResult").map_or(0, |v| v.to_string().len() as u64);
+        let size = (end - start).saturating_sub(unsent);
+        let assistant = o.get("type").and_then(Value::as_str) == Some("assistant");
+        let cut = turn > 0 || (assistant && !index.last_assistant);
+        index.last_assistant = assistant;
+        index.lines.push(Line { start, end, size, turn, cut });
     }
     if pos > index.offset {
         index.sig = read_span(f, pos.saturating_sub(SIG_BYTES), pos)?;
@@ -478,7 +507,7 @@ fn event(mut o: Value) -> Option<Value> {
         ev.insert("content".into(), o["content"].take());
     } else {
         ev.insert("type".into(), o["type"].take());
-        ev.insert("message".into(), drop_result_images(o["message"].take()));
+        ev.insert("message".into(), drop_thinking(drop_result_images(o["message"].take())));
     }
     if let Some(t) = o.get_mut("timestamp") {
         ev.insert("timestamp".into(), t.take());
@@ -570,6 +599,27 @@ fn command_name(s: &str) -> Option<&str> {
         from += i + OPEN.len();
     }
     None
+}
+
+/// Bytes of Claude's thinking in a line's message, which pages send empty (drop_thinking).
+fn thinking_bytes(message: Option<&Value>) -> u64 {
+    let Some(content) = message.and_then(|m| m.get("content")).and_then(Value::as_array) else { return 0 };
+    content.iter().filter(|b| is_thinking(b)).map(|b| b.to_string().len() as u64).sum()
+}
+
+fn is_thinking(block: &Value) -> bool {
+    matches!(block.get("type").and_then(Value::as_str), Some("thinking" | "redacted_thinking"))
+}
+
+/// Thinking blocks keep only their type: the panel never draws them in history, and with their
+/// signatures they were a large part of a page.
+fn drop_thinking(mut message: Value) -> Value {
+    if let Some(content) = message.get_mut("content").and_then(Value::as_array_mut) {
+        for block in content.iter_mut().filter(|b| is_thinking(b)) {
+            *block = json!({ "type": block["type"].take() });
+        }
+    }
+    message
 }
 
 /// Bytes of tool-result screenshots in a line's message, which pages never send.
@@ -891,7 +941,7 @@ mod tests {
     }
 
     fn read_page(indexes: &Mutex<Indexes>, file: &Path, cursor: &Value) -> io::Result<Page> {
-        read_page_with_limit(indexes, file, cursor, PAGE_TURNS)
+        read_page_with_limit(indexes, file, cursor, PAGE_TURNS, None)
     }
 
     fn req(cursor: Value) -> HistoryRequest {
@@ -901,6 +951,58 @@ mod tests {
 
     fn numbers(events: &[Value]) -> Vec<u64> {
         events.iter().filter_map(|e| e["historyTurnIndex"].as_u64()).collect()
+    }
+
+    #[test]
+    fn a_page_with_a_budget_opens_at_a_step_and_keeps_calls_with_their_results() {
+        let d = dir("budget");
+        let path = d.join("s.jsonl");
+        let call = |id: &str| json!({ "type": "assistant", "message": { "id": format!("m-{id}"), "role": "assistant",
+            "content": [{ "type": "tool_use", "id": id, "name": "Bash", "input": { "command": "echo" } }] } }).to_string();
+        let thought = |id: &str| json!({ "type": "assistant", "message": { "id": format!("m-{id}"), "role": "assistant",
+            "content": [{ "type": "thinking", "thinking": "x".repeat(3000), "signature": "s".repeat(2000) }] } }).to_string();
+        let result = |id: &str| json!({ "type": "user", "message": { "role": "user",
+            "content": [{ "type": "tool_result", "tool_use_id": id, "content": "y".repeat(2000) }] } }).to_string();
+        let mut lines = vec![user("q1"), reply("a1"), user("one long turn")];
+        // Steps: thinking + two calls (one message), then both results.
+        for k in 0..12 {
+            let (a, b) = (format!("t{k}a"), format!("t{k}b"));
+            lines.extend([thought(&a), call(&a), call(&b), result(&a), result(&b)]);
+        }
+        lines.push(reply("the answer"));
+        write(&path, &lines);
+        let cache = Mutex::new(Indexes::new());
+        let ask = |cursor: Value, bytes: u64| HistoryRequest::from_msg("chat", &json!({ "sessionId": "s", "paged": true,
+            "recent": cursor.is_null(), "cursor": cursor, "pageBytes": bytes }));
+
+        let first = &page(&cache, &ask(Value::Null, 9_000), Some(path.clone()))[0];
+        let events = first["events"].as_array().unwrap();
+        assert_eq!(first["continues"], true);
+        // It opens on a step (Claude's thinking that starts a message), not on a call or a result.
+        assert_eq!(events[0]["type"], "assistant");
+        assert_eq!(events[0]["message"]["content"][0], json!({ "type": "thinking" }), "thinking goes empty");
+        assert!(events.len() < 20, "{} events: the budget did not cut", events.len());
+        let calls: Vec<&str> = events.iter().flat_map(|e| e["message"]["content"].as_array().into_iter().flatten())
+            .filter(|b| b["type"] == "tool_use").filter_map(|b| b["id"].as_str()).collect();
+        for e in events {
+            for b in e["message"]["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "tool_result") {
+                assert!(calls.contains(&b["tool_use_id"].as_str().unwrap()), "a result without its call");
+            }
+        }
+        assert_eq!(events.last().unwrap()["message"]["content"][0]["text"], "the answer");
+
+        // The page before ends where this one opens and opens on the turn itself.
+        let prior = &page(&cache, &ask(first["nextCursor"].clone(), 1_500_000), Some(path.clone()))[0];
+        let before = prior["events"].as_array().unwrap();
+        assert!(prior.get("continues").is_none());
+        assert_eq!(before[0]["message"]["content"], "q1");
+        assert_eq!(before.len() + events.len(), lines.len());
+
+        // Without a budget: whole turns, as before.
+        let plain = HistoryRequest::from_msg("chat", &json!({ "sessionId": "s", "paged": true, "recent": true }));
+        let whole = &page(&cache, &plain, Some(path.clone()))[0];
+        assert_eq!(whole["events"][0]["message"]["content"], "q1");
+        assert!(whole.get("continues").is_none());
     }
 
     #[test]

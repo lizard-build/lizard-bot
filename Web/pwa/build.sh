@@ -98,6 +98,19 @@ grep -qF 'recent: request.initial && savedFor(chat)?.offset == null' "$PANEL_JS"
 sedi 's/if (!post({ type: "loadTranscript", id: chat.id, sessionId: chat.sessionId,/if (!botRequestHistory(chat, request, { type: "loadTranscript", id: chat.id, sessionId: chat.sessionId,/' "$PANEL_JS"
 grep -qF 'if (!botRequestHistory(chat, request,' "$PANEL_JS"
 
+# History newest first, about a screen at a time (Web/pwa/chat-sync.inc.js): a reply cut between
+# two pages reads as one, and a page that leaves the screen short brings the one before it.
+for line in '    box.prepend(fragment);' '    chat.scrollTop = box.scrollTop;'; do
+  [ "$(grep -acF -- "$line" "$PANEL_JS")" = 1 ] || { echo "build.sh: '$line' is not in chat.js exactly once" >&2; exit 1; }
+done
+sedi '/^    box.prepend(fragment);$/a\
+    botJoinPage(chat, nodes, msg);
+' "$PANEL_JS"
+sedi '/^    chat.scrollTop = box.scrollTop;$/a\
+    setTimeout(() => botFillScreen(chat), 0);
+' "$PANEL_JS"
+grep -qF '    botJoinPage(chat, nodes, msg);' "$PANEL_JS" && grep -qF '    setTimeout(() => botFillScreen(chat), 0);' "$PANEL_JS" || { echo "build.sh: the history page patch did not apply" >&2; exit 1; }
+
 # Let users pick files while connecting and keep the draft until the upload finishes.
 sedi 's/^  async function stashFile(chat, file) {$/  async function stashFile(chat, file) { if (!hostReady || !connected || backgroundRestoring) return waitForFileHost(chat, file);/' "$PANEL_JS"
 sedi 's/^  async function sendPrompt() {$/  async function sendPrompt() { if (pendingFiles.size) return globalThis.__botPhone.toast("Wait for the attachment or cancel it to send.");/' "$PANEL_JS"

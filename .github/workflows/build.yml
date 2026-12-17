@@ -79,6 +79,7 @@ jobs:
           node Web/test/pwa.mjs chat --out dist/pwa-chat
           node Web/test/pwa.mjs together --out dist/pwa-together
           node Web/test/pwa.mjs drop --out dist/pwa-drop
+          node Web/test/pwa.mjs pages --out dist/pwa-pages
 
       - uses: actions/upload-artifact@v4
         if: always()

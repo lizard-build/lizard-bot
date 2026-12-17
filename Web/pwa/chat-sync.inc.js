@@ -110,13 +110,43 @@
     if (botWarm.size >= 2) botWarm.delete(botWarm.keys().next().value);
     const page = { key, data: globalThis.__botRead({
       type: "loadTranscript", id: target.id, agent: target.harness || "claude", sessionId: sid,
-      cwd: target.cwd, paged: true, recent: true,
+      cwd: target.cwd, paged: true, recent: true, pageBytes: BOT_FIRST_PAGE_BYTES,
     }, null, 1800) };
     botWarm.set(sid, page);
     setTimeout(() => { if (botWarm.get(sid) === page) botWarm.delete(sid); }, 5000);
   }
   globalThis.__botWarmActive = () => botWarmPage(chats.get(activeId));
+  // History comes newest first in pages the host cuts by size (host/src/transcript.rs
+  // pageBytes): the first about a screen, so the latest messages show at once however long the
+  // chat, and a page that leaves the screen short is followed by the one before at once
+  // (botFillScreen). A long turn may run across two pages (the newer one `continues`): its rows
+  // read as one reply (botJoinPage).
+  const BOT_FIRST_PAGE_BYTES = 48000, BOT_PAGE_BYTES = 200000;
+  function botJoinPage(chat, nodes, msg) {
+    const rows = nodes.filter((node) => node.nodeType === Node.ELEMENT_NODE);
+    if (msg.continues && rows[0]?.classList.contains("msg-assistant")) rows[0].classList.add("bot-continues");
+    // The page lands above the "Load earlier messages" button, which moves back up after it.
+    const last = rows.at(-1);
+    let next = last?.nextElementSibling;
+    while (next && next === chat.historyNav) next = next.nextElementSibling;
+    if (!next?.classList.contains("bot-continues")) return;
+    next.classList.remove("bot-continues");
+    if (!last.classList.contains("msg-assistant")) return;
+    next.classList.add("bot-joined");
+    // The copy footer belongs under the whole reply, not where the page broke.
+    const body = last.querySelector(":scope > .assistant-body");
+    body?.querySelector(":scope > .msg-footer")?.remove();
+    if (body) delete body.dataset.footered;
+  }
+  function botFillScreen(chat) {
+    if (!chat || chat.id !== activeId || chat.historyRequest || !chat.historyLoaded || !chat.historyCursor) return;
+    const box = chat.messagesEl;
+    if (box.clientHeight && box.scrollTop < 160) requestHistoryPage(chat);
+  }
+  window.addEventListener("rk-chat-view", () => setTimeout(() => botFillScreen(chats.get(activeId)), 0));
   function botRequestHistory(chat, request, frame) {
+    if (frame.recent) frame.pageBytes = BOT_FIRST_PAGE_BYTES;
+    else if (frame.cursor) frame.pageBytes = BOT_PAGE_BYTES;
     if (request.initial && chat.botCheckWrite && !chat.botWriteAttempt && chat.botRevision) {
       request.afterRevision = frame.afterRevision = chat.botRevision;
     }

@@ -55,7 +55,7 @@ done
 # start. head and tail copy it as it is.
 at=$(grep -an '^  function chatMenuEntries() {$' "$PANEL_JS" | cut -d: -f1)
 [ "$(printf '%s\n' "$at" | wc -l | tr -d ' ')" = 1 ] || { echo "build.sh: chatMenuEntries() is not in chat.js exactly once" >&2; exit 1; }
-{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
+{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
 sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => renderChatMenuList(); function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; } function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
 
 # Add the Bot host's ACP agents while leaving the pinned Studio source untouched.
@@ -90,6 +90,12 @@ sedi '/^  function renderChatMenuList() {$/,/^  }$/ {
     if (list.scrollTop !== scrollTop) list.scrollTop = scrollTop;
 }' "$PANEL_JS"
 grep -qF 'botPaintRows(list, rows.slice(0, visibleCount))' "$PANEL_JS"
+sedi '/^  function applySharedPrefs(prefs) {$/,/^  }$/ {
+  s/^    const previousActiveId = activeId;$/    if (botSamePrefs(prefs)) return;\
+&/
+  s/^      history = prefs.history || \[\];$/      history = botSameItems(prefs.history || []);/
+}' "$PANEL_JS"
+grep -qF 'if (botSamePrefs(prefs)) return;' "$PANEL_JS" && grep -qF 'history = botSameItems(prefs.history || []);' "$PANEL_JS" || { echo "build.sh: the shared prefs patch did not apply" >&2; exit 1; }
 
 # Keep actionable history errors and the older-page button. Placeholder
 # messages live outside the transcript so replay and scrolling ignore them.
@@ -145,11 +151,53 @@ sedi '/^  function updateTabDots() {$/,/^  }$/s/^    window.dispatchEvent(new Ev
 [ "$(grep -acE ' botDot(Waiting|Running|Unseen)\(chat\)' "$PANEL_JS")" = 6 ] && [ "$(grep -acF 'botPaintPastDots(); window' "$PANEL_JS")" = 1 ] || { echo "build.sh: the dots patch did not apply" >&2; exit 1; }
 # Keep the previous transcript on screen until its replacement has rendered.
 sedi '/^    box.prepend(fragment);$/i\
-    botFinishRefresh(chat, fragment, msg, request);
+    botFinishRefresh(chat, fragment, msg, request, page);
 ' "$PANEL_JS"
-grep -qF '    botFinishRefresh(chat, fragment, msg, request);' "$PANEL_JS"
+grep -qF '    botFinishRefresh(chat, fragment, msg, request, page);' "$PANEL_JS"
 sedi 's/const anchor = \[...box.children\].find((node) => node !== chat.historyNav/const anchor = [...box.children].find((node) => !chat.botPrevious?.has(node) \&\& node !== chat.historyNav/' "$PANEL_JS"
 grep -qF '!chat.botPrevious?.has(node)' "$PANEL_JS"
+
+# A chat opens with the page kept on this device, then asks the host for a newer one
+# (Web/pwa/kept-pages.inc.js): the first request goes again for a kept page, the host's snapshot
+# leaves such a page on screen, and a turn is edited or marked read only once the page is confirmed.
+one() { [ "$(grep -acF -- "$1" "$PANEL_JS")" = 1 ] || { echo "build.sh: '$1' is not in chat.js exactly once" >&2; exit 1; }; }
+for line in '    if (!chat || chat.id !== activeId || chat.replayed) return;' '    if (chat.historyRequest || !chat.sessionId || (chat.historyLoaded && !chat.historyCursor)) return;' \
+    'initial: !chat.historyLoaded, parts: [], timer: null };' 'cursor: chat.historyCursor, recent: request.initial' '    if (chat.historyRequest !== request || !chats.has(chat.id)) return;' \
+    '    if (msg.error || !Array.isArray(msg.events)) { historyFailed(chat, request); return; }' '    if (chat.harness === "codex" && !confirmed) return;' \
+    '!chat.historyRequest && !chat.historyError && chat.messagesEl?.childElementCount' '        const chat = makeChat({ ...old, id: state.id, harness: state.agent,' '        if (old) {' \
+    '  function resetChatSession(chat) { forgetViews(v => v.key === viewKey(chat));'; do one "$line"; done
+sedi 's/^    if (!chat || chat.id !== activeId || chat.replayed) return;$/    botPaintKept(chat);\
+&/
+  s/^    if (chat.historyRequest || !chat.sessionId || (chat.historyLoaded \&\& !chat.historyCursor)) return;$/    if (chat.historyRequest || !chat.sessionId || (chat.historyLoaded \&\& !chat.historyCursor \&\& !chat.botKept) || !botMayAsk(chat)) return;/
+  s/initial: !chat.historyLoaded, parts: \[\], timer: null };/initial: !chat.historyLoaded || !!chat.botKept, parts: [], timer: null };/
+  s/cursor: chat.historyCursor, recent: request.initial/cursor: chat.botKept ? null : chat.historyCursor, recent: request.initial/
+  s/^    if (chat.historyRequest !== request || !chats.has(chat.id)) return;$/    if (chat.historyRequest !== request || !chats.has(chat.id) || botKeptFailed(chat, request)) return;/
+  s/^    if (msg.error || !Array.isArray(msg.events)) { historyFailed(chat, request); return; }$/&\
+    if (chat.botKept \&\& botSettle(chat, msg, request)) return;/
+  s/^    if (chat.harness === "codex" \&\& !confirmed) return;$/&\
+    if (chat.botKept \&\& !confirmed) return botHoldEdit(chat, turnIndex, newText, attachments);/
+  s/!chat.historyRequest \&\& !chat.historyError \&\& chat.messagesEl?.childElementCount/!chat.historyRequest \&\& !chat.botKept \&\& !chat.historyError \&\& chat.messagesEl?.childElementCount/
+  s/^        const chat = makeChat({ ...old, id: state.id, harness: state.agent,$/        const chat = botHeld(old, state) || makeChat({ ...old, id: state.id, harness: state.agent,/
+  s/^        if (old) {$/        if (old === chat) { \/* its kept page stays *\/ } else if (old) {/
+  s/^  function resetChatSession(chat) { forgetViews(v => v.key === viewKey(chat));$/& chat.botKept = chat.botEdit = null;/' "$PANEL_JS"
+# The button above a kept page stays as it is while the host is asked.
+sedi '/^  function requestHistoryPage(chat) {$/,/^  }$/s/^    historyNav(chat);$/    if (!chat.botKept) historyNav(chat);/' "$PANEL_JS"
+for line in '    botPaintKept(chat);' '!chat.botKept) || !botMayAsk(chat)) return;' 'initial: !chat.historyLoaded || !!chat.botKept,' 'cursor: chat.botKept ? null : chat.historyCursor,' 'botKeptFailed(chat, request)) return;' \
+    'if (chat.botKept && botSettle(chat, msg, request)) return;' 'if (chat.botKept && !confirmed) return botHoldEdit(' '!chat.historyRequest && !chat.botKept && !chat.historyError' \
+    'const chat = botHeld(old, state) || makeChat({' 'if (old === chat) {' 'chat.botKept = chat.botEdit = null;' '    if (!chat.botKept) historyNav(chat);'; do one "$line"; done
+
+# A chat opened from the list drew the list and the tabs twice, with a layout each: setActive
+# draws them.
+sedi '/^  function createChat(opts, { activate = true } = {}) {$/,/^  }$/s/^    renderTabs();$/    if (!activate) renderTabs();/' "$PANEL_JS"
+one '    if (!activate) renderTabs();'
+# It also saved the whole list of chats three times before the first frame. Once, a moment later
+# (savePrefsSoon, as for typing; leaving the page saves what waits).
+sedi '/^  function createChat(opts, { activate = true } = {}) {$/,/^  }$/s/^    savePrefs();$/    savePrefsSoon();/
+  /^  function setActive(id) {$/,/^  }$/s/^    savePrefs();$/    savePrefsSoon();/
+  /^  function reopenFromHistory(item) {/,/^  }$/s/^    savePrefs();$/    savePrefsSoon();/' "$PANEL_JS"
+for fn in createChat setActive reopenFromHistory; do
+  sed -n "/^  function $fn(/,/^  }\$/p" "$PANEL_JS" | grep -qx '    savePrefsSoon();' || { echo "build.sh: the save patch did not apply to $fn()" >&2; exit 1; }
+done
 
 # One chat list in every app (Web/pwa/chat-sync.inc.js, host/src/chat_book.rs): a chat reopened
 # from the list opens under the host's chat for that conversation (or the one open here already);

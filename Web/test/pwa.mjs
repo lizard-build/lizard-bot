@@ -11,6 +11,8 @@
 //   harness    Grok and Gemini login, selection, permission, history and reload
 //   ranges   stream video and PDF previews over the connected host
 //   sync   empty and cached chat views while connecting, paging and live refresh
+//   kept   chats open with the page kept on this device: before the connection, then unchanged,
+//          grown, cut back or gone on the host; edits, the reading place, removal and sign-out
 //   documents   Markdown, PDF, chat links and downloads
 //   phone   signed in: chats, the chat list, a tool ask, settings, push's frames
 //   signin  signed out: Lizard's sign-in and back, then the account's sandbox is taken over
@@ -27,7 +29,7 @@
 //             answered, and a Mac tool from the phone's chat runs on the Mac
 import { spawn, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync, statSync } from "node:fs";
 import { join, extname, resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -107,6 +109,21 @@ if (scenario === "sync") {
     writeFileSync(join(home, ".claude/projects/-workspace-demo-app", id + ".jsonl"), events.join("\n") + "\n");
   }
 }
+// Chats for "kept", with a reply and a tool call in each turn. More turns are added while the app
+// is not connected, as another device would.
+const KEPT = ["one", "two", "three", "four", "five", "six"];
+const keptFile = (id) => join(home, ".claude/projects/-workspace-demo-app", id + ".jsonl");
+let keptClock = Date.UTC(2026, 11, 1, 10);
+function keptTurn(id, k, { open = false, rest = false, size = 1 } = {}) {
+  const line = (o) => JSON.stringify({ sessionId: id, cwd: "/workspace/demo-app", timestamp: new Date(keptClock += 1000).toISOString(), ...o }) + "\n";
+  const say = (n, content) => line({ type: "assistant", message: { id: `${id}-m${k}-${n}`, role: "assistant", content: [content] } });
+  const start = line({ type: "user", message: { role: "user", content: `${id} question ${k}` } }) +
+    say(1, { type: "tool_use", id: `${id}-t${k}`, name: "Bash", input: { command: "echo " + k } }) +
+    line({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: `${id}-t${k}`, content: "out " + k }] } });
+  const end = say(2, { type: "text", text: (`${id} answer ${k}. ` + "Some more words to read here. ".repeat(12 * size)) });
+  return (rest ? "" : start) + (open ? "" : end);
+}
+if (scenario === "kept") for (const id of KEPT) writeFileSync(keptFile(id), Array.from({ length: 6 }, (_, k) => keptTurn(id, k + 1, { open: id === "three" && k === 5 })).join(""));
 // A key of this run's own: a tab left open by an earlier run can't join this host.
 const KEY = "test-key-" + Math.random().toString(36).slice(2, 10);
 // A one-second 1920x1080 video on the "sandbox", for the viewer's player: bigger than any viewer.
@@ -189,6 +206,10 @@ const pageScript = `
     window.__botTestSeed.rkChatV2 = { activeId: "alpha", history: [], tabs: ["alpha", "beta"].map(id => ({
       id, sessionId: id, where: "cloud", harness: "claude", title: "Chat " + id, cwd: ${JSON.stringify(join(work, "demo-app"))},
     })) };
+  }
+  if (${scenario === "kept"}) {
+    window.__botTestSeed.rkChatV2 = { activeId: "one", tabs: [{ id: "one", sessionId: "one", where: "cloud", harness: "claude", title: "Chat one", cwd: ${JSON.stringify(join(work, "demo-app"))} }],
+      history: ${JSON.stringify(KEPT.slice(1))}.map((id, i) => ({ id: "past-" + id, sessionId: id, where: "cloud", harness: "claude", title: "Chat " + id, ts: Date.now() - i * 60000, cwd: ${JSON.stringify(join(work, "demo-app"))} })) };
   }
   if (${scenario === "pages"}) {
     window.__botTestSeed.rkChatV2 = { activeId: "long", history: [], tabs: [{ id: "long", sessionId: "long-turn", where: "cloud",
@@ -321,7 +342,10 @@ const pageScript = `
       }
       if (m.type === "cloudRange") window.ranges.push(m);
       if (m.type === "runtimeAttach") window.attachedChat = m.activeId;
-      if (m.type === "loadTranscript") (window.__historyAsks ??= []).push({ cursor: m.cursor ?? null, pageBytes: m.pageBytes });
+      if (m.type === "loadTranscript") (window.__historyAsks ??= []).push({ cursor: m.cursor ?? null, pageBytes: m.pageBytes, sessionId: m.sessionId, ifRevision: m.ifRevision, bg: String(m.requestId).startsWith("bot-read-") });
+      if (m.type === "rewind") (window.__rewinds ??= []).push(m);
+      // A host from before ifRevision never sees it.
+      if (m.ifRevision && sessionStorage.oldHost) { delete m.ifRevision; data = JSON.stringify(m); }
       if (${scenario === "sync"} && m.type === "loadTranscript") {
         (window.readHistory ??= []).push(m);
         window.notifyChange = sessionId => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({
@@ -362,7 +386,7 @@ await new Promise((r) => (ws.onopen = r));
 await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Log.enable");
 // An iPhone 15/16 Pro with the app's opaque status bar: the page starts under it (852 - 54 pt).
 // "desktop": a computer's browser window, with a mouse and no notch.
-const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages"].includes(scenario) && Number(flag("--width", 1440)) >= 900);
+const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept"].includes(scenario) && Number(flag("--width", 1440)) >= 900);
 const W = Number(flag("--width", DESK ? 1440 : 390)), H = Number(flag("--height", DESK ? 900 : 844));
 if (DESK) {
   await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
@@ -634,7 +658,7 @@ const scenarios = {
       if (await evaluate(`!!${skeleton}`) || lines.length !== 13 || !lines.every((s, i) => s === "beta message " + (i + 1))) throw Error("Live refresh dropped or doubled messages: " + JSON.stringify(lines));
     });
     await step("switch between previews before connecting, then sign out", async () => {
-      await evaluate('window.wasOpen = true; Promise.all([chrome.storage.session.remove("botHome"), chrome.storage.local.remove("botVerifiedHome")])');
+      await evaluate('window.wasOpen = true; window.__botPages.drop(() => true); Promise.all([chrome.storage.session.remove("botHome"), chrome.storage.local.remove("botVerifiedHome")])');
       await cdp("Page.reload");
       await waitFor(`!window.wasOpen && !!window.releaseHome && ${opened} && ${preview}?.innerText.includes("beta message")`);
       await choose("alpha");
@@ -743,6 +767,8 @@ const scenarios = {
           '<img src="x" onerror="window.__xss=3"><button>copy</button><svg onload="window.__xss=4"></svg><script>window.__xss=5<\/script>' +
           '<em style="color:red" onmouseover="window.__xss=6">end</em></p>' });
         await chrome.storage.local.set({ lizardBotLastView: saved });
+        // Without the kept page ("kept" covers it), which would take the preview's place at once.
+        window.__botPages.drop(() => true);
       })()`);
       await cdp("Page.reload");
       await waitFor(`!!window.releaseHome && ${opened} && ${pane}?.innerText.includes("stale answer")`, 10000);
@@ -1559,6 +1585,171 @@ const scenarios = {
     });
     await step("a phone gets no Mac tools", async () => {
       return await evaluate(`window.__botNative.call("browserOp", { op: "mac_shell" }).then((r) => r.error)`);
+    });
+  },
+  async kept() {
+    const box = `document.querySelector(".chat-messages:not(.hidden)")`;
+    const row = (id) => `[...document.querySelectorAll(".chat-menu-item")].find((r) => r.querySelector(".chat-menu-row-title")?.textContent.match(/^(Chat ${id}$|${id} question 1)/))`;
+    const open = async (id) => {
+      if (!DESK) { await evaluate('document.getElementById("menu-btn").click()'); await sleep(450); }
+      await waitFor(`!!${row(id)}`);
+      // In one go: what the click itself drew, before any answer or timer.
+      const text = await evaluate(`(() => { ${row(id)}.click(); return ${box}.textContent; })()`);
+      if (!DESK) await sleep(450);
+      return text;
+    };
+    const kept = `[...${JSON.stringify(KEPT)}].map((id) => window.__botPages.info(window.__botView.viewKey({ where: "cloud", harness: "claude", sessionId: id })))`;
+    const away = async () => {
+      await evaluate(`window.oldPage = true; sessionStorage.holdHome = "yes"; Promise.all([chrome.storage.session.remove("botHome"), chrome.storage.local.remove("botVerifiedHome")])`);
+      await cdp("Page.reload");
+      await waitFor(`!window.oldPage && !!window.releaseHome && ${opened}`, 20000);
+      if (await evaluate("window.__botConnected()")) throw Error("Connected already");
+    };
+    const connect = async (id) => {
+      await evaluate("sessionStorage.removeItem('holdHome'); releaseHome()");
+      await waitFor(`window.__historyAsks?.some((m) => m.sessionId === "${id}")`, 20000);
+      await sleep(700);
+    };
+    const turns = `[...${box}.querySelectorAll(":scope > .msg-user .md")].map((n) => n.textContent.trim().replace(/^.*question /, "")).join()`;
+    // A phone's screen is full with three turns: ask for the ones before, as a reader does.
+    const earlier = () => evaluate(`${box}.querySelector(":scope > .history-more:not([hidden]):not(:disabled)")?.click()`);
+    const seen = (text) => `(${box}.textContent.split(${JSON.stringify(text)}).length - 1)`;
+    await step("the chats of the list are kept while the app is idle", async () => {
+      await waitFor(`${opened} && ${box}?.textContent.includes("one answer 6")`, 20000);
+      await waitFor(`${kept}.every((p) => p?.revision)`, 20000);
+      const n = await evaluate(`new Promise((done) => { const r = indexedDB.open("lizard-bot-pages"); r.onsuccess = () => { const a = r.result.transaction("pages").objectStore("pages").count(); a.onsuccess = () => { r.result.close(); done(a.result); }; }; })`);
+      if (n < KEPT.length) throw Error(n + " pages on disk");
+      const stored = await evaluate("JSON.stringify(window.__botNative.storage.local)");
+      if (stored.includes("two answer 5")) throw Error("Pages went through the settings store");
+      return n + " pages";
+    });
+    await step("with no connection every chat opens in its click, as the panel draws it", async () => {
+      await away();
+      for (const id of KEPT.slice(1)) {
+        const text = await open(id);
+        if (!text.includes(id + " answer 5") || !text.includes(id + " question 6") || KEPT.some((x) => x !== id && text.includes(x + " answer"))) throw Error(id + ": " + text.slice(0, 200));
+      }
+      await open("two");
+      const state = await evaluate(`({ saved: !!document.querySelector("#chat-stack .bot-saved-view, #chat-stack .bot-skeleton"), cards: ${box}.querySelectorAll(".tool-card").length,
+        turn: ${box}.querySelector(":scope > .msg-user:last-of-type, :scope > .msg-user").dataset.turnIndex, editable: !!${box}.querySelector(".bubble.editable"), turns: ${turns}, error: /Couldn't load/.test(document.body.innerText) })`);
+      if (state.saved || !state.cards || !state.turn || !state.editable || state.error) throw Error(JSON.stringify(state));
+      await screenshot("offline");
+      return JSON.stringify(state);
+    });
+    await step("the host says unchanged: the same rows stay, earlier turns load, one ask", async () => {
+      await evaluate(`window.first = ${box}.querySelector(":scope > .msg-user"); 0`);
+      await connect("two");
+      await earlier();
+      await waitFor(`${turns} === "1,2,3,4,5,6"`);
+      const asks = await evaluate(`window.__historyAsks.filter((m) => m.sessionId === "two" && !m.cursor)`);
+      if (!asks[0].ifRevision || asks.length !== 1) throw Error(JSON.stringify(asks));
+      if (!await evaluate("first.isConnected")) throw Error("The rows were drawn again");
+      return JSON.stringify(asks);
+    });
+    await step("turns from elsewhere come in below: the place, an open edit and its words stay", async () => {
+      await away();
+      await open("four");
+      writeFileSync(keptFile("four"), keptTurn("four", 7) + keptTurn("four", 8), { flag: "a" });
+      await evaluate(`(() => { const b = ${box}, rows = b.querySelectorAll(":scope > .msg-user"); window.first = rows[0]; rows[0].querySelector(".bubble").click();
+        const edit = b.querySelector(".msg-edit"); edit.value = "half an edit"; edit.focus({ preventScroll: true }); b.scrollTop = 0; b.dispatchEvent(new Event("scroll")); window.at = rows[0].getBoundingClientRect().top; })()`);
+      await connect("four");
+      await waitFor(`${box}.textContent.includes("four answer 8")`);
+      const state = await evaluate(`({ same: first.isConnected, edit: ${box}.querySelector(".msg-edit")?.value, focus: document.activeElement?.className, moved: Math.abs(first.getBoundingClientRect().top - at) })`);
+      if (!state.same || state.edit !== "half an edit" || state.focus !== "msg-edit" || state.moved > 6) throw Error(JSON.stringify(state));
+      await screenshot("grown");
+      await evaluate(`document.querySelector(".msg-edit").blur()`);
+      for (const k of [6, 7, 8]) if (await evaluate(seen(`four answer ${k}.`)) !== 1) throw Error("answer " + k + " not once");
+      return JSON.stringify(state);
+    });
+    await step("a turn kept half done goes on as one reply under its prompt", async () => {
+      await away();
+      const text = await open("three");
+      if (!text.includes("three question 6") || text.includes("three answer 6")) throw Error("Not the half turn");
+      writeFileSync(keptFile("three"), keptTurn("three", 6, { rest: true }) + keptTurn("three", 7), { flag: "a" });
+      await connect("three");
+      await waitFor(`${box}.textContent.includes("three answer 7")`);
+      const state = await evaluate(`(() => { const rows = [...${box}.querySelectorAll(":scope > .msg")]; const at = rows.findIndex((r) => r.textContent.includes("three question 6"));
+        return { prompts: ${seen("three question 6")}, answers: ${seen("three answer 6.")}, next: rows[at + 1]?.classList.contains("msg-assistant") && rows[at + 1].textContent.includes("three answer 6"),
+          cards: rows[at + 1]?.querySelectorAll(".tool-card").length, then: rows[at + 2]?.textContent.includes("three question 7"), bottom: ${box}.scrollHeight - ${box}.scrollTop - ${box}.clientHeight < 80 }; })()`);
+      if (state.prompts !== 1 || state.answers !== 1 || !state.next || state.cards !== 1 || !state.then || !state.bottom) throw Error(JSON.stringify(state));
+      return JSON.stringify(state);
+    });
+    await step("a chat cut back elsewhere loses the old turns, and an edit in it is not lost", async () => {
+      await away();
+      await open("five");
+      writeFileSync(keptFile("five"), [1, 2, 3, 4].map((k) => keptTurn("five", k)).join("") + keptTurn("five", 5).replaceAll("five answer 5", "five other answer"));
+      await evaluate(`(() => { ${box}.querySelector(":scope > .msg-user .bubble").click(); ${box}.querySelector(".msg-edit").value = "typed on the old page"; })()`);
+      await connect("five");
+      await waitFor(`${box}.textContent.includes("five other answer")`);
+      const state = await evaluate(`({ old: ${box}.textContent.includes("five answer 6") || ${box}.textContent.includes("five question 6"), input: document.getElementById("composer-input").value })`);
+      if (state.old || !state.input.includes("typed on the old page")) throw Error(JSON.stringify(state));
+      await evaluate(`(() => { const i = document.getElementById("composer-input"); i.value = ""; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    });
+    await step("a chat whose file is gone shows nothing of it", async () => {
+      await away();
+      if (!(await open("three")).includes("three answer 7")) throw Error("Not kept");
+      rmSync(keptFile("three"));
+      await connect("three");
+      await waitFor(`!${box}.textContent.includes("three answer")`);
+    });
+    await step("a chat picked before the panel is up shows its words too", async () => {
+      await cdp("Network.enable");
+      await cdp("Network.setBlockedURLs", { urls: ["*/startup.js"] });
+      await evaluate("window.oldPage = true");
+      await cdp("Page.reload");
+      const pick = `[...document.querySelectorAll("#first-list button")].find((b) => /^(Chat two$|two question 1)/.test(b.textContent))`;
+      await waitFor(`!window.oldPage && !!${pick}`);
+      await evaluate("window.__botPages.ready");
+      const text = await evaluate(`(() => { ${pick}.click(); return document.getElementById("first-messages").innerText; })()`);
+      await screenshot("first-view");
+      await cdp("Network.setBlockedURLs", { urls: [] });
+      await cdp("Page.reload");
+      if (!text.includes("two answer 6") || !text.includes("two question 6") || text.includes("echo")) throw Error(text.slice(0, 300));
+      await waitFor(opened, 20000);
+    });
+    await step("an older host sends the page again: nothing is drawn twice", async () => {
+      await evaluate(`sessionStorage.oldHost = "yes"`);
+      await away();
+      await open("six");
+      await evaluate(`window.first = ${box}.querySelector(":scope > .msg-user"); 0`);
+      await connect("six");
+      await earlier();
+      await waitFor(`${turns} === "1,2,3,4,5,6"`);
+      if (!await evaluate("first.isConnected") || await evaluate(seen("six answer 6.")) !== 1) throw Error("Drawn again");
+      await evaluate(`sessionStorage.removeItem("oldHost")`);
+    });
+    await step("an edit sent before the page is confirmed waits for it, then cuts the right turn", async () => {
+      await away();
+      await open("six");
+      await evaluate(`(() => { const rows = [...${box}.querySelectorAll(":scope > .msg-user")], row = rows.at(-1); row.querySelector(".bubble").click(); const e = row.querySelector(".msg-edit"); e.value = "six edited";
+        e.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); })()`);
+      await sleep(300);
+      if (await evaluate("!!window.__rewinds")) throw Error("Sent before the page was confirmed");
+      await connect("six");
+      await waitFor("window.__rewinds?.length === 1", 10000);
+      const sent = await evaluate("window.__rewinds[0]");
+      if (sent.turnIndex !== 6 || sent.text !== "six edited") throw Error(JSON.stringify(sent));
+      await waitFor(`${box}.textContent.includes("six edited") && !${box}.textContent.includes("six answer 6.")`, 15000);
+      return `turn ${sent.turnIndex}`;
+    });
+    await step("a chat removed goes from this device, and sign-out leaves nothing", async () => {
+      if (!DESK) await evaluate('document.getElementById("menu-btn").click()');
+      await evaluate(`__botDeleteChat(${row("five")}.dataset.chatId)`);
+      if (!DESK) await evaluate('document.getElementById("menu-btn").click()');
+      await waitFor(`!${kept}[4]`);
+      // An access token that ran out can be renewed: the chats still open. Another account's never do.
+      const scoped = await evaluate(`(() => { const local = window.__botNative.storage.local, st = local.studioCloud, auth = local.studioCloudAuth, target = { where: "cloud", harness: "claude", sessionId: "two" };
+        const read = () => !!window.__botPages.get(window.__botView.viewKey(target));
+        try { const ok = [read()]; local.studioCloudAuth = { ...auth, expiresAt: Date.now() - 1, refreshToken: "r" }; ok.push(read());
+          local.studioCloudAuth = { ...auth, expiresAt: Date.now() - 1, refreshToken: null }; ok.push(!read());
+          local.studioCloudAuth = auth; local.studioCloud = { ...st, user: { id: "other" } }; ok.push(!read()); return ok.join(); } finally { local.studioCloud = st; local.studioCloudAuth = auth; } })()`);
+      if (scoped !== "true,true,true,true") throw Error("Scope: " + scoped);
+      await away();
+      await open("two");
+      await evaluate('chrome.storage.local.remove("studioCloudAuth")');
+      await waitFor(`${kept}.every((p) => !p) && !document.getElementById("chat-stack").textContent.includes("two answer")`);
+      const left = await evaluate(`new Promise((done) => { const r = indexedDB.open("lizard-bot-pages"); r.onsuccess = () => { const a = r.result.transaction("pages").objectStore("pages").count(); a.onsuccess = () => { r.result.close(); done(a.result); }; }; })`);
+      if (left) throw Error(left + " pages left on disk");
     });
   },
   async pages() {

@@ -116,7 +116,9 @@
   const LAST_VIEW = "lizardBotLastView";
   function viewScope() {
     const st = local.studioCloud, auth = local.studioCloudAuth;
-    if (!auth?.accessToken || (auth.expiresAt && auth.expiresAt <= Date.now()) ||
+    // An access token lasts an hour. With a refresh token the account is still signed in, and its
+    // chats show while cloud.js renews it; a refused renewal signs out, which wipes them.
+    if (!auth?.accessToken || (auth.expiresAt && auth.expiresAt <= Date.now() && !auth.refreshToken) ||
         !st?.user?.id || !st.workspaceId || !st.projectId || st.mode !== "cloud") return null;
     return JSON.stringify([st.user.id, st.workspaceId, st.projectId]);
   }
@@ -160,6 +162,105 @@
   function savedFor(chat) {
     const key = viewKey(chat);
     return key && recentViews().find(saved => saved.key === key);
+  }
+  // The newest page of the chats at the top of the list, as the host sent it (its events, never
+  // HTML), so a chat opens with its real words before any answer (kept-pages.inc.js). A database
+  // of its own, in the Mac app too: its storage bridge writes one whole file per change. Pages
+  // stay in memory as text, so a click never waits for the disk.
+  const PAGES_MAX = 40, PAGES_BYTES = 10e6, PAGE_MAX_BYTES = 1e6;
+  window.__botPages = (() => {
+    const pages = new Map(); // viewKey -> { key, scope, sessionId, revision, time, used, checked, size, text }
+    let db = null, wipes = 0;
+    const others = "BroadcastChannel" in window ? new BroadcastChannel("lizard-bot-pages") : null;
+    const write = (fn) => { try { if (db) fn(db.transaction("pages", "readwrite").objectStore("pages")); } catch (_) {} };
+    // Kept while the conversation is near the top of the list, or was opened here lately.
+    const rank = (p) => Math.max(p.time || 0, p.used || 0);
+    function save(page) {
+      const gone = [];
+      let bytes = 0, count = 0;
+      for (const p of [...pages.values()].sort((a, b) => rank(b) - rank(a))) {
+        if (++count > PAGES_MAX || (bytes += p.size) > PAGES_BYTES) { pages.delete(p.key); gone.push(p.key); }
+      }
+      write((store) => {
+        for (const key of gone) store.delete(key);
+        if (page && pages.has(page.key)) { const { checked, ...row } = page; store.put(row); }
+      });
+    }
+    function drop(matches, tell = true) {
+      const gone = [...pages.values()].filter(matches).map((p) => p.key);
+      for (const key of gone) pages.delete(key);
+      if (gone.length) write((store) => { for (const key of gone) store.delete(key); });
+      if (gone.length && tell) others?.postMessage(gone);
+    }
+    // Signed out: everything, whatever this page has read so far. Another account or workspace: its pages.
+    function tidy() {
+      const scope = viewScope();
+      if (!local.studioCloudAuth?.accessToken) { wipes++; pages.clear(); write((store) => store.clear()); others?.postMessage("all"); }
+      else if (scope) drop((p) => p.scope !== scope);
+    }
+    if (others) others.onmessage = ({ data }) => {
+      if (data === "all") { wipes++; pages.clear(); }
+      else if (Array.isArray(data)) for (const key of data) pages.delete(key);
+    };
+    const ready = new Promise((resolve) => {
+      const r = indexedDB.open("lizard-bot-pages", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("pages", { keyPath: "key" });
+      r.onerror = r.onblocked = resolve;
+      r.onsuccess = () => {
+        db = r.result;
+        db.onversionchange = () => { db.close(); db = null; };
+        const was = wipes, all = db.transaction("pages").objectStore("pages").getAll();
+        all.onerror = resolve;
+        all.onsuccess = () => {
+          if (was === wipes) for (const p of all.result) if (typeof p.text === "string" && !pages.has(p.key)) pages.set(p.key, p);
+          tidy();
+          resolve();
+        };
+      };
+    }).catch(() => {});
+    return {
+      ready, drop, tidy,
+      info: (key) => pages.get(key),
+      get(key) {
+        const p = key && pages.get(key);
+        if (!p) return null;
+        try { return JSON.parse(p.text); } catch (_) { drop((x) => x === p); return null; }
+      },
+      // time: when the list said the conversation last moved, as the page was asked for.
+      put(key, scope, sessionId, msg, time) {
+        // The answer can land after a sign-out or another account's sign-in.
+        if (!key || !scope || scope !== viewScope()) return;
+        const { events, nextCursor, totalTurns, continues, revision } = msg;
+        const text = JSON.stringify({ events, nextCursor, totalTurns, continues, revision });
+        const size = new Blob([text]).size, old = pages.get(key);
+        if (size > PAGE_MAX_BYTES || !events.length) { drop((p) => p.key === key); return; }
+        const page = { key, scope, sessionId, revision, time: time || 0, used: old?.used || 0, checked: Date.now(), size, text };
+        pages.set(key, page);
+        save(page);
+      },
+      // The host said the page is still the newest, or the user opened it.
+      touch(key, { time, used }) {
+        const p = pages.get(key);
+        if (!p) return;
+        if (time !== undefined) { p.checked = Date.now(); if (!(time > p.time)) return; p.time = time; }
+        if (used) p.used = Date.now();
+        save(p);
+      },
+    };
+  })();
+  // A kept page as plain messages, for the first view: the panel's renderer is not there yet.
+  function pageView(key) {
+    const items = [];
+    for (const { type, message } of (window.__botPages.get(key)?.events || []).slice().reverse()) {
+      if (items.length >= 10) break;
+      const content = message?.content, user = type === "user";
+      if (!content || (!user && type !== "assistant")) continue;
+      let text = typeof content === "string" ? content : content.filter((b) => b?.type === "text").map((b) => b.text).join("\n\n");
+      if (user) text = text.replace(/<([a-z][a-z-]*)>[\s\S]*?<\/\1>\n*/g, "").replace(/\u200b{3}[\s\S]*?\u200c{3}\n*/g, "");
+      text = text.replace(/^#{1,6} /gm, "").replace(/\*\*|```\w*\n?|`/g, "").trim().slice(-8000);
+      if (text) items.unshift({ user, text });
+    }
+    return items.length ? { items, offset: null } : null;
   }
   function paintSkeleton(parent) {
     const pane = document.createElement("div");
@@ -278,13 +379,19 @@
       input.value = edits.get(row.chat || row) ?? row.chat?.draft ?? "";
       messages.replaceChildren();
       const chat = row.chat || row.item;
-      const saved = savedFor(chat);
-      if (saved) {
-        paintView(messages, saved);
-        performance.mark("bot-saved-view");
-      } else if (viewKey(chat)) paintSkeleton(messages);
+      paintMessages();
       if (!desk) drawer(false);
     }
+    function paintMessages() {
+      const chat = selected?.chat || selected?.item;
+      const saved = savedFor(chat) || pageView(viewKey(chat));
+      if (saved) {
+        messages.replaceChildren();
+        paintView(messages, saved);
+        performance.mark("bot-saved-view");
+      } else if (viewKey(chat) && !messages.firstChild) paintSkeleton(messages);
+    }
+    window.__botPages.ready.then(() => { if (window.__botView.take && messages.querySelector(".bot-skeleton")) paintMessages(); });
     const active = rows.find((r) => r.chat?.id && r.chat.id === prefs?.activeId) || rows.find((r) => r.open);
     // Same initial page as chat.js, including all open tabs.
     for (const row of rows.slice(0, tabs.length + 40)) {
@@ -705,7 +812,7 @@
     // both lists. Only pick() can use them, for projects it still finds.
     const previous = local.botVerifiedHome, pending = new Map(), volumes = [];
     const volumePath = /^\/api\/projects\/[a-zA-Z0-9_-]+\/volumes$/;
-    if (key && viewScope() && previous?.key === key && previous.at > Date.now() - 86400000 && Array.isArray(previous.volumes)) {
+    if (key && viewScope() && !(local.studioCloudAuth.expiresAt <= Date.now()) && previous?.key === key && previous.at > Date.now() - 86400000 && Array.isArray(previous.volumes)) {
       for (const path of previous.volumes.slice(0, 6)) {
         if (typeof path !== "string" || !volumePath.test(path) || pending.has(path)) continue;
         const read = api("GET", path);
@@ -736,6 +843,7 @@
   })().catch((e) => { delete window.__botInitialSandbox; console.warn("[Lizard Bot] workspace check", e); });
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
+    if (changes.studioCloud || changes.studioCloudAuth) window.__botPages.tidy();
     if (!startup.hidden && firstScope && (changes.studioCloud || changes.studioCloudAuth) && viewScope() !== firstScope) clearFirstView();
     if (changes.studioCloudAuth && !changes.studioCloudAuth.newValue?.accessToken) {
       chrome.storage.session.remove("botHome").catch(() => {});

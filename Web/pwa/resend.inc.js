@@ -48,7 +48,7 @@
   function botResendLost(chat) {
     const p = botLost.get(chat.id);
     if (!p || chat.backgroundDeferred || backgroundRestoring) return;
-    if (resumableSessionId(chat) && !chat.historyLoaded) return;
+    if (resumableSessionId(chat) && (!chat.historyLoaded || chat.botKept)) return;
     botLost.delete(chat.id);
     const entry = { text: p.text, contexts: p.contexts || [], attachments: p.attachments || [], silent: !!p.silent };
     if (chat.turnRunning || chat.sessionFailure || chat.rewindPending || chat.permCards.size) {

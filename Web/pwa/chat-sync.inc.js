@@ -6,7 +6,8 @@
   // session drops what it shows and reads the transcript again, now if on screen, else when shown.
   // tab: the chat that moved it (the host sends that chat's events to every app, so a tab with its
   // id already shows them). A busy tab is left alone.
-  function botFinishRefresh(chat, fragment, msg, request) {
+  function botFinishRefresh(chat, fragment, msg, request, page) {
+    botNotePage(chat, fragment, msg, request, page);
     if (request.initial) chat.botRevision = msg.revision || null;
     if (!chat.botPrevious) return;
     // A live notification can beat the transcript write. On older hosts,
@@ -108,14 +109,11 @@
     const sid = target.sessionId;
     if (botWarm.has(sid)) return;
     if (botWarm.size >= 2) botWarm.delete(botWarm.keys().next().value);
-    const page = { key, data: globalThis.__botRead({
-      type: "loadTranscript", id: target.id, agent: target.harness || "claude", sessionId: sid,
-      cwd: target.cwd, paged: true, recent: true, pageBytes: BOT_FIRST_PAGE_BYTES,
-    }, null, 1800) };
+    const page = { key, data: botReadPage(target, 1800) };
     botWarm.set(sid, page);
     setTimeout(() => { if (botWarm.get(sid) === page) botWarm.delete(sid); }, 5000);
   }
-  globalThis.__botWarmActive = () => botWarmPage(chats.get(activeId));
+  globalThis.__botWarmActive = () => { botWarmPage(chats.get(activeId)); botFillSoon(1500); };
   // History comes newest first in pages the host cuts by size (host/src/transcript.rs
   // pageBytes): the first about a screen, so the latest messages show at once however long the
   // chat, and a page that leaves the screen short is followed by the one before at once
@@ -139,7 +137,7 @@
     if (body) delete body.dataset.footered;
   }
   function botFillScreen(chat) {
-    if (!chat || chat.id !== activeId || chat.historyRequest || !chat.historyLoaded || !chat.historyCursor) return;
+    if (!chat || chat.id !== activeId || chat.historyRequest || !chat.historyLoaded || !chat.historyCursor || chat.botKept) return;
     const box = chat.messagesEl;
     if (box.clientHeight && box.scrollTop < 160) requestHistoryPage(chat);
   }
@@ -147,6 +145,10 @@
   function botRequestHistory(chat, request, frame) {
     if (frame.recent) frame.pageBytes = BOT_FIRST_PAGE_BYTES;
     else if (frame.cursor) frame.pageBytes = BOT_PAGE_BYTES;
+    if (request.initial) {
+      request.listTime = botListTime(chat.sessionId);
+      if (chat.botKept?.msg.revision) frame.ifRevision = chat.botKept.msg.revision;
+    }
     if (request.initial && chat.botCheckWrite && !chat.botWriteAttempt && chat.botRevision) {
       request.afterRevision = frame.afterRevision = chat.botRevision;
     }
@@ -156,7 +158,8 @@
     if (!frame.recent || !canUse()) { botWarm.delete(sid); return post(frame); }
     page.data.then(msg => {
       if (chat.historyRequest !== request || chats.get(chat.id) !== chat || chat.sessionId !== sid) return;
-      const ok = canUse() && msg?.sessionId === sid && msg.type === "transcript" && msg.events?.length;
+      const ok = canUse() && msg?.sessionId === sid && msg.type === "transcript" &&
+        (msg.unchanged ? msg.revision === chat.botKept?.msg.revision : msg.events?.length);
       if (botWarm.get(sid) === page) botWarm.delete(sid);
       if (ok) receiveHistoryPage(chat, { ...msg, id: chat.id, requestId: request.id });
       else if (!post(frame)) historyFailed(chat, request);
@@ -225,6 +228,21 @@
       extra.remove();
     }
   }
+  // Every save of the chats comes back here twice as fresh copies (applySharedPrefs), a few times
+  // for each click on a chat. Nothing new in them: nothing to draw. Something new: the entries
+  // that did not change stay the same objects, so their rows stay too.
+  function botSamePrefs(prefs) {
+    const { activeId: _, ...now } = chatPrefsSnapshot();
+    const { fields, tabs, history: past, tabsOrder, historyOrder } = StudioPrefsSync.diff(prefs, now);
+    return !tabs.length && !past.length && !tabsOrder && !historyOrder && !Object.keys(fields).length;
+  }
+  function botSameItems(items) {
+    const old = new Map(history.map((h) => [h.id, h]));
+    return items.map((item) => {
+      const was = old.get(item.id);
+      return was && JSON.stringify(was) === JSON.stringify(item) ? was : item;
+    });
+  }
   function botOpenFor(sid) {
     if (!sid) return null;
     for (const c of chats.values()) if (c.sessionId === sid) return c;
@@ -245,9 +263,11 @@
   }
   function botSwap(chat, tab, spec) {
     if (composerChatId === chat.id && els.input) chat.draft = els.input.value;
+    const place = botPlaceOf(chat);
     const fresh = createChat({ id: tab, title: chat.title, titleEdited: chat.titleEdited, where: chat.where, cwd: chat.cwd,
       harness: chat.harness, model: spec?.model || chat.model, effort: spec?.effort || chat.effort, mode: spec?.permissionMode || chat.mode, sessionId: chat.sessionId,
       lastActivityAt: chat.lastActivityAt, bookmarkColor: chat.bookmarkColor, draft: chat.draft }, { activate: activeId === chat.id });
+    botPutPlace(fresh, place);
     order = order.filter((x) => x !== fresh.id);
     order.splice(Math.max(0, order.indexOf(chat.id)), 0, fresh.id);
     botDropTab(chat);
@@ -270,7 +290,14 @@
     for (const chat of chats.values()) {
       const to = chat.sessionId && follow(chat.sessionId);
       // Running too: the host says it runs the new one (else its id went to the history as a second chat).
-      if (to && to !== chat.sessionId) { chat.sessionId = to; changed = true; }
+      if (to && to !== chat.sessionId) {
+        // What waits for the old conversation's file would never get an answer that fits.
+        const waits = !!chat.botKept || !!chat.historyRequest;
+        if (waits) botUnpaint(chat);
+        chat.sessionId = to;
+        changed = true;
+        if (waits) maybeReplay(chat);
+      }
     }
     for (const h of history) {
       const to = h.sessionId && follow(h.sessionId);
@@ -290,7 +317,13 @@
       if (book.removed.has(sid)) { botDropTab(chat); changed = true; continue; }
       const tab = book.chats.get(sid)?.tab;
       if (!tab || tab === chat.id) continue;
-      if (chats.has(tab)) { if (activeId === chat.id) setActive(tab); botDropTab(chat); }
+      // Its page is being edited: it changes place once that is done (the next change to the list).
+      if (chat.botEdit || chat.botKept && chat.messagesEl.querySelector(".msg-edit")) continue;
+      if (chats.has(tab)) {
+        const place = botPlaceOf(chat);
+        if (activeId === chat.id) { setActive(tab); botPutPlace(chats.get(tab), place); }
+        botDropTab(chat);
+      }
       else botSwap(chat, tab, book.chats.get(sid)?.spec);
       changed = true;
     }

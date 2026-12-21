@@ -563,8 +563,9 @@
 
   // Claude Code calls its default model "Default (recommended)": the button and menu say Default.
   function plainModel() {
-    for (const root of document.querySelectorAll("#model-btn, #model-menu")) {
-      if (!/\(recommended\)/i.test(root.textContent)) continue;
+    // By id: this runs on every change of the page, and a selector list walks all of it.
+    for (const root of [document.getElementById("model-btn"), document.getElementById("model-menu")]) {
+      if (!root || !/\(recommended\)/i.test(root.textContent)) continue;
       const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       for (let t = walk.nextNode(); t; t = walk.nextNode()) if (/\s*\(recommended\)/i.test(t.nodeValue)) t.nodeValue = t.nodeValue.replace(/\s*\(recommended\)/gi, "");
     }

@@ -256,7 +256,9 @@
     quietly("chat list", () => globalThis.__botRenderChats?.());
     saveTimes();
   }
+  // Called for every change of the times: a chat that moved has a newer page to keep, too.
   function saveTimes() {
+    globalThis.__botFillPages?.();
     clearTimeout(timesSave);
     timesSave = setTimeout(() => {
       const newest = [...chatTimes].sort((a, b) => b[1] - a[1]).slice(0, 1000);
@@ -308,7 +310,9 @@
     if (target?.sessionId && target.titleEdited && target.title) sendHost({ type: "chatRename", sessionId: target.sessionId, title: target.title });
   };
   globalThis.__botForget = (item) => {
-    if (item?.sessionId) sendHost({ type: "chatRemove", sessionId: item.sessionId });
+    if (!item?.sessionId) return;
+    globalThis.__botPages?.drop((page) => page.sessionId === item.sessionId);
+    sendHost({ type: "chatRemove", sessionId: item.sessionId });
   };
   function takeChatList(msg) {
     if (!msg.delta) for (const e of book.chats.values()) delete e.tab;

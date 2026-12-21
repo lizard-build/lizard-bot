@@ -6,7 +6,7 @@
 // bandwidth cap and TCP's slow start (Sofia to us-east-1 by default). The page runs unpatched at its
 // real address; only the names resolve here.
 //
-//   node Web/test/perf.mjs [open|switch|restart|stream|start|wire|all] [--mode mac|web] [--runs 3] [--json file]
+//   node Web/test/perf.mjs [open|switch|clicks|restart|stream|start|wire|all] [--mode mac|web] [--runs 3] [--json file]
 //     --host <bin>     lizard-bot-host (default host/target/release, else debug)
 //     --site <dir>     a built site (default: build.sh makes one)
 //     --rtt 180        ms, --mbit 30, --api-ms 60 (the API's own work per call)
@@ -302,6 +302,32 @@ for (const mode of MODES) {
     res.switch = { content: median(first.map((r) => r.content)), live: median(first.map((r) => r.live)), worstLive: worst(first.map((r) => r.live)), again: median(again.map((r) => r.live)), againWorst: worst(again.map((r) => r.live)),
       bigMB: Math.round(sizeOf(bigs[0]) / 1e6), bigLive: big.live, behindBig: behind.live, heapMB: mem, nodes: await p.eval("document.querySelectorAll('*').length") };
     await p.shot("switch"); say(`${mode} switch chats`, res.switch); if (p.log.length) console.log("  page log:", [...new Set(p.log)].slice(0, 5).join(" | ").slice(0, 600));
+    await p.close();
+  }
+  // Chats clicked at once, with no hover before: first while the app has no connection yet, right
+  // after a new start (one chat each time, in "early"; "offline": how many were clicked before the
+  // socket opened), then the first 30 rows one after another. The app ran for a while before.
+  if (["switch", "clicks", "all"].includes(what)) {
+    await stopHost(); await startHost();
+    const profile = join(T, "profile" + ++n);
+    let p = await new Page(profile, mode).open(); await p.until(LIVE); await p.until("window.__perf.t.fullList");
+    // As long as the first quiet fill takes, whatever the version does with the time.
+    await sleep(20000);
+    const early = [], rows = [];
+    let offline = 0;
+    for (const i of [5, 9, 14, 20, 26]) {
+      const store = await p.close();
+      p = await new Page(profile, mode).open(store);
+      await p.until("window.__perf?.t.panel && !!window.__perf.row(" + JSON.stringify("Chat " + name(i)) + ")");
+      if (await p.eval("!window.__botConnected?.()")) offline++;
+      early.push(await p.openChat(i, 0)); await sleep(1500);
+    }
+    await sleep(3000);
+    for (let i = 0; i < 30; i++) { if (i === 26) continue; rows.push(await p.openChat(i, 0)); await sleep(300); }
+    const c = (a) => a.map((r) => r.content);
+    res.clicks = { early: median(c(early)), earlyWorst: worst(c(early)), offline, rows: median(c(rows)), rowsWorst: worst(c(rows)), heapMB: await p.eval("Math.round((performance.memory?.usedJSHeapSize || 0) / 1048576)") };
+    await p.shot("clicks"); say(`${mode} clicks at once`, res.clicks); if (p.log.length) console.log("  page log:", [...new Set(p.log)].slice(0, 5).join(" | ").slice(0, 600));
+    if (process.env.PERF_DEBUG) console.log(JSON.stringify({ early, rows }));
     await p.close();
   }
   // The host goes away and comes back (a release, a wake): until the page talks to it again.

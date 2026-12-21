@@ -756,15 +756,13 @@
       const first = [{ type: "runtimeAttach", windowId: 1, activeId: picked?.chat?.id || prefs?.activeId }, { type: "cloudHello" },
         { type: "cloudConfig", idleMinutes: Number.isFinite(st.idleMinutes) ? st.idleMinutes : 30 }];
       socket.botSent = new Set(first.map((msg) => msg.type));
-      const greet = () => { if (socket.readyState === 1) for (const msg of first) socket.send(JSON.stringify(msg)); };
+      for (const msg of first) socket.send(JSON.stringify(msg));
+      // The same read as chat-sync.inc.js botWarmPage, which hands it to the panel.
       const key = viewKey(chat);
-      if (!key || chat.bashHistory?.length || savedFor(chat)?.offset != null) return greet();
-      // The same read as chat-sync.inc.js botWarmPage, which hands it to the panel. The host answers
-      // the attach with its whole chat list: a moment's lead puts the messages before that.
+      if (!key || chat.bashHistory?.length || savedFor(chat)?.offset != null) return;
       window.__botEarlyPage = { sid: chat.sessionId, key, data: window.__botRead({ type: "loadTranscript", id: chat.id, agent: chat.harness || "claude",
         sessionId: chat.sessionId, cwd: chat.cwd, paged: true, recent: true, pageBytes: 48000 }, null, 10000) };
       window.__botTakeEarly?.();
-      setTimeout(greet, 25);
     });
     setTimeout(closeEarly, 30000); // the panel never came
   }
@@ -832,8 +830,9 @@
   for (const src of ["/pwa/setup-script.js", "/bot/sandbox.js", "/bot/shim.js"]) await window.__botRun(src);
 
   // Start rendering local tabs now. The saved sandbox is connected beside this
-  // check, and dropped when it disagrees (connect.inc.js botCheck). Share a short-lived confirmation across tabs, never
-  // across accounts, projects or sandbox replacements.
+  // check, and dropped when it disagrees (connect.inc.js botCheck). Share a
+  // short-lived confirmation across tabs, never across accounts, projects or
+  // sandbox replacements.
   const binding = () => {
     const { user, workspaceId, projectId, sandboxId } = local.studioCloud || {};
     return user?.id && workspaceId && projectId && sandboxId && local.studioCloudAuth?.accessToken

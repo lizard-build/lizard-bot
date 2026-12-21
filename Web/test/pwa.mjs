@@ -20,6 +20,7 @@
 //   site    a deployed site (--origin https://…): the service worker keeps the build, no CSP errors
 //   pages   a chat whose last turn is long opens on its newest steps, fills the screen from the
 //           pages before, and reads as one reply
+//   connect  a dead line, a restart, a sleeping or moved sandbox, prompts without a connection
 //   drop    the connection to the host drops: in the middle of a turn, with a prompt lost on the
 //           way, and with a prompt the host got before its ack came back
 //   dots      a chat's dot is the same on the phone and the Mac: running, asking, unread, read,
@@ -29,6 +30,7 @@
 //             answered, and a Mac tool from the phone's chat runs on the Mac
 import { spawn, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
+import net from "node:net";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync, statSync } from "node:fs";
 import { join, extname, resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
@@ -187,6 +189,27 @@ host.stdout.on("data", (d) => { hostLog += d; });
 host.stderr.on("data", (d) => { hostLog += d; });
 for (let i = 0; i < 50; i++) { try { if ((await fetch(`http://127.0.0.1:${HOST_PORT}/health`)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 100)); }
 
+// The way to the host: "open", "hold" (a handshake nobody answers yet) or "refuse". gate.dead():
+// the connections there are go quiet and stay open, as after a laptop slept.
+const GATE_PORT = 18793;
+const gate = { mode: ["sync"].includes(scenario) ? "hold" : "open", tries: 0, pipes: new Set(), held: [],
+  set(mode) { gate.mode = mode; if (mode === "open") for (const go of gate.held.splice(0)) go(); },
+  drop() { for (const p of gate.pipes) p.end(); },
+  dead() { for (const p of gate.pipes) p.dead(); } };
+net.createServer((c) => {
+  gate.tries++;
+  c.on("error", () => {});
+  if (gate.mode === "refuse") { c.destroy(); return; }
+  const go = () => {
+    const up = net.connect(HOST_PORT, "127.0.0.1");
+    const pipe = { end() { c.destroy(); up.destroy(); gate.pipes.delete(pipe); }, dead() { c.unpipe(up); up.unpipe(c); up.destroy(); c.resume(); gate.pipes.delete(pipe); } };
+    gate.pipes.add(pipe);
+    up.on("error", () => pipe.end()); up.on("close", () => { if (gate.pipes.has(pipe)) pipe.end(); }); c.on("close", () => { up.destroy(); gate.pipes.delete(pipe); });
+    c.pipe(up); up.pipe(c);
+  };
+  if (gate.mode === "hold") gate.held.push(go); else go();
+}).listen(GATE_PORT, "127.0.0.1");
+
 // ---- Lizard's API, and the signed-in start ----------------------------------------------------
 const { seed } = await import("./mock.mjs");
 const signedIn = !["signin", "site", "newaccount"].includes(scenario);
@@ -205,7 +228,6 @@ const pageScript = `
 (() => {
   ${signedIn ? `window.__botTestSeed = ${JSON.stringify(seed(KEY))};` : ""}
   if (${scenario === "sync"}) {
-    sessionStorage.holdHome = "yes";
     window.__botTestSeed.rkChatV2 = { activeId: "alpha", history: [], tabs: ["alpha", "beta"].map(id => ({
       id, sessionId: id, where: "cloud", harness: "claude", title: "Chat " + id, cwd: ${JSON.stringify(join(work, "demo-app"))},
     })) };
@@ -264,14 +286,16 @@ const pageScript = `
     if (sessionStorage.twoHomes) {
       if (p === "/api/workspaces") return json(["w1", "w2"].map(id => ({ id, name: "Lizard Bot", role: "owner" })));
       if (p === "/api/projects") return json([1, 2].map(i => ({ id: "p" + i, name: "Lizard Bot", workspaceId: "w" + i })));
-      if (p.endsWith("/volumes")) return json([{ name: "bot-data", lastUsedBytes: p.includes("/p1/") ? 4000 : 1 }]);
+      if (p.endsWith("/volumes")) return json([{ name: "bot-data", lastUsedBytes: p.includes(sessionStorage.twoHomes === "moved" ? "/p2/" : "/p1/") ? 4000 : 1 }]);
     }
     if (p === "/api/workspaces" && ${scenario === "newaccount"}) return json([]);
     if (p === "/api/workspaces") return json([{ id: "w1", name: "Lizard Bot", slug: "lizard-bot-w1" }, { id: "w2", name: "Other" }]);
     if (p === "/api/projects") return json([{ id: "p1", name: "Lizard Bot", slug: "lizard-bot-p1", workspaceId: "w1" }]);
     if (p === "/api/projects/p1/sandboxes") return json([{ id: "old-box", status: "paused", size: "small", createdAt: "2026-12-01" },
       { id: "test-box", status: "running", size: "big", createdAt: "2026-12-09" }]);
-    if (p === "/api/sandboxes/test-box") return json({ id: "test-box", status: "running", exposedPorts: [{ port: 8790 }], accessToken: "t" });
+    if (p === "/api/sandboxes/test-box") return json({ id: "test-box", status: "running", exposedPorts: [{ port: 8790 }], accessToken: "t", ...JSON.parse(sessionStorage.box || "{}") });
+    if (p === "/api/sandboxes/test-box/resume") { delete sessionStorage.box; return json({}); }
+    if (p === "/api/sandboxes/test-box/exec" && sessionStorage.holdSetup && opts?.body?.includes("lizard-bot-host")) await new Promise(r => { window.releaseSetup = r; });
     if (p === "/api/sandboxes/test-box/expose/8790") return json({ hostname: "test-box-8790.local", accessToken: "t" });
     if (p === "/api/sandboxes/test-box/exec") {
       // search.js: the find script, then the viewer's; anything else is the host's setup.
@@ -330,7 +354,7 @@ const pageScript = `
   window.WebSocket = class extends RealWS {
     constructor(url, protocols) {
       const u = new URL(url);
-      if (u.hostname === "test-box-8790.local") url = "ws://127.0.0.1:${HOST_PORT}" + u.pathname + u.search;
+      if (u.hostname === "test-box-8790.local") url = "ws://127.0.0.1:${GATE_PORT}" + u.pathname + u.search;
       super(url, protocols);
       (window.__bridges ??= []).push(this);
     }
@@ -345,6 +369,7 @@ const pageScript = `
         return;
       }
       if (m.type === "cloudRange") window.ranges.push(m);
+      (window.__sentTypes ??= []).push(m.type);
       if (m.type === "runtimeAttach") window.attachedChat = m.activeId;
       if (m.type === "loadTranscript") (window.__historyAsks ??= []).push({ cursor: m.cursor ?? null, pageBytes: m.pageBytes, sessionId: m.sessionId, ifRevision: m.ifRevision, bg: String(m.requestId).startsWith("bot-read-") });
       if (m.type === "rewind") (window.__rewinds ??= []).push(m);
@@ -620,11 +645,11 @@ const scenarios = {
       if (!DESK) await sleep(450);
     };
     await step("only message outlines until the first history arrives", async () => {
-      await waitFor(`${opened} && !!window.releaseHome && !!${skeleton}?.offsetHeight`);
+      await waitFor(`${opened} && !!${skeleton}?.offsetHeight`);
       await sleep(1050);
       if (await evaluate(`!!document.querySelector(".phone-status, .bot-saved-view") || /Connecting|Syncing|Loading messages/.test(document.body.innerText)`)) throw Error("Visible loading text");
       await screenshot("skeleton");
-      await evaluate("releaseHome()");
+      gate.set("open");
       await waitFor(`!${skeleton} && ${box}?.textContent.includes("alpha message 12")`);
       // The opening page is about a screen (3 turns at most here); the rest comes after it.
       const first = await evaluate('window.readHistory.find(m => m.sessionId === "alpha")');
@@ -663,8 +688,9 @@ const scenarios = {
     });
     await step("switch between previews before connecting, then sign out", async () => {
       await evaluate('window.wasOpen = true; window.__botPages.drop(() => true); Promise.all([chrome.storage.session.remove("botHome"), chrome.storage.local.remove("botVerifiedHome")])');
+      gate.set("hold");
       await cdp("Page.reload");
-      await waitFor(`!window.wasOpen && !!window.releaseHome && ${opened} && ${preview}?.innerText.includes("beta message")`);
+      await waitFor(`!window.wasOpen && ${opened} && ${preview}?.innerText.includes("beta message")`);
       await choose("alpha");
       await waitFor(`${preview}?.innerText.includes("alpha message")`);
       if (await evaluate(`!!${skeleton} || ${preview}.innerText.includes("beta message") || document.querySelectorAll(".bot-saved-view").length !== 1`)) throw Error("Wrong cached chat");
@@ -753,7 +779,8 @@ const scenarios = {
     await step("save only safe message text and send the foreground id", async () => {
       await waitFor(opened, 20000);
       await waitFor(`${cached}?.items.some(m => m.text.includes("Old chat from the Mac"))`, 15000);
-      if (await evaluate("window.attachedChat") !== "saved") throw Error("Active chat not sent to host");
+      // The first connection opens before the panel: it names the chat that was in front then.
+      if (await evaluate("window.attachedChat") !== (staged ? "other" : "saved")) throw Error("Active chat not sent to host");
       const saved = await evaluate(cached);
       if (/test-token|test-key-|accessToken|bridgeKey/.test(JSON.stringify(saved))) throw Error("Saved credentials");
       // The message as the panel drew it, so the preview shows it formatted.
@@ -774,6 +801,7 @@ const scenarios = {
         // Without the kept page ("kept" covers it), which would take the preview's place at once.
         window.__botPages.drop(() => true);
       })()`);
+      gate.set("hold");
       await cdp("Page.reload");
       await waitFor(`!!window.releaseHome && ${opened} && ${pane}?.innerText.includes("stale answer")`, 10000);
       if (!await evaluate('performance.getEntriesByName("bot-saved-view")[0]?.startTime < window.RKPanelStartup.snapshot().timings.ready')) throw Error("Missed early preview");
@@ -797,9 +825,12 @@ const scenarios = {
       await evaluate('document.getElementById("send-btn").click()');
       if (!await evaluate('document.getElementById("composer-input").value.includes("edit")')) throw Error("Sent before upload");
       await screenshot("saved-view");
-      await evaluate("sessionStorage.removeItem('holdHome'); releaseHome()");
+      // The connection does not wait for the workspace check (connect.inc.js); a wrong one is dropped.
+      gate.set("open");
       await waitFor(`!${pane} && document.querySelector(".chat-messages:not(.hidden)")?.innerText.includes("Old chat from the Mac")`, 20000);
       await waitFor('!document.querySelector(".bot-pending-file") && document.getElementById("context-chips").innerText.includes("test.pdf")');
+      if (await evaluate('window.__lizardCalls.some(p => !p.startsWith("GET "))')) throw Error("Wrote to Lizard before the workspace check");
+      await evaluate("sessionStorage.removeItem('holdHome'); releaseHome()");
       const draft = await evaluate('document.getElementById("composer-input").value');
       if (!draft.includes("draft") || !draft.includes("edit")) throw Error("Lost draft after restore");
       await waitFor(`${cached} && !JSON.stringify(${cached}).includes("stale answer")`);
@@ -846,14 +877,14 @@ const scenarios = {
       })()`);
       await cdp("Page.reload");
       await waitFor('!!window.releaseHome && window.__lizardCalls.filter(p => p.endsWith("/volumes")).length === 2');
-      if (await evaluate('!!window.attachedChat || window.__botConnected()')) throw Error("Connected before choosing workspace");
       await evaluate("sessionStorage.removeItem('holdHome'); releaseHome()");
       await waitFor(`window.attachedChat && ${local}.botVerifiedHome?.at > Date.now() - 10000`, 15000);
       if (await evaluate('window.__lizardCalls.filter(p => p.endsWith("/volumes")).length !== 2')) throw Error("Read volumes twice");
       await evaluate("sessionStorage.removeItem('twoHomes')");
     });
     await step("a warm reload reuses the binding, sign-out clears the saved text", async () => {
-      await evaluate('window.oldPage = true; chrome.storage.session.remove("botHome")');
+      // The last write waits for the ones before it: the binding is on disk when the page goes.
+      await evaluate('window.oldPage = true; chrome.storage.session.remove("botHome"); chrome.storage.local.set({ lizardBotSetupAt: Date.now() })');
       await cdp("Page.reload");
       await waitFor(`!window.oldPage && window.attachedChat && ${cached}`, 15000);
       if (await evaluate('window.__lizardCalls.includes("GET /api/workspaces")')) throw Error("Checked a fresh binding twice");
@@ -1824,6 +1855,156 @@ const scenarios = {
       if (state.steps !== "1".repeat(30) || state.prompts !== 1 || state.cards !== 30 || state.joined < 1 || state.stray || /^[1-9].*,/.test(state.footers) || (state.gap !== null && state.gap > 9))
         throw new Error(JSON.stringify(state));
       return JSON.stringify(state);
+    });
+  },
+  async connect() {
+    const chat = `document.querySelector(".chat-messages:not(.hidden)")`;
+    const said = (text) => evaluate(`({ bubbles: [...document.querySelectorAll(".chat-messages .msg-user")].filter((m) => m.textContent.includes(${JSON.stringify(text)})).length,
+      replies: [...document.querySelectorAll(".chat-messages .msg-assistant")].filter((m) => m.textContent.includes("You said: " + ${JSON.stringify(text)})).length })`);
+    const written = (text) => readdirSync(join(home, ".claude/projects"), { recursive: true }).filter((f) => String(f).endsWith(".jsonl"))
+      .flatMap((f) => readFileSync(join(home, ".claude/projects", String(f)), "utf8").split("\n")).filter((l) => l.includes('"type":"user"') && l.includes(text)).length;
+    const send = async (text) => { await evaluate(`document.querySelector("textarea").focus()`); await type(text); await key("Enter"); };
+    const idle = () => waitFor(`!document.getElementById("send-btn").classList.contains("busy")`, 15000);
+    const once = async (text) => {
+      await waitFor(`document.querySelector("#chat-stack").textContent.includes("You said: " + ${JSON.stringify(text)})`, 20000);
+      await sleep(1500);
+      const s = { ...await said(text), written: written(text) };
+      if (s.bubbles !== 1 || s.replies !== 1 || s.written !== 1) throw Error(text + ": " + JSON.stringify(s));
+    };
+    // What a person would see of a blip: any screen over the chat, an outline, or its messages gone.
+    const watch = `window.__seen = new Set(); (() => { const look = () => {
+      if (document.querySelector(".bot-skeleton")) __seen.add("skeleton");
+      if ([...document.querySelectorAll(".cloud-gate, #chat-onboarding, .session-failure")].some((g) => g.offsetParent)) __seen.add("screen");
+      if (!${chat}?.querySelector(".msg")) __seen.add("empty");
+      if (!window.__stopLook) requestAnimationFrame(look); }; window.__stopLook = false; look(); })()`;
+    const seen = () => evaluate(`window.__stopLook = true; [...__seen].join()`);
+    const bridges = () => evaluate("window.__bridges.length");
+    await step("the first frames go out together, once each", async () => {
+      await waitFor(`${opened} && window.__botConnected()`, 20000);
+      await sleep(1500);
+      const sent = await evaluate("window.__sentTypes.slice(0, 30)");
+      for (const t of ["runtimeAttach", "cloudHello", "cloudConfig"]) if (sent.filter((x) => x === t).length !== 1) throw Error(sent.join());
+      if (await bridges() !== 1) throw Error("more than one connection");
+      return sent.join();
+    });
+    await step("a short drop leaves an idle chat untouched", async () => {
+      for (let i = 1; i <= 3; i++) { await send("words " + i + " " + "lorem ipsum ".repeat(150)); await once("words " + i); await idle(); }
+      // Read it once from the host, so its revision is known; then read further up.
+      await evaluate(`__botReloadChat(JSON.parse(JSON.stringify(window.__botNative.storage.local.rkChatV2.tabs.find((t) => t.id === window.__botNative.storage.local.rkChatV2.activeId))).sessionId, null)`);
+      await sleep(1500);
+      await evaluate(`(() => { const box = ${chat}; box.dispatchEvent(new WheelEvent("wheel", { deltaY: -300, bubbles: true })); box.scrollTop = Math.round(box.scrollHeight / 2); box.querySelector(".msg").mine = true; window.__top = box.scrollTop; })()`);
+      await sleep(500);
+      const n = await bridges();
+      await evaluate(watch);
+      const from = Date.now();
+      gate.drop();
+      await waitFor(`window.__bridges.length > ${n} && window.__botConnected()`, 5000);
+      const ms = Date.now() - from;
+      await sleep(2000);
+      const s = await evaluate(`({ mine: !!${chat}.querySelector(".msg").mine, top: Math.abs(${chat}.scrollTop - window.__top), n: ${chat}.querySelectorAll(".msg-user").length })`);
+      const bad = await seen();
+      if (bad || !s.mine || s.top > 2 || s.n !== 3) throw Error(JSON.stringify({ bad, ...s }));
+      await evaluate(`${chat}.scrollTop = 1e9`);
+      return "back in under " + ms + " ms, same messages, same place";
+    });
+    await step("a chat that moved on while away is read again, with its words on screen", async () => {
+      await send("one more"); await once("one more"); await idle();
+      const file = readdirSync(join(home, ".claude/projects"), { recursive: true }).map(String).find((f) => f.endsWith(".jsonl") && readFileSync(join(home, ".claude/projects", f), "utf8").includes("one more"));
+      const n = await bridges();
+      await evaluate(watch);
+      gate.set("refuse"); gate.drop();
+      const last = JSON.parse(readFileSync(join(home, ".claude/projects", file), "utf8").trim().split("\n").at(-1));
+      writeFileSync(join(home, ".claude/projects", file), JSON.stringify({ type: "user", sessionId: last.sessionId, cwd: last.cwd, timestamp: new Date().toISOString(), message: { role: "user", content: "said on another device" } }) + "\n", { flag: "a" });
+      await sleep(700);
+      gate.set("open");
+      await waitFor(`window.__bridges.length > ${n} && window.__botConnected() && ${chat}.textContent.includes("said on another device")`, 10000);
+      const bad = await seen();
+      if (bad) throw Error(bad);
+      const s = await said("said on another device");
+      if (s.bubbles !== 1 || (await said("one more")).bubbles !== 1) throw Error("doubled");
+    });
+    await step("a line that died in the night is found dead in about two seconds", async () => {
+      await evaluate(watch);
+      gate.dead();
+      await sleep(1100);
+      const n = await bridges(), from = Date.now();
+      await evaluate(`window.dispatchEvent(new Event("online"))`);
+      await waitFor(`window.__bridges.length > ${n} && window.__botConnected()`, 6000);
+      const ms = Date.now() - from, bad = await seen();
+      if (bad || ms > 3500) throw Error(ms + " ms " + bad);
+      return ms + " ms";
+    });
+    await step("a line that works is left alone when the window comes back", async () => {
+      const n = await bridges();
+      for (let i = 0; i < 3; i++) { await sleep(1100); await evaluate(`window.dispatchEvent(new Event("focus"))`); }
+      await sleep(3000);
+      if (await bridges() !== n) throw Error("dropped a good connection");
+    });
+    await step("a prompt into a dead line shows at once and goes out once", async () => {
+      gate.dead();
+      await sleep(1100);
+      await send("into the void");
+      await waitFor(`[...document.querySelectorAll(".chat-messages:not(.hidden) .msg-user")].some((m) => m.textContent.includes("into the void"))`, 1000);
+      await once("into the void"); await idle();
+    });
+    await step("prompts without a connection wait, in the chat left behind too, and go out once", async () => {
+      gate.set("refuse"); gate.drop();
+      await sleep(300);
+      await send("typed offline");
+      await waitFor(`[...document.querySelectorAll(".chat-messages:not(.hidden) .msg-user")].some((m) => m.textContent.includes("typed offline"))`, 1000);
+      await evaluate(`document.getElementById("new-chat-btn").click()`);
+      await sleep(300);
+      await send("second offline");
+      const before = gate.tries;
+      await sleep(8000);
+      const tries = gate.tries - before;
+      gate.set("open");
+      await evaluate(`window.dispatchEvent(new Event("online"))`);
+      await waitFor(`document.querySelector("#chat-stack").textContent.includes("You said: second offline") && document.querySelector("#chat-stack").textContent.includes("You said: typed offline")`, 20000);
+      await once("second offline"); await once("typed offline"); await idle();
+      if (tries > 20) throw Error(tries + " tries in 8 s");
+      return tries + " tries in 8 s without a host";
+    });
+    await step("a prompt sent before the page's first connection goes out once", async () => {
+      gate.set("hold");
+      await evaluate("window.old = true");
+      await cdp("Page.reload");
+      await waitFor(`!window.old && ${opened}`, 20000);
+      await send("early bird");
+      await waitFor(`[...document.querySelectorAll(".chat-messages:not(.hidden) .msg-user")].some((m) => m.textContent.includes("early bird"))`, 1000);
+      gate.set("open");
+      await once("early bird"); await idle();
+    });
+    await step("a sleeping sandbox answers before its setup is done", async () => {
+      gate.set("refuse");
+      await evaluate(`sessionStorage.box = '{"status":"paused"}'; sessionStorage.holdSetup = "yes"; window.old = true`);
+      await cdp("Page.reload");
+      await waitFor(`!window.old && window.__lizardCalls.includes("POST /api/sandboxes/test-box/resume")`, 15000);
+      gate.set("open");
+      await waitFor(`!!window.releaseSetup && window.__botConnected()`, 10000);
+      await sleep(4500);
+      if (await evaluate(`[...document.querySelectorAll(".cloud-gate, #chat-onboarding")].some((g) => g.offsetParent)`)) throw Error("a setup screen over a connected chat");
+      await send("while it sets up"); await once("while it sets up"); await idle();
+      await evaluate("delete sessionStorage.holdSetup; releaseSetup()");
+      if (await evaluate(`window.__lizardCalls.filter((p) => p.endsWith("/exec")).length`) !== 1) throw Error("more than one setup");
+    });
+    await step("a changed token is taken from the check", async () => {
+      await evaluate(`sessionStorage.box = '{"accessToken":"t2"}'; window.old = true`);
+      await cdp("Page.reload");
+      await waitFor(`!window.old && window.__botConnected() && window.__botNative.storage.local.studioCloud.host.token === "t2"`, 15000);
+      await evaluate("delete sessionStorage.box");
+    });
+    await step("nothing goes to a sandbox after the check says it is not home", async () => {
+      await evaluate(`sessionStorage.twoHomes = "moved"; sessionStorage.holdHome = "yes"; window.old = true;
+        Promise.all([chrome.storage.session.remove("botHome"), chrome.storage.local.remove("botVerifiedHome")])`);
+      await cdp("Page.reload");
+      await waitFor(`!window.old && ${opened} && !!window.releaseHome && window.__botConnected()`, 15000);
+      const n = await bridges();
+      await evaluate("delete sessionStorage.holdHome; releaseHome()");
+      await waitFor(`window.__botNative.storage.local.studioCloud.workspaceId === "w2" && !window.__botConnected()`, 10000);
+      const sent = await evaluate("window.__sentTypes.length");
+      await sleep(3000);
+      if (await bridges() !== n || await evaluate("window.__sentTypes.length") !== sent) throw Error("still talks to the old sandbox");
     });
   },
   async drop() {

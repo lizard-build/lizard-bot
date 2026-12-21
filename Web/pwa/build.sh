@@ -304,9 +304,6 @@ grep -qF "$AUTH_LINE" "$PANEL_JS" || { echo "build.sh: authUrl's line not found 
 sedi 's/^        if (chat) loginShowUrl(chat, msg.url, msg.code);$/        if (chat) { loginShowUrl(chat, msg.url, msg.code); if (msg.paste) globalThis.__botPasteLogin?.(chat); }/' "$PANEL_JS"
 grep -qF 'if (msg.paste) globalThis.__botPasteLogin?.(chat); }' "$PANEL_JS" || { echo "build.sh: the authUrl patch did not apply" >&2; exit 1; }
 
-# A tab in the background runs its timers once a minute (Chrome's intensive throttling), so
-# cloud.js's "no answer for 45 s" fired on a connection that was fine and dropped it again and
-# again while the tab was away. Count pings that got no answer instead: four in a row is gone.
 # Connecting (Web/pwa/connect.inc.js, spliced in before the port): the saved address is opened at
 # once and checked beside it; ensure() is for the first time and for when that fails.
 for line in '  // ---- the port session-runtime.js uses --------------------------------------------' '    let ws = null, closed = false, ping = null;' \
@@ -376,6 +373,23 @@ sedi 's/^  function scheduleReconnect() {$/  globalThis.__botConnectNow = () => 
 &/' "$PANEL_JS"
 grep -qF 'globalThis.StudioCloud?.retryDelay?.() ?? RECONNECT_MS' "$PANEL_JS" && grep -qF 'globalThis.__botConnectNow = () =>' "$PANEL_JS" || { echo "build.sh: the reconnect patch did not apply" >&2; exit 1; }
 
+# A reconnect leaves an idle chat's messages in place, and sends what waited (Web/pwa/resend.inc.js).
+for line in '        const chat = makeChat({ ...old, id: state.id, harness: state.agent,' '          old.messagesEl.replaceWith(chat.messagesEl);' '  function maybeReplay(chat) {' \
+    '    if (!chat.backgroundDeferred && chat.started && !chat.turnRunning) dispatchNextQueued(chat);' \
+    '    if (chat.turnRunning || chat.sessionFailure || !connected || !hostReady) {' '    if (!Array.isArray(chat.queue) || !chat.queue.length) return;'; do
+  [ "$(grep -acF -- "$line" "$PANEL_JS")" = 1 ] || { echo "build.sh: '$line' is not in chat.js exactly once" >&2; exit 1; }
+done
+sedi 's/^        const chat = makeChat({ ...old, id: state.id, harness: state.agent,$/        const chat = botKeep(old, state) || makeChat({ ...old, id: state.id, harness: state.agent,/' "$PANEL_JS"
+sedi 's/^          old.messagesEl.replaceWith(chat.messagesEl);$/          if (old !== chat) old.messagesEl.replaceWith(chat.messagesEl);/' "$PANEL_JS"
+sedi 's/^  function maybeReplay(chat) {$/  function maybeReplay(chat) { if (botKeptShown(chat)) return;/' "$PANEL_JS"
+sedi 's/^    if (!chat.backgroundDeferred \&\& chat.started \&\& !chat.turnRunning) dispatchNextQueued(chat);$/& botSendWaiting();/' "$PANEL_JS"
+sedi 's/^  function endTurn(chat, result) {/& chat.botStale = chat.botRevision;/' "$PANEL_JS"
+sedi 's/^    if (chat.turnRunning || chat.sessionFailure || !connected || !hostReady) {$/    if (chat.turnRunning || chat.sessionFailure || !connected || !hostReady || botHold(chat)) {/' "$PANEL_JS"
+sedi 's/^    if (!Array.isArray(chat.queue) || !chat.queue.length) return;$/& if (botHold(chat)) return;/' "$PANEL_JS"
+for line in '!hostReady || botHold(chat)) {' 'return; if (botHold(chat)) return;' 'botKeep(old, state) || makeChat(' 'if (old !== chat) old.messagesEl' 'if (botKeptShown(chat)) return;' 'dispatchNextQueued(chat); botSendWaiting();' '{ chat.botStale = chat.botRevision;'; do
+  grep -qF -- "$line" "$PANEL_JS" || { echo "build.sh: the reconnect patch '$line' did not apply" >&2; exit 1; }
+done
+
 # app.js already loaded the shared preferences helper.
 STARTUP="$OUT/src/panel/startup.js"
 # The document already shows the chat list. Keep it until the panel has
@@ -400,6 +414,9 @@ sedi 's/function create(windowId) {/function create(windowId, options) {/; s/|| 
 for line in 'function create(windowId, options)' '|| create(windowId, options);' 'activeId: options.lazyReplay ? options.activeId : undefined'; do
   grep -qF "$line" "$RUNTIME"
 done
+# A tab in the background runs its timers once a minute (Chrome's intensive throttling), so
+# cloud.js's "no answer for 45 s" fired on a connection that was fine and dropped it again and
+# again while the tab was away. Count pings that got no answer instead: four in a row is gone.
 for line in 'let opened = false, pongs = false, lastPong = 0;' 'if (pongs && Date.now() - lastPong > PING_MS \* 2 + 5000)' '        if (msg.type === "cloudPong") return;'; do
   grep -q "$line" "$CLOUD_JS" || { echo "build.sh: '$line' not found in cloud.js" >&2; exit 1; }
 done

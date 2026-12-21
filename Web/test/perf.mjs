@@ -122,11 +122,12 @@ http2.createSecureServer(tls(API_HOST), (req, res) => {
   req.resume();
   setTimeout(() => { res.writeHead(200, { ...cors, "content-type": "application/json" }); res.end(JSON.stringify(body)); }, API_MS);
 }).listen(apiTls);
+const boxPipes = new Set();
 const box = http2.createSecureServer(tls(BOX_HOST), forward(hostPort));
 box.on("upgrade", (req, socket, head) => {
   const s = net.connect(hostPort, "127.0.0.1", () => {
     s.write(`${req.method} ${req.url} HTTP/1.1\r\n` + req.rawHeaders.map((v, i) => (i % 2 ? v + "\r\n" : v + ": ")).join("") + "\r\n"); s.write(head);
-    socket.pipe(s); s.pipe(socket);
+    socket.pipe(s); s.pipe(socket); boxPipes.add(s).add(socket); s.on("close", () => { boxPipes.delete(s); boxPipes.delete(socket); });
   });
   s.on("error", () => socket.destroy()); socket.on("error", () => s.destroy()); s.on("close", () => socket.destroy()); socket.on("close", () => s.destroy());
 });
@@ -170,11 +171,12 @@ const probe = `(() => {
   const t = {}, now = () => Math.round(performance.now());
   const at = (k) => { t[k] ??= now(); };
   const Real = window.WebSocket;
-  window.WebSocket = class extends Real { constructor(...a) { super(...a); at("socket"); this.addEventListener("open", () => at("connected"));
+  window.WebSocket = class extends Real { constructor(...a) { super(...a); at("socket"); const n = p.sockets = (p.sockets || 0) + 1; this.addEventListener("open", () => at("connected"));
     this.addEventListener("message", (e) => { // Frames app.js unpacks come as events of its own (not trusted): the wire carried them once.
       if (e.isTrusted) { t.bytes = (t.bytes || 0) + (e.data.length ?? e.data.byteLength ?? e.data.size ?? 0); t.frames = (t.frames || 0) + 1; }
-      if (typeof e.data !== "string") return;
-      if (t.restored == null && e.data.includes('"type":"daemonRestoreDone"')) { at("restored"); t.restoredKb = Math.round(t.bytes / 1024); } }); } };
+      if (typeof e.data !== "string" || !e.data.includes('"type":"daemonRestoreDone"')) return;
+      p.restored = n;
+      if (t.restored == null) { at("restored"); t.restoredKb = Math.round(t.bytes / 1024); } }); } };
   const pane = () => document.querySelector(".chat-messages:not(.hidden)");
   // Words of the chat in front of the user, and whether they are the panel's own (live).
   const shows = (mark) => {
@@ -339,7 +341,20 @@ for (const mode of MODES) {
       await stopHost(); await sleep(1500); await startHost();
       await p.until("window.__perf.back"); back.push(await p.eval("window.__perf.back") - 1500); await sleep(2500);
     }
-    say(`${mode} host restart`, res.restart = { reconnected: median(back), worst: worst(back) });
+    // A release: the host is back at once. From its end until the panel has the chats again; and
+    // from a wake on a line that died unseen (the way in goes quiet, nothing closes).
+    const quick = [], wake = [];
+    const since = (what) => p.eval(`(() => { const p = window.__perf, was = performance.now(), old = p.sockets; p.back = null;
+      const poll = () => { if (p.sockets > old && p.restored > old) { p.back = Math.round(performance.now() - was); return; } setTimeout(poll, 10); }; poll(); ${what} })()`);
+    for (let k = 0; k < RUNS; k++) {
+      await sleep(11000); // a connection that worked
+      await since(""); await stopHost(); await startHost();
+      await p.until("window.__perf.back"); quick.push(await p.eval("window.__perf.back"));
+      await sleep(3000); for (const s of boxPipes) s.pause(); // both ways: open and dead
+      await since(`window.dispatchEvent(new Event("online"))`);
+      await p.until("window.__perf.back", 120000); wake.push(await p.eval("window.__perf.back"));
+    }
+    say(`${mode} host restart`, res.restart = { reconnected: median(back), worst: worst(back), quick: median(quick), wake: median(wake) });
     await p.close();
   }
   // A prompt: the user's own bubble, the reply's first word, then a long reply at 120 words a second.

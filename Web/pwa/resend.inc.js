@@ -61,3 +61,63 @@
     deliverPrompt(chat, entry.text, { entry, silent: entry.silent });
   }
 
+
+  // ---- Lizard Bot: a reconnect leaves the chat as it is (Web/pwa/resend.inc.js) --------------
+  // The restore after a reconnect made every chat anew: the messages went, and came back from the
+  // transcript a round trip later, at the bottom. An idle chat whose words are here keeps them,
+  // its scroll position and its state. Then the host says whether the transcript is still the one
+  // shown (`revision`); when it moved, the chat is read again with the old words up until then
+  // (__botReloadChat).
+  // botRevision is the file as read (chat-sync.inc.js); a turn since then moved it (endTurn).
+  const botCurrent = (chat) => !!chat.botRevision && chat.botStale !== chat.botRevision;
+  function botKeep(old, state) {
+    const quiet = old && old.where === "cloud" && old.harness === "claude" && state.agent === "claude" && old.sessionId && old.sessionId === state.sessionId
+      && old.historyLoaded && (old.replayed || old.botKept) && !old.historyRequest && !old.botPrevious && !old.turnRunning && !state.running && !state.failed && !state.waiting
+      && !old.sessionFailure && !old.loginCard && !old.permCards.size && !old.bashRuns.size && !old.restartPending && !pendingAsyncQuestion(old)
+      && ![old.agents, old.bgTasks, old.previews].some((m) => [...m.values()].some((t) => t.status === "running"));
+    // A reader further up keeps the place only when nothing has to be drawn again.
+    if (!quiet || (old.id === activeId && !botCurrent(old) && !atBottom(old))) return null;
+    for (const entry of old.queue) { entry.el?.remove(); entry.el = null; } // drawn again by the restore
+    Object.assign(old, { cwd: state.spec.cwd || old.cwd, model: state.spec.model || old.model, botKept: true, suppressEvents: false, restartFlush: false, lastEventTs: 0 });
+    return old;
+  }
+  // From maybeReplay: true when a kept chat needs no replay.
+  function botKeptShown(chat) {
+    if (!chat?.botKept || chat.id !== activeId || chat.backgroundDeferred || backgroundRestoring || !connected || !hostReady) return false;
+    chat.botKept = false;
+    chat.replayed = true;
+    const sid = chat.sessionId, revision = chat.botRevision;
+    const again = () => {
+      if (chats.get(chat.id) !== chat || chat.sessionId !== sid || chat.botKept) return;
+      if (chat.turnRunning || chat.historyRequest || chat.queue.length) setTimeout(again, 1000); // __botReloadChat leaves a busy chat alone
+      else globalThis.__botReloadChat(sid, null, false);
+    };
+    if (!botCurrent(chat)) again();
+    else globalThis.__botRead({ type: "loadTranscript", id: chat.id, agent: chat.harness, sessionId: sid, cwd: chat.cwd,
+      paged: true, recent: true, pageBytes: 1, ifRevision: revision }).then((msg) => { if (msg?.revision !== revision) again(); });
+    return true;
+  }
+  // A prompt that goes out while the chat's newest page is being read can be on that page as well,
+  // and showed twice: it waits in the queue until the page is here, 3 s at most.
+  function botHold(chat) {
+    const request = chat.historyRequest;
+    if (!request?.initial || Date.now() - (request.heldAt ??= Date.now()) > 3000) return false;
+    if (!request.holds) {
+      request.holds = true;
+      setTimeout(() => { request.holds = false; if (chats.get(chat.id) === chat) flushQueuedIfIdle(chat); }, 50);
+    }
+    return true;
+  }
+  // A prompt typed without a connection in a chat the user has left since: it goes out too, not
+  // only when that chat is opened (finishAgentCheck sends the open one's).
+  function botSendWaiting() {
+    for (const chat of [...chats.values()]) {
+      if (chat.id === activeId || chat.where !== "cloud" || chat.turnRunning || !chat.queue?.length || !harnessReady[chat.harness]) continue;
+      if (chat.backgroundDeferred) {
+        if (!chat.backgroundReplayRequested) chat.backgroundReplayRequested = post({ type: "backgroundReplaySession", id: chat.id });
+        continue;
+      }
+      if (!chat.started && !chat.sessionFailure) startChatSession(chat);
+      if (chat.started) dispatchNextQueued(chat);
+    }
+  }

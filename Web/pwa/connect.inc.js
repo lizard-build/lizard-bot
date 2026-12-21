@@ -36,6 +36,7 @@
     if (state.sandboxId !== id || !auth?.accessToken) return false;
     if (!sb || sb.status !== "running" || (sb.projectId && sb.projectId !== state.projectId)) return false;
     if (sb.accessToken && state.host?.hostname && state.host.token !== sb.accessToken) await saveState({ host: { ...state.host, token: sb.accessToken } });
+    if (state.error) await saveState({ error: undefined });
     api("POST", "/api/studio/agent-env", { sandboxId: id }, { timeoutMs: 30000 }).catch(() => {}); // as ensure() does on each connect
     return true;
   }

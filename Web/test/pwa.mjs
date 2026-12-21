@@ -112,10 +112,12 @@ if (scenario === "sync") {
 // Chats for "kept", with a reply and a tool call in each turn. More turns are added while the app
 // is not connected, as another device would.
 const KEPT = ["one", "two", "three", "four", "five", "six"];
-const keptFile = (id) => join(home, ".claude/projects/-workspace-demo-app", id + ".jsonl");
+// Where the claude of these chats writes too.
+const keptDir = join(home, ".claude/projects", join(work, "demo-app").replace(/[^A-Za-z0-9]/g, "-"));
+const keptFile = (id) => join(keptDir, id + ".jsonl");
 let keptClock = Date.UTC(2026, 11, 1, 10);
 function keptTurn(id, k, { open = false, rest = false, size = 1 } = {}) {
-  const line = (o) => JSON.stringify({ sessionId: id, cwd: "/workspace/demo-app", timestamp: new Date(keptClock += 1000).toISOString(), ...o }) + "\n";
+  const line = (o) => JSON.stringify({ sessionId: id, cwd: join(work, "demo-app"), timestamp: new Date(keptClock += 1000).toISOString(), ...o }) + "\n";
   const say = (n, content) => line({ type: "assistant", message: { id: `${id}-m${k}-${n}`, role: "assistant", content: [content] } });
   const start = line({ type: "user", message: { role: "user", content: `${id} question ${k}` } }) +
     say(1, { type: "tool_use", id: `${id}-t${k}`, name: "Bash", input: { command: "echo " + k } }) +
@@ -123,6 +125,7 @@ function keptTurn(id, k, { open = false, rest = false, size = 1 } = {}) {
   const end = say(2, { type: "text", text: (`${id} answer ${k}. ` + "Some more words to read here. ".repeat(12 * size)) });
   return (rest ? "" : start) + (open ? "" : end);
 }
+if (scenario === "kept") mkdirSync(keptDir, { recursive: true });
 if (scenario === "kept") for (const id of KEPT) writeFileSync(keptFile(id), Array.from({ length: 6 }, (_, k) => keptTurn(id, k + 1, { open: id === "three" && k === 5 })).join(""));
 // A key of this run's own: a tab left open by an earlier run can't join this host.
 const KEY = "test-key-" + Math.random().toString(36).slice(2, 10);
@@ -208,7 +211,8 @@ const pageScript = `
     })) };
   }
   if (${scenario === "kept"}) {
-    window.__botTestSeed.rkChatV2 = { activeId: "one", tabs: [{ id: "one", sessionId: "one", where: "cloud", harness: "claude", title: "Chat one", cwd: ${JSON.stringify(join(work, "demo-app"))} }],
+    window.__botTestSeed.rkChatV2 = { activeId: "one", tabs: [{ id: "one", sessionId: "one", where: "cloud", harness: "claude", title: "Chat one", cwd: ${JSON.stringify(join(work, "demo-app"))} },
+      { id: "gpt", sessionId: "thr-old", where: "cloud", harness: "codex", title: "Chat gpt", titleEdited: true, cwd: ${JSON.stringify(join(work, "demo-app"))} }],
       history: ${JSON.stringify(KEPT.slice(1))}.map((id, i) => ({ id: "past-" + id, sessionId: id, where: "cloud", harness: "claude", title: "Chat " + id, ts: Date.now() - i * 60000, cwd: ${JSON.stringify(join(work, "demo-app"))} })) };
   }
   if (${scenario === "pages"}) {
@@ -1731,6 +1735,43 @@ const scenarios = {
       if (sent.turnIndex !== 6 || sent.text !== "six edited") throw Error(JSON.stringify(sent));
       await waitFor(`${box}.textContent.includes("six edited") && !${box}.textContent.includes("six answer 6.")`, 15000);
       return `turn ${sent.turnIndex}`;
+    });
+    await step("a turn that waits for an answer: one prompt, one card, over the kept page", async () => {
+      await open("one");
+      // A computer's click on a chat leaves the caret in its message box, live on the host or not.
+      if (DESK) await waitFor(`document.activeElement?.id === "composer-input"`, 1500);
+      else { await waitFor(`!document.getElementById("composer-input").closest("[inert]")`); await evaluate(`document.getElementById("composer-input").focus()`); }
+      await type("run it please");
+      await key("Enter");
+      await waitFor(`!!${box}.querySelector(".perm-card")`, 20000);
+      await away();
+      const text = await evaluate(`${box}.textContent`);
+      if (!text.includes("one answer 6")) throw Error("Not kept: " + text.slice(0, 200));
+      await connect("one");
+      await waitFor(`!!${box}.querySelector(".perm-card") && ${box}.textContent.includes("run it please")`);
+      await sleep(500);
+      const state = await evaluate(`(() => { const rows = [...${box}.children]; return { prompts: ${seen("run it please")}, answers: ${seen("one answer 6.")}, cards: ${box}.querySelectorAll(".perm-card").length,
+        order: rows.findIndex((r) => r.textContent.includes("run it please")) < rows.findIndex((r) => r.classList.contains("perm-card")) }; })()`);
+      if (state.prompts !== 1 || state.answers !== 1 || state.cards !== 1 || !state.order) throw Error(JSON.stringify(state));
+      await screenshot("asks");
+      await evaluate(`[...${box}.querySelectorAll(".perm-card *")].filter((e) => /(^|[^0-9])1\\.\\s*Yes\\s*$/.test(e.textContent.trim())).pop().click()`);
+      await waitFor(`${seen("The command printed hello.")} === 1`, 15000);
+    });
+    await step("a ChatGPT chat opens from its kept page, and its answer adds nothing twice", async () => {
+      // The stand-in for Codex knows a thread once it was opened.
+      await open("gpt");
+      await waitFor(`window.__botPages.info(window.__botView.viewKey({ where: "cloud", harness: "codex", sessionId: "thr-old" }))`, 20000);
+      await sleep(600);
+      await away();
+      const text = await open("gpt");
+      const last = (await evaluate(`[...${box}.querySelectorAll(":scope > .msg-user .md")].map((n) => n.textContent.trim())`)).join("|");
+      if (!last) throw Error("Not kept: " + text.slice(0, 200));
+      await evaluate(`window.first = ${box}.querySelector(":scope > .msg-user"); 0`);
+      await connect("thr-old");
+      await sleep(1000);
+      const now = await evaluate(`[...${box}.querySelectorAll(":scope > .msg-user .md")].map((n) => n.textContent.trim())`);
+      if (new Set(now).size !== now.length || !now.join("|").endsWith(last) || !await evaluate("first.isConnected") || await evaluate(`/Couldn't load/.test(${box}.textContent)`)) throw Error(last + " / " + now.join("|"));
+      return now.join("|");
     });
     await step("a chat removed goes from this device, and sign-out leaves nothing", async () => {
       if (!DESK) await evaluate('document.getElementById("menu-btn").click()');

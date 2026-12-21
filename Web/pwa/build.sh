@@ -199,6 +199,14 @@ for fn in createChat setActive reopenFromHistory; do
   sed -n "/^  function $fn(/,/^  }\$/p" "$PANEL_JS" | grep -qx '    savePrefsSoon();' || { echo "build.sh: the save patch did not apply to $fn()" >&2; exit 1; }
 done
 
+# The message box of a chat that is live on the host is inert for the moment its state takes to
+# come over, just when a click on the chat focuses it: give it the focus then.
+one '    if (els.composerBox) els.composerBox.inert = !!chat.backgroundDeferred;'
+sedi 's/^    if (els.composerBox) els.composerBox.inert = !!chat.backgroundDeferred;$/    const wasInert = els.composerBox?.inert;\
+&\
+    if (wasInert \&\& !chat.backgroundDeferred \&\& chatMenuIsDocked() \&\& document.activeElement === document.body) els.input.focus({ preventScroll: true });/' "$PANEL_JS"
+one '    const wasInert = els.composerBox?.inert;'
+
 # One chat list in every app (Web/pwa/chat-sync.inc.js, host/src/chat_book.rs): a chat reopened
 # from the list opens under the host's chat for that conversation (or the one open here already);
 # a name given and a chat removed here go to the host (Web/bot/worker.js).

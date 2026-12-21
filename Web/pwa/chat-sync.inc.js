@@ -114,6 +114,15 @@
     setTimeout(() => { if (botWarm.get(sid) === page) botWarm.delete(sid); }, 5000);
   }
   globalThis.__botWarmActive = () => { botWarmPage(chats.get(activeId)); botFillSoon(1500); };
+  // The page app.js asked for with the first connection, which may open before or after this runs.
+  globalThis.__botTakeEarly = () => {
+    const { sid, ...page } = globalThis.__botEarlyPage || {};
+    delete globalThis.__botEarlyPage;
+    if (!sid) return;
+    botWarm.set(sid, page);
+    setTimeout(() => { if (botWarm.get(sid) === page) botWarm.delete(sid); }, 10000);
+  };
+  globalThis.__botTakeEarly();
   // History comes newest first in pages the host cuts by size (host/src/transcript.rs
   // pageBytes): the first about a screen, so the latest messages show at once however long the
   // chat, and a page that leaves the screen short is followed by the one before at once

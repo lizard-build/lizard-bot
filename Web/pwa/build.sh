@@ -307,17 +307,74 @@ grep -qF 'if (msg.paste) globalThis.__botPasteLogin?.(chat); }' "$PANEL_JS" || {
 # A tab in the background runs its timers once a minute (Chrome's intensive throttling), so
 # cloud.js's "no answer for 45 s" fired on a connection that was fine and dropped it again and
 # again while the tab was away. Count pings that got no answer instead: four in a row is gone.
-# Read the authoritative workspace before connectHost drains its queue. The
-# panel and draft use local storage independently of the worker's ready promise.
-sedi '/^  const ready = new Promise((resolve) => {$/,/^  });$/ {
-  s/^  const ready = new Promise((resolve) => {$/  const ready = globalThis.__botHomeReady.then(() => new Promise((resolve) => {/
-  s/^  });$/  }));/
-}' "$CLOUD_JS"
-grep -qF 'const ready = globalThis.__botHomeReady.then' "$CLOUD_JS"
+# Connecting (Web/pwa/connect.inc.js, spliced in before the port): the saved address is opened at
+# once and checked beside it; ensure() is for the first time and for when that fails.
+for line in '  // ---- the port session-runtime.js uses --------------------------------------------' '    let ws = null, closed = false, ping = null;' \
+    '      const socket = new WebSocket(url);' '        for (const msg of queue.splice(0)) socket.send(JSON.stringify(msg));' '        socket.send(JSON.stringify({ type: "cloudHello" }));' \
+    '        socket.send(JSON.stringify({ type: "cloudConfig", idleMinutes: idleMinutes() }));' '        transientFails = 0;' '        let url = await ensure();' '          await open(url);' \
+    '      await runSetup(sb.id);' '    step(steps, HOST_LABEL, state.hostVersion || "", "done");' '    if (!auth?.accessToken) { setStatus({ phase: "signedOut" }); throw new CloudError("Sign in with Lizard to use the cloud.", "SIGNED_OUT"); }' \
+    '  function setStatus(next) {' '    if (!composites.size) return false;' '        if (transient && ++transientFails < 4) {' '        if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg));' \
+    '  function cloudPort() {' '    ports.add(port);' '    const fail = (reason) => {' '    ready, isCloud, storeKey, syncsChats,' '  async function handle(msg) {' '    await ready;' '      if (closed || cloud || !isCloud()) return;'; do
+  grep -qF -- "$line" "$CLOUD_JS" || { echo "build.sh: '$line' not found in cloud.js (Web/pwa/connect.inc.js)" >&2; exit 1; }
+done
+at=$(grep -n '^  // ---- the port session-runtime.js uses -' "$CLOUD_JS" | cut -d: -f1)
+{ head -n $((at - 1)) "$CLOUD_JS"; cat "$WEB/pwa/connect.inc.js"; tail -n +"$at" "$CLOUD_JS"; } > "$CLOUD_JS.inc" && mv "$CLOUD_JS.inc" "$CLOUD_JS"
+sedi 's/^    let ws = null, closed = false, ping = null;$/    let ws = null, closed = false, ping = null, trying = null, triedAt = 0;/' "$CLOUD_JS"
+# app.js opened the first connection already (__botSocket): take it over when the address is the same.
+sedi 's/^      const socket = new WebSocket(url);$/      const socket = trying = globalThis.__botSocket?.(url) || new WebSocket(url); triedAt = Date.now();/' "$CLOUD_JS"
+sedi 's/^        for (const msg of queue.splice(0)) socket.send(JSON.stringify(msg));$/        for (const msg of queue.splice(0)) botSend(socket, msg);/' "$CLOUD_JS"
+sedi 's/^        socket.send(JSON.stringify({ type: "cloudHello" }));$/        botSend(socket, { type: "cloudHello" });/' "$CLOUD_JS"
+sedi 's/^        socket.send(JSON.stringify({ type: "cloudConfig", idleMinutes: idleMinutes() }));$/        botSend(socket, { type: "cloudConfig", idleMinutes: idleMinutes() });/' "$CLOUD_JS"
+sedi 's/^        transientFails = 0;$/        transientFails = 0; botUpAt = Date.now();\
+        port.botTest = botTester(() => pongs ? lastPong : Infinity, () => { try { socket.send('\''{"type":"cloudPing"}'\''); } catch (_) {} }, lost);/' "$CLOUD_JS"
+# A prompt into a line that died unseen: find out now, so it goes again soon (resend.inc.js).
+sedi 's/^        if (ws \&\& ws.readyState === 1) ws.send(JSON.stringify(msg));$/        if (ws \&\& ws.readyState === 1) { ws.send(JSON.stringify(msg)); if (msg.type === "prompt" \&\& !msg.images?.length) port.botTest?.(4000); }/' "$CLOUD_JS"
+sedi '/^  function cloudPort() {$/,/^    ports.add(port);$/s/^    const fail = (reason) => {$/    port.botHurry = () => { if (trying \&\& Date.now() - triedAt > 3000) try { trying.close(); } catch (_) {} };\
+    const giveUp = (reason) => {\
+      if (closed) return;\
+      try { trying?.close(); } catch (_) {}\
+      if (ws) { setStatus({ phase: "reconnecting" }); fail(reason); }\
+    };\
+    const fail = (reason) => {/' "$CLOUD_JS"
+sedi '/^        let url = await ensure();$/,/^        }$/c\
+        await botConnect(open, () => closed, giveUp);
+' "$CLOUD_JS"
+sedi 's/^      await runSetup(sb.id);$/      await botSetup(sb.id);/' "$CLOUD_JS"
+sedi 's/^    step(steps, HOST_LABEL, state.hostVersion || "", "done");$/    step(steps, HOST_LABEL, state.hostVersion || "", botSettingUp ? "run" : "done");/' "$CLOUD_JS"
+sedi 's/^    if (!auth?.accessToken) { setStatus({ phase: "signedOut" }); throw/    if (auth?.accessToken) await botHome();\
+&/' "$CLOUD_JS"
+sedi 's/^  function setStatus(next) {$/  function setStatus(next) { if (["setup", "waking", "connecting"].includes(next.phase) \&\& botOpen()) return;/' "$CLOUD_JS"
+# Blips come quicker now: an error shows once they last, not after four of them.
+sedi 's/^        if (transient \&\& ++transientFails < 4) {$/        if (transient \&\& (++transientFails < 4 || Date.now() - botDownAt < 15000)) {/' "$CLOUD_JS"
+# There is no helper on this computer (shim.js connectNative says so in a moment). Studio starts the
+# cloud before it knows; app.js's socket may hold the whole restore already, and what came before
+# "no helper" was taken for a second host's and dropped, for 10 s.
+sedi 's/^      if (closed || cloud || !isCloud()) return;$/      if (closed || cloud || !localGone || !isCloud()) return;/' "$CLOUD_JS"
+# Changes the user asks for wait for the workspace check; reading the state does not.
+sedi '/^  async function handle(msg) {$/,/^    try {$/s/^    await ready;$/    await ready; if (msg.action !== "state") await botHome();/' "$CLOUD_JS"
+# No port because the panel waits for its next try: a retry, a size or a sign-in starts it now.
+sedi 's/^    if (!composites.size) return false;$/    if (!composites.size) { botReturned = 0; setTimeout(botReturn, 0); return false; }/' "$CLOUD_JS"
+sedi '/^    ready, isCloud, storeKey, syncsChats,/i\
+    botReturn, retryDelay,
+' "$CLOUD_JS"
+for line in 'trying = null, triedAt = 0;' 'globalThis.__botSocket?.(url) || new WebSocket(url)' 'for (const msg of queue.splice(0)) botSend(socket, msg);' 'botSend(socket, { type: "cloudHello" });' 'botSend(socket, { type: "cloudConfig"' \
+    'port.botTest = botTester(' 'port.botTest?.(4000)' 'const giveUp = (reason) => {' 'await botConnect(open, () => closed, giveUp);' 'await botSetup(sb.id);' 'botSettingUp ? "run" : "done"' 'if (auth?.accessToken) await botHome();' \
+    '&& botOpen()) return;' 'Date.now() - botDownAt < 15000' 'if (msg.action !== "state") await botHome();' 'cloud || !localGone || !isCloud()' 'setTimeout(botReturn, 0); return false;' '    botReturn, retryDelay,'; do
+  [ "$(grep -cF -- "$line" "$CLOUD_JS")" = 1 ] || { echo "build.sh: the connect patch '$line' did not apply" >&2; exit 1; }
+done
+if grep -qF 'await open(url)' "$CLOUD_JS"; then echo "build.sh: Studio's connect sequence is still in cloud.js" >&2; exit 1; fi
 sedi 's/let sb = known ? await sandboxInfo(state.sandboxId) : null;/let sb = known ? (await globalThis.__botInitialSandbox?.(state.sandboxId) || await sandboxInfo(state.sandboxId)) : null;/' "$CLOUD_JS"
 grep -qF 'await globalThis.__botInitialSandbox?.(state.sandboxId)' "$CLOUD_JS"
 sedi 's/try { sb = await waitRunning(sb.id); }/try { if (sb.status !== "running") sb = await waitRunning(sb.id); }/' "$CLOUD_JS"
 grep -qF 'if (sb.status !== "running") sb = await waitRunning(sb.id)' "$CLOUD_JS"
+# The panel's own wait between two connections (1.2 s, always): cloud.js knows better.
+for line in '    reconnectTimer = setTimeout(connect, RECONNECT_MS);' '  function scheduleReconnect() {'; do
+  [ "$(grep -acF -- "$line" "$PANEL_JS")" = 1 ] || { echo "build.sh: '$line' is not in chat.js exactly once" >&2; exit 1; }
+done
+sedi 's/^    reconnectTimer = setTimeout(connect, RECONNECT_MS);$/    reconnectTimer = setTimeout(connect, globalThis.StudioCloud?.retryDelay?.() ?? RECONNECT_MS);/' "$PANEL_JS"
+sedi 's/^  function scheduleReconnect() {$/  globalThis.__botConnectNow = () => { if (!port \&\& started) connect(); };\
+&/' "$PANEL_JS"
+grep -qF 'globalThis.StudioCloud?.retryDelay?.() ?? RECONNECT_MS' "$PANEL_JS" && grep -qF 'globalThis.__botConnectNow = () =>' "$PANEL_JS" || { echo "build.sh: the reconnect patch did not apply" >&2; exit 1; }
 
 # app.js already loaded the shared preferences helper.
 STARTUP="$OUT/src/panel/startup.js"

@@ -561,6 +561,7 @@
     macHidden = !on;
     sendBridge({ type: "clientState", hidden: hidden() });
     if (on) window.dispatchEvent(new Event("rk-chat-view"));
+    if (on) globalThis.StudioCloud?.botReturn?.();
   };
   window.__botHidden = hidden;
   const push = { key: null, endpoint: null, subscribed: false, listeners: new Set() };
@@ -734,6 +735,61 @@
     sendBridge({ type: "pushConfig", endpoint: push.endpoint });
   }).catch(() => {});
 
+  // ---- the first connection, before Studio's scripts are here --------------------------------
+  // The saved address, key and token are enough to open the socket. It sends what the panel would
+  // (attach, cloud.js's two frames, the open chat's newest page) and keeps the answers until
+  // cloud.js opens the same address and takes it over (Web/pwa/connect.inc.js); the workspace and
+  // the sandbox are checked beside it, below and there.
+  let early = null;
+  function openEarly() {
+    const st = local.studioCloud, auth = local.studioCloudAuth;
+    if (back || !auth?.accessToken || (auth.expiresAt && auth.expiresAt <= Date.now() && !auth.refreshToken) || st?.mode !== "cloud" ||
+        !st.user?.id || !st.workspaceId || !st.projectId || !st.sandboxId || !st.size || !st.bridgeKey || !st.host?.hostname || st.takenOver || st.error) return;
+    const url = `wss://${st.host.hostname}/bot?k=${encodeURIComponent(st.bridgeKey)}&lizard_token=${encodeURIComponent(st.host.token || "")}&client=${mac ? "mac" : "phone"}`;
+    const held = [], socket = new WebSocket(url);
+    const hold = (e) => held.push(e.data);
+    early = { url, socket, held, hold };
+    socket.addEventListener("message", hold);
+    socket.addEventListener("open", () => {
+      const prefs = local.rkChatV2, picked = window.__botView.take?.()?.selected;
+      const chat = picked?.chat || picked?.item || prefs?.tabs?.find((t) => t?.id === prefs.activeId);
+      const first = [{ type: "runtimeAttach", windowId: 1, activeId: picked?.chat?.id || prefs?.activeId }, { type: "cloudHello" },
+        { type: "cloudConfig", idleMinutes: Number.isFinite(st.idleMinutes) ? st.idleMinutes : 30 }];
+      socket.botSent = new Set(first.map((msg) => msg.type));
+      const greet = () => { if (socket.readyState === 1) for (const msg of first) socket.send(JSON.stringify(msg)); };
+      const key = viewKey(chat);
+      if (!key || chat.bashHistory?.length || savedFor(chat)?.offset != null) return greet();
+      // The same read as chat-sync.inc.js botWarmPage, which hands it to the panel. The host answers
+      // the attach with its whole chat list: a moment's lead puts the messages before that.
+      window.__botEarlyPage = { sid: chat.sessionId, key, data: window.__botRead({ type: "loadTranscript", id: chat.id, agent: chat.harness || "claude",
+        sessionId: chat.sessionId, cwd: chat.cwd, paged: true, recent: true, pageBytes: 48000 }, null, 10000) };
+      window.__botTakeEarly?.();
+      setTimeout(greet, 25);
+    });
+    setTimeout(closeEarly, 30000); // the panel never came
+  }
+  function closeEarly() {
+    const was = early;
+    early = null;
+    delete window.__botEarlyPage;
+    try { was?.socket.close(); } catch (_) {}
+  }
+  window.__botSocket = (url) => {
+    if (!early) return null;
+    if (early.url !== url || early.socket.readyState > 1) { closeEarly(); return null; }
+    const { socket, held, hold } = early;
+    early = null;
+    // cloud.js sets its handlers in this same task: what came before goes to them first.
+    queueMicrotask(() => {
+      socket.removeEventListener("message", hold);
+      if (socket.readyState !== 1) return;
+      socket.onopen?.();
+      for (const data of held) socket.onmessage?.({ data });
+    });
+    return socket;
+  };
+  openEarly();
+
   // ---- the sandbox the Mac app made: /bot/sandbox.js ----------------------------------------
   async function adopt(pick) {
     await window.__botSandbox.adopt(pick);
@@ -775,8 +831,8 @@
   // boot.js runs them. build.sh takes the files' names from this line and from "const scripts".
   for (const src of ["/pwa/setup-script.js", "/bot/sandbox.js", "/bot/shim.js"]) await window.__botRun(src);
 
-  // Start rendering local tabs now. Only the cloud connection waits for the
-  // workspace check. Share a short-lived confirmation across tabs, never
+  // Start rendering local tabs now. The saved sandbox is connected beside this
+  // check, and dropped when it disagrees (connect.inc.js botCheck). Share a short-lived confirmation across tabs, never
   // across accounts, projects or sandbox replacements.
   const binding = () => {
     const { user, workspaceId, projectId, sandboxId } = local.studioCloud || {};
@@ -787,8 +843,8 @@
     const token = local.studioCloudAuth?.accessToken;
     if (!token || back || !local.studioCloud?.workspaceId) return;
     const key = binding();
-    // Only overlap a read-only, authenticated metadata lookup. The socket,
-    // setup and any mutations still await the workspace decision.
+    // Only overlap a read-only, authenticated metadata lookup. Setup and any
+    // mutations still await the workspace decision.
     const checkBox = () => {
       const st = local.studioCloud, id = st?.sandboxId, start = Date.now();
       if (!key || key !== binding() || token !== local.studioCloudAuth?.accessToken ||
@@ -834,7 +890,7 @@
     }, local.studioCloud, () => { verified = true; });
     signal.throwIfAborted();
     if (token !== local.studioCloudAuth?.accessToken || binding() !== key) return;
-    if (moved) await chrome.storage.local.set({ studioCloud: moved, [LAST_VIEW]: null });
+    if (moved) { closeEarly(); await chrome.storage.local.set({ studioCloud: moved, [LAST_VIEW]: null }); }
     if (binding() && (verified || moved)) {
       const proof = { key: binding(), at: Date.now(), volumes };
       await chrome.storage.session.set({ botHome: proof });
@@ -846,6 +902,7 @@
     if (changes.studioCloud || changes.studioCloudAuth) window.__botPages.tidy();
     if (!startup.hidden && firstScope && (changes.studioCloud || changes.studioCloudAuth) && viewScope() !== firstScope) clearFirstView();
     if (changes.studioCloudAuth && !changes.studioCloudAuth.newValue?.accessToken) {
+      closeEarly();
       chrome.storage.session.remove("botHome").catch(() => {});
       chrome.storage.local.remove("botVerifiedHome").catch(() => {});
       if (local[LAST_VIEW]) chrome.storage.local.remove(LAST_VIEW).catch(() => {});

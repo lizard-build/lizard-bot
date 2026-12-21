@@ -1541,7 +1541,7 @@ impl Hub {
             }
             return;
         }
-        let stderr = s.stderr.trim().to_owned();
+        let stderr = quiet_stderr(&s.stderr);
         s.failed = was_running;
         log!("claude for {id} exited with {code:?}: {}", stderr.chars().take(300).collect::<String>());
         if !stderr.is_empty() {
@@ -1979,6 +1979,14 @@ async fn probe_models(cwd: PathBuf) -> Result<Value, String> {
     Err("Claude Code stopped before returning its model list. Try again.".into())
 }
 
+/// Models out before the installed Claude Code lists them: (id, label, alias row they go above).
+/// claude runs them with --model all the same and only warns on stderr (QUIET_STDERR). An entry
+/// drops out once the CLI lists the id itself or points an alias at it.
+const NEWER_MODELS: &[(&str, &str, &str)] = &[
+    ("claude-opus-5-6", "Opus 5.6", "opus"),
+    ("claude-sonnet-5-6", "Sonnet 5.6", "sonnet"),
+];
+
 /// claude's `initialize` answer as the panel's `models` frame (claude-host.mjs normalizeClaudeModels).
 fn models_frame(payload: &Value) -> Option<Value> {
     let mut seen = std::collections::HashSet::new();
@@ -1996,8 +2004,25 @@ fn models_frame(payload: &Value) -> Option<Value> {
     if models.is_empty() {
         return None;
     }
+    let bare = |v: &Value| v.as_str().unwrap_or("").to_lowercase().trim_end_matches("[1m]").to_owned();
+    for (id, label, alias) in NEWER_MODELS {
+        if models.iter().any(|m| bare(&m["id"]) == *id || bare(&m["resolvedModel"]) == *id) { continue; }
+        let at = models.iter().position(|m| m["id"] == *alias);
+        let description = at.and_then(|i| models[i]["description"].as_str()).unwrap_or("").to_owned();
+        let row = json!({ "id": id, "label": label, "resolvedModel": id, "description": description, "contextLimit": 1_000_000 });
+        match at { Some(i) => models.insert(i, row), None => models.push(row) }
+    }
     let default = if models.iter().any(|m| m["id"] == "default") { json!("default") } else { models[0]["id"].clone() };
     Some(json!({ "type": "models", "agent": "claude", "models": models, "defaultModel": default }))
+}
+
+/// Lines claude writes to stderr that are no failure: the warning a model from NEWER_MODELS
+/// brings, which would otherwise show as an error card when the chat closes.
+const QUIET_STDERR: &[&str] = &["[claude-code:unrecognized_model]"];
+
+fn quiet_stderr(text: &str) -> String {
+    text.lines().filter(|l| !QUIET_STDERR.iter().any(|q| l.trim_start().starts_with(q)))
+        .collect::<Vec<_>>().join("\n").trim().to_owned()
 }
 
 /// The sandbox's own Lizard key (created with withSessionKey): it may pause the sandbox and
@@ -2094,7 +2119,46 @@ pub fn random_hex(bytes: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::compact_message;
+    use super::{compact_message, models_frame, quiet_stderr};
+    use serde_json::json;
+
+    fn row(value: &str, label: &str, resolved: &str) -> serde_json::Value {
+        json!({ "value": value, "displayName": label, "resolvedModel": resolved, "description": format!("{label} line") })
+    }
+
+    #[test]
+    fn a_new_model_the_cli_does_not_list_goes_above_its_alias() {
+        let frame = models_frame(&json!({ "models": [
+            row("default", "Default (recommended)", "claude-opus-5-5"),
+            row("opus", "Opus 5.5", "claude-opus-5-5"),
+            row("sonnet", "Sonnet 5.5", "claude-sonnet-5-5"),
+        ] })).unwrap();
+        let ids: Vec<&str> = frame["models"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["default", "claude-opus-5-6", "opus", "claude-sonnet-5-6", "sonnet"]);
+        let opus = &frame["models"][1];
+        assert_eq!(opus["label"], "Opus 5.6");
+        assert_eq!(opus["resolvedModel"], "claude-opus-5-6");
+        assert_eq!(opus["description"], "Opus 5.5 line");
+        assert_eq!(opus["contextLimit"], 1_000_000);
+        assert_eq!(frame["defaultModel"], "default");
+    }
+
+    #[test]
+    fn a_cli_that_knows_the_model_keeps_its_own_row() {
+        let frame = models_frame(&json!({ "models": [
+            row("opus", "Opus 5.6", "claude-opus-5-6[1m]"),
+            row("claude-sonnet-5-6", "Sonnet 5.6", "claude-sonnet-5-6"),
+        ] })).unwrap();
+        let ids: Vec<&str> = frame["models"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["opus", "claude-sonnet-5-6"]);
+    }
+
+    #[test]
+    fn the_unknown_model_warning_is_no_error() {
+        let err = "[claude-code:unrecognized_model] {\"model\":\"claude-opus-5-6\",\"query_source\":\"sdk\"}\n";
+        assert_eq!(quiet_stderr(err), "");
+        assert_eq!(quiet_stderr(&format!("{err}Error: something broke\n")), "Error: something broke");
+    }
 
     #[test]
     fn a_finished_message_keeps_its_assistant_events_and_token_count() {

@@ -123,6 +123,13 @@ for (const mac of [true, false]) {
   });
 }
 
+await step("a reload on a new release makes it the next start's too", async () => {
+  serve("a");
+  const b = new Browser("reload", true); let t = await b.start(); await t.until(UP);
+  serve("b"); await t.eval("location.reload()"); await sleep(500); await t.until(UP); same(await t.build(), B, "after the reload");
+  await sleep(6500); await b.stop(t);
+  away = true; t = await b.start(); await t.until(UP); same(await t.build(), B, "the next start"); await b.stop(t);
+});
 await step("a page whose script is gone gets the new page by itself", async () => {
   // Release A's page with its chat.js off the server, then release B on the server: as a kept page
   // after a release, or two servers answering half way through one.

@@ -111,7 +111,7 @@
     <script src="{app.js}" defer fetchpriority="high"></script>
     <script src="{panel.js}" defer data-bundle></script>
     <script src="{chat.js}" defer data-bundle></script>
-    <link rel="preload" as="style" href="{panel.css}" data-styles />
+    <link rel="preload" as="style" href="{panel.css}" fetchpriority="low" data-styles />
     <!-- app.js asks Lizard's API first. -->
     <link rel="preconnect" href="https://lizard.build" crossorigin />
   </head>

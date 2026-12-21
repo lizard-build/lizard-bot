@@ -767,15 +767,20 @@
   if (kept) {
     const get = (url, cache) => fetch(url, { cache }).then((r) => (r.ok && !r.headers.has("X-Bot-Gone") ? r.text() : "")).catch(() => "");
     const buildNow = async () => (await get("/pwa/build.txt", "no-store")).trim();
+    const nameOf = (page) => /data-build="(\w+)"/.exec(page)?.[1];
     const running = document.documentElement.dataset.build;
-    let ready = running, lastInput = Date.now();
+    let ready = "", lastInput = Date.now(); // ready: the build the next start opens on
     const fetchBuild = async () => {
       const now = await buildNow();
       if (!now || now === ready) return;
-      const page = await get(PAGE, "no-store");
-      if (!page.includes(`data-build="${now}"`)) return; // half way through a release: the next time
-      const files = await Promise.all((page.match(/\/b\/\w+\/[\w./-]+/g) || []).map((f) => get(f, "default")));
-      if (files.every(Boolean) && await get(PAGE, "reload")) ready = now;
+      // A reload brings a new build under this page's address, not under the one the app starts at.
+      if (nameOf(await get(PAGE, "default")) !== now) {
+        const page = await get(PAGE, "no-store"), name = nameOf(page);
+        if (!page || (name && name !== now)) return; // half way through a release: the next time
+        const files = await Promise.all((page.match(/\/b\/\w+\/[\w./-]+/g) || []).map((f) => get(f, "default")));
+        if (!files.every(Boolean) || !await get(PAGE, "reload")) return;
+      }
+      ready = now;
     };
     for (const ev of ["keydown", "pointerdown", "wheel"]) addEventListener(ev, () => { lastInput = Date.now(); }, true);
     const quiet = () => !busy()
@@ -783,7 +788,7 @@
     setTimeout(fetchBuild, 5000);
     setInterval(async () => {
       await fetchBuild();
-      if (ready === running || !quiet() || await buildNow() !== ready || !quiet()) return;
+      if (!ready || ready === running || !quiet() || await buildNow() !== ready || !quiet()) return;
       // The address the app starts at, without this page's ?mode=tab.
       history.replaceState(null, "", PAGE);
       location.reload();
@@ -791,6 +796,8 @@
   }
 })().catch((e) => {
   console.error("[Lizard Bot]", e);
+  // Not the same page the next time, if the server has a better one.
+  fetch("/src/panel/panel.html", { cache: "reload" }).catch(() => {});
   const msg = document.getElementById("panel-startup-message");
   if (msg) msg.textContent = "Lizard Bot could not start: " + (e?.message || e);
   const retry = document.getElementById("panel-startup-retry");

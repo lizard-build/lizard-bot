@@ -65,6 +65,10 @@ jobs:
             --remote-debugging-port=9333 --user-data-dir=/tmp/prof about:blank > /tmp/chrome.log 2>&1 &
           for i in $(seq 1 50); do curl -s 127.0.0.1:9333/json/version >/dev/null && break; sleep 0.2; done
 
+      # Web/pwa/build.sh minifies with it: test the scripts as the Dockerfile ships them.
+      - name: esbuild
+        run: npm install -g esbuild@0.21.5
+
       # Lizard Studio's panel with Lizard Bot's worker, against lizard-bot-host and the fake claude.
       - name: Panel test
         run: |

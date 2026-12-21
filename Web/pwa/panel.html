@@ -21,7 +21,6 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/pwa/icons/favicon-32.png" />
     <!-- Paint the chat layout from the document alone, even on a cold visit. -->
     <style>
-      @font-face { font-family: "Inter"; src: url("../terminal/vendor/fonts/InterVariable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
       html, body { margin: 0; width: 100%; height: 100%; overflow: clip; overscroll-behavior: none; }
       #panel-startup {
         position: fixed; inset: 0 0 var(--kb, 0px); z-index: 100; display: flex;
@@ -44,11 +43,9 @@
       #panel-startup #first-new { display: flex; align-items: center; gap: 10px; flex: none; }
       #first-new, #panel-startup #first-new { position: relative; margin-top: 10px; font-weight: 500; }
       .lizard-desk #first-new::before { content: ""; position: absolute; inset: -6px 8px auto; height: 1px; background: #373737; }
-      /* Sizes here are the panel's own (panel.css, phone.css), so nothing moves when it takes over.
-         Inter only where a returning visitor's chats show: a first visit has none to draw yet. */
+      /* Sizes here are the panel's own (panel.css, phone.css), so nothing moves when it takes over. */
       #first-side small { display: block; margin: 19px 10px 5px; color: #969ca5; font-size: 13px; line-height: 18px; }
       #first-list { flex: 1; overflow: auto; }
-      #panel-startup :is(#first-list button, #first-title), #first-messages { font-family: "Inter", system-ui, sans-serif; }
       #panel-startup #first-list button { margin-bottom: 2px; }
       .lizard-desk #first-chat { border-left: 1px solid #ffffff0d; }
       #first-list button, #first-title { width: 100%; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }

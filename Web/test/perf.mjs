@@ -148,6 +148,13 @@ async function startHost() {
 }
 async function stopHost() { const h = host; const gone = new Promise((r) => h.once("exit", r)); h.kill("SIGKILL"); await gone; }
 await startHost();
+// After a prompt: the next scenario, or mode, reads the same chats again.
+async function chatsAsTheyWere() {
+  await stopHost();
+  rmSync(join(home, ".claude/projects"), { recursive: true, force: true });
+  execFileSync("cp", ["-a", "--reflink=auto", join(SRC, ".claude/projects"), join(home, ".claude/projects")]);
+  await startHost();
+}
 
 // ---- the page ------------------------------------------------------------------------------------
 const seed = () => ({
@@ -326,11 +333,7 @@ for (const mode of MODES) {
     const s = await send("stream 1500 words"); await p.shot("stream");
     say(`${mode} send and stream`, res.stream = s);
     await p.close();
-    // Back to the chats as they were, for the next mode.
-    await stopHost();
-    rmSync(join(home, ".claude/projects"), { recursive: true, force: true });
-    execFileSync("cp", ["-a", "--reflink=auto", join(SRC, ".claude/projects"), join(home, ".claude/projects")]);
-    await startHost();
+    await chatsAsTheyWere();
   }
   // From send to the first word when claude takes seconds to come up, by what came before the send.
   if (what === "start") {
@@ -401,6 +404,7 @@ for (const mode of MODES) {
     say(`${mode} stream to 3 apps`, res.stream3 = { hostCpu: cpu() - from.host, pageCpu: Math.round(await page() - from.page), frames: await p.eval("window.__perf.t.frames") - from.frames,
       kb: Math.round((await p.eval("window.__perf.t.bytes") - from.bytes) / 1024), oldFrames: old.frames - from.old });
     await p.close(); other.ws.close(); old.ws.close();
+    await chatsAsTheyWere();
   }
 }
 if (flag("--json")) writeFileSync(flag("--json"), JSON.stringify(out, null, 2));

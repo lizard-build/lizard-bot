@@ -373,7 +373,8 @@
     setTimeout(apply, 10000);
   }
   const sessions = createStudioSessions({ chrome, prefsStore, createBrowser: createBotBrowser, resultStatus,
-    activity(count) { running = globalThis.__botRunning = count; publishActivity(); } });
+    // session-runtime.js says so after every frame; each telling draws the tab's icon again.
+    activity(count) { if (globalThis.__botRunning === count) return; running = globalThis.__botRunning = count; publishActivity(); } });
 
   chrome.runtime.onConnect.addListener((port) => {
     if (sessions.connect(port)) return;

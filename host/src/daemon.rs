@@ -691,7 +691,9 @@ impl Hub {
         }
         // Grok signs in with its account (`grok login`); the other ACP agent only takes a key.
         let grok_login = agent == "grok" && matches!(kind.as_str(), "authLogin" | "authCancel");
-        if acp::AGENTS.contains(&agent) && !grok_login && matches!(kind.as_str(), "remoteControl" | "listSkills" | "authLogin" | "authCode" | "authCancel" | "refreshModels" | "rewind") {
+        // Grok lists its models (acp::grok_models); the other ACP agent keeps its own.
+        let acp_models = acp::CONTROLS.contains(&agent) && kind == "refreshModels";
+        if acp::AGENTS.contains(&agent) && !grok_login && !acp_models && matches!(kind.as_str(), "remoteControl" | "listSkills" | "authLogin" | "authCode" | "authCancel" | "refreshModels" | "rewind") {
             self.send(json!({ "type": "error", "id": id, "message": "This operation is unavailable for this agent." }));
             return;
         }
@@ -873,6 +875,15 @@ impl Hub {
                 }
             }
             "loadTranscript" => self.load_transcript(&id, &msg),
+            "refreshModels" if acp_models => {
+                let (tx, to, state) = (self.tx.clone(), self.origin, self.opts.state.clone());
+                tokio::spawn(async move {
+                    let frame = acp::grok_models(&state).await.unwrap_or_else(|e| {
+                        json!({ "type": "modelsError", "agent": "grok", "error": format!("{e:#}") })
+                    });
+                    let _ = tx.send(Ev::Send(to, frame));
+                });
+            }
             "refreshModels" => self.refresh_models(string_of(&msg, "cwd")),
             "authLogin" => self.auth_login(&id, grok_login),
             "authCode" => {
@@ -941,7 +952,7 @@ impl Hub {
         self.send(json!({ "type": "daemonSnapshot", "sessions": sessions }));
         let claude = which("claude");
         self.send(json!({ "type": "ready", "version": PROTOCOL, "build": BUILD, "home": home(), "claudePath": claude,
-            "ok": claude.is_some(), "user": std::env::var("USER").ok(), "acp": acp::AGENTS }));
+            "ok": claude.is_some(), "user": std::env::var("USER").ok(), "acp": acp::AGENTS, "acpControls": acp::CONTROLS }));
         if let Some(m) = self.models.clone() {
             self.send(m);
         }
@@ -1061,7 +1072,7 @@ impl Hub {
             }
         }
         let mode = string_of(msg, "permissionMode").unwrap_or_else(|| "default".into());
-        if acp && mode != "default" {
+        if acp && !acp::modes(agent).contains(&mode.as_str()) {
             self.send(json!({ "type": "error", "id": id, "message": "This agent uses its own permission settings." }));
             return;
         }
@@ -1171,6 +1182,7 @@ impl Hub {
             let options = acp::Options {
                 agent: s.agent.clone(), cwd: s.cwd.clone(), state: self.opts.state.clone(),
                 resume: s.session_id.clone(), servers,
+                model: s.model.clone(), effort: s.effort.clone(), mode: s.mode.clone(),
             };
             let (input, rx) = mpsc::unbounded_channel();
             let (kill, stop) = oneshot::channel();
@@ -1187,7 +1199,7 @@ impl Hub {
                     _ = stop => (),
                 }
             });
-            let started = json!({ "type": "started", "id": id, "agent": s.agent, "cwd": s.cwd, "model": s.model, "permissionMode": s.mode });
+            let started = json!({ "type": "started", "id": id, "agent": s.agent, "cwd": s.cwd, "model": s.model, "effort": s.effort, "permissionMode": s.mode });
             self.send_chat(id, started);
             return;
         }

@@ -331,7 +331,7 @@ impl Indexes {
         files.truncate(KEEP_MAX);
         let wanted: std::collections::HashSet<PathBuf> = files.iter().filter_map(|f| self.kept_path(f)).collect();
         for old in std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()) {
-            if !wanted.contains(&old) && old.extension().is_none() {
+            if !wanted.contains(&old) {
                 let _ = std::fs::remove_file(old);
             }
         }

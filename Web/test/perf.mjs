@@ -6,11 +6,12 @@
 // bandwidth cap and TCP's slow start (Sofia to us-east-1 by default). The page runs unpatched at its
 // real address; only the names resolve here.
 //
-//   node Web/test/perf.mjs [open|switch|restart|stream|all] [--mode mac|web] [--runs 3] [--json file]
+//   node Web/test/perf.mjs [open|switch|restart|stream|start|all] [--mode mac|web] [--runs 3] [--json file]
 //     --host <bin>     lizard-bot-host (default host/target/release, else debug)
 //     --site <dir>     a built site (default: build.sh makes one)
 //     --rtt 180        ms, --mbit 30, --api-ms 60 (the API's own work per call)
 //     --chrome <bin>, --caddy <bin>, --shots <dir>
+//     --claude-ms 5400 how long claude takes to come up in `start` (not part of `all`)
 //     --keep-chats     reuse /tmp/perf-home-src as it is
 //   Needs: Linux, node 22, chromium, caddy, openssl.
 //
@@ -327,6 +328,41 @@ for (const mode of MODES) {
     rmSync(join(home, ".claude/projects"), { recursive: true, force: true });
     execFileSync("cp", ["-a", "--reflink=auto", join(SRC, ".claude/projects"), join(home, ".claude/projects")]);
     await startHost();
+  }
+  // From send to the first word when claude takes seconds to come up, by what came before the send.
+  if (what === "start") {
+    process.env.FAKE_CLAUDE_START_MS = flag("--claude-ms", "5400");
+    const got = {}, typed = 4000;
+    for (let k = 0; k < RUNS; k++) {
+      // The chats as they were, and a host that remembers nothing of the last run.
+      await stopHost(); rmSync(join(home, ".claude/projects"), { recursive: true, force: true }); rmSync(state, { recursive: true, force: true }); mkdirSync(state); writeFileSync(join(state, "key"), KEY);
+      execFileSync("cp", ["-a", "--reflink=auto", join(SRC, ".claude/projects"), join(home, ".claude/projects")]); await startHost();
+      const p = await new Page(join(T, "profile" + ++n), mode).open(); await p.until(LIVE); await p.until("window.__perf.t.fullList"); await sleep(1500);
+      // Types for `ms`, sends, and times the reply's first word; `starting`: the chat said why it waits.
+      const ask = async (key, ms) => { const text = `say word${++n}`;
+        await p.eval(`document.getElementById("composer-input").focus()`); await p.cdp("Input.insertText", { text: "say " }); await sleep(ms); await p.cdp("Input.insertText", { text: text.slice(4) }); await sleep(50);
+        const r = await p.eval(`new Promise((done) => { const from = performance.now(); let starting = 0; const tick = () => { const box = document.querySelector(".chat-messages:not(.hidden)");
+          if (/Starting Claude/.test(box?.querySelector(".ts-word")?.textContent || "")) starting = 1;
+          if (box && [...box.querySelectorAll(":scope > .msg-assistant")].some((m) => m.textContent.includes("said: ${text}"))) return done([Math.round(performance.now() - from), starting]);
+          performance.now() - from > 30000 ? done([null, starting]) : requestAnimationFrame(tick); }; requestAnimationFrame(tick); document.getElementById("send-btn").click(); })`);
+        (got[key] ??= []).push(r[0]); if (r[1]) got.said = 1; await p.until(`!document.getElementById("send-btn").classList.contains("busy")`); await sleep(400); };
+      const claudes = () => Number(execSync(`grep -lz 'HOME=${home}$' $(grep -lz fake-claude /proc/[0-9]*/cmdline 2>/dev/null | sed s/cmdline/environ/) 2>/dev/null | wc -l`, { shell: "/bin/bash" }).toString());
+      const small = Array.from({ length: 36 }, (_, i) => i).filter((i) => i !== 3 && sizeOf(i) < 5e6);
+      await p.openChat(small[0]); await ask("atOnce", 0);
+      await p.openChat(small[1]); await ask("typed", typed);
+      await p.openChat(small[2]); await sleep(12000); await ask("stayed", 0);
+      await p.eval(`document.getElementById("model-btn").click()`); await sleep(200);
+      await p.eval(`[...document.querySelectorAll("#model-menu [role^=menuitem], #model-menu button")].find((b) => /Haiku/.test(b.textContent)).click()`); await sleep(1000); await ask("newModel", 0);
+      await p.eval(`document.getElementById("composer-input").focus()`); await p.cdp("Input.insertText", { text: "slow" }); await sleep(100); await p.eval(`document.getElementById("send-btn").click()`);
+      await p.until(`document.getElementById("send-btn").classList.contains("busy")`); await sleep(1500); await p.eval(`document.getElementById("send-btn").click()`); await sleep(1000); await ask("stopped", 0);
+      await sleep(9000); await p.eval(`document.getElementById("new-chat-btn").click()`); await sleep(500); await ask("newChat", 0);
+      await stopHost(); await sleep(1500); await startHost(); await p.until("window.__botConnected?.()"); await sleep(6000); await ask("restarted", 0);
+      const before = claudes(); for (const i of small.slice(4, 16)) { await p.openChat(i); await sleep(500); } await sleep(7000);
+      (got.clicked ??= []).push(claudes() - before); await p.close();
+    }
+    say(`${mode} send to first word`, res.start = Object.fromEntries(Object.entries(got).map(([k, v]) => [k, Array.isArray(v) ? median(v) : v])));
+    delete process.env.FAKE_CLAUDE_START_MS;
+    await stopHost(); await startHost();
   }
 }
 if (flag("--json")) writeFileSync(flag("--json"), JSON.stringify(out, null, 2));

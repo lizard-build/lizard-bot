@@ -862,19 +862,20 @@ fn visible(o: &Value) -> bool {
         Some("system") => {
             o.get("subtype").and_then(Value::as_str) == Some("local_command") && o.get("content").is_some_and(Value::is_string)
         }
-        Some("user") => truthy(o.get("message")) && !is_stop(o),
+        Some("user") => truthy(o.get("message")) && !is_note(o),
         Some("assistant") => truthy(o.get("message")),
         _ => false,
     }
 }
 
-/// The line claude writes for a Stop (the host asks it to end the turn itself): no one's words.
-fn is_stop(o: &Value) -> bool {
+/// A line claude writes for what the host asked of it, a Stop or another model: no one's words.
+pub fn is_note(o: &Value) -> bool {
     let text = match o.pointer("/message/content") {
         Some(Value::Array(blocks)) if blocks.len() == 1 => blocks[0].get("text").and_then(Value::as_str),
         other => other.and_then(Value::as_str),
     };
     matches!(text, Some("[Request interrupted by user]" | "[Request interrupted by user for tool use]"))
+        || text.is_some_and(|t| t.starts_with("<local-command-stdout>Set model to "))
 }
 
 /// The panel's copy of a visible line; tool screenshots are dropped (the model saw them).
@@ -900,7 +901,7 @@ fn event(mut o: Value) -> Option<Value> {
 /// is not a bare /usage command. The panel shows one bubble for each, and pages number them as
 /// rewind counts them.
 fn is_turn(o: &Value) -> bool {
-    if o.get("type").and_then(Value::as_str) != Some("user") || is_stop(o) {
+    if o.get("type").and_then(Value::as_str) != Some("user") || is_note(o) {
         return false;
     }
     is_turn_content(o.get("message").and_then(|m| m.get("content")))
@@ -1389,8 +1390,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_stop_is_no_turn() {
-        for text in ["[Request interrupted by user]", "[Request interrupted by user for tool use]"] {
+    fn a_stop_or_a_model_switch_is_no_turn() {
+        for text in ["[Request interrupted by user]", "[Request interrupted by user for tool use]", "<local-command-stdout>Set model to `sonnet`</local-command-stdout>"] {
             for content in [json!(text), json!([{ "type": "text", "text": text }])] {
                 let line = json!({ "type": "user", "message": { "role": "user", "content": content } });
                 assert!(!visible(&line) && !is_turn(&line));

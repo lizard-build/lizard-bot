@@ -1314,7 +1314,7 @@ impl Hub {
         let want = Spec { model: string_of(msg, "model"), effort: string_of(msg, "effort"),
             mode: string_of(msg, "permissionMode").unwrap_or_else(|| "default".into()) };
         let lazy = msg.get("lazy").and_then(Value::as_bool) == Some(true);
-        let here = self.sessions.get(id).is_some_and(|s| s.agent == agent && (cwd.is_empty() || s.cwd == cwd)
+        let here = self.sessions.get(id).is_some_and(|s| s.agent == agent && (cwd.is_empty() || same_folder(&s.cwd, &cwd))
             && (resume.is_none() || s.session_id.is_none() || resume == s.session_id));
         let known = ["default", "manual", "acceptEdits", "auto", "bypassPermissions", "dontAsk", "plan"].contains(&want.mode.as_str());
         if let Some(s) = self.sessions.get_mut(id).filter(|_| here) {
@@ -1402,6 +1402,9 @@ impl Hub {
         if let Some(spec) = new {
             self.spare_for = Some((cwd, spec));
             self.check_folder(SPARE);
+        } else if self.spare_for.is_none() {
+            // No new chat yet: it will most likely be like this one.
+            self.spare_for = self.sessions.get(id).map(|s| (cwd, s.spec()));
         }
     }
 
@@ -1422,7 +1425,7 @@ impl Hub {
         let (want, cwd) = (s.spec(), s.cwd.clone());
         let from = match s.session_id.clone() {
             Some(sid) => self.sessions.values().find(|o| o.id != id && o.stdin.is_some() && o.session_id.as_ref() == Some(&sid)),
-            None => self.sessions.get(SPARE).filter(|o| o.stdin.is_some() && o.cwd == cwd && o.sign_in == warm::sign_in()
+            None => self.sessions.get(SPARE).filter(|o| o.stdin.is_some() && same_folder(&o.cwd, &cwd) && o.sign_in == warm::sign_in()
                 && warm::changes(&o.spec(), &want, &[]).is_some()),
         };
         let Some((from, had, turning)) = from.map(|o| (o.id.clone(), o.spec(), o.running || o.in_turn || o.stopping.is_some())) else {
@@ -1604,7 +1607,7 @@ impl Hub {
         let want = self.spare_for.clone().filter(|(cwd, _)| !self.clients.is_empty() && now.saturating_sub(self.last_activity) < SPARE_MS
             && !warm::memory_tight() && crate::cloud_files::real_path(cwd).is_dir());
         if let Some(s) = self.sessions.get(SPARE) {
-            let fits = want.as_ref().is_some_and(|(cwd, spec)| s.cwd == *cwd && now.saturating_sub(s.spawned_at) < SPARE_MS
+            let fits = want.as_ref().is_some_and(|(cwd, spec)| same_folder(&s.cwd, cwd) && now.saturating_sub(s.spawned_at) < SPARE_MS
                 && warm::changes(&s.spec(), spec, &[]).is_some());
             if fits { return; }
             self.kill(SPARE);
@@ -2001,6 +2004,7 @@ impl Hub {
             .any(|b| matches!(str_of(b, "name"), Some("CronCreate" | "ScheduleWakeup" | "Monitor"))) {
             s.timers = true;
         }
+        if kind == "user" && transcript::is_note(&line) { return; }
         // A turn the user stopped: the app has ended it. Only the jobs that go on are news.
         if s.stopping.is_some() && kind != "control_response" {
             if kind == "result" {
@@ -2595,6 +2599,12 @@ impl Hub {
 // ---- helpers ----------------------------------------------------------------------------------
 
 
+
+/// claude names its folder by the real path, and the app gives that name back.
+fn same_folder(a: &str, b: &str) -> bool {
+    let real = |p: &str| crate::cloud_files::real_path(p).canonicalize().ok();
+    a == b || real(a).is_some_and(|a| Some(a) == real(b))
+}
 
 /// How long a chat's session file is, None without one: whether claude wrote to it.
 fn session_len(s: &Session) -> Option<u64> {

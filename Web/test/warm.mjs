@@ -5,7 +5,7 @@
 //
 //   node Web/test/warm.mjs [--host <bin>] [name of one test]
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -144,6 +144,10 @@ const tests = {
     const back = h.starts().at(-1); check(back.model === "sonnet" && !old.some(alive), "its model, and the old one gone");
     a = await h.app(); a.send({ type: "runtimeAttach" }); const snap = await a.until((m) => m.type === "daemonSnapshot", "snapshot"); check(snap.sessions.length === 0, "an app is told of a chat it did not open here");
     a.open("t1", { model: "sonnet", resume: sid }); await a.ask("t1", "two"); check(h.prompts("two")[0].pid === back.pid, "the prompt went to another");
+  },
+  async "the same folder by another name keeps the claude"(h) {
+    const link = join(h.dir, "link"); symlinkSync(h.w, link); const a = await h.app(); a.open("t1", { cwd: link }); const sid = (await a.ask("t1", "one")).data.session_id;
+    a.open("t1", { cwd: h.w, resume: sid }); await a.ask("t1", "two"); check(h.starts().length === 1, "a new process");
   },
   async "many idle claudes: the least used end, one with a job stays"(h) {
     const a = await h.app(); for (let i = 0; i < 9; i++) { a.open("t" + i); await a.ask("t" + i, i ? "hello " + i : "background 0"); }

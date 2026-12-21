@@ -159,7 +159,7 @@ if (scenario === "harness") {
     '#!/bin/sh\nexec node "' + join(ROOT, "Web/test/fake-acp.mjs") + '" ' + agent + ' "$@"\n', { mode: 0o755 });
 }
 const host = spawn(HOST_BIN, ["serve", "--port", String(HOST_PORT), "--state", state], {
-  env: { ...process.env, ...agentEnv, HOME: home, LIZARD_BOT_ROOT: work, PATH: join(ROOT, "Web/test/bin") + ":" + process.env.PATH },
+  env: { ...process.env, ...agentEnv, HOME: home, LIZARD_BOT_ROOT: work, FAKE_CLAUDE_LOG: join(state, "claude.log"), PATH: join(ROOT, "Web/test/bin") + ":" + process.env.PATH },
   stdio: ["ignore", "pipe", "pipe"],
 });
 let hostLog = "";
@@ -1856,9 +1856,9 @@ const scenarios = {
       return onMac ? "shown on the Mac, then gone" : "not shown on the Mac (the Mac has this chat closed)";
     });
     await step("a Mac tool from the phone's chat runs on the Mac", async () => {
-      const files = readdirSync(state).filter((f) => /^mcp-.*\.json$/.test(f));
-      if (!files.length) throw new Error("no chat's MCP config");
-      const cfg = JSON.parse(readFileSync(join(state, files[0]), "utf8")).mcpServers.mac;
+      const given = readFileSync(join(state, "claude.log"), "utf8").trim().split("\n").map(JSON.parse).filter((n) => n.control === "mcp_set_servers").at(-1);
+      if (!given) throw new Error("no chat's MCP servers");
+      const cfg = given.request.servers.mac;
       const server = spawn(cfg.command, cfg.args, { env: { ...process.env, ...cfg.env }, stdio: ["pipe", "pipe", "inherit"] });
       const answers = [];
       let buf = "";

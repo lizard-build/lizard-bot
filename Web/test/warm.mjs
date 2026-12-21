@@ -27,7 +27,7 @@ class Host {
       LIZARD_BOT_ROOT: this.dir, FAKE_CLAUDE_LOG: this.log, PATH: join(ROOT, "Web/test/bin") + ":" + process.env.PATH } });
     for (let i = 0; i < 300; i++) { try { if ((await fetch(`http://127.0.0.1:${this.port}/health`)).ok) return this; } catch {} await sleep(10); } throw new Error("no host"); }
   async end(signal = "SIGTERM") { const gone = new Promise((r) => this.child.once("exit", r)); this.child.kill(signal); await gone; }
-  async app() { const ws = new WebSocket(`ws://127.0.0.1:${this.port}/bot?k=k&client=phone`), app = { ws, got: [], send: (m) => ws.send(JSON.stringify(m)) };
+  async app(client = "phone") { const ws = new WebSocket(`ws://127.0.0.1:${this.port}/bot?k=k&client=${client}`), app = { ws, got: [], send: (m) => ws.send(JSON.stringify(m)) };
     ws.onmessage = (e) => app.got.push(JSON.parse(e.data)); await new Promise((r) => (ws.onopen = r));
     app.until = async (f, what, ms = 6000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(10)) { const m = app.got.find(f); if (m) return m; } throw new Error("never came: " + what); };
     app.open = (id, o = {}) => app.send({ type: "start", id, agent: "claude", cwd: this.w, model: "opus", effort: "high", permissionMode: "default", lazy: true, ...o });
@@ -115,6 +115,12 @@ const tests = {
     a.open("n2", { model: "sonnet", permissionMode: "plan" }); await a.ask("n2", "first");
     check(h.prompts("first")[0].pid === h.starts()[0].pid && h.prompts("first")[0].model === "sonnet" && h.prompts("first")[0].mode === "plan", "the spare, with the chat's settings");
     check(!a.got.some((m) => m.id === "spare"), "the spare showed in the app");
+  },
+  async "a Mac tool of a claude that was a spare is its chat's"(h) {
+    const a = await h.app("mac"); a.send({ type: "runtimeAttach" }); a.open("n1"); await h.settle(() => h.starts().length === 1, "no spare", 9000); await a.ask("n1", "first");
+    const { command, args, env } = h.notes((n) => n.control === "mcp_set_servers")[0].request.servers.mac, tool = spawn(command, args, { env: { ...process.env, ...env }, stdio: ["pipe", "ignore", "ignore"] });
+    for (const m of [{ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } }, { id: 2, method: "tools/call", params: { name: "apps", arguments: {} } }]) tool.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\n");
+    const op = await a.until((m) => m.type === "browser", "the tool's call"); tool.kill(); check(op.session === "n1", "for chat " + op.session);
   },
   async "a spare whose folder changed is not used"(h) {
     const a = await h.app(); a.send({ type: "runtimeAttach" }); a.open("n1"); await h.settle(() => h.starts().length === 1, "no spare", 9000); await sleep(400);

@@ -35,10 +35,41 @@
   // and tells every device. `elsewhere`: the host said so, nothing to send back.
   let hostPost = null;
   const resultTimes = new Map();
+  // Each chat's state as the host says it (host/src/daemon.rs tell_states): the whole of it in
+  // cloudHello, then what changes. The panel draws its dots from it (Web/pwa/dots.inc.js), and
+  // the unread results here follow it, so they are the same in every app and after a reload.
+  const states = new Map(), idsOf = new Map();
+  const readHere = new Map(); // id -> the result read here, which the host may not have heard yet
+  function takeStates(chats, whole) {
+    if (whole) { states.clear(); idsOf.clear(); }
+    let changed = false;
+    for (const [id, c] of Object.entries(chats || {})) {
+      if (typeof c?.unread !== "boolean") continue; // an older host
+      states.set(id, c);
+      if (c.sessionId) idsOf.set(c.sessionId, (idsOf.get(c.sessionId) || new Set()).add(id));
+      if (c.lastResultAt > (resultTimes.get(id) || 0)) resultTimes.set(id, c.lastResultAt);
+      const unread = c.unread && !(readHere.get(id) >= c.lastResultAt);
+      if (unread === unreadResults.has(id)) continue;
+      if (unread) unreadResults.set(id, prefix + "-" + ++serial); else unreadResults.delete(id);
+      changed = true;
+    }
+    if (changed) publishActivity();
+    globalThis.__botPaintDots?.();
+  }
+  globalThis.__botStates = {
+    of(id, sid) {
+      const ids = new Set(sid && idsOf.get(sid) || []).add(id);
+      const known = [...ids].filter((i) => states.has(i));
+      if (!known.length) return null;
+      const any = (k) => known.some((i) => states.get(i)[k]);
+      return { running: any("running"), waiting: any("waiting"), unread: known.some((i) => unreadResults.has(i)) };
+    },
+    read(sid) { for (const id of idsOf.get(sid) || []) resultStatus(id, false); },
+  };
   function resultStatus(id, unread, elsewhere) {
     if (typeof id !== "string" || !id) return;
     if (unread) { unreadResults.set(id, prefix + "-" + ++serial); notifyDone(id); }
-    else if (!unreadResults.delete(id)) return;
+    else if (readHere.set(id, resultTimes.get(id)), !unreadResults.delete(id)) return;
     else if (!elsewhere && hostPost) { try { hostPost({ type: "chatSeen", where: "cloud", id, resultAt: resultTimes.get(id) }); } catch (_) {} }
     publishActivity();
   }
@@ -50,7 +81,7 @@
     // Establish the baseline without notifying for the entire archive.
     const previousVisit = Number(this._test.state.lastSeenAt);
     const finished = finishedWhileAway.call(this, hello) || [];
-    return previousVisit > 0 ? finished.filter((id) => !readSince(hello?.chats?.[id])) : [];
+    return previousVisit > 0 ? finished.filter((id) => hello?.chats?.[id]?.unread ?? !readSince(hello?.chats?.[id])) : [];
   };
 
   // A Mac tool the user allowed in Claude's own permission card runs without a second ask from
@@ -69,7 +100,9 @@
       if (msg?.type === "promptElsewhere") quietly("a prompt from another app", () => globalThis.__botPromptElsewhere?.(msg));
       if (msg?.type === "event" && msg.resultAt > (resultTimes.get(msg.id) || 0)) resultTimes.set(msg.id, msg.resultAt);
       if (msg?.type === "chatSeen" && msg.at === resultTimes.get(msg.id)) resultStatus(msg.id, false, true);
+      if (msg?.type === "chatStates") quietly("chat dots", () => takeStates(msg.chats));
       if (msg?.type === "cloudHello") {
+        quietly("chat dots", () => takeStates(msg.chats, true));
         for (const [id, c] of Object.entries(msg.chats || {})) {
           resultTimes.set(id, c.lastResultAt);
           if (readSince(c)) resultStatus(id, false, true);

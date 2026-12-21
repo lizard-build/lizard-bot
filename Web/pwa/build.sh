@@ -48,7 +48,7 @@ done
 # start. head and tail copy it as it is.
 at=$(grep -an '^  function chatMenuEntries() {$' "$PANEL_JS" | cut -d: -f1)
 [ "$(printf '%s\n' "$at" | wc -l | tr -d ' ')" = 1 ] || { echo "build.sh: chatMenuEntries() is not in chat.js exactly once" >&2; exit 1; }
-{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/resend.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
+{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/resend.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
 sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => renderChatMenuList(); function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; } function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
 
 # Add the Bot host's ACP agents while leaving the pinned Studio source untouched.
@@ -125,6 +125,17 @@ sedi 's/return !!chat.unseen || workerUnread.has(chat.id)/return workerUnread.ha
 sedi 's/return !document.hidden \&\& connected \&\& !backgroundRestoring/return !globalThis.__botHidden() \&\& connected \&\& !backgroundRestoring/' "$PANEL_JS"
 grep -qF 'return !globalThis.__botHidden()' "$PANEL_JS"
 grep -qF 'return workerUnread.has(chat.id)' "$PANEL_JS"
+
+# The dots go by the host's word (Web/pwa/dots.inc.js), on past chats' rows too.
+for fn in paintTabDot renderTabs; do
+  sedi "/^  function $fn(/,/^  }\$/{
+    s/ tabDotWaiting(chat)/ botDotWaiting(chat)/
+    s/ tabDotRunning(chat)/ botDotRunning(chat)/
+    s/ tabDotUnseen(chat)/ botDotUnseen(chat)/
+  }" "$PANEL_JS"
+done
+sedi '/^  function updateTabDots() {$/,/^  }$/s/^    window.dispatchEvent(new Event("rk-chat-view"));$/    botPaintPastDots(); window.dispatchEvent(new Event("rk-chat-view"));/' "$PANEL_JS"
+[ "$(grep -acE ' botDot(Waiting|Running|Unseen)\(chat\)' "$PANEL_JS")" = 6 ] && [ "$(grep -acF 'botPaintPastDots(); window' "$PANEL_JS")" = 1 ] || { echo "build.sh: the dots patch did not apply" >&2; exit 1; }
 # Keep the previous transcript on screen until its replacement has rendered.
 sedi '/^    box.prepend(fragment);$/i\
     botFinishRefresh(chat, fragment, msg, request);
@@ -197,6 +208,19 @@ done
 sedi 's/^        s.turnIds = new Set(state.turnIds || \[\]);$/& s.promptIds = state.promptIds;/' "$RUNTIME"
 sedi 's/^    fromDaemon: !!s.fromDaemon });$/    fromDaemon: !!s.fromDaemon, promptIds: s.promptIds });/' "$RUNTIME"
 grep -qF 's.promptIds = state.promptIds;' "$RUNTIME" && grep -qF 'promptIds: s.promptIds });' "$RUNTIME" || { echo "build.sh: the promptIds patch did not apply" >&2; exit 1; }
+# A turn another app started, or claude itself, runs here too: opening the chat shows it going.
+sedi 's/^    if (msg.type === "hostPlaces") {$/    if (msg.type === "chatStates") {\
+      for (const [id, c] of Object.entries(msg.chats || {})) {\
+        const s = r.sessions.get(id);\
+        if (!s) continue;\
+        if (c.running) startTurn(s, c.turnStartedAt); else s.running = false;\
+        if (r.restored) for (const panel of panels()) if (deferredReplays.get(panel)?.has(id)) sendDeferredState(panel, s);\
+      }\
+      update();\
+      return;\
+    }\
+&/' "$RUNTIME"
+[ "$(grep -cF 'if (msg.type === "chatStates") {' "$RUNTIME")" = 1 ] || { echo "build.sh: the chatStates patch did not apply" >&2; exit 1; }
 
 # Claude's sign-in on the project's Agents page (Web/bot/worker.js) sends authUrl with paste:
 # the card shows the code field at once (__botPasteLogin, Web/pwa/chat-sync.inc.js).

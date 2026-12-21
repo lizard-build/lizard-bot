@@ -213,8 +213,9 @@
         botRows.set(target, { stamp, row });
       } else if (entry.chat) {
         row.classList.toggle("active", target.id === activeId);
-        paintTabDot(row, entry.chat);
       }
+      row.botPast = entry.chat ? null : target;
+      paintTabDot(row, target);
       if (row !== next) list.insertBefore(row, next);
       next = row.nextSibling;
     }
@@ -274,6 +275,14 @@
     for (const h of history) {
       const to = h.sessionId && follow(h.sessionId);
       if (to && to !== h.sessionId) { h.sessionId = to; if (String(h.id).startsWith("cloud-")) h.id = "cloud-" + to; changed = true; }
+    }
+    // A new chat of another app, open here since before its first prompt: without its conversation
+    // it stayed a "New chat" next to a second row for that conversation.
+    for (const [sid, e] of book.chats) {
+      const chat = e.tab && chats.get(e.tab);
+      if (!chat || chat.sessionId || chat.turnRunning && !chat.sessionObserver && !chat.backgroundDeferred) continue;
+      chat.sessionId = sid;
+      changed = true;
     }
     for (const chat of [...chats.values()]) {
       const sid = chat.sessionId;

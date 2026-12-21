@@ -20,6 +20,8 @@
 //           pages before, and reads as one reply
 //   drop    the connection to the host drops: in the middle of a turn, with a prompt lost on the
 //           way, and with a prompt the host got before its ack came back
+//   dots      a chat's dot is the same on the phone and the Mac: running, asking, unread, read,
+//             for a chat only the other one made, a turn claude starts itself, and after a reload
 //   together  the phone and the Mac app's panel on one host at once: neither takes it from the
 //             other, both list the sandbox's past chats, an ask shows on both and leaves both when
 //             answered, and a Mac tool from the phone's chat runs on the Mac
@@ -1735,6 +1737,78 @@ const scenarios = {
       if (bad.length) throw new Error(bad.join("\n"));
       return "none";
     });
+  },
+  async dots() {
+    const row = (title) => `[...document.querySelectorAll(".chat-menu-item")].find((r) => r.querySelector(".chat-menu-row-title")?.textContent.includes(${JSON.stringify(title)}))`;
+    const dot = (title) => `((r) => !r ? "no row" : ["wait", "run", "unseen"].find((d) => r.classList.contains("dot-" + d)) || "none")(${row(title)})`;
+    const both = async (title, want, ms = 6000) => {
+      const until = Date.now() + ms; let phone, onMac;
+      do {
+        [phone, onMac] = await Promise.all([evaluate(dot(title)), mac.evaluate(dot(title))]);
+        if (phone === want && onMac === want) return;
+        await sleep(100);
+      } while (Date.now() < until);
+      throw new Error(`"${title}": phone ${phone}, Mac ${onMac}, not ${want}`);
+    };
+    const say = async (text) => { await evaluate(`document.querySelector("textarea").focus()`); await type(text); await key("Enter"); };
+    const list = async (open) => { if (await evaluate(`!!document.querySelector(".pushed")`) !== open) { await tap(`document.getElementById("menu-btn")`); await sleep(400); } };
+    const newChat = async () => { await evaluate(`document.getElementById("new-chat-btn")?.click() ?? window.__botNewChat?.()`); await sleep(600); };
+    await step("the phone and the Mac open", async () => { await waitFor(opened, 20000); await waitFor(`document.body.innerText.includes("workspace")`, 15000); });
+    const mac = await macPanel();
+    await mac.waitFor(`document.getElementById("panel-startup")?.hidden && !!document.querySelector("textarea")`, 20000);
+    await sleep(2500);
+    await step("a turn started on the phone runs in both lists, and is read in both when it ends on screen", async () => {
+      await say("slow one");
+      await list(true);
+      await both("slow one", "run");
+      await screenshot("phone-running"); await mac.screenshot("mac-running");
+      const running = await mac.evaluate(`document.querySelectorAll(".chat-menu-item.dot-run").length`);
+      if (running !== 1) throw new Error(running + " rows on the Mac for one chat");
+      await list(false);
+      await waitFor(`document.body.innerText.includes("the word done")`, 15000);
+      await mac.waitFor(`${dot("slow one")} === "none"`, 6000);
+    });
+    await step("a turn claude starts itself after a background task runs in both", async () => {
+      await say("background work");
+      await waitFor(`document.body.innerText.includes("Started it in the background")`, 15000);
+      await list(true);
+      await both("slow one", "none");
+      await both("slow one", "run", 8000);
+      const busy = (await (await fetch(`http://127.0.0.1:${HOST_PORT}/health`)).json()).busy;
+      if (busy !== 1) throw new Error("the host counts " + busy + " running turns");
+      await list(false);
+      await waitFor(`document.body.innerText.includes("one word at a time")`, 15000);
+      await mac.waitFor(`${dot("slow one")} === "none"`, 6000);
+    });
+    await step("a result nobody watched is unread in both, also after a reload", async () => {
+      await say("slow two");
+      await sleep(500);
+      await newChat();
+      await list(true);
+      await both("slow one", "run");
+      await both("slow one", "unseen", 12000);
+      await screenshot("phone-unread"); await mac.screenshot("mac-unread");
+      await mac.evaluate(`location.reload()`); await sleep(1500);
+      await mac.waitFor(`document.getElementById("panel-startup")?.hidden && !!document.querySelector("textarea")`, 20000);
+      await both("slow one", "unseen", 10000);
+    });
+    await step("read on the Mac, it is read on the phone, also after a reload", async () => {
+      await mac.evaluate(`${row("slow one")}.click()`);
+      await both("slow one", "none", 8000);
+      await evaluate(`location.reload()`); await sleep(1500);
+      await waitFor(opened, 20000); await sleep(2500);
+      await list(true);
+      await both("slow one", "none", 8000);
+    });
+    await step("an ask waits in both, and in neither once answered", async () => {
+      await mac.evaluate(`document.querySelector("textarea").focus()`);
+      await mac.type("please run it"); await mac.key("Enter");
+      await mac.waitFor(`!!document.querySelector(".perm-card")`, 15000);
+      await both("slow one", "wait");
+      await mac.evaluate(`document.querySelectorAll(".perm-opt")[0].click()`);
+      await both("slow one", "none", 10000);
+    });
+    await mac.close();
   },
   async together() {
     await step("the phone opens and connects", async () => {

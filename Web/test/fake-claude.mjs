@@ -84,6 +84,15 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     out({ type: "control_request", request_id: req, request: { subtype: "can_use_tool", tool_name: name, input, tool_use_id: id } });
     return;
   }
+  // "background": the reply ends, and a turn nobody asked for starts a moment later, as when a
+  // background task of claude's ends.
+  if (/\bbackground\b/i.test(text)) {
+    reply("Started it in the background.").then(() => setTimeout(() => {
+      out({ type: "system", subtype: "init", session_id: sessionId, cwd, model, permissionMode: mode, tools: [], mcp_servers: [], slash_commands: [] });
+      reply("The background task ended and this reply came by itself, one word at a time.", 300);
+    }, 3000));
+    return;
+  }
   // "slow": a reply that takes a few seconds, for reconnects in the middle of a turn.
   if (/\bslow\b/i.test(text)) { reply("This slow reply arrives one word at a time and ends with the word done.", 400); return; }
   reply(`You said: ${text.slice(0, 200)}. This is a test reply from the fake Claude.`);

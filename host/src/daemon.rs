@@ -213,6 +213,15 @@ struct Hub {
     /// When someone last read each chat, on any device (seen.json): a result read on the phone
     /// is not new on the Mac. Same clock as last_results.
     seen: serde_json::Map<String, Value>,
+    /// The conversation of each chat with a result (chat-sids.json): an app that lists it under
+    /// another id, or as a past chat, still finds its mark, also after a restart here.
+    result_sids: serde_json::Map<String, Value>,
+    /// Results from before this host kept unread marks (unread-since) are not news.
+    unread_since: u64,
+    /// The chats' states as the apps have them (tell_states).
+    told: HashMap<String, ChatState>,
+    /// A ChatGPT chat may have changed since tell_states last looked.
+    codex_moved: bool,
     next_ctrl: u64,
     auth: Option<Auth>,
     auth_buf: String,
@@ -226,6 +235,19 @@ struct Hub {
     client_gone_at: u64,
     lifetime_at: u64,
     pausing: bool,
+}
+
+/// What a chat's dot shows in every app's list.
+#[derive(Clone, Default, PartialEq)]
+struct ChatState {
+    running: bool,
+    /// It waits for the user's answer.
+    waiting: bool,
+    failed: bool,
+    turn_started_at: u64,
+    result_at: u64,
+    session_id: Option<String>,
+    codex: bool,
 }
 
 // ---- entry --------------------------------------------------------------------------------
@@ -287,6 +309,13 @@ pub async fn serve(opts: Options) -> Result<()> {
     }
     let last_results = read_json(&opts.state.join("chats.json")).as_object().cloned().unwrap_or_default();
     let seen = read_json(&opts.state.join("seen.json")).as_object().cloned().unwrap_or_default();
+    let result_sids = read_json(&opts.state.join("chat-sids.json")).as_object().cloned().unwrap_or_default();
+    let since = opts.state.join("unread-since");
+    let unread_since = std::fs::read_to_string(&since).ok().and_then(|t| t.trim().parse().ok()).unwrap_or_else(|| {
+        let now = now_ms();
+        let _ = write_private(&since, now.to_string().as_bytes());
+        now
+    });
     let push = crate::push::Push::load(&opts.state);
     let book = crate::chat_book::Book::open(opts.state.join("chat-book.json"));
     {
@@ -325,6 +354,10 @@ pub async fn serve(opts: Options) -> Result<()> {
         cloud_browser,
         last_results,
         seen,
+        result_sids,
+        unread_since,
+        told: HashMap::new(),
+        codex_moved: false,
         next_ctrl: 1,
         auth: None,
         auth_buf: String::new(),
@@ -509,10 +542,11 @@ impl Hub {
                             self.notify(done_note(&id, frame.get("data").unwrap_or(&Value::Null)));
                             let at = self.result_time(&id);
                             frame["resultAt"] = json!(at);
-                            self.last_results.insert(id, json!(at));
-                            let _ = write_private(&self.opts.state.join("chats.json"), Value::Object(self.last_results.clone()).to_string().as_bytes());
+                            let sid = self.codex_router.tabs().find(|(_, c)| **c == id).map(|(sid, _)| sid.clone());
+                            self.keep_result(&id, at, sid);
                         }
                     }
+                    self.codex_moved = true;
                     let asked = frame.get("requestId").filter(|_| matches!(str_of(&frame, "type"), Some("transcript" | "rewindResult" | "promptResult")))
                         .and_then(|r| self.codex_asks.remove(&r.to_string()));
                     let text = self.codex_router.record(&frame);
@@ -558,6 +592,7 @@ impl Hub {
                 Ev::Tick => self.tick(),
             }
             self.send_book();
+            self.tell_states();
             let busy = self.sessions.values().filter(|s| s.running).count()
                 + usize::from(self.codex.running() || self.codex_router.running());
             BUSY.store(busy, std::sync::atomic::Ordering::Relaxed);
@@ -630,6 +665,82 @@ impl Hub {
         self.last_activity = now_ms();
     }
 
+    /// A chat's turn ended: when, and in which conversation, kept across restarts.
+    fn keep_result(&mut self, id: &str, at: u64, sid: Option<String>) {
+        self.last_results.insert(id.to_owned(), json!(at));
+        let _ = write_private(&self.opts.state.join("chats.json"), Value::Object(self.last_results.clone()).to_string().as_bytes());
+        if sid.as_deref().is_some_and(|sid| self.result_sids.get(id).and_then(Value::as_str) != Some(sid)) {
+            self.result_sids.insert(id.to_owned(), json!(sid));
+            self.save_sids();
+        }
+    }
+
+    fn save_sids(&self) {
+        let _ = write_private(&self.opts.state.join("chat-sids.json"), Value::Object(self.result_sids.clone()).to_string().as_bytes());
+    }
+
+    /// No device has read the chat's last result.
+    fn unread(&self, id: &str) -> bool {
+        let at = |m: &serde_json::Map<String, Value>| m.get(id).and_then(Value::as_u64).unwrap_or(0);
+        at(&self.last_results) > at(&self.seen).max(self.unread_since)
+    }
+
+    /// Each chat's state as the apps get it (cloudHello, chatStates).
+    fn state_json(&self, id: &str, s: &ChatState) -> Value {
+        let mut v = json!({ "running": s.running, "waiting": s.waiting, "failed": s.failed, "lastResultAt": s.result_at, "unread": self.unread(id) });
+        if s.running && s.turn_started_at > 0 {
+            v["turnStartedAt"] = json!(s.turn_started_at);
+        }
+        if let Some(sid) = &s.session_id {
+            v["sessionId"] = json!(sid);
+        }
+        v
+    }
+
+    /// The chats that live here now, by id.
+    fn states(&self, codex: bool) -> HashMap<String, ChatState> {
+        let result_at = |id: &str| self.last_results.get(id).and_then(Value::as_u64).unwrap_or(0);
+        let mut all: HashMap<String, ChatState> = self.sessions.values().map(|s| (s.id.clone(), ChatState {
+            running: s.running, waiting: !s.perm_pending.is_empty(), failed: s.failed, turn_started_at: s.turn_started_at,
+            result_at: s.last_result_at.max(result_at(&s.id)), session_id: s.session_id.clone(), codex: false })).collect();
+        if codex {
+            let sids: HashMap<&String, &String> = self.codex_router.tabs().map(|(sid, id)| (id, sid)).collect();
+            for (id, c) in self.codex.chats() {
+                let flag = |k: &str| c.get(k).and_then(Value::as_bool).unwrap_or(false);
+                let state = ChatState { running: flag("running"), waiting: flag("waiting"), failed: flag("failed"), turn_started_at: 0,
+                    result_at: result_at(&id).max(c.get("lastResultAt").and_then(Value::as_u64).unwrap_or(0)), session_id: sids.get(&id).map(|s| s.to_string()), codex: true };
+                all.insert(id, state);
+            }
+        }
+        all
+    }
+
+    /// Tells every app which chats began or ended a turn, ask something, or have news. The apps
+    /// used to work this out from the frames that reached them: a turn another app started, or
+    /// one claude began itself after a background task, had no dot until the next reconnect.
+    fn tell_states(&mut self) {
+        let codex = std::mem::take(&mut self.codex_moved);
+        let now = self.states(codex);
+        let mut changed = serde_json::Map::new();
+        for (id, s) in &now {
+            if self.told.get(id) != Some(s) {
+                changed.insert(id.clone(), self.state_json(id, s));
+            }
+        }
+        // A chat closed in the middle of a turn runs nowhere.
+        let gone: Vec<String> = self.told.iter().filter(|(id, s)| !now.contains_key(*id) && (codex || !s.codex)).map(|(id, _)| id.clone()).collect();
+        for id in gone {
+            if let Some(mut s) = self.told.remove(&id).filter(|s| s.running || s.waiting) {
+                (s.running, s.waiting) = (false, false);
+                changed.insert(id.clone(), self.state_json(&id, &s));
+            }
+        }
+        self.told.extend(now);
+        if !changed.is_empty() {
+            self.send_all(json!({ "type": "chatStates", "chats": changed }));
+        }
+    }
+
     fn result_time(&self, id: &str) -> u64 {
         let previous = self.last_results.get(id).and_then(Value::as_u64).unwrap_or(0);
         now_ms().max(previous.saturating_add(1))
@@ -653,8 +764,17 @@ impl Hub {
                     all.sort_by_key(|(_, t)| std::cmp::Reverse(*t));
                     self.seen = all.into_iter().take(1500).map(|(k, t)| (k, json!(t))).collect();
                 }
-                let _ = write_private(&self.opts.state.join("seen.json"), Value::Object(self.seen.clone()).to_string().as_bytes());
                 self.send_all(json!({ "type": "chatSeen", "id": id, "at": at }));
+                // Read under another id of the same conversation (a past chat opened anew).
+                let sid = self.result_sids.get(&id).and_then(Value::as_str);
+                let twins: Vec<(String, u64)> = self.result_sids.iter().filter(|(other, s)| **other != id && s.as_str() == sid)
+                    .filter_map(|(other, _)| self.last_results.get(other).and_then(Value::as_u64).map(|t| (other.clone(), t)))
+                    .filter(|(other, t)| *t <= at && self.unread(other)).collect();
+                for (other, t) in twins {
+                    self.seen.insert(other.clone(), json!(t));
+                    self.send_all(json!({ "type": "chatSeen", "id": other, "at": t }));
+                }
+                let _ = write_private(&self.opts.state.join("seen.json"), Value::Object(self.seen.clone()).to_string().as_bytes());
             }
             return;
         }
@@ -664,6 +784,7 @@ impl Hub {
                 self.codex_asks.insert(r.to_string(), conn);
             }
             self.codex.handle(&msg);
+            self.codex_moved = true;
             self.codex_moves();
             // The other apps show a ChatGPT prompt too, as Claude's (prompt()): an answer to a
             // question card carries questionReplyId, and closes that card in every app. Without
@@ -732,28 +853,22 @@ impl Hub {
                 }
             }
             "cloudHello" => {
-                let mut chats: serde_json::Map<String, Value> = self.last_results.iter()
-                    .map(|(id, at)| (id.clone(), json!({ "running": false, "waiting": false, "lastResultAt": at, "failed": false }))).collect();
-                for (id, c) in self.codex.chats() {
-                    chats.insert(id, c);
+                let mut states = self.states(true);
+                for (id, at) in &self.last_results {
+                    states.entry(id.clone()).or_insert_with(|| ChatState { result_at: at.as_u64().unwrap_or(0),
+                        session_id: self.result_sids.get(id).and_then(Value::as_str).map(str::to_owned), ..Default::default() });
                 }
-                for s in self.sessions.values() {
-                    chats.insert(s.id.clone(), json!({ "running": s.running, "waiting": !s.perm_pending.is_empty(),
-                        "lastResultAt": s.last_result_at.max(self.last_results.get(&s.id).and_then(Value::as_u64).unwrap_or(0)), "failed": s.failed }));
-                }
+                let mut chats: serde_json::Map<String, Value> = states.iter().map(|(id, s)| (id.clone(), self.state_json(id, s))).collect();
                 for (id, c) in chats.iter_mut() {
-                    if let Some(at) = self.last_results.get(id) {
-                        c["lastResultAt"] = at.clone();
-                    }
-                    if let (Some(at), Some(o)) = (self.seen.get(id), c.as_object_mut()) {
-                        o.insert("seenAt".into(), at.clone());
+                    if let Some(at) = self.seen.get(id) {
+                        c["seenAt"] = at.clone();
                     }
                 }
                 let cfg = self.config();
                 // `shared`: the Mac app and phones use this host together, so each adds the chats
                 // made on the others to its history (cloudSessions).
                 self.send(json!({ "type": "cloudHello", "bridgeVersion": PROTOCOL, "build": BUILD, "shared": true,
-                    "previewRanges": true, "searchIndex": true,
+                    "previewRanges": true, "searchIndex": true, "chatStates": true,
                     "sandboxId": cfg.get("sandboxId"), "idleMinutes": self.idle_minutes(), "chats": chats, "now": now_ms() }));
             }
             "cloudRange" | "cloudSearch" => {
@@ -784,6 +899,18 @@ impl Hub {
             "chatRemove" => {
                 if let Some(sid) = str_of(&msg, "sessionId") {
                     self.book.remove(sid, now_ms());
+                    // Its unread mark would count a chat no list shows.
+                    let ids: Vec<String> = self.result_sids.iter().filter(|(_, s)| s.as_str() == Some(sid)).map(|(id, _)| id.clone()).collect();
+                    for id in &ids {
+                        self.result_sids.remove(id);
+                        if let Some(at) = self.last_results.get(id).cloned() {
+                            self.seen.insert(id.clone(), at.clone());
+                            self.send_all(json!({ "type": "chatSeen", "id": id, "at": at }));
+                        }
+                    }
+                    if !ids.is_empty() {
+                        self.save_sids();
+                    }
                 }
             }
             "cloudConfig" => {
@@ -1485,11 +1612,19 @@ impl Hub {
                     s.failed = line.get("is_error").and_then(Value::as_bool).unwrap_or(false);
                     s.last_result_at = at;
                     s.perm_pending.clear();
+                    let sid = s.session_id.clone();
                     self.last_activity = now_ms();
-                    self.last_results.insert(id.to_owned(), json!(at));
-                    let _ = write_private(&self.opts.state.join("chats.json"), Value::Object(self.last_results.clone()).to_string().as_bytes());
+                    self.keep_result(id, at, sid);
                 }
                 let stream = if kind == "stream_event" { line.pointer("/event/type").and_then(Value::as_str).map(str::to_owned) } else { None };
+                // Claude answers without a prompt when a background task of its own ends.
+                if stream.as_deref() == Some("message_start") && line.get("parent_tool_use_id").map_or(true, Value::is_null) {
+                    if let Some(s) = self.sessions.get_mut(id).filter(|s| !s.running) {
+                        s.running = true;
+                        s.failed = false;
+                        s.turn_started_at = now_ms();
+                    }
+                }
                 let thinking_tokens = kind == "system" && str_of(&line, "subtype") == Some("thinking_tokens");
                 let data = if kind == "user" && line.get("message").is_some() {
                     let mut l = line.clone();

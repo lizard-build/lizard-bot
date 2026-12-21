@@ -83,6 +83,9 @@ pub struct HistoryRequest {
     pub bytes: Option<u64>,
     /// The last snapshot the reader displayed, only on a live refresh.
     pub after: Option<String>,
+    /// The `revision` of the newest page the app kept (`ifRevision`): when the file is still that
+    /// one, the answer is `unchanged` with no events, and the app shows its own copy.
+    pub kept: Option<String>,
 }
 
 impl HistoryRequest {
@@ -99,6 +102,7 @@ impl HistoryRequest {
             recent: msg.get("recent").and_then(Value::as_bool) == Some(true),
             bytes: msg.get("pageBytes").and_then(Value::as_u64).map(|b| b.clamp(MIN_PAGE_BYTES, PAGE_BYTES)),
             after: msg.get("afterRevision").and_then(Value::as_str).filter(|s| s.len() <= 100).map(str::to_owned),
+            kept: msg.get("ifRevision").and_then(Value::as_str).filter(|s| s.len() <= 100).map(str::to_owned),
         }
     }
 }
@@ -219,7 +223,14 @@ fn page(indexes: &Mutex<Indexes>, req: &HistoryRequest, file: Option<PathBuf>) -
     // extra read at worst, never suppress a newer version.
     if req.cursor.is_null() {
         if let Ok(meta) = file.metadata() {
-            reply["revision"] = json!(revision(&meta));
+            let now = revision(&meta);
+            let same = req.kept.as_deref() == Some(now.as_str());
+            reply["revision"] = json!(now);
+            if same {
+                reply["events"] = json!([]);
+                reply["unchanged"] = json!(true);
+                return vec![reply];
+            }
         }
     }
     match read_page_with_limit(indexes, &file, &req.cursor, turns, req.bytes) {
@@ -1084,6 +1095,25 @@ mod tests {
         assert_eq!(events[0], json!({ "type": "local_command", "content": "<local-command-stdout>hi</local-command-stdout>" }));
         assert_eq!(numbers(events), (1u64..=10).collect::<Vec<_>>());
         assert_eq!(p["nextCursor"], Value::Null);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_page_the_app_already_has_is_not_sent_again() {
+        let d = dir("kept");
+        let path = d.join("s.jsonl");
+        write(&path, &[user("q1"), reply("a1")]);
+        let cache = Mutex::new(Indexes::new());
+        let ask = |kept: &Value| page(&cache, &HistoryRequest::from_msg("chat", &json!({ "sessionId": "s", "paged": true, "ifRevision": kept })), Some(path.clone())).remove(0);
+        let first = ask(&Value::Null);
+        assert_eq!(first["events"].as_array().unwrap().len(), 2);
+        assert!(first.get("unchanged").is_none());
+        let again = ask(&first["revision"]);
+        assert_eq!((&again["unchanged"], &again["events"], &again["revision"]), (&json!(true), &json!([]), &first["revision"]));
+        append(&path, &(user("q2") + "\n"));
+        let moved = ask(&first["revision"]);
+        assert!(moved.get("unchanged").is_none());
+        assert_eq!(moved["events"].as_array().unwrap().len(), 3);
         std::fs::remove_dir_all(d).unwrap();
     }
 

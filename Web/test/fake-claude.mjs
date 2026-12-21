@@ -85,6 +85,14 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     return;
   }
   // "slow": a reply that takes a few seconds, for reconnects in the middle of a turn.
+  // "stream N words": a long Markdown reply at about 120 words a second (perf.mjs).
+  const many = /\bstream (\d+) words\b/i.exec(text);
+  if (many) {
+    const lines = ["streamword\n\n"];
+    for (let i = 0; i < Number(many[1]); i += 10) lines.push(i % 200 === 0 ? `\n\n## Part ${i / 200 + 1}\n\n` : "", i % 50 === 20 ? "\n- **item** with `code` and a few more words in this row\n" : "some more words that make the reply longer as it goes ", i % 300 === 100 ? "\n\n```js\nconst a = await read(1);\nconsole.log(a);\n```\n\n" : "");
+    reply(lines.join("") + "\n\nstreamend", 8);
+    return;
+  }
   if (/\bslow\b/i.test(text)) { reply("This slow reply arrives one word at a time and ends with the word done.", 400); return; }
   reply(`You said: ${text.slice(0, 200)}. This is a test reply from the fake Claude.`);
 });

@@ -15,8 +15,17 @@
       document.head.appendChild(heal);
     }, { once: true });
   });
-  // Deferred scripts run, or fail, after this one: no event is missed.
-  const scripts = Promise.all([...document.querySelectorAll("script[data-bundle]")].map(arrived));
+  // The page only fetches them. Reading them holds up the page, so they come in at the first
+  // __botRun: app.js has the chat list and the saved chat on screen by then.
+  let scripts = null;
+  const bundles = () => scripts ||= Promise.all([...document.querySelectorAll("link[data-bundle]")].map((link) => {
+    const script = document.createElement("script");
+    script.src = link.href;
+    script.async = false;
+    const done = arrived(script);
+    document.head.appendChild(script);
+    return done;
+  }));
   // The stylesheet too, made here from the page's preload. It applies once it is there: until
   // then the page's own styles paint the first screen, and WebKit draws nothing behind a pending one.
   const sheet = document.createElement("link");
@@ -25,12 +34,11 @@
   sheet.href = document.querySelector("link[data-styles]").href;
   const styles = arrived(sheet).then(() => { sheet.media = "all"; });
   document.head.appendChild(sheet);
-  scripts.catch(() => {});
   styles.catch(() => {});
 
   // As a script element does: an error inside goes to the window, and the next script still runs.
   window.__botRun = async (src) => {
-    await scripts;
+    await bundles();
     const path = new URL(src, location.href).pathname;
     if (!files[path]) throw new Error("Could not load " + path);
     try { files[path].call(window); } catch (e) { reportError(e); }

@@ -109,8 +109,8 @@
     </style>
     <!-- build.sh puts each file's own address here (/b/<hash>/…), which the browser keeps for good. -->
     <script src="{app.js}" defer fetchpriority="high"></script>
-    <script src="{panel.js}" defer data-bundle></script>
-    <script src="{chat.js}" defer data-bundle></script>
+    <link rel="preload" as="script" href="{panel.js}" data-bundle />
+    <link rel="preload" as="script" href="{chat.js}" data-bundle />
     <link rel="preload" as="style" href="{panel.css}" fetchpriority="low" data-styles />
     <!-- app.js asks Lizard's API first. -->
     <link rel="preconnect" href="https://lizard.build" crossorigin />

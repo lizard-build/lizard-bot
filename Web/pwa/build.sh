@@ -4,10 +4,17 @@
 #   /src/panel/panel.html   the web app's page (Web/pwa/panel.html) in place of Studio's
 #   /icons/, /bot/, /pwa/   Studio's icons, Lizard Bot's shim and worker, the web app's own files
 #   /sw.js, /manifest.webmanifest
+#   /b/<hash>/...           what the app loads, each file at an address of its own content: the
+#                           scripts in three files (app.js, panel.js, chat.js), one stylesheet, and
+#                           copies of the rest. The addresses above stay for pages of older builds.
 # and names the build after its files, so a new build is a new service worker. The Mac app's
 # window shows this same site (Sources/LizardBot/Web/WebPanel.swift).
 #
 #   build.sh [out]
+#
+# esbuild, when there is one, takes out comments and spaces (names stay, for the errors people
+# send) and writes source maps; brotli compresses. Without them the site works the same, bigger.
+# RELEASE=1 (the Dockerfile) insists on both.
 set -euo pipefail
 WEB=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${1:-$WEB/pwa/site}
@@ -18,7 +25,7 @@ mkdir -p "$OUT/pwa"
 cp -R "$WEB/studio/src" "$OUT/src"
 cp -R "$WEB/studio/icons" "$OUT/icons"
 cp -R "$WEB/bot" "$OUT/bot"
-for f in app.js phone.js desk-lists.js search.js pdf-viewer.js phone.css config.js setup-script.js; do cp "$WEB/pwa/$f" "$OUT/pwa/"; done
+for f in boot.js heal.js app.js phone.js desk-lists.js search.js pdf-viewer.js phone.css config.js setup-script.js; do cp "$WEB/pwa/$f" "$OUT/pwa/"; done
 # The viewer loads this module on demand. Send the sandbox program as a
 # separate argument to python3, alongside the requested path.
 {
@@ -255,6 +262,14 @@ grep -qF 'els.root.inert = false; restoreFirstView();' "$PANEL_JS"
 sedi 's/"activity.js", "..\/prefs-sync.js", "cloud-panel.js"/"activity.js", "cloud-panel.js"/' "$STARTUP"
 grep -qF '"activity.js", "cloud-panel.js"' "$STARTUP"
 
+# boot.js has the scripts and the stylesheet already, asked for with the page. Studio waits for the
+# window's load event, for Chrome's side panel; here that is every icon and font.
+sedi 's/^  function load(tag, path) {$/  function load(tag, path) { return globalThis.__botLoad(tag, path).then(() => { timings[path + ":loaded"] = Math.round(performance.now()); });/' "$STARTUP"
+sedi 's/^  if (document.readyState === "complete") afterLoad();$/  if (globalThis.__botFrame) globalThis.__botFrame().then(afterLoad);/' "$STARTUP"
+for line in 'return globalThis.__botLoad(tag, path)' 'globalThis.__botFrame().then(afterLoad);'; do
+  grep -qF "$line" "$STARTUP" || { echo "build.sh: the startup.js patch '$line' did not apply" >&2; exit 1; }
+done
+
 # Let a compatible host skip completed background journals. Older hosts ignore activeId.
 sedi 's/function create(windowId) {/function create(windowId, options) {/; s/|| create(windowId);/|| create(windowId, options);/; s/type: "runtimeAttach", windowId }/type: "runtimeAttach", windowId, activeId: options.lazyReplay ? options.activeId : undefined }/' "$RUNTIME"
 for line in 'function create(windowId, options)' '|| create(windowId, options);' 'activeId: options.lazyReplay ? options.activeId : undefined'; do
@@ -301,9 +316,117 @@ if command -v node >/dev/null; then
 fi
 cp "$WEB/pwa/manifest.webmanifest" "$OUT/manifest.webmanifest"
 
-# Every file the app may load, for the service worker to keep.
-(cd "$OUT" && find . -type f ! -path ./pwa/files.json | sed 's|^\.||' | sort | sed 's/.*/"&"/' | paste -sd, - | sed 's/^/[/; s/$/]/' > pwa/files.json)
-BUILD=$({ (cd "$OUT" && find . -type f | sort | xargs sha256sum); cat "$WEB/pwa/sw.js"; } | sha256sum | cut -c1-12)
-sed "s/__BUILD__/$BUILD/" "$WEB/pwa/sw.js" > "$OUT/sw.js"
+# ---- what the app loads: /b/<hash>/... --------------------------------------------------------
+ESBUILD=${ESBUILD-$(command -v esbuild || true)}
+BROTLI=${BROTLI-$(command -v brotli || true)}
+if [ -n "${RELEASE:-}" ] && { [ -z "$ESBUILD" ] || [ -z "$BROTLI" ]; }; then echo "build.sh: a release needs esbuild and brotli" >&2; exit 1; fi
+fail() { echo "build.sh: $1" >&2; exit 1; }
+# Copies a file of the site to the address with its hash, and says that address.
+hashed() {
+  local at
+  at="/b/$(sha256sum "$OUT$1" | cut -c1-12)$1"
+  mkdir -p "$OUT$(dirname "$at")"
+  cp "$OUT$1" "$OUT$at"
+  echo "$at"
+}
+# "text" -> "address" in a file, which must have it.
+point() {
+  grep -qF "$2" "$OUT$1" || fail "'$2' not found in $1"
+  sedi "s|$2|$3|g" "$OUT$1"
+}
+
+# Loaded when first needed: each names the next by its address, so the innermost comes first.
+A2UI=$(hashed /src/panel/vendor/a2ui.js)
+point /src/panel/a2ui.js '"vendor/a2ui.js"' "\"$A2UI\""
+PDF=$(hashed /pwa/pdfjs/pdf.min.js)
+PDF_WORKER=$(hashed /pwa/pdfjs/pdf.worker.min.js)
+point /pwa/pdf-viewer.js '"./pdfjs/pdf.min.js"' "\"$PDF\""
+point /pwa/pdf-viewer.js '"/pwa/pdfjs/pdf.worker.min.js"' "\"$PDF_WORKER\""
+VIEWER=$(hashed /pwa/pdf-viewer.js)
+FILES=$(hashed /pwa/files.js)
+point /pwa/search.js '"./pdf-viewer.js"' "\"$VIEWER\""
+point /pwa/search.js '"./files.js"' "\"$FILES\""
+LATER="$A2UI $PDF $PDF_WORKER $VIEWER $FILES"
+
+# Puts scripts into one file: each a function under its address, which boot.js runs in turn. In
+# app.js they stand as they are. The map is an index of the scripts' own maps, by first line.
+bundle() {
+  local out="$OUT$1" f js wrap=1 comma=""
+  [ "$1" != /app.js ] || wrap=""
+  shift
+  : > "$out"
+  printf '{"version":3,"sections":[' > "$out.map"
+  for f in "$@"; do
+    js="$OUT$f"
+    if [ -n "$ESBUILD" ]; then
+      (cd "$OUT" && "$ESBUILD" ".$f" --minify-whitespace --charset=utf8 --sourcemap=external --log-level=warning --outfile=min.js)
+      js="$OUT/min.js"
+    fi
+    [ -z "$wrap" ] || printf '__botFiles["%s"] = (function () {\n' "$f" >> "$out"
+    if [ -n "$ESBUILD" ]; then
+      printf '%s{"offset":{"line":%d,"column":0},"map":' "$comma" "$(wc -l < "$out")" >> "$out.map"
+      cat "$js.map" >> "$out.map"
+      printf '}' >> "$out.map"
+      comma=","
+    fi
+    cat "$js" >> "$out"
+    [ -z "$wrap" ] || printf '\n});' >> "$out"
+    printf '\n' >> "$out"
+  done
+  printf ']}\n' >> "$out.map"
+  if [ -n "$ESBUILD" ]; then echo "//# sourceMappingURL=${out##*/}.map" >> "$out"; else rm "${out:?}.map"; fi
+}
+# The scripts app.js runs and then the ones startup.js runs, in their order (as addresses).
+scripts() {
+  grep -h -e '^  for (const src of \["/pwa/setup-script.js"' -e '^  const scripts = \[' "$OUT/pwa/app.js"
+  grep -h '^      for (const path of \["window-mode.js"' "$STARTUP"
+}
+LIST=$(scripts | grep -o '"[^"]*\.js"' | tr -d '"' | sed -e 's|^\.\./|/src/|' -e 's|^\([^/]\)|/src/panel/\1|')
+for f in /bot/shim.js /src/cloud.js /src/panel/startup.js /src/panel/window-mode.js /src/panel/chat.js /src/panel/panel.js; do
+  printf '%s\n' "$LIST" | grep -qxF "$f" || fail "$f is not in the lists of scripts in app.js and startup.js"
+done
+# chat.js changes with almost every release, the others less: a file of its own.
+bundle /app.js /pwa/boot.js /pwa/app.js
+# shellcheck disable=SC2046
+bundle /panel.js $(printf '%s\n' "$LIST" | grep -vxF /src/panel/chat.js)
+bundle /chat.js /src/panel/chat.js
+rm -f "${OUT:?}/min.js" "${OUT:?}/min.js.map"
+if grep -aqE 'import\("\.' "$OUT/panel.js" "$OUT/chat.js"; then fail "a script imports by a relative address: give it one with its hash, as files.js"; fi
+
+# One stylesheet, in the order the page had them.
+cat "$OUT/bot/bot.css" "$OUT/pwa/phone.css" "$OUT/src/panel/panel.css" > "$OUT/panel.css"
+for f in InterVariable JetBrainsMono-Variable-latin JetBrainsMono-Variable-cyrillic; do
+  at=$(hashed "/src/terminal/vendor/fonts/$f.woff2")
+  point /panel.css "../terminal/vendor/fonts/$f.woff2" "$at"
+  LATER="$LATER $at"
+done
+if [ -n "$ESBUILD" ]; then "$ESBUILD" "$OUT/panel.css" --minify-whitespace --charset=utf8 --log-level=warning --outfile="$OUT/panel.css" --allow-overwrite; fi
+
+if command -v node >/dev/null; then for f in app panel chat; do node --check "$OUT/$f.js" || fail "$f.js does not parse"; done; fi
+PAGE=/src/panel/panel.html
+FIRST=""
+for f in app.js panel.js chat.js panel.css; do
+  at=$(hashed "/$f")
+  [ ! -f "$OUT/$f.map" ] || mv "$OUT/$f.map" "$OUT$at.map"
+  rm "${OUT:?}/${f:?}"
+  point "$PAGE" "{$f}" "$at"
+  FIRST="$FIRST $at"
+done
+
+# The service worker's lists, and the build's name: the hash of all it is made of.
+NAMES=""
+for f in /icons/lizard.svg /icons/icon48.png /pwa/icons/favicon-32.png /pwa/icons/icon-192.png /pwa/icons/apple-touch-icon.png /manifest.webmanifest; do
+  at=$(hashed "$f")
+  NAMES="$NAMES,\"$f\":\"$at\""
+  LATER="$LATER $at"
+done
+BUILD=$({ cat "$OUT$PAGE" "$WEB/pwa/sw.js" "$OUT/pwa/heal.js"; echo "$NAMES$FIRST$LATER"; } | sha256sum | cut -c1-12)
+point "$PAGE" __BUILD__ "$BUILD"
+at=$(hashed "$PAGE")
+FIRST="$FIRST $at"
+json() { printf '%s\n' "$@" | sed 's/.*/"&"/' | paste -sd, - | sed 's/^/[/; s/$/]/'; }
+# shellcheck disable=SC2086
+sed -e "s|__NAMES__|{\"$PAGE\":\"$at\"$NAMES}|" -e "s|__FIRST__|$(json $FIRST)|" -e "s|__LATER__|$(json $LATER)|" "$WEB/pwa/sw.js" > "$OUT/sw.js"
 echo "$BUILD" > "$OUT/pwa/build.txt"
+if [ -n "$BROTLI" ]; then find "$OUT/b" "$OUT$PAGE" -type f \( -name '*.js' -o -name '*.css' -o -name '*.html' \) -print0 | xargs -0 -P 8 -n 1 "$BROTLI" -q 11 -k; fi
 echo "site $OUT, build $BUILD"

@@ -61,8 +61,8 @@ const server = createServer(async (req, res) => {
   const u = new URL(req.url, "http://x");
   if (u.pathname === "/") { res.writeHead(302, { Location: "/src/panel/panel.html" }); res.end(); return; }
   if (u.pathname === "/callback") { res.writeHead(302, { Location: "/src/panel/panel.html?signin=1&" + u.searchParams }); res.end(); return; }
-  if (staged && u.pathname === "/pwa/app.js") await appGate;
-  if (staged && (u.pathname === "/bot/shim.js" || u.pathname.endsWith(".css"))) await panelGate;
+  if (staged && u.pathname.endsWith("/app.js")) await appGate;
+  if (staged && /\/(panel\.js|panel\.css)$/.test(u.pathname)) await panelGate;
   const file = join(SITE, decodeURIComponent(u.pathname));
   if (!file.startsWith(SITE) || !existsSync(file) || statSync(file).isDirectory()) { res.writeHead(404); res.end(); return; }
   res.writeHead(200, { "Content-Type": TYPES[extname(file)] || "application/octet-stream", "Cache-Control": "no-cache",

@@ -1,36 +1,41 @@
 "use strict";
 // Lizard Bot's service worker (served at /sw.js). It keeps this build's files, so the app opens
 // without a network, and it shows the host's pushes (host/src/push.rs): a turn that
-// ended, or Claude asking for a tool, while the app was off screen. build.sh writes the build's
-// name in BUILD and its file list in /pwa/files.json.
-const BUILD = "__BUILD__";
-const CACHE = "lizard-bot-" + BUILD;
+// ended, or Claude asking for a tool, while the app was off screen. build.sh writes the lists
+// below. Every file has an address with its hash (/b/<hash>/…), the page and the icons too: a new
+// build fetches only the files that changed, and never one of another build.
+const NAMES = __NAMES__; // the page and the icons: the address the app asks for, and the file's own
+const FIRST = __FIRST__; // what the app needs to open
+const LATER = __LATER__; // the rest (fonts, the PDF viewer): not worth holding up a new build for
+const CACHE = "lizard-bot-files";
 const PAGE = "/src/panel/panel.html";
 
+// The server answers for a file it no longer has with X-Bot-Gone (Caddyfile): never keep that.
+const good = (res) => res.ok && !res.headers.has("X-Bot-Gone");
+async function keep(file) {
+  const cache = await caches.open(CACHE);
+  if (await cache.match(file)) return;
+  // The page's own download of it, when the browser has it.
+  const res = await fetch(file);
+  if (!good(res)) throw new Error("Site changed during install");
+  await cache.put(file, res);
+}
+
 self.addEventListener("install", (event) => {
-  event.waitUntil((async () => {
-    const checkBuild = async () => {
-      const res = await fetch("/pwa/build.txt", { cache: "no-store" });
-      if (!res.ok || (await res.text()).trim() !== BUILD) throw new Error("Site changed during install");
-    };
-    await checkBuild();
-    const files = await (await fetch("/pwa/files.json", { cache: "no-store" })).json();
-    const cache = await caches.open(CACHE);
-    await cache.addAll(files.map((f) => new Request(f, { cache: "no-store" })));
-    await checkBuild();
-    await self.skipWaiting();
-  })());
+  event.waitUntil(Promise.all(FIRST.map(keep)).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
     for (const name of await caches.keys()) if (name.startsWith("lizard-bot-") && name !== CACHE) await caches.delete(name);
+    const cache = await caches.open(CACHE), wanted = new Set([...FIRST, ...LATER]);
+    for (const req of await cache.keys()) if (!wanted.has(new URL(req.url).pathname)) await cache.delete(req);
     await self.clients.claim();
+    // Not waited for: pages get no answers until this event ends.
+    (async () => { for (const file of LATER) await keep(file).catch(() => {}); })();
   })());
 });
 
-// Serve one complete build. Fetching each script separately mixed old and new
-// files during updates and made every script wait for a slow network.
 // The media element requests ordinary same-origin HTTP byte ranges. Only
 // its own tab can answer, via the existing authenticated sandbox socket.
 // Never put a path, a credential or any of the bytes in the worker cache.
@@ -120,13 +125,17 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(Response.redirect(new URL(PAGE, url).href, 302));
     return;
   }
-  // OAuth, diagnostics and build checks must always reach the server.
-  if (!/^\/(src|bot|icons|pwa)\//.test(url.pathname) && url.pathname !== "/manifest.webmanifest") return;
-  if (url.pathname.startsWith("/pwa/diag") || url.pathname === "/pwa/build.txt") return;
+  // OAuth, diagnostics, build checks and another build's files go to the server.
+  const named = Object.hasOwn(NAMES, url.pathname), file = named ? NAMES[url.pathname] : url.pathname;
+  if (!FIRST.includes(file) && !LATER.includes(file)) return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
-    const kept = await cache.match(url.pathname === PAGE ? PAGE : req);
-    return kept || fetch(req);
+    const res = await cache.match(file);
+    // Without the kept file's address: the page is the one the app asked for.
+    if (res) return named ? new Response(res.body, res) : res;
+    const sent = await fetch(req);
+    if (!named && good(sent)) event.waitUntil(cache.put(file, sent.clone()).catch(() => {}));
+    return sent;
   })());
 });
 

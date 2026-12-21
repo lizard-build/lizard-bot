@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-build="__BUILD__">
   <head>
     <meta charset="utf-8" />
     <title>Lizard Bot</title>
@@ -107,33 +107,13 @@
         body:not(.lizard-desk) #first-messages .bot-saved-view { padding: 12px 16px; }
       }
     </style>
-    <script src="/pwa/app.js" defer fetchpriority="high"></script>
-    <link rel="stylesheet" href="/bot/bot.css" media="not all" data-panel-style />
-    <link rel="stylesheet" href="/pwa/phone.css" media="not all" data-panel-style />
-    <link rel="preload" as="script" href="/pwa/setup-script.js" />
-    <!-- Fetch in parallel. app.js and startup.js still run each script in order. -->
-    <link rel="preload" as="script" href="/bot/sandbox.js" />
-    <link rel="preload" as="script" href="/bot/shim.js" />
-    <link rel="preload" as="script" href="/bot/config.js" />
-    <link rel="preload" as="script" href="/pwa/config.js" />
-    <link rel="preload" as="script" href="../cloud.js" />
-    <link rel="preload" as="script" href="../prefs-sync.js" />
-    <link rel="preload" as="script" href="../session-runtime.js" />
-    <link rel="preload" as="script" href="/bot/worker.js" />
-    <link rel="preload" as="script" href="/bot/cloud-browser.js" />
-    <link rel="preload" as="script" href="/pwa/phone.js" />
-    <link rel="preload" as="script" href="/pwa/desk-lists.js" />
-    <link rel="preload" as="script" href="/pwa/search.js" />
-    <link rel="preload" as="script" href="startup.js" />
-    <link rel="preload" as="style" href="panel.css" />
-    <link rel="preload" as="script" href="window-mode.js" />
-    <link rel="preload" as="script" href="icons.js" />
-    <link rel="preload" as="script" href="render.js" />
-    <link rel="preload" as="script" href="a2ui.js" />
-    <link rel="preload" as="script" href="activity.js" />
-    <link rel="preload" as="script" href="cloud-panel.js" />
-    <link rel="preload" as="script" href="chat.js" />
-    <link rel="preload" as="script" href="panel.js" />
+    <!-- build.sh puts each file's own address here (/b/<hash>/…), which the browser keeps for good. -->
+    <script src="{app.js}" defer fetchpriority="high"></script>
+    <script src="{panel.js}" defer data-bundle></script>
+    <script src="{chat.js}" defer data-bundle></script>
+    <link rel="preload" as="style" href="{panel.css}" data-styles />
+    <!-- app.js asks Lizard's API first. -->
+    <link rel="preconnect" href="https://lizard.build" crossorigin />
   </head>
   <body class="lizard-bot">
     <div id="panel-startup">

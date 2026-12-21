@@ -48,9 +48,6 @@
     }
     warn(...args);
   };
-  // Critical styles ship in panel.html. Fetch the full theme without
-  // holding the first paint or the local storage read behind it.
-  for (const link of document.querySelectorAll("link[data-panel-style]")) link.media = "all";
   const mac = window.__botMac || null;
   const PAGE = "/src/panel/panel.html";
   const REDIRECT = location.origin + "/callback";
@@ -631,15 +628,8 @@
   // ---- one workspace for every app: /bot/sandbox.js ------------------------------------------
   // Before cloud.js starts: an app that saved another "Lizard Bot" workspace moves to the
   // account's one, where the Mac app and the other apps keep the volume with the chats.
-  const load = (src) => new Promise((resolve, reject) => {
-    const s = document.createElement("script");
-    s.src = src;
-    s.async = false;
-    s.onload = resolve;
-    s.onerror = () => reject(new Error("Could not load " + src));
-    document.body.appendChild(s);
-  });
-  await Promise.all([load("/pwa/setup-script.js"), load("/bot/sandbox.js"), load("/bot/shim.js")]);
+  // boot.js runs them. build.sh takes the files' names from this line and from "const scripts".
+  for (const src of ["/pwa/setup-script.js", "/bot/sandbox.js", "/bot/shim.js"]) await window.__botRun(src);
 
   // Start rendering local tabs now. Only the cloud connection waits for the
   // workspace check. Share a short-lived confirmation across tabs, never
@@ -720,10 +710,8 @@
   // ---- Studio's scripts, in the order panel.html of the Mac app has them --------------------
   // /pwa/config.js tells the host it is a phone (no Mac tools): not in the Mac app.
   const scripts = ["/bot/config.js", ...(mac ? [] : ["/pwa/config.js"]), "../cloud.js", "../prefs-sync.js", "../session-runtime.js", "/bot/worker.js", "/bot/cloud-browser.js", "/pwa/phone.js", "/pwa/desk-lists.js", "/pwa/search.js", "startup.js"];
-  // load() sets async=false. Queue the downloads together in execution order.
-  if (mac || !back) await Promise.all(scripts.map(load));
-  else for (const src of scripts) {
-    await load(src);
+  for (const src of scripts) {
+    await window.__botRun(src);
     if (!mac && back && src === "../cloud.js") {
       const flow = session.studioCloudSignIn;
       if (!flow?.state || flow.state !== params.get("state") || flow.redirect !== REDIRECT) {
@@ -751,15 +739,18 @@
   if (!mac) navigator.serviceWorker?.addEventListener("message", (e) => { if (e.data?.type === "openChat") window.__botPhone?.openChat(e.data.chat); });
 
   // ---- the service worker: the app's files offline, and the pushes --------------------------
-  if (!mac && "serviceWorker" in navigator && window.isSecureContext) {
-    navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch((e) => console.warn("[Lizard Bot] service worker", e));
+  const worker = !mac && window.isSecureContext && navigator.serviceWorker;
+  const kept = !worker?.controller; // the browser's cache gave the page, not a service worker
+  if (worker) {
+    // The first time, it waits for the panel's own downloads to end.
+    setTimeout(() => worker.register("/sw.js", { scope: "/" }).catch((e) => console.warn("[Lizard Bot] service worker", e)), kept ? 1500 : 0);
     // iOS keeps a Home Screen app's page alive for hours: each time it comes back on screen it
     // asks for a newer build. Reload in the background once the user is idle.
-    let fresh = !navigator.serviceWorker.controller;
+    let fresh = kept;
     document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) navigator.serviceWorker.getRegistration("/").then((r) => r?.update()).catch(() => {});
+      if (!document.hidden) worker.getRegistration("/").then((r) => r?.update()).catch(() => {});
     });
-    navigator.serviceWorker.addEventListener("controllerchange", () => {
+    worker.addEventListener("controllerchange", () => {
       if (fresh) { fresh = false; return; }
       // Never under the user's eyes: the new build loads when the app goes to the background.
       if (document.hidden && !busy()) { location.reload(); return; }
@@ -767,22 +758,35 @@
     });
   }
 
-  // ---- the Mac app: a new build of the site -------------------------------------------------
-  // Its window has no service worker, so it kept the page it opened with until the app quit (and
-  // with it, old fixes). It asks for the build every 5 minutes and loads a new one when the
-  // window is off screen, or after 10 minutes without a key or a click while no turn runs; never
-  // with words in the composer.
-  if (mac) {
-    const buildNow = () => fetch("/pwa/build.txt", { cache: "no-store" }).then((r) => (r.ok ? r.text() : "")).then((t) => t.trim()).catch(() => "");
-    let loaded = "", lastInput = Date.now();
-    buildNow().then((t) => { loaded = t; });
+  // ---- no service worker (the Mac app's window): a new build of the site ---------------------
+  // The browser keeps the page for days and its files for good (Caddyfile), so the app starts
+  // without asking the server, on the build it had. Then, and every 5 minutes, it asks for the
+  // build's name; a new one goes into the browser's cache for the next start, the page last, so
+  // that a kept page never misses a file. It shows when the window is off screen, or after 10
+  // minutes without a key or a click while no turn runs; never with words in the composer.
+  if (kept) {
+    const get = (url, cache) => fetch(url, { cache }).then((r) => (r.ok && !r.headers.has("X-Bot-Gone") ? r.text() : "")).catch(() => "");
+    const buildNow = async () => (await get("/pwa/build.txt", "no-store")).trim();
+    const running = document.documentElement.dataset.build;
+    let ready = running, lastInput = Date.now();
+    const fetchBuild = async () => {
+      const now = await buildNow();
+      if (!now || now === ready) return;
+      const page = await get(PAGE, "no-store");
+      if (!page.includes(`data-build="${now}"`)) return; // half way through a release: the next time
+      const files = await Promise.all((page.match(/\/b\/\w+\/[\w./-]+/g) || []).map((f) => get(f, "default")));
+      if (files.every(Boolean) && await get(PAGE, "reload")) ready = now;
+    };
     for (const ev of ["keydown", "pointerdown", "wheel"]) addEventListener(ev, () => { lastInput = Date.now(); }, true);
     const quiet = () => !busy()
-      && (macHidden || (Date.now() - lastInput > 10 * 60 * 1000 && !(globalThis.__botRunning > 0)));
+      && (hidden() || (Date.now() - lastInput > 10 * 60 * 1000 && !(globalThis.__botRunning > 0)));
+    setTimeout(fetchBuild, 5000);
     setInterval(async () => {
-      if (!loaded || !quiet()) return;
-      const now = await buildNow();
-      if (now && now !== loaded && quiet()) location.reload();
+      await fetchBuild();
+      if (ready === running || !quiet() || await buildNow() !== ready || !quiet()) return;
+      // The address the app starts at, without this page's ?mode=tab.
+      history.replaceState(null, "", PAGE);
+      location.reload();
     }, 5 * 60 * 1000);
   }
 })().catch((e) => {

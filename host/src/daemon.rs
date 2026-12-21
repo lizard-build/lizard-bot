@@ -1035,6 +1035,14 @@ impl Hub {
                 // new enough for `pack` has them all from chatList; the same list twice was a
                 // third of what a connect sent.
                 let shared = !self.origin.and_then(|o| self.clients.get(&o)).is_some_and(|c| c.out.pack != Pack::No);
+                if !shared {
+                    // That question also made the host look at the disk again, for chats that came
+                    // there without it (moved in, or run in a terminal): the list says what is new.
+                    let tx = self.tx.clone();
+                    tokio::task::spawn_blocking(move || {
+                        let _ = tx.send(Ev::PastChats { to: None, req: Value::Null, list: crate::transcript::past_chats(), reply: false });
+                    });
+                }
                 self.send(json!({ "type": "cloudHello", "bridgeVersion": PROTOCOL, "build": BUILD, "shared": shared,
                     "previewRanges": true, "searchIndex": true, "chatStates": true, "chatWake": true,
                     "sandboxId": cfg.get("sandboxId"), "idleMinutes": self.idle_minutes(), "chats": chats, "now": now_ms() }));

@@ -1815,7 +1815,7 @@ impl Hub {
                 for frame in transcript::history_page(&req) {
                     let _ = tx.send(Ev::Send(to, frame));
                 }
-                transcript::keep_index(&req);
+                transcript::keep_indexes();
             });
         });
     }

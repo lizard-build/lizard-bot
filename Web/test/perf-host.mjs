@@ -73,7 +73,7 @@ const mid = (a) => pick(a, .5);
 const out = {};
 
 async function scenario(label, state) {
-  const r = { list: [], sessions: [], usual: [], behind: [], peakMB: [], keptMB: [], older: [] };
+  const r = { list: [], sessions: [], usual: [], behind: [], unchanged: [], peakMB: [], keptMB: [], older: [] };
   const big = new Map(bigs.map((i) => [i, []]));
   for (let k = 0; k < RUNS; k++) {
     let h = await start(state());
@@ -85,7 +85,8 @@ async function scenario(label, state) {
       h = await start(state());
       const first = await h.page(i);
       big.get(i).push(first.ms);
-      if (i === bigs[0]) { const m = h.memory(); r.peakMB.push(m.HWM); r.keptMB.push(m.RSS); r.older.push((await h.page(i, { cursor: first.m.nextCursor, recent: false, pageBytes: 200000 })).ms); }
+      if (i === bigs[0]) { const m = h.memory(); r.peakMB.push(m.HWM); r.keptMB.push(m.RSS); r.older.push((await h.page(i, { cursor: first.m.nextCursor, recent: false, pageBytes: 200000 })).ms);
+        r.unchanged.push((await h.page(i, { ifRevision: first.m.revision })).ms); }
       await h.stop();
     }
     h = await start(state());
@@ -93,7 +94,7 @@ async function scenario(label, state) {
     await h.stop();
   }
   const row = { listComplete: mid(r.list), cloudSessions: mid(r.sessions), usualP50: mid(r.usual), usualP90: pick(r.usual, .9), usualWorst: pick(r.usual, 1),
-    ...Object.fromEntries([...big].map(([i, a]) => [`first${Math.round(sizeOf(i) / 1e6)}MB`, mid(a)])), olderPage: mid(r.older), smallBehindBig: mid(r.behind), peakMB: mid(r.peakMB), keptMB: mid(r.keptMB) };
+    ...Object.fromEntries([...big].map(([i, a]) => [`first${Math.round(sizeOf(i) / 1e6)}MB`, mid(a)])), olderPage: mid(r.older), unchanged: mid(r.unchanged), smallBehindBig: mid(r.behind), peakMB: mid(r.peakMB), keptMB: mid(r.keptMB) };
   out[label] = row;
   console.log(label.padEnd(6), Object.entries(row).map(([k, v]) => `${k} ${v}`).join("  "));
 }

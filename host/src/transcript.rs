@@ -262,11 +262,13 @@ type Slot = Arc<Mutex<Option<Index>>>;
 struct Indexes {
     slots: Mutex<Vec<(PathBuf, Slot)>>,
     dir: OnceLock<PathBuf>,
+    /// Files whose copy on disk is missing or old (keep_indexes).
+    grown: Mutex<Vec<PathBuf>>,
 }
 
 impl Indexes {
     const fn new() -> Self {
-        Indexes { slots: Mutex::new(Vec::new()), dir: OnceLock::new() }
+        Indexes { slots: Mutex::new(Vec::new()), dir: OnceLock::new(), grown: Mutex::new(Vec::new()) }
     }
 
     fn slot(&self, file: &Path) -> Slot {
@@ -365,11 +367,10 @@ pub fn keep_in(state: &Path) {
     let _ = PAST_FILE.set(state.join("past-chats.json"));
 }
 
-/// Writes down what a page's read learned, after the page went out.
-pub fn keep_index(req: &HistoryRequest) {
-    if let Some(file) = find(&req.session_id, req.cwd.as_deref()) {
-        INDEXES.keep(&file);
-    }
+/// Writes down what the pages read so far learned, after they went out.
+pub fn keep_indexes() {
+    let grown = std::mem::take(&mut *lock(&INDEXES.grown));
+    for file in grown { INDEXES.keep(&file); }
 }
 
 /// See Indexes::warm. For a thread of its own: it lowers the thread's priority.
@@ -457,6 +458,10 @@ fn read_page_with_limit(indexes: &Indexes, file: &Path, cursor: &Value, limit: u
         }
         page => page?,
     };
+    if index.offset >= index.kept + KEEP_BYTES {
+        let mut grown = lock(&indexes.grown);
+        if !grown.iter().any(|f| f == file) { grown.push(file.to_owned()); }
+    }
     *slot = Some(index);
     Ok(page)
 }

@@ -12,6 +12,9 @@ use std::time::{Duration, Instant};
 
 const MAX_ITEMS: usize = 32_000;
 const MAX_TEXT: usize = 32 * 1024 * 1024;
+/// A bigger chat stays out: a few of them would take the whole index.
+const MAX_CHAT: u64 = 2 * 1024 * 1024;
+const MAX_TIME: Duration = Duration::from_secs(3);
 const SKIP: &[&str] = &["node_modules", ".git", ".lizard-bot", ".cache", "target", "dist", ".next", ".venv", "__pycache__", "lost+found"];
 const SKIP_TEXT: &[&str] = &[".studio", "build", "out", ".turbo"];
 
@@ -98,17 +101,18 @@ impl Index {
         let start = Instant::now();
         let mut chat_budget = MAX_TEXT;
         let mut chat_count = 0;
+        let mut chats = Vec::new();
         let mut file_budget = MAX_TEXT;
         let mut file_count = 0;
         for (chat, base) in std::iter::once((false, root)).chain(histories.iter().map(|dir| (true, dir.as_path()))) {
-            let (budget, count) = if chat { (&mut chat_budget, &mut chat_count) } else { (&mut file_budget, &mut file_count) };
+            let count = if chat { &mut chat_count } else { &mut file_count };
             let mut stack = vec![(base.to_owned(), true)];
             let device = base.metadata().map(|m| m.dev()).unwrap_or(0);
             'dirs: while let Some((dir, content)) = stack.pop() {
                 let Ok(entries) = fs::read_dir(dir) else { continue };
                 for entry in entries.flatten() {
                     *count += 1;
-                    if *count > MAX_ITEMS || start.elapsed() > Duration::from_secs(3) {
+                    if *count > MAX_ITEMS || start.elapsed() > MAX_TIME {
                         if chat { self.partial[2] = true; } else { self.partial[..2].fill(true); }
                         break 'dirs;
                     }
@@ -121,7 +125,7 @@ impl Index {
                     if dir { stack.push((path.clone(), content && !SKIP_TEXT.contains(&name.as_str()))); }
                     if chat {
                         if !meta.is_file() || !name.ends_with(".jsonl") { continue; }
-                        if !add(&mut self.chats, &mut old.chats, &path, name, &meta, budget) { self.partial[2] = true; }
+                        chats.push((path, name, meta));
                         continue;
                     }
                     let Ok(rel) = path.strip_prefix(base) else { continue };
@@ -129,9 +133,15 @@ impl Index {
                     self.names.push((name.to_lowercase(), key.clone(), dir));
                     if !content || !meta.is_file() || meta.len() > 1048576 || permits.as_ref().is_some_and(|p| !p.contains(&path))
                         || [".jsonl", ".lock", "-lock.json", ".map"].iter().any(|ext| name.ends_with(ext)) { continue; }
-                    if !add(&mut self.files, &mut old.files, &path, key, &meta, budget) { self.partial[1] = true; }
+                    if !add(&mut self.files, &mut old.files, &path, key, &meta, &mut file_budget) { self.partial[1] = true; }
                 }
             }
+        }
+        // The newest chats first: the full search finds the rest a little later.
+        chats.sort_by_key(|(_, _, meta)| std::cmp::Reverse((meta.mtime(), meta.mtime_nsec())));
+        for (path, name, meta) in chats {
+            if meta.len() > MAX_CHAT || start.elapsed() > MAX_TIME
+                || !add(&mut self.chats, &mut old.chats, &path, name, &meta, &mut chat_budget) { self.partial[2] = true; }
         }
         self.updated = Some(Instant::now());
     }
@@ -197,5 +207,10 @@ mod tests {
         assert_eq!(index.lookup("NEW")["rows"][0][2], "/workspace/brief.md");
         assert_eq!(index.lookup("ew")["rows"][0][2], "/workspace/brief.md");
         assert!(index.lookup("token")["rows"].as_array().unwrap().is_empty());
+        assert_eq!(index.partial, [false; 3]);
+        // One huge chat leaves the others in, and says the index is not all.
+        fs::write(histories[0].join("huge.jsonl"), "needle ".repeat(MAX_CHAT as usize / 7 + 1)).unwrap();
+        index.refresh(&space, &histories);
+        assert_eq!((index.chats.len(), index.partial), (2, [false, false, true]));
     }
 }

@@ -514,6 +514,7 @@ dependencies = [
  "futures-util",
  "hkdf",
  "libc",
+ "memchr",
  "p256",
  "rand_core 0.6.4",
  "serde",

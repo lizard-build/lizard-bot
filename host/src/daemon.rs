@@ -318,10 +318,15 @@ pub async fn serve(opts: Options) -> Result<()> {
     });
     let push = crate::push::Push::load(&opts.state);
     let book = crate::chat_book::Book::open(opts.state.join("chat-book.json"));
+    transcript::keep_in(&opts.state);
     {
         let tx = tx.clone();
-        tokio::task::spawn_blocking(move || {
-            let _ = tx.send(Ev::PastChats { to: None, req: Value::Null, list: crate::transcript::past_chats(), reply: false });
+        std::thread::spawn(move || {
+            let _ = tx.send(Ev::PastChats { to: None, req: Value::Null, list: transcript::past_chats(), reply: false });
+            transcript::keep_past();
+            // Once the apps that wait for this start have what they show first.
+            std::thread::sleep(Duration::from_secs(5));
+            transcript::warm_indexes();
         });
     }
     let hub = Hub {
@@ -882,7 +887,8 @@ impl Hub {
             "cloudSessions" => {
                 let (tx, to, req) = (self.tx.clone(), self.origin, msg.get("reqId").cloned().unwrap_or(Value::Null));
                 tokio::task::spawn_blocking(move || {
-                    let _ = tx.send(Ev::PastChats { to, req, list: crate::transcript::past_chats(), reply: true });
+                    let _ = tx.send(Ev::PastChats { to, req, list: transcript::past_chats(), reply: true });
+                    transcript::keep_past();
                 });
             }
             // The chat list (chat_book.rs): the whole of it on asking; the apps get each change.
@@ -1809,6 +1815,7 @@ impl Hub {
                 for frame in transcript::history_page(&req) {
                     let _ = tx.send(Ev::Send(to, frame));
                 }
+                transcript::keep_index(&req);
             });
         });
     }

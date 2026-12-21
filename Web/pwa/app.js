@@ -288,6 +288,13 @@
     }
     parent.prepend(pane);
     pane.scrollTop = saved.offset == null ? pane.scrollHeight : Math.max(0, -saved.offset);
+    // The font, the styles and the composer's height come after it: keep the last words where they
+    // are, until the reader scrolls.
+    if (saved.offset == null) {
+      const follow = new ResizeObserver(() => { pane.scrollTop = pane.scrollHeight; });
+      for (const node of [pane, ...pane.children]) follow.observe(node);
+      for (const type of ["wheel", "touchmove", "pointerdown", "keydown"]) pane.addEventListener(type, () => follow.disconnect(), { once: true, passive: true });
+    }
     return pane;
   }
   window.__botView = { LAST_VIEW, VIEW_HTML_MAX, viewScope, viewKey, recentViews, savedFor, paintView, paintSkeleton, cleanView };

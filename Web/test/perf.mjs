@@ -285,7 +285,7 @@ const worst = (a) => Math.max(...a.filter((x) => x != null));
 const out = { rtt: RTT, mbit: MBIT, runs: RUNS };
 const say = (label, o) => console.log(label.padEnd(26), Object.entries(o).map(([k, v]) => `${k} ${v ?? "-"}`).join("  "));
 
-const metrics = async (p) => { await p.until(LIVE + " && window.__perf.t.fullList"); await sleep(400); const t = await p.eval("({ ...window.__perf.t, long: window.__perf.long.reduce((s, [, d]) => s + d, 0) })"); const work = await p.work(), shift = await p.eval("Math.round(window.__perf.shifts.reduce((s, x) => s + x[1], 0) * 1000)"); await p.profileTo("open" + (p.runs = ++openRuns)); return { ...t, requests: p.net.requests, kb: Math.round(p.net.bytes / 1024), ...work, shift }; };
+const metrics = async (p) => { await p.until(p.mode === "phone" ? LIVE : LIVE + " && window.__perf.t.fullList"); await sleep(400); const t = await p.eval("({ ...window.__perf.t, long: window.__perf.long.reduce((s, [, d]) => s + d, 0) })"); const work = await p.work(), shift = await p.eval("Math.round(window.__perf.shifts.reduce((s, x) => s + x[1], 0) * 1000)"); await p.profileTo("open" + (p.runs = ++openRuns)); return { ...t, requests: p.net.requests, kb: Math.round(p.net.bytes / 1024), ...work, shift }; };
 let openRuns = 0;
 const fold = (list) => Object.fromEntries([...KEYS, "long", "requests", "kb", "busy", "script", "style", "layout", "shift"].map((k) => [k, median(list.map((r) => r[k]))]));
 

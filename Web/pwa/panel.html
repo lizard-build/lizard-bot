@@ -21,6 +21,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/pwa/icons/favicon-32.png" />
     <!-- Paint the chat layout from the document alone, even on a cold visit. -->
     <style>
+      @font-face { font-family: "Inter"; src: url("../terminal/vendor/fonts/InterVariable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
       html, body { margin: 0; width: 100%; height: 100%; overflow: clip; overscroll-behavior: none; }
       #panel-startup {
         position: fixed; inset: 0 0 var(--kb, 0px); z-index: 100; display: flex;
@@ -43,8 +44,13 @@
       #panel-startup #first-new { display: flex; align-items: center; gap: 10px; flex: none; }
       #first-new, #panel-startup #first-new { position: relative; margin-top: 10px; font-weight: 500; }
       .lizard-desk #first-new::before { content: ""; position: absolute; inset: -6px 8px auto; height: 1px; background: #373737; }
-      #first-side small { display: block; margin: 18px 10px 6px; color: #969ca5; font-size: 13px; }
+      /* Sizes here are the panel's own (panel.css, phone.css), so nothing moves when it takes over.
+         Inter only where a returning visitor's chats show: a first visit has none to draw yet. */
+      #first-side small { display: block; margin: 19px 10px 5px; color: #969ca5; font-size: 13px; line-height: 18px; }
       #first-list { flex: 1; overflow: auto; }
+      #panel-startup :is(#first-list button, #first-title), #first-messages { font-family: "Inter", system-ui, sans-serif; }
+      #panel-startup #first-list button { margin-bottom: 2px; }
+      .lizard-desk #first-chat { border-left: 1px solid #ffffff0d; }
       #first-list button, #first-title { width: 100%; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
       #first-chat { display: flex; flex: 1; flex-direction: column; min-width: 0; padding-bottom: 18px; }
       #first-chat header { display: flex; align-items: center; height: 52px; padding: 0 20px; gap: 12px; }
@@ -73,13 +79,31 @@
       @media (prefers-reduced-motion: reduce) { .bot-skeleton { animation: none; } }
       #first-messages .bot-saved-view {
         display: flex; flex-direction: column; gap: 24px; position: absolute; inset: 0; overflow-y: auto;
-        padding: 12px max(24px, (100% - 780px) / 2); line-height: 1.65; background: inherit;
+        padding: 12px max(24px, (100% - 780px) / 2) 14px; line-height: 1.65; background: inherit;
       }
+      /* panel.css's Markdown, for the frames before it loads. */
+      :where(#first-messages) .md p { margin: 0 0 8px; }
+      :where(#first-messages) .md-h { font-size: 15px; font-weight: 600; margin: 12px 0 6px; }
+      :where(#first-messages) .md-list { margin: 6px 0; padding-left: 20px; }
+      :where(#first-messages) .md-list li, :where(#first-messages) .md-list .md-list { margin: 2px 0; }
+      :where(#first-messages) .md-list li > p { margin: 4px 0 0; }
+      :where(#first-messages) .md-quote { margin: 8px 0; padding-left: 10px; border-left: 2px solid #2e2e2e; }
+      :where(#first-messages) .md-hr { margin: 12px 0; border: 0; border-top: 1px solid #2e2e2e; }
+      :where(#first-messages) .md-table { display: block; margin: 8px 0; border-collapse: collapse; font-size: 12.5px; overflow-x: auto; }
+      :where(#first-messages) .md-table :is(th, td) { border: 1px solid #2e2e2e; padding: 5px 9px; text-align: left; vertical-align: top; }
+      :where(#first-messages) .code-block { margin: 8px 0; padding: 10px 12px; border-radius: 8px; background: #ffffff0d; font: 12px/1.5 "JetBrains Mono", monospace; overflow-x: auto; }
+      :where(#first-messages) .code-block code { font-family: inherit; white-space: pre; }
+      :where(#first-messages) code.inline { padding: 1px 5px; border: 1px solid #ffffff14; border-radius: 4px; background: #ffffff0f; font: 12px "JetBrains Mono", monospace; }
+      :where(#first-messages) .assistant-body { display: flex; flex-direction: column; flex: 1 1 auto; gap: 8px; min-width: 0; }
+      :where(#first-messages) .assistant-body::after { content: ""; height: 24px; margin-top: -4px; }
+      body:not(.lizard-desk) :where(#first-messages) .assistant-body::after { height: 36px; margin-top: -8px; }
+      :where(#first-messages) .md > :first-child { margin-top: 0; }
+      :where(#first-messages) .md > :last-child, :where(#first-messages) .md-quote > :last-child { margin-bottom: 0; }
       #first-messages .msg { flex: none; white-space: pre-wrap; overflow-wrap: anywhere; }
       #first-messages .msg-user { display: flex; justify-content: flex-end; }
       #first-messages .bubble { padding: 8px 16px; background: #303030; border-radius: 20px; max-width: 75%; }
       #first-draft {
-        align-self: center; width: min(780px, 100% - 48px); height: 88px; padding: 14px 18px;
+        align-self: center; width: min(780px, 100% - 48px); height: 84.3px; padding: 14px 18px;
         background: #303030; border: 0; border-radius: 28px; resize: none; color: inherit; font: inherit;
       }
       #first-draft:focus-visible { outline: 1px solid #707070; }
@@ -93,7 +117,7 @@
         body:not(.lizard-desk) #panel-startup { background: #000; font-size: 16px; }
         body:not(.lizard-desk) #first-chat { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
         body:not(.lizard-desk) #first-chat header { height: calc(env(safe-area-inset-top) + 56px); padding: env(safe-area-inset-top) 14px 0; }
-        body:not(.lizard-desk) #first-draft { height: 96px; width: calc(100% - 20px); background: #1c1c1e; }
+        body:not(.lizard-desk) #first-draft { height: 58.6px; width: calc(100% - 20px); background: #1c1c1e; }
         body:not(.lizard-desk) #first-side, body:not(.lizard-desk) #first-side [data-desk-tool] { display: none; }
         body:not(.lizard-desk) #panel-startup :is(#first-menu, #first-compose) {
           display: grid; place-items: center; flex: 0 0 40px; height: 40px; padding: 0; background: #1c1c1e; border-radius: 50%;
@@ -104,7 +128,7 @@
           display: flex; position: absolute; inset: 0 auto 0 0; padding-top: env(safe-area-inset-top);
           z-index: 2; width: min(86%, 380px); box-shadow: 0 0 0 100vw #0008;
         }
-        body:not(.lizard-desk) #first-messages .bot-saved-view { padding: 12px 16px; }
+        body:not(.lizard-desk) #first-messages .bot-saved-view { padding: 12px 16px 32px; }
       }
     </style>
     <!-- build.sh puts each file's own address here (/b/<hash>/…), which the browser keeps for good. -->

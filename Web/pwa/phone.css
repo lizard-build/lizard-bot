@@ -1517,7 +1517,11 @@ body.lizard-desk.chat-menu-docked .chat-subbar { gap: 4px; padding-left: 10px; }
   padding: 12px max(24px, calc((100% - var(--desk-col, 780px)) / 2));
   background: var(--bg-primary);
 }
-.lizard-desk .bot-saved-view { background: #212121; }
+/* The room the real messages take: under each reply its row of buttons, under the last one the
+   list's own padding. Without it the words jumped up when the messages replaced this view. */
+.bot-saved-view > .msg-assistant > .assistant-body::after { content: ""; height: 24px; margin-top: -4px; }
+.lizard-phone .bot-saved-view > .msg-assistant > .assistant-body::after { height: 36px; margin-top: -8px; }
+.lizard-desk .bot-saved-view { padding-bottom: 14px; background: #212121; }
 .lizard-phone .bot-saved-view {
   padding: calc(var(--phone-top) + 70px) 16px calc(var(--composer-h, 120px) + 32px);
 }

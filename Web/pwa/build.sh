@@ -90,12 +90,8 @@ sedi '/^  function renderChatMenuList() {$/,/^  }$/ {
     if (list.scrollTop !== scrollTop) list.scrollTop = scrollTop;
 }' "$PANEL_JS"
 grep -qF 'botPaintRows(list, rows.slice(0, visibleCount))' "$PANEL_JS"
-sedi '/^  function applySharedPrefs(prefs) {$/,/^  }$/ {
-  s/^    const previousActiveId = activeId;$/    if (botSamePrefs(prefs)) return;\
-&/
-  s/^      history = prefs.history || \[\];$/      history = botSameItems(prefs.history || []);/
-}' "$PANEL_JS"
-grep -qF 'if (botSamePrefs(prefs)) return;' "$PANEL_JS" && grep -qF 'history = botSameItems(prefs.history || []);' "$PANEL_JS" || { echo "build.sh: the shared prefs patch did not apply" >&2; exit 1; }
+sedi '/^  function applySharedPrefs(prefs) {$/,/^  }$/s/^      history = prefs.history || \[\];$/      history = botSameItems(prefs.history || []);/' "$PANEL_JS"
+grep -qF 'history = botSameItems(prefs.history || []);' "$PANEL_JS" || { echo "build.sh: the shared prefs patch did not apply" >&2; exit 1; }
 
 # Keep actionable history errors and the older-page button. Placeholder
 # messages live outside the transcript so replay and scrolling ignore them.

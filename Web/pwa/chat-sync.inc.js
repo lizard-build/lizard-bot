@@ -238,14 +238,8 @@
       else next = next.nextSibling;
     }
   }
-  // Every save of the chats comes back here twice as fresh copies (applySharedPrefs), a few times
-  // for each click on a chat. Nothing new in them: nothing to draw. Something new: the entries
-  // that did not change stay the same objects, so their rows stay too.
-  function botSamePrefs(prefs) {
-    const { activeId: _, ...now } = chatPrefsSnapshot();
-    const { fields, tabs, history: past, tabsOrder, historyOrder } = StudioPrefsSync.diff(prefs, now);
-    return !tabs.length && !past.length && !tabsOrder && !historyOrder && !Object.keys(fields).length;
-  }
+  // A save of the chats comes back as fresh copies (applySharedPrefs): the entries that did not
+  // change stay the same objects, so their rows stay too.
   function botSameItems(items) {
     const old = new Map(history.map((h) => [h.id, h]));
     return items.map((item) => {

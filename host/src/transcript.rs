@@ -803,6 +803,33 @@ fn past_entry(path: &Path, out: &mut Vec<Value>, scan: impl FnOnce(u64) -> Optio
     out.push(entry);
 }
 
+/// When the conversation last moved: the newest record with a `timestamp`, from the file's end.
+/// Not the file's time: Claude Code adds lines without one (cost-state, last-prompt) when it
+/// quits, and a host restart ends every idle claude, so dozens of old chats got the same new
+/// time and jumped above the day's real ones. None when the tail holds no such record.
+fn last_stamp(path: &Path, len: u64) -> Option<u64> {
+    let file = File::open(path).ok()?;
+    for tail in [64 * 1024u64, 1024 * 1024] {
+        let from = len.saturating_sub(tail);
+        let mut buf = vec![0u8; (len - from) as usize];
+        let mut n = 0;
+        while n < buf.len() {
+            match file.read_at(&mut buf[n..], from + n as u64) { Ok(0) | Err(_) => break, Ok(k) => n += k }
+        }
+        buf.truncate(n);
+        let mut lines: Vec<&[u8]> = buf.split(|b| *b == b'\n').collect();
+        // A tail that starts inside a line: that piece is not JSON.
+        if from > 0 && !lines.is_empty() { lines.remove(0); }
+        for line in lines.into_iter().rev() {
+            if let Some(t) = parse(line).and_then(|o| o.get("timestamp").and_then(Value::as_str).and_then(crate::util::ms_of_iso)) {
+                return Some(t);
+            }
+        }
+        if from == 0 { break; }
+    }
+    None
+}
+
 fn message_chats(root: &Path, agent: &str, out: &mut Vec<Value>) {
     let Ok(dirs) = std::fs::read_dir(root) else { return };
     for dir in dirs.flatten() {
@@ -810,7 +837,9 @@ fn message_chats(root: &Path, agent: &str, out: &mut Vec<Value>) {
         for f in files.flatten() {
             let path = f.path();
             let Some(id) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".jsonl")).map(str::to_owned) else { continue };
-            past_entry(&path, out, |updated| {
+            past_entry(&path, out, |file_time| {
+                let len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                let updated = last_stamp(&path, len).map_or(file_time, |t| t.min(file_time));
                 let (mut cwd, mut title, mut side) = (String::new(), String::new(), false);
                 for line in head_lines(&path) {
                     let Ok(o) = serde_json::from_str::<Value>(&line) else { continue };
@@ -1392,6 +1421,50 @@ mod tests {
         codex_chats(&dir.join("sessions"), 0, &mut out);
         assert_eq!(out.len(), 1);
         assert_eq!((out[0]["agent"].as_str(), out[0]["sessionId"].as_str(), out[0]["title"].as_str()), (Some("codex"), Some("c1"), Some("hi codex")));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn reads_iso_dates() {
+        use crate::util::{iso_ms, ms_of_iso};
+        for ms in [0, 951_782_400_000, 1_797_884_456_536, 4_102_444_799_999] {
+            assert_eq!(ms_of_iso(&iso_ms(ms)), Some(ms as u64), "{}", iso_ms(ms));
+        }
+        assert_eq!(ms_of_iso("2026-12-21T20:20:56Z"), Some(1_797_884_456_000));
+        assert_eq!(ms_of_iso("2026-12-21T20:20:56.5Z"), Some(1_797_884_456_500));
+        assert_eq!(ms_of_iso("2026-12-21T20:20:56.536143Z"), Some(1_797_884_456_536));
+        for bad in ["", "2026-12-21", "2026-12-21T20:20:56", "2026-12-21T20:20:56+02:00", "2026-13-01T00:00:00Z", "2026-12-21T20:20:56.Z"] {
+            assert_eq!(ms_of_iso(bad), None, "{bad}");
+        }
+    }
+
+    /// Claude Code adds lines without a time when it quits (a host restart ends every idle
+    /// claude): the chat keeps the time of its last message, not the file's new time.
+    #[test]
+    fn a_past_chat_is_as_new_as_its_last_message() {
+        let dir = std::env::temp_dir().join(format!("past-time-{}", std::process::id()));
+        let proj = dir.join("projects").join("-workspace");
+        std::fs::create_dir_all(&proj).unwrap();
+        let quit = concat!(
+            r#"{"type":"last-prompt","lastPrompt":"go","sessionId":"old"}"#, "\n",
+            r#"{"type":"cost-state","sessionId":"old","totalCostUSD":1.5}"#, "\n");
+        std::fs::write(proj.join("old.jsonl"), concat!(
+            r#"{"type":"user","cwd":"/workspace","message":{"content":"an old chat"},"timestamp":"2026-12-17T16:27:00.000Z"}"#, "\n",
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"done"}]},"timestamp":"2026-12-17T16:28:30.250Z"}"#, "\n").to_owned() + quit).unwrap();
+        // The last message's record is longer than the first tail read.
+        std::fs::write(proj.join("big.jsonl"), format!(
+            "{}\n{}\n{quit}",
+            r#"{"type":"user","cwd":"/workspace","message":{"content":"a big one"},"timestamp":"2026-12-18T09:00:00.000Z"}"#,
+            json!({ "type": "user", "message": { "content": "y".repeat(200_000) }, "timestamp": "2026-12-18T10:00:00.000Z" }))).unwrap();
+        // No times at all: the file's own.
+        std::fs::write(proj.join("plain.jsonl"), r#"{"type":"user","cwd":"/workspace","message":{"content":"no times"}}"#).unwrap();
+        let mut out = Vec::new();
+        message_chats(&dir.join("projects"), "claude", &mut out);
+        let at = |sid: &str| out.iter().find(|c| c["sessionId"] == sid).map(|c| c["updatedAt"].as_u64().unwrap());
+        assert_eq!(at("old"), Some(1_797_524_910_250));
+        assert_eq!(at("big"), Some(1_797_588_000_000));
+        let m = std::fs::metadata(proj.join("plain.jsonl")).unwrap();
+        assert_eq!(at("plain"), Some(m.mtime() as u64 * 1000 + m.mtime_nsec() as u64 / 1_000_000));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

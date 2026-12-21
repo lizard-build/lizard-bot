@@ -185,7 +185,8 @@
   const quietly = (what, fn) => { try { fn(); } catch (e) { console.warn("[Lizard Bot] " + what, e); } };
   const panelUp = () => globalThis.RKPanelStartup?.snapshot?.().finished !== false;
   chrome.storage.local.get([TIMES_KEY], (d) => {
-    for (const [sid, t] of Object.entries(d?.[TIMES_KEY] || {})) if (!(chatTimes.get(sid) >= t)) chatTimes.set(sid, t);
+    // What the host said since the page started is newer than what was saved.
+    for (const [sid, t] of Object.entries(d?.[TIMES_KEY] || {})) if (!chatTimes.has(sid)) chatTimes.set(sid, t);
     quietly("chat list", () => globalThis.__botRenderChats?.());
   });
   let timesSave = 0;
@@ -284,7 +285,9 @@
       book.chats.set(e.sessionId, e);
       book.removed.delete(e.sessionId);
       const t = Number(e.updatedAt);
-      if (t > 0 && !(chatTimes.get(e.sessionId) >= t)) { chatTimes.set(e.sessionId, t); moved = true; }
+      // A whole list is the host's word, also when it is older than what this app kept: a host
+      // restart used to stamp dozens of old chats "now" (the file's time), and each app kept it.
+      if (t > 0 && (msg.delta ? !(chatTimes.get(e.sessionId) >= t) : chatTimes.get(e.sessionId) !== t)) { chatTimes.set(e.sessionId, t); moved = true; }
     }
     for (const sid of Array.isArray(msg.removed) ? msg.removed : []) {
       if (typeof sid !== "string") continue;

@@ -27,6 +27,39 @@ pub fn iso_ms(ms: i64) -> String {
     format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z", rem / 3_600_000, rem / 60_000 % 60, rem / 1000 % 60, rem % 1000)
 }
 
+/// An ISO 8601 UTC date (`2026-12-21T20:20:56.536Z`, what Claude Code writes) as milliseconds
+/// since the epoch: the reverse of iso_ms. None for anything else.
+pub fn ms_of_iso(s: &str) -> Option<u64> {
+    let b = s.as_bytes();
+    if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' || b[16] != b':' {
+        return None;
+    }
+    let num = |r: std::ops::Range<usize>| -> Option<i64> { s.get(r)?.parse::<u32>().ok().map(i64::from) };
+    let (year, month, day) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    let (h, m, sec) = (num(11..13)?, num(14..16)?, num(17..19)?);
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || h > 23 || m > 59 || sec > 60 {
+        return None;
+    }
+    let mut rest = &s[19..];
+    let mut ms = 0;
+    if let Some(frac) = rest.strip_prefix('.') {
+        let digits = frac.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 { return None; }
+        ms = frac[..digits.min(3)].parse::<i64>().ok()? * [100, 10, 1][digits.min(3) - 1];
+        rest = &frac[digits..];
+    }
+    if rest != "Z" { return None; }
+    // Howard Hinnant's days_from_civil.
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    u64::try_from(days * 86_400_000 + h * 3_600_000 + m * 60_000 + sec * 1000 + ms).ok()
+}
+
 static LOG_FILE: OnceLock<PathBuf> = OnceLock::new();
 
 pub fn init_log(path: PathBuf) {

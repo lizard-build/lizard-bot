@@ -328,7 +328,7 @@
       const e = h.sessionId && book.chats.get(h.sessionId);
       if (!e) continue;
       if (botTitle(h, e)) changed = true;
-      if (e.updatedAt > (h.ts || 0)) { h.ts = e.updatedAt; changed = true; }
+      if (e.updatedAt > 0 && e.updatedAt !== h.ts) { h.ts = e.updatedAt; changed = true; }
     }
     for (const [sid, e] of book.chats) {
       if (open.has(sid) || listed.has(sid)) continue;

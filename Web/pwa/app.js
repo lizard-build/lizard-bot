@@ -487,11 +487,47 @@
   window.__botSupports = key => !!features[key] && bridgeScope === readScope() && !!viewScope() && window.__botConnected();
   window.__botConnected = () => bridge?.readyState === RealWebSocket.OPEN;
   const sendBridge = (msg) => { try { if (bridge?.readyState === 1) bridge.send(JSON.stringify(msg)); } catch (_) {} };
+  // The host packs what waits for this app into one message (host/src/wire.rs): a frame a line,
+  // and a long one as gzip in a binary message. An older host does not know `pack` and sends a
+  // message a frame, as before. Without DecompressionStream (Safari before 16.4), lines only.
+  let pack = typeof DecompressionStream === "function" ? "gzip" : "lines";
+  const unzip = (data) => new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+  // The frames this file reads. The panel parses every frame itself (cloud.js): a page of
+  // history is worth parsing only once.
+  const OURS = /"bot-read-|"type":"(?:cloudHello|daemonRestoreDone|pushConfig|pushSubscribed)"/;
   const RealWebSocket = window.WebSocket;
   window.WebSocket = class extends RealWebSocket {
     constructor(url, protocols) {
-      super(url, protocols);
-      if (!/\/bot\?/.test(String(url))) return;
+      const ours = /\/bot\?/.test(String(url));
+      super(ours ? url + "&pack=" + pack : url, protocols);
+      if (!ours) return;
+      this.binaryType = "arraybuffer";
+      // Unpacking takes a moment: what comes after waits for it, the close too, so every frame
+      // reaches the listeners below in the order the host sent it.
+      let waiting = 0, turn = Promise.resolve(), ready = false, broken = false;
+      const deliver = (event) => { ready = true; try { this.dispatchEvent(event); } finally { ready = false; } };
+      const frames = (text) => { for (const data of text.split("\n")) deliver(new MessageEvent("message", { data })); };
+      const inTurn = (fn) => { waiting++; turn = turn.then(fn).catch((e) => {
+        // A message that does not unpack: connect again, without gzip.
+        console.warn("[Lizard Bot] unpacking", e);
+        broken = true;
+        pack = "lines";
+        this.close(4000, "unpacking failed");
+      }).then(() => { waiting--; }); };
+      this.addEventListener("message", (e) => {
+        if (ready) return;
+        const zipped = typeof e.data !== "string";
+        if (!zipped && !waiting && !e.data.includes("\n")) return;
+        e.stopImmediatePropagation();
+        if (!zipped && !waiting) { frames(e.data); return; }
+        const text = zipped ? unzip(e.data) : e.data;
+        inTurn(async () => { const all = broken || await text; if (!broken) frames(all); });
+      });
+      this.addEventListener("close", (e) => {
+        if (ready || !waiting) return;
+        e.stopImmediatePropagation();
+        inTurn(() => deliver(new CloseEvent("close", { code: e.code, reason: e.reason, wasClean: e.wasClean })));
+      });
       cancelReads(bridge);
       features = {};
       bridge = this;
@@ -506,6 +542,7 @@
         if (bridge === this) window.dispatchEvent(new Event("bot-socket"));
       });
       this.addEventListener("message", (e) => {
+        if (!OURS.test(e.data)) return;
         let m;
         try { m = JSON.parse(e.data); } catch (_) { return; }
         if (m?.type === "cloudHello" && this === bridge) features = { previewRanges: m.previewRanges, searchIndex: m.searchIndex };

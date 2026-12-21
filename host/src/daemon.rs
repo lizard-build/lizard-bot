@@ -7,6 +7,7 @@
 
 use crate::mcp::op_timeout_ms;
 use crate::warm::{self, Spec};
+use crate::wire::{self, Frame, Outbox, Pack};
 use crate::{acp, transcript};
 use crate::util::{home, now_ms, obj, read_json, same_secret, str_of, string_of, write_private};
 use crate::log;
@@ -15,7 +16,7 @@ use crate::log;
 /// replacing it with a newer release, which would stop those turns (it updates on a later connect).
 static BUSY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 use anyhow::{Context, Result};
-use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -46,7 +47,7 @@ pub struct Options {
 
 enum Ev {
     /// `kind`: the app that connected, from the URL's `client` ("mac", or "phone" for the web app).
-    Connected { conn: u64, tx: mpsc::UnboundedSender<Out>, kind: String },
+    Connected { conn: u64, out: Arc<Outbox>, files: mpsc::Sender<String>, kind: String },
     FromClient { conn: u64, msg: Value },
     Closed { conn: u64 },
     Claude { id: String, gen: u64, line: Value },
@@ -90,9 +91,24 @@ enum Ev {
     Tick,
 }
 
-enum Out {
-    Text(String),
-    Close(u16, String),
+impl Ev {
+    /// A line of a running turn: it changes neither what the chat list says (send_book) nor
+    /// whether a turn runs. Hundreds come a second, and that work reads every chat.
+    fn mid_turn(&self) -> bool {
+        let line = match self {
+            Ev::Stderr { .. } => return true,
+            Ev::Claude { line, .. } => line,
+            Ev::Codex(frame) if str_of(frame, "type") == Some("event") => &frame["data"],
+            _ => return false,
+        };
+        match str_of(line, "type") {
+            // A message may begin a turn of claude's own (claude_line).
+            Some("stream_event") => line.pointer("/event/type").and_then(Value::as_str) != Some("message_start"),
+            Some("assistant" | "user") => true,
+            Some("system") => str_of(line, "subtype") != Some("init"),
+            _ => false,
+        }
+    }
 }
 
 type Tx = mpsc::UnboundedSender<Ev>;
@@ -163,7 +179,9 @@ struct Session {
     submitted: bool,
     /// The chat's frames since its last prompt (and its start), replayed to a client that
     /// connects later, as Lizard Studio's router does.
-    journal: Vec<String>,
+    journal: Vec<Frame>,
+    /// The block of a message that streams now (wire.rs): its deltas grow into one frame.
+    block: Option<Arc<wire::Block>>,
     /// Where the message streaming now has its token frames in `journal` (compact_message).
     stream_frames: Vec<usize>,
     turn_started_at: u64,
@@ -196,7 +214,7 @@ impl Session {
             running: false, failed: false, saw_init: false, resumed: false, pending: Vec::new(), held: Vec::new(), waits: Default::default(),
             stopping: None, blocked: false, in_turn: false, tasks: false, timers: false, up: false, born: None, spawned_at: 0, retried: false, relay: String::new(), used_at: now_ms(),
             sign_in: 0, stamp: 0, file_len: None, hidden: false, perm_pending: HashMap::new(), ctrl_pending: HashMap::new(),
-            rc_on: None, rc_rearm: false, journal: Vec::new(), stream_frames: Vec::new(), turn_started_at: 0, last_result_at: 0,
+            rc_on: None, rc_rearm: false, journal: Vec::new(), block: None, stream_frames: Vec::new(), turn_started_at: 0, last_result_at: 0,
             stderr: String::new(), title: None, took_at: now_ms(), prompt_ids: Vec::new(),
         }
     }
@@ -229,7 +247,10 @@ struct Pending {
 /// One connected app. Several may be connected at once (the Mac app, a phone, another Mac):
 /// each sees every chat live; replies go to the app that asked; Mac tools go to a Mac.
 struct Client {
-    tx: mpsc::UnboundedSender<Out>,
+    /// What waits to go to it (wire.rs).
+    out: Arc<Outbox>,
+    /// The pieces of files it reads.
+    files: mpsc::Sender<String>,
     /// "mac", or "phone" (the web app, Web/pwa, which has no Mac or Chrome tools).
     kind: String,
     /// The app left the screen (the phone's web app says so): it sleeps soon after.
@@ -274,8 +295,6 @@ struct Hub {
     commands: crate::commands::Cache,
     /// Chats moved in from the user's computer, while their archives arrive.
     uploads: crate::cloud_move::Uploads,
-    /// The apps connected now, for a long download to stop when its app is gone.
-    live: Arc<std::sync::Mutex<std::collections::HashSet<u64>>>,
     /// The composer's `!` commands.
     bash: crate::bash::BashRuns,
     /// ChatGPT chats: one `codex app-server` for all of them (codex/), and what to replay of them.
@@ -470,7 +489,6 @@ pub async fn serve(opts: Options) -> Result<()> {
         codex,
         codex_router: crate::codex::Router::new(),
         uploads: crate::cloud_move::Uploads::new(uploads_dir),
-        live: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
         recent_claudes: Default::default(),
         skill_dir,
         cloud_browser,
@@ -512,6 +530,8 @@ pub async fn serve(opts: Options) -> Result<()> {
         .with_state(state);
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await.with_context(|| format!("bind port {port}"))?;
     log!("lizard-bot-host {BUILD} listening on {port}");
+    // Small frames go at once: Nagle's algorithm held a reply's words until the last were acked.
+    let listener = axum::serve::ListenerExt::tap_io(listener, |s| { let _ = s.set_nodelay(true); });
     axum::serve(listener, app).await?;
     Ok(())
 }
@@ -522,44 +542,37 @@ async fn ws_upgrade(ws: WebSocketUpgrade, Query(q): Query<HashMap<String, String
         return (axum::http::StatusCode::FORBIDDEN, "Forbidden").into_response();
     }
     let kind = if q.get("client").map(String::as_str) == Some("phone") { "phone" } else { "mac" }.to_owned();
-    ws.max_message_size(256 * 1024 * 1024).max_frame_size(256 * 1024 * 1024).on_upgrade(move |socket| client(socket, tx, kind))
+    let pack = Pack::from_query(q.get("pack").map(String::as_str));
+    ws.max_message_size(256 * 1024 * 1024).max_frame_size(256 * 1024 * 1024).on_upgrade(move |socket| client(socket, tx, kind, pack))
 }
 
 static CONN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-async fn client(socket: WebSocket, tx: Tx, kind: String) {
-    use futures_util::{SinkExt, StreamExt};
+async fn client(socket: WebSocket, tx: Tx, kind: String, pack: Pack) {
+    use futures_util::StreamExt;
     let conn = CONN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let (mut sink, mut stream) = socket.split();
-    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Out>();
-    let _ = tx.send(Ev::Connected { conn, tx: out_tx, kind });
-    let writer = tokio::spawn(async move {
-        // Proxies drop a quiet connection; a ping every 25 s keeps it open.
-        let mut ping = tokio::time::interval(Duration::from_secs(25));
-        loop {
-            tokio::select! {
-                msg = out_rx.recv() => match msg {
-                    Some(Out::Text(t)) => if sink.send(Message::Text(t.into())).await.is_err() { break },
-                    Some(Out::Close(code, why)) => {
-                        let _ = sink.send(Message::Close(Some(CloseFrame { code, reason: why.into() }))).await;
-                        break;
+    let (sink, mut stream) = socket.split();
+    let (out, line) = (Outbox::new(pack), wire::Line::new());
+    let (files, pieces) = mpsc::channel::<String>(1);
+    let _ = tx.send(Ev::Connected { conn, out: out.clone(), files, kind });
+    let writer = tokio::spawn(wire::write(sink, out.clone(), pieces, line.clone()));
+    let read = async {
+        while let Some(Ok(msg)) = stream.next().await {
+            match msg {
+                Message::Text(t) => {
+                    if let Ok(v) = serde_json::from_str::<Value>(t.as_str()) {
+                        let _ = tx.send(Ev::FromClient { conn, msg: v });
                     }
-                    None => break,
-                },
-                _ = ping.tick() => if sink.send(Message::Ping(Vec::new().into())).await.is_err() { break },
-            }
-        }
-    });
-    while let Some(Ok(msg)) = stream.next().await {
-        match msg {
-            Message::Text(t) => {
-                if let Ok(v) = serde_json::from_str::<Value>(t.as_str()) {
-                    let _ = tx.send(Ev::FromClient { conn, msg: v });
                 }
+                Message::Pong(mark) => line.pong(&mark),
+                Message::Close(_) => break,
+                _ => {}
             }
-            Message::Close(_) => break,
-            _ => {}
         }
+    };
+    tokio::select! {
+        _ = read => {}
+        _ = out.dropped() => log!("client {conn} fell too far behind: it connects again"),
     }
     writer.abort();
     let _ = tx.send(Ev::Closed { conn });
@@ -599,8 +612,9 @@ async fn relay_accept(listener: UnixListener, tx: Tx, token: String) {
 impl Hub {
     async fn run(mut self, mut rx: mpsc::UnboundedReceiver<Ev>) {
         while let Some(ev) = rx.recv().await {
+            let mid_turn = ev.mid_turn();
             match ev {
-                Ev::Connected { conn, tx, kind } => self.connected(conn, tx, kind),
+                Ev::Connected { conn, out, files, kind } => self.connected(conn, out, files, kind),
                 Ev::FromClient { conn, msg } => {
                     if let Some(c) = self.clients.get_mut(&conn) {
                         c.seen = now_ms();
@@ -611,7 +625,6 @@ impl Hub {
                 }
                 Ev::Closed { conn } => {
                     if self.clients.remove(&conn).is_some() {
-                        self.live.lock().unwrap().remove(&conn);
                         self.codex_asks.retain(|_, c| *c != conn);
                         if self.clients.is_empty() {
                             self.client_gone_at = now_ms();
@@ -677,11 +690,12 @@ impl Hub {
                     self.codex_moved = true;
                     let asked = frame.get("requestId").filter(|_| matches!(str_of(&frame, "type"), Some("transcript" | "rewindResult" | "promptResult")))
                         .and_then(|r| self.codex_asks.remove(&r.to_string()));
-                    let text = self.codex_router.record(&frame);
+                    let chat = str_of(&frame, "id").map(wire::chat_key);
+                    let frame = self.codex_router.record(frame);
                     self.codex_moves();
                     match asked {
-                        Some(conn) => self.send_text_to(conn, text),
-                        None => self.broadcast(text, None),
+                        Some(conn) => self.send_to(conn, frame, chat),
+                        None => self.news(&frame, chat, None),
                     }
                 }
                 Ev::Chat(msg) => match string_of(&msg, "id") {
@@ -727,6 +741,9 @@ impl Hub {
                 }
                 Ev::Tick => self.tick(),
             }
+            if mid_turn {
+                continue;
+            }
             self.send_book();
             self.release();
             self.tell_states();
@@ -739,39 +756,50 @@ impl Hub {
 
     /// An answer: to the app whose frame is being handled, else to every app.
     fn send(&mut self, msg: Value) {
+        let chat = str_of(&msg, "id").map(wire::chat_key);
         match self.origin {
-            Some(conn) => self.send_text_to(conn, msg.to_string()),
-            None => self.broadcast(msg.to_string(), None),
+            Some(conn) => self.send_to(conn, Frame::text(msg.to_string()), chat),
+            None => self.news(&Frame::text(msg.to_string()), chat, None),
         }
     }
 
     /// News every app needs, whoever asked.
     fn send_all(&mut self, msg: Value) {
-        self.broadcast(msg.to_string(), None);
+        self.broadcast(msg, None);
     }
 
-    fn send_text_to(&self, conn: u64, text: String) {
+    fn send_to(&self, conn: u64, frame: Frame, chat: wire::Chat) {
         if let Some(c) = self.clients.get(&conn) {
-            let _ = c.tx.send(Out::Text(text));
+            c.out.answer(frame, chat);
         }
     }
 
-    fn broadcast(&self, text: String, except: Option<u64>) {
+    fn broadcast(&self, msg: Value, except: Option<u64>) {
+        self.news(&Frame::text(msg.to_string()), str_of(&msg, "id").map(wire::chat_key), except);
+    }
+
+    fn news(&self, frame: &Frame, chat: wire::Chat, except: Option<u64>) {
         for (conn, c) in &self.clients {
             if Some(*conn) != except {
-                let _ = c.tx.send(Out::Text(text.clone()));
+                c.out.news(frame, chat);
             }
         }
     }
 
     /// Sends a chat's frame to every app and keeps it for an app that connects mid-turn.
     fn send_chat(&mut self, id: &str, msg: Value) {
-        let text = msg.to_string();
-        if let Some(s) = self.sessions.get_mut(id) {
-            s.journal.push(text.clone());
-            if s.hidden { return; }
+        self.send_frame(id, Frame::text(msg.to_string()));
+    }
+
+    fn send_frame(&mut self, id: &str, frame: Frame) {
+        if !self.sessions.get(id).is_some_and(|s| s.hidden) {
+            self.news(&frame, Some(wire::chat_key(id)), None);
         }
-        self.broadcast(text, None);
+        if let Some(s) = self.sessions.get_mut(id) {
+            if !s.journal.last_mut().is_some_and(|last| last.join(&frame)) {
+                s.journal.push(frame);
+            }
+        }
     }
 
     /// A push to every device that turned notifications on, except one whose app is on screen
@@ -789,18 +817,16 @@ impl Hub {
 
     /// Apps no longer take the host from each other: the Mac and a phone stay connected together.
     /// Past MAX_CLIENTS the one quiet longest makes room.
-    fn connected(&mut self, conn: u64, tx: mpsc::UnboundedSender<Out>, kind: String) {
+    fn connected(&mut self, conn: u64, out: Arc<Outbox>, files: mpsc::Sender<String>, kind: String) {
         if self.clients.len() >= MAX_CLIENTS {
             if let Some((&old, _)) = self.clients.iter().min_by_key(|(_, c)| c.seen) {
                 if let Some(c) = self.clients.remove(&old) {
-                    let _ = c.tx.send(Out::Close(4009, "Lizard Bot opened on too many devices".into()));
+                    c.out.close(4009, "Lizard Bot opened on too many devices");
                 }
-                self.live.lock().unwrap().remove(&old);
             }
         }
         log!("client {conn} connected ({kind}), {} in all", self.clients.len() + 1);
-        self.clients.insert(conn, Client { tx, kind, hidden: false, endpoint: String::new(), seen: now_ms() });
-        self.live.lock().unwrap().insert(conn);
+        self.clients.insert(conn, Client { out, files, kind, hidden: false, endpoint: String::new(), seen: now_ms() });
         self.last_activity = now_ms();
     }
 
@@ -934,7 +960,7 @@ impl Hub {
                 if let Some(q) = msg.get("questionReplyId").filter(|q| !q.is_null()) {
                     echo["questionReplyId"] = q.clone();
                 }
-                self.broadcast(echo.to_string(), self.origin);
+                self.broadcast(echo, self.origin);
             }
             return;
         }
@@ -1005,8 +1031,11 @@ impl Hub {
                 }
                 let cfg = self.config();
                 // `shared`: the Mac app and phones use this host together, so each adds the chats
-                // made on the others to its history (cloudSessions).
-                self.send(json!({ "type": "cloudHello", "bridgeVersion": PROTOCOL, "build": BUILD, "shared": true,
+                // made on the others to its history: it asks for cloudSessions at once. An app
+                // new enough for `pack` has them all from chatList; the same list twice was a
+                // third of what a connect sent.
+                let shared = !self.origin.and_then(|o| self.clients.get(&o)).is_some_and(|c| c.out.pack != Pack::No);
+                self.send(json!({ "type": "cloudHello", "bridgeVersion": PROTOCOL, "build": BUILD, "shared": shared,
                     "previewRanges": true, "searchIndex": true, "chatStates": true, "chatWake": true,
                     "sandboxId": cfg.get("sandboxId"), "idleMinutes": self.idle_minutes(), "chats": chats, "now": now_ms() }));
             }
@@ -1062,7 +1091,7 @@ impl Hub {
             }
             "cloudPauseNow" => {
                 for c in self.clients.values() {
-                    let _ = c.tx.send(Out::Close(1000, "Pausing".into()));
+                    c.out.close(1000, "Pausing");
                 }
                 self.pause("asked by the user");
             }
@@ -1160,13 +1189,12 @@ impl Hub {
                 tokio::spawn(async move { let _ = tx.send(Ev::Send(to, crate::cloud_files::stats(&msg).await)); });
             }
             "cloudReadFile" => {
-                // A download goes out in 512 KB pieces; it stops when the app that asked is gone.
-                let (tx, frames, to) = (self.tx.clone(), crate::cloud_files::read_file(&msg), self.origin);
-                let live = self.live.clone();
+                // A download goes out in 512 KB pieces, each read when the app has taken the ones
+                // before; it stops when the app that asked is gone.
+                let Some(files) = self.origin.and_then(|o| self.clients.get(&o)).map(|c| c.files.clone()) else { return };
                 tokio::task::spawn_blocking(move || {
-                    for frame in frames {
-                        let here = to.is_some_and(|c| live.lock().unwrap().contains(&c));
-                        if !here || tx.send(Ev::Send(to, frame)).is_err() { break; }
+                    for frame in crate::cloud_files::read_file(&msg) {
+                        if files.blocking_send(frame.to_string()).is_err() { break; }
                     }
                 });
             }
@@ -1199,29 +1227,29 @@ impl Hub {
         })).collect();
         let mut sessions = sessions;
         sessions.extend(self.codex_router.snapshot(active));
-        self.send(json!({ "type": "daemonSnapshot", "sessions": sessions }));
+        let Some(out) = self.origin.and_then(|o| self.clients.get(&o)).map(|c| c.out.clone()) else { return };
         let claude = which("claude");
-        self.send(json!({ "type": "ready", "version": PROTOCOL, "build": BUILD, "home": home(), "claudePath": claude,
-            "ok": claude.is_some(), "user": std::env::var("USER").ok(), "acp": acp::AGENTS }));
-        if let Some(m) = self.models.clone() {
-            self.send(m);
-        }
-        let mut replay: Vec<String> = self.codex_router.ready();
+        let mut frames: Vec<Frame> = [Some(json!({ "type": "daemonSnapshot", "sessions": sessions })),
+            Some(json!({ "type": "ready", "version": PROTOCOL, "build": BUILD, "home": home(), "claudePath": claude,
+                "ok": claude.is_some(), "user": std::env::var("USER").ok(), "acp": acp::AGENTS })),
+            self.models.clone()].into_iter().flatten().map(|m| Frame::text(m.to_string())).collect();
+        frames.extend(self.codex_router.ready().into_iter().map(Frame::text));
         // A new client can open inactive conversations from disk. Keep the
         // live state and any outstanding permission cards on every device.
-        replay.extend(self.sessions.values().filter(|s| !s.hidden).filter(|s| active.is_none() || active == Some(s.id.as_str())
+        // Of a Claude chat's journal the app takes only the state: session-runtime.js drops the
+        // words and tools before daemonRestoreDone, and the panel reads the session file. That
+        // was megabytes for a long turn; an app from before `pack` still gets all of it.
+        let whole = out.pack == Pack::No;
+        frames.extend(self.sessions.values().filter(|s| !s.hidden).filter(|s| active.is_none() || active == Some(s.id.as_str())
             || s.running || s.failed || !s.perm_pending.is_empty() || s.session_id.is_none())
-            .flat_map(|s| s.journal.iter().cloned()));
-        replay.extend(self.codex_router.journals(active));
-        if let Some(conn) = self.origin {
-            for text in replay {
-                self.send_text_to(conn, text);
-            }
-        }
-        self.send(json!({ "type": "daemonRestoreDone" }));
+            .flat_map(|s| s.journal.iter().filter(|f| whole || f.is_state()).cloned()));
+        frames.extend(self.codex_router.journals(active));
+        frames.push(Frame::text(json!({ "type": "daemonRestoreDone" }).to_string()));
+        // The app's chats show with the first of these two; the list may come a moment later.
+        out.answer_all(frames);
         let mut list = self.book.frame(&tabs);
         self.add_specs(&mut list);
-        self.send(list);
+        out.answer_all(vec![Frame::text(list.to_string())]);
         // The spare after the app has what it asked for.
         self.later(3000, Ev::Upkeep);
     }
@@ -1962,7 +1990,7 @@ impl Hub {
         let echo = json!({ "type": "promptElsewhere", "id": id, "text": text,
             "images": msg.get("images").cloned().unwrap_or_else(|| json!([])),
             "turnIndex": msg.get("turnIndex").cloned().unwrap_or(Value::Null) });
-        self.broadcast(echo.to_string(), self.origin);
+        self.broadcast(echo, self.origin);
         self.broadcast_chat(id);
     }
 
@@ -2128,7 +2156,7 @@ impl Hub {
                 }
                 let thinking_tokens = kind == "system" && str_of(&line, "subtype") == Some("thinking_tokens");
                 let data = if kind == "user" && line.get("message").is_some() {
-                    let mut l = line.clone();
+                    let mut l = line;
                     l["message"] = transcript::drop_result_images(l["message"].take());
                     // The tool's own copy of its output (a picture it read, as base64): no app
                     // reads it, and it went to every app and into the journal, megabytes a turn.
@@ -2143,7 +2171,9 @@ impl Hub {
                 if frame["data"]["type"] == "result" {
                     frame["resultAt"] = self.last_results[id].clone();
                 }
-                self.send_chat(id, frame);
+                let Some(s) = self.sessions.get_mut(id) else { return };
+                let frame = Frame::event(frame, &mut s.block);
+                self.send_frame(id, frame);
                 if let Some(s) = self.sessions.get_mut(id) {
                     compact_message(&mut s.journal, &mut s.stream_frames, stream.as_deref(), thinking_tokens);
                 }
@@ -2240,11 +2270,10 @@ impl Hub {
             cancel["updatedInput"] = response["updatedInput"].clone();
             cancel["always"] = json!(response.get("updatedPermissions").is_some());
         }
-        let cancel = cancel.to_string();
         let line = json!({ "type": "control_response", "response": { "subtype": "success", "request_id": rid, "response": response } });
         self.write_child(id, line);
         if let Some(s) = self.sessions.get_mut(id) {
-            s.journal.push(cancel.clone());
+            s.journal.push(Frame::text(cancel.to_string()));
         }
         self.broadcast(cancel, self.origin);
     }
@@ -2315,7 +2344,7 @@ impl Hub {
         self.ops.insert(bid, Pending { reply, conn: mac });
         self.last_activity = now_ms();
         let frame = json!({ "type": "browser", "bid": bid, "op": op, "args": args, "session": session });
-        self.send_text_to(mac, frame.to_string());
+        self.send_to(mac, Frame::text(frame.to_string()), None);
         let (tx, wait) = (self.tx.clone(), op_timeout_ms(&op, &args));
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(wait)).await;
@@ -2754,12 +2783,13 @@ fn done_note(id: &str, result: &Value) -> crate::push::Note {
 /// the panel counts the turn's tokens from them; message_start goes too, or the panel would take
 /// the message as streamed and skip its `assistant` events. `frames`: where the streaming
 /// message's frames are, `stream`: the frame just added's stream type.
-fn compact_message(journal: &mut Vec<String>, frames: &mut Vec<usize>, stream: Option<&str>, thinking_tokens: bool) {
+fn compact_message<T>(journal: &mut Vec<T>, frames: &mut Vec<usize>, stream: Option<&str>, thinking_tokens: bool) {
     let last = journal.len().saturating_sub(1);
     match stream {
         // A message that never ended (interrupted) keeps its frames.
         Some("message_start") => *frames = vec![last],
-        Some("content_block_start" | "content_block_delta" | "content_block_stop") => frames.push(last),
+        // A delta may have joined the frame before it, which is listed.
+        Some("content_block_start" | "content_block_delta" | "content_block_stop") => if frames.last() != Some(&last) { frames.push(last) },
         Some("message_stop") if !frames.is_empty() => {
             let drop: std::collections::HashSet<usize> = frames.drain(..).collect();
             let mut i = 0;

@@ -374,19 +374,18 @@ sedi 's/^  function scheduleReconnect() {$/  globalThis.__botConnectNow = () => 
 grep -qF 'globalThis.StudioCloud?.retryDelay?.() ?? RECONNECT_MS' "$PANEL_JS" && grep -qF 'globalThis.__botConnectNow = () =>' "$PANEL_JS" || { echo "build.sh: the reconnect patch did not apply" >&2; exit 1; }
 
 # A reconnect leaves an idle chat's messages in place, and sends what waited (Web/pwa/resend.inc.js).
-for line in '        const chat = makeChat({ ...old, id: state.id, harness: state.agent,' '          old.messagesEl.replaceWith(chat.messagesEl);' '  function maybeReplay(chat) {' \
+for line in '        const chat = botHeld(old, state) || makeChat({ ...old, id: state.id, harness: state.agent,' '  function maybeReplay(chat) {' \
     '    if (!chat.backgroundDeferred && chat.started && !chat.turnRunning) dispatchNextQueued(chat);' \
     '    if (chat.turnRunning || chat.sessionFailure || !connected || !hostReady) {' '    if (!Array.isArray(chat.queue) || !chat.queue.length) return;'; do
   [ "$(grep -acF -- "$line" "$PANEL_JS")" = 1 ] || { echo "build.sh: '$line' is not in chat.js exactly once" >&2; exit 1; }
 done
-sedi 's/^        const chat = makeChat({ ...old, id: state.id, harness: state.agent,$/        const chat = botKeep(old, state) || makeChat({ ...old, id: state.id, harness: state.agent,/' "$PANEL_JS"
-sedi 's/^          old.messagesEl.replaceWith(chat.messagesEl);$/          if (old !== chat) old.messagesEl.replaceWith(chat.messagesEl);/' "$PANEL_JS"
-sedi 's/^  function maybeReplay(chat) {$/  function maybeReplay(chat) { if (botKeptShown(chat)) return;/' "$PANEL_JS"
+sedi 's/^        const chat = botHeld(old, state) || makeChat({/        const chat = botHeld(old, state) || botStays(old, state) || makeChat({/' "$PANEL_JS"
+sedi 's/^  function maybeReplay(chat) {$/  function maybeReplay(chat) { if (botStaysShown(chat)) return;/' "$PANEL_JS"
 sedi 's/^    if (!chat.backgroundDeferred \&\& chat.started \&\& !chat.turnRunning) dispatchNextQueued(chat);$/& botSendWaiting();/' "$PANEL_JS"
 sedi 's/^  function endTurn(chat, result) {/& chat.botStale = chat.botRevision;/' "$PANEL_JS"
 sedi 's/^    if (chat.turnRunning || chat.sessionFailure || !connected || !hostReady) {$/    if (chat.turnRunning || chat.sessionFailure || !connected || !hostReady || botHold(chat)) {/' "$PANEL_JS"
 sedi 's/^    if (!Array.isArray(chat.queue) || !chat.queue.length) return;$/& if (botHold(chat)) return;/' "$PANEL_JS"
-for line in '!hostReady || botHold(chat)) {' 'return; if (botHold(chat)) return;' 'botKeep(old, state) || makeChat(' 'if (old !== chat) old.messagesEl' 'if (botKeptShown(chat)) return;' 'dispatchNextQueued(chat); botSendWaiting();' '{ chat.botStale = chat.botRevision;'; do
+for line in '!hostReady || botHold(chat)) {' 'return; if (botHold(chat)) return;' 'botHeld(old, state) || botStays(old, state) || makeChat(' 'if (botStaysShown(chat)) return;' 'dispatchNextQueued(chat); botSendWaiting();' '{ chat.botStale = chat.botRevision;'; do
   grep -qF -- "$line" "$PANEL_JS" || { echo "build.sh: the reconnect patch '$line' did not apply" >&2; exit 1; }
 done
 

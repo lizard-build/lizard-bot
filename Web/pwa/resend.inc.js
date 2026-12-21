@@ -68,11 +68,12 @@
   // its scroll position and its state. Then the host says whether the transcript is still the one
   // shown (`revision`); when it moved, the chat is read again with the old words up until then
   // (__botReloadChat).
+  // One that shows only the page kept on this device stays by botHeld (kept-pages.inc.js).
   // botRevision is the file as read (chat-sync.inc.js); a turn since then moved it (endTurn).
   const botCurrent = (chat) => !!chat.botRevision && chat.botStale !== chat.botRevision;
-  function botKeep(old, state) {
+  function botStays(old, state) {
     const quiet = old && old.where === "cloud" && old.harness === "claude" && state.agent === "claude" && old.sessionId && old.sessionId === state.sessionId
-      && (old.historyLoaded || old.botPrevious) && (old.replayed || old.botKept) && !old.historyRequest && !old.turnRunning && !state.running && !state.failed && !state.waiting
+      && (old.historyLoaded || old.botPrevious) && (old.replayed || old.botStayed) && !old.botKept && !old.historyRequest && !old.turnRunning && !state.running && !state.failed && !state.waiting
       && !old.sessionFailure && !old.loginCard && !old.permCards.size && !old.bashRuns.size && !old.restartPending && !pendingAsyncQuestion(old)
       && ![old.agents, old.bgTasks, old.previews].some((m) => [...m.values()].some((t) => t.status === "running"));
     // The line died while the chat was being read again: its words are still here, and it is read again.
@@ -80,17 +81,17 @@
     // A reader further up keeps the place only when nothing has to be drawn again.
     if (!quiet || (old.id === activeId && !botCurrent(old) && !atBottom(old))) return null;
     for (const entry of old.queue) { entry.el?.remove(); entry.el = null; } // drawn again by the restore
-    Object.assign(old, { cwd: state.spec.cwd || old.cwd, model: state.spec.model || old.model, botKept: true, suppressEvents: false, restartFlush: false, lastEventTs: 0 });
+    Object.assign(old, { cwd: state.spec.cwd || old.cwd, model: state.spec.model || old.model, botStayed: true, suppressEvents: false, restartFlush: false, lastEventTs: 0 });
     return old;
   }
   // From maybeReplay: true when a kept chat needs no replay.
-  function botKeptShown(chat) {
-    if (!chat?.botKept || chat.id !== activeId || chat.backgroundDeferred || backgroundRestoring || !connected || !hostReady) return false;
-    chat.botKept = false;
+  function botStaysShown(chat) {
+    if (!chat?.botStayed || chat.id !== activeId || chat.backgroundDeferred || backgroundRestoring || !connected || !hostReady) return false;
+    chat.botStayed = false;
     chat.replayed = true;
     const sid = chat.sessionId, revision = chat.botRevision;
     const again = () => {
-      if (chats.get(chat.id) !== chat || chat.sessionId !== sid || chat.botKept) return;
+      if (chats.get(chat.id) !== chat || chat.sessionId !== sid || chat.botStayed) return;
       if (chat.turnRunning || chat.historyRequest || chat.queue.length) setTimeout(again, 1000); // __botReloadChat leaves a busy chat alone
       else globalThis.__botReloadChat(sid, null, false);
     };

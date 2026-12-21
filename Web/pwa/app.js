@@ -747,7 +747,8 @@
         !st.user?.id || !st.workspaceId || !st.projectId || !st.sandboxId || !st.size || !st.bridgeKey || !st.host?.hostname || st.takenOver || st.error) return;
     const url = `wss://${st.host.hostname}/bot?k=${encodeURIComponent(st.bridgeKey)}&lizard_token=${encodeURIComponent(st.host.token || "")}&client=${mac ? "mac" : "phone"}`;
     const held = [], socket = new WebSocket(url);
-    const hold = (e) => held.push(e.data);
+    // Held from cloud.js too, whose handler is set a moment before the held ones go to it.
+    const hold = (e) => { held.push(e.data); e.stopImmediatePropagation(); };
     early = { url, socket, held, hold };
     socket.addEventListener("message", hold);
     socket.addEventListener("open", () => {
@@ -761,7 +762,7 @@
       const key = viewKey(chat);
       if (!key || chat.bashHistory?.length || savedFor(chat)?.offset != null) return;
       window.__botEarlyPage = { sid: chat.sessionId, key, data: window.__botRead({ type: "loadTranscript", id: chat.id, agent: chat.harness || "claude",
-        sessionId: chat.sessionId, cwd: chat.cwd, paged: true, recent: true, pageBytes: 48000 }, null, 10000) };
+        sessionId: chat.sessionId, cwd: chat.cwd, paged: true, recent: true, pageBytes: 48000, ifRevision: window.__botPages.info(key)?.revision }, null, 10000) };
       window.__botTakeEarly?.();
     });
     setTimeout(closeEarly, 30000); // the panel never came

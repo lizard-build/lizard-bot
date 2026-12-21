@@ -451,9 +451,67 @@ sedi 's/mode: "local", user: undefined/mode: "local", lastUserId: state.user?.id
 CLOUD_PANEL="$OUT/src/panel/cloud-panel.js"
 sedi 's/d.parts.map((b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)))/d.parts.map(globalThis.__botSearch.bytes)/' "$CLOUD_PANEL"
 grep -qF 'd.parts.map(globalThis.__botSearch.bytes)' "$CLOUD_PANEL"
+# ---- drawing (Web/pwa/render.inc.js): what the page does again and again, done once -----------
+drawn() { grep -qF -- "$2" "$1" || { echo "build.sh: the drawing patch '$2' did not apply" >&2; exit 1; }; }
+at=$(grep -an '^  function chatMenuIsOpen() {$' "$PANEL_JS" | cut -d: -f1)
+[ "$(printf '%s\n' "$at" | wc -l | tr -d ' ')" = 1 ] && [ -n "$at" ] || { echo "build.sh: chatMenuIsOpen() is not in chat.js exactly once" >&2; exit 1; }
+{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/render.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
+sedi 's/^  function savePrefs(done) {$/  function savePrefs(done) { if (!done \&\& botSaveLater()) return;/' "$PANEL_JS"
+drawn "$PANEL_JS" 'function savePrefs(done) { if (!done && botSaveLater()) return;'
+# The list keeps its place by itself (overflow-anchor in phone.css): reading scrollTop before and
+# after each repaint made the browser lay the whole page out twice.
+sedi '/^  function renderChatMenuList() {$/,/^  }$/ {
+  /^    const scrollTop = list.scrollTop;$/d
+  /^    if (list.scrollTop !== scrollTop) list.scrollTop = scrollTop;$/d
+}' "$PANEL_JS"
+if sed -n '/^  function renderChatMenuList() {$/,/^  }$/p' "$PANEL_JS" | grep -q scrollTop; then echo "build.sh: renderChatMenuList() still reads scrollTop" >&2; exit 1; fi
+# Neither layout shows the strip's sliding mark (phone.css), and placing it measured the strip.
+sedi 's/^  function placeTabInd() {$/  function placeTabInd() { return;/' "$PANEL_JS"
+drawn "$PANEL_JS" 'function placeTabInd() { return;'
+# A sent message shows at once.
+sedi 's/^    const tabsBlock = isCommand ? "" : await buildTabsContextBlock(chat);$/    const messageId = chat.harness === "codex" ? newId() : undefined;\
+    const botSent = botDrawSent(chat, text, contexts, attachments, messageId, silent);\
+&/
+/^    const messageId = chat.harness === "codex" ? newId() : undefined;$/d
+s/^      chat.turnRunning = false; \/\/ hand the turn back.*$/      botSent.undo();\
+&/
+/^    else userBubble(chat, text || (hasContext ? bubbleHint : ""), attachments, USAGE_CMD_RE.test(text) ? null : {$/,/^    });$/d
+/^    \/\/ Reset the running-status metrics for this turn.$/,/^    refreshStatusWord(chat);$/d' "$PANEL_JS"
+drawn "$PANEL_JS" 'const botSent = botDrawSent(chat, text, contexts, attachments, messageId, silent);'
+drawn "$PANEL_JS" 'botSent.undo();'
+[ "$(grep -acF 'const messageId = chat.harness === "codex"' "$PANEL_JS")" = 1 ] && ! grep -aqF 'else userBubble(chat, text || (hasContext' "$PANEL_JS" || { echo "build.sh: the sent message patch did not apply" >&2; exit 1; }
+sedi 's/^        blk.el.replaceChildren(R.markdown(blk.buf));$/        if (!botFinishStream(blk)) blk.el.replaceChildren(R.markdown(blk.buf));/' "$PANEL_JS"
+drawn "$PANEL_JS" 'if (!botFinishStream(blk)) blk.el.replaceChildren(R.markdown(blk.buf));'
+# A save comes back from storage twice; draw the chats again only when it says something new.
+PREFS="$OUT/src/prefs-sync.js"
+sedi 's/^      const local = diff(last, read());$/      const now = read(), local = diff(last, now);/
+s/^      apply(merge(next, local));$/      const merged = merge(next, local);\
+      if (news(now, merged)) apply(merged);/
+s/^  function createStore(chrome) {$/  \/\/ Whether next says anything the panel does not show already. The open chat is the panel'"'"'s own.\
+  function news(now, next) {\
+    const differ = (a, b, keys) => keys.some((k) => b[k] !== undefined \&\& !equal(a[k], b[k]));\
+    if (differ(now, next, Object.keys(now).filter((k) => !["tabs", "history", "activeId"].includes(k)))) return true;\
+    return ["tabs", "history"].some((list) => {\
+      const a = now[list] || [], b = next[list] || [];\
+      return a.length !== b.length || a.some((item, i) => item.id !== b[i].id || differ(item, b[i], Object.keys(list === "tabs" ? item : b[i])));\
+    });\
+  }\
+&/' "$PREFS"
+drawn "$PREFS" 'if (news(now, merged)) apply(merged);'
+drawn "$PREFS" 'function news(now, next) {'
+# The worker sends the counts on every streamed word; the tab's icon was painted on a canvas and
+# made a PNG each time.
+PANEL_MAIN="$OUT/src/panel/panel.js"
+sedi 's/^    faviconCount = count;$/    if (faviconDrawn === count + ":" + unread) return;\
+&/
+s/^  function setFavicon(href) {$/  let faviconDrawn = "";\
+  function setFavicon(href) {\
+    faviconDrawn = faviconCount + ":" + faviconUnread;/' "$PANEL_MAIN"
+drawn "$PANEL_MAIN" 'if (faviconDrawn === count + ":" + unread) return;'
+drawn "$PANEL_MAIN" 'faviconDrawn = faviconCount + ":" + faviconUnread;'
 # A patch that breaks a script stops the page from starting ("Couldn't open chats"): fail here.
 if command -v node >/dev/null; then
-  for f in "$PANEL_JS" "$CLOUD_JS" "$CLOUD_PANEL" "$RUNTIME" "$STARTUP" "$OUT"/bot/*.js "$OUT"/pwa/*.js "$WEB/pwa/sw.js"; do node --check "$f" || { echo "build.sh: $f no longer parses" >&2; exit 1; }; done
+  for f in "$PANEL_JS" "$CLOUD_JS" "$CLOUD_PANEL" "$RUNTIME" "$STARTUP" "$PREFS" "$PANEL_MAIN" "$OUT"/bot/*.js "$OUT"/pwa/*.js "$WEB/pwa/sw.js"; do node --check "$f" || { echo "build.sh: $f no longer parses" >&2; exit 1; }; done
 fi
 cp "$WEB/pwa/manifest.webmanifest" "$OUT/manifest.webmanifest"
 

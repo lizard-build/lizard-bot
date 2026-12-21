@@ -207,8 +207,7 @@
   // handlers only while the exact chat or history object still owns them.
   const botRows = new WeakMap();
   function botPaintRows(list, entries) {
-    let next = list.firstChild;
-    for (const entry of entries) {
+    const rows = entries.map((entry) => {
       const target = entry.chat || entry.item;
       const stamp = JSON.stringify([entry.open, target.id, entry.title, entry.cwd, target.where, target.moving,
         target.bookmarkColor, entry.ts && relTime(entry.ts)]);
@@ -228,13 +227,15 @@
       }
       row.botPast = entry.chat ? null : target;
       paintTabDot(row, target);
+      return row;
+    });
+    // The rows that go, first: one left in the middle made every row after it move past it.
+    const keep = new Set(rows);
+    for (const node of [...list.childNodes]) if (!keep.has(node)) node.remove();
+    let next = list.firstChild;
+    for (const row of rows) {
       if (row !== next) list.insertBefore(row, next);
-      next = row.nextSibling;
-    }
-    while (next) {
-      const extra = next;
-      next = next.nextSibling;
-      extra.remove();
+      else next = next.nextSibling;
     }
   }
   // Every save of the chats comes back here twice as fresh copies (applySharedPrefs), a few times

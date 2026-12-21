@@ -62,5 +62,15 @@ pub fn start(state: &Path) -> Option<Value> {
     }))
 }
 
+/// Waits until the server answers, or `most`: a claude that starts sooner has no cloud browser
+/// until it ends.
+pub async fn ready(most: Duration) {
+    let _ = tokio::time::timeout(most, async {
+        while tokio::net::TcpStream::connect(("127.0.0.1", PORT)).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }).await;
+}
+
 /// The cloud browser's tools that only read, allowed without an ask where reads are.
 pub const READS: [&str; 2] = ["snapshot", "screenshot"];

@@ -798,6 +798,8 @@ fn glance(text: &str) -> Option<Option<Seen>> {
         if !said { return Some(Some(s)); }
     }
     if words && !assistant {
+        // Maybe is_note.
+        if has("[Request interrupted by user") || has("<local-command-stdout>Set model to ") { return None; }
         s.turn = is_turn_content(Some(&serde_json::from_str(content.get()).ok()?));
     }
     Some(Some(s))
@@ -860,9 +862,19 @@ fn visible(o: &Value) -> bool {
         Some("system") => {
             o.get("subtype").and_then(Value::as_str) == Some("local_command") && o.get("content").is_some_and(Value::is_string)
         }
-        Some("user" | "assistant") => truthy(o.get("message")),
+        Some("user") => truthy(o.get("message")) && !is_stop(o),
+        Some("assistant") => truthy(o.get("message")),
         _ => false,
     }
+}
+
+/// The line claude writes for a Stop (the host asks it to end the turn itself): no one's words.
+fn is_stop(o: &Value) -> bool {
+    let text = match o.pointer("/message/content") {
+        Some(Value::Array(blocks)) if blocks.len() == 1 => blocks[0].get("text").and_then(Value::as_str),
+        other => other.and_then(Value::as_str),
+    };
+    matches!(text, Some("[Request interrupted by user]" | "[Request interrupted by user for tool use]"))
 }
 
 /// The panel's copy of a visible line; tool screenshots are dropped (the model saw them).
@@ -888,7 +900,7 @@ fn event(mut o: Value) -> Option<Value> {
 /// is not a bare /usage command. The panel shows one bubble for each, and pages number them as
 /// rewind counts them.
 fn is_turn(o: &Value) -> bool {
-    if o.get("type").and_then(Value::as_str) != Some("user") {
+    if o.get("type").and_then(Value::as_str) != Some("user") || is_stop(o) {
         return false;
     }
     is_turn_content(o.get("message").and_then(|m| m.get("content")))
@@ -1375,6 +1387,18 @@ pub fn past_chats() -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stop_is_no_turn() {
+        for text in ["[Request interrupted by user]", "[Request interrupted by user for tool use]"] {
+            for content in [json!(text), json!([{ "type": "text", "text": text }])] {
+                let line = json!({ "type": "user", "message": { "role": "user", "content": content } });
+                assert!(!visible(&line) && !is_turn(&line));
+            }
+        }
+        let words = json!({ "type": "user", "message": { "role": "user", "content": "why [Request interrupted by user]" } });
+        assert!(visible(&words) && is_turn(&words));
+    }
 
     /// A fresh folder for one test.
     fn dir(name: &str) -> PathBuf {

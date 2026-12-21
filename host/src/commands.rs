@@ -4,7 +4,8 @@
 //! claude names them only in its `system/init` line, which comes after the first user message,
 //! so a new chat would have nothing to show. A throwaway claude in plan mode gets "hi" and is
 //! killed the moment init arrives, before the model is asked anything, so it costs nothing.
-//! The lists depend on the folder alone and are kept for the life of the host, as in Node.
+//! The lists depend on the folder alone. They are kept in the state folder (commands.json), and
+//! every chat's own init brings its folder's up to date, so a folder is probed once.
 
 use crate::log;
 use crate::util::str_of;
@@ -63,6 +64,7 @@ pub fn folder(cwd: Option<&str>, home: &Path) -> String {
 /// it in its loop; probes run as tasks and hand their result back through `finish`.
 #[derive(Default)]
 pub struct Cache {
+    path: Option<PathBuf>,
     lists: HashMap<String, Commands>,
     waiting: HashMap<String, Vec<String>>,
 }
@@ -79,6 +81,32 @@ pub enum Next {
 }
 
 impl Cache {
+    /// The lists an earlier host left at `path`, where changes are kept from now on.
+    pub fn open(path: PathBuf) -> Cache {
+        let mut lists = HashMap::new();
+        for (cwd, v) in crate::util::read_json(&path).as_object().into_iter().flatten() {
+            let get = |k: &str| v.get(k).and_then(Value::as_array).cloned();
+            if let (Some(list), Some(skills), Some(plugins)) = (get("list"), get("skills"), get("plugins")) {
+                lists.insert(cwd.clone(), Commands { list, skills, plugins });
+            }
+        }
+        Cache { path: Some(path), lists, waiting: HashMap::new() }
+    }
+
+    /// A chat's own init names its folder's lists as they are now.
+    pub fn learn(&mut self, cwd: &str, line: &Value) {
+        let Some(c) = from_init(line).filter(|c| self.lists.get(cwd) != Some(c)) else { return };
+        self.lists.insert(cwd.to_owned(), c);
+        self.save();
+    }
+
+    fn save(&self) {
+        let Some(path) = &self.path else { return };
+        let all: Map<String, Value> = self.lists.iter()
+            .map(|(cwd, c)| (cwd.clone(), json!({ "list": c.list, "skills": c.skills, "plugins": c.plugins }))).collect();
+        let _ = crate::util::write_private(path, Value::Object(all).to_string().as_bytes());
+    }
+
     pub fn request(&mut self, id: &str, cwd: &str) -> Next {
         if let Some(c) = self.lists.get(cwd) {
             return Next::Send(frame(id, cwd, c));
@@ -105,6 +133,7 @@ impl Cache {
         log!("harvested {} commands, {} skills, {} plugins for {cwd}", c.list.len(), c.skills.len(), c.plugins.len());
         let frames = ids.iter().map(|id| frame(id, cwd, &c)).collect();
         self.lists.insert(cwd.to_owned(), c);
+        self.save();
         frames
     }
 }
@@ -319,6 +348,19 @@ exec sleep 30"#;
         // A failed probe answers nobody and the next request tries again.
         assert!(cache.finish("/w/other", None).is_empty());
         assert_eq!(cache.request("a", "/w/other"), Next::Probe);
+    }
+
+    #[test]
+    fn the_lists_outlive_the_host() {
+        let t = Tmp::new("keep");
+        let path = t.0.join("commands.json");
+        let mut cache = Cache::open(path.clone());
+        let init = |name: &str| json!({ "type": "system", "subtype": "init", "slash_commands": [name], "skills": [], "plugins": [] });
+        cache.learn("/w", &init("one"));
+        cache.learn("/w", &json!({ "type": "assistant" }));
+        assert!(matches!(Cache::open(path.clone()).request("a", "/w"), Next::Send(f) if f["list"] == json!(["one"])));
+        cache.learn("/w", &init("two"));
+        assert!(matches!(Cache::open(path).request("a", "/w"), Next::Send(f) if f["list"] == json!(["two"])));
     }
 
     #[test]

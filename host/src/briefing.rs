@@ -120,15 +120,16 @@ pub fn install_skill(state: &Path) -> Option<PathBuf> {
 
 /// The browser reads pre-allowed where claude would otherwise not ask at all (dontAsk would
 /// deny them); in modes that ask, every browser tool goes through the user's permission.
-pub fn allowed_tools(mode: &str, cloud_browser: bool) -> Option<String> {
+pub fn allowed_tools(mode: &str, cloud_browser: bool) -> Vec<String> {
     const READS: [&str; 4] = ["browser_info", "browser_dom", "browser_screenshot", "browser_snapshot"];
-    matches!(mode, "bypassPermissions" | "dontAsk" | "auto").then(|| {
-        let mut tools: Vec<String> = READS.iter().map(|n| format!("mcp__browser__{n}")).collect();
-        if cloud_browser {
-            tools.extend(crate::cloud_browser::READS.iter().map(|n| format!("mcp__camoufox__{n}")));
-        }
-        tools.join(",")
-    })
+    if !matches!(mode, "bypassPermissions" | "dontAsk" | "auto") {
+        return Vec::new();
+    }
+    let mut tools: Vec<String> = READS.iter().map(|n| format!("mcp__browser__{n}")).collect();
+    if cloud_browser {
+        tools.extend(crate::cloud_browser::READS.iter().map(|n| format!("mcp__camoufox__{n}")));
+    }
+    tools
 }
 
 #[cfg(test)]
@@ -154,9 +155,9 @@ mod tests {
         assert!(!p.contains("mcp__camoufox__") && system_prompt(false, true).contains("mcp__camoufox__"));
         assert!(p.contains("mcp__mac__") && p.contains("Lizard Sandboxes") && p.contains("A2UI") && p.contains("--schedule-name"));
         assert!(!system_prompt(false, false).contains("Lizard Sandboxes"));
-        assert!(allowed_tools("default", true).is_none());
-        assert_eq!(allowed_tools("auto", false).unwrap().split(',').count(), 4);
-        assert_eq!(allowed_tools("auto", true).unwrap().split(',').count(), 6);
+        assert!(allowed_tools("default", true).is_empty());
+        assert_eq!(allowed_tools("auto", false).len(), 4);
+        assert_eq!(allowed_tools("auto", true).len(), 6);
     }
 
     #[test]

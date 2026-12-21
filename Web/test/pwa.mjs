@@ -1614,6 +1614,29 @@ const scenarios = {
       await waitFor(`document.body.innerText.includes("You said: hello before the drops")`, 20000);
       await waitFor(`!document.getElementById("send-btn").classList.contains("busy")`, 10000);
     });
+    // host/src/wire.rs sends what waits as one message, gzipped when long (app.js unpacks it).
+    await step("packed messages give their frames in the order they were sent", async () => {
+      const got = await evaluate(`(async () => {
+        const ws = window.__bridges.at(-1), got = [];
+        ws.addEventListener("message", (e) => { const m = JSON.parse(e.data); if (m.type === "test") got.push(m.n + (m.text || "")); });
+        const send = (data) => ws.dispatchEvent(new MessageEvent("message", { data }));
+        const frame = (n, text) => JSON.stringify({ type: "test", n, text });
+        const zip = (text) => new Response(new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
+        const [a, b] = [await zip([frame(3), frame(4, "é\\n")].join("\\n") ), await zip(frame(6))];
+        send(frame(1) + "\\n" + frame(2)); send(a); send(frame(5)); send(b); send(frame(7));
+        await new Promise((r) => setTimeout(r, 300));
+        return [new URL(ws.url).searchParams.get("pack"), ...got];
+      })()`);
+      if (JSON.stringify(got) !== JSON.stringify(["gzip", "1", "2", "3", "4é\n", "5", "6", "7"])) throw new Error(JSON.stringify(got));
+    });
+    await step("a message that does not unpack: connects again without gzip", async () => {
+      const before = await evaluate("window.__bridges.length");
+      await evaluate(`window.__bridges.at(-1).dispatchEvent(new MessageEvent("message", { data: new Uint8Array([1, 2, 3]).buffer }))`);
+      await waitFor(`window.__bridges.length > ${before} && window.__bridges.at(-1).readyState === 1`, 30000);
+      const pack = await evaluate(`new URL(window.__bridges.at(-1).url).searchParams.get("pack")`);
+      if (pack !== "lines") throw new Error("pack " + pack);
+      await waitFor(`document.body.innerText.includes("You said: hello before the drops")`, 20000);
+    });
     await step("a drop in the middle of a turn: no error card, the reply goes on", async () => {
       await evaluate(`document.querySelector("textarea").focus()`);
       await type("slow");

@@ -6,7 +6,7 @@
 // bandwidth cap and TCP's slow start (Sofia to us-east-1 by default). The page runs unpatched at its
 // real address; only the names resolve here.
 //
-//   node Web/test/perf.mjs [open|switch|restart|stream|start|all] [--mode mac|web] [--runs 3] [--json file]
+//   node Web/test/perf.mjs [open|switch|restart|stream|start|wire|all] [--mode mac|web] [--runs 3] [--json file]
 //     --host <bin>     lizard-bot-host (default host/target/release, else debug)
 //     --site <dir>     a built site (default: build.sh makes one)
 //     --rtt 180        ms, --mbit 30, --api-ms 60 (the API's own work per call)
@@ -164,7 +164,10 @@ const probe = `(() => {
   const at = (k) => { t[k] ??= now(); };
   const Real = window.WebSocket;
   window.WebSocket = class extends Real { constructor(...a) { super(...a); at("socket"); this.addEventListener("open", () => at("connected"));
-    this.addEventListener("message", (e) => { t.bytes = (t.bytes || 0) + (e.data.length ?? e.data.byteLength ?? e.data.size ?? 0); t.frames = (t.frames || 0) + 1; }); } };
+    this.addEventListener("message", (e) => { // Frames app.js unpacks come as events of its own (not trusted): the wire carried them once.
+      if (e.isTrusted) { t.bytes = (t.bytes || 0) + (e.data.length ?? e.data.byteLength ?? e.data.size ?? 0); t.frames = (t.frames || 0) + 1; }
+      if (typeof e.data !== "string") return;
+      if (t.restored == null && e.data.includes('"type":"daemonRestoreDone"')) { at("restored"); t.restoredKb = Math.round(t.bytes / 1024); } }); } };
   const pane = () => document.querySelector(".chat-messages:not(.hidden)");
   // Words of the chat in front of the user, and whether they are the panel's own (live).
   const shows = (mark) => {
@@ -363,6 +366,41 @@ for (const mode of MODES) {
     say(`${mode} send to first word`, res.start = Object.fromEntries(Object.entries(got).map(([k, v]) => [k, Array.isArray(v) ? median(v) : v])));
     delete process.env.FAKE_CLAUDE_START_MS;
     await stopHost(); await startHost();
+  }
+  // The connection itself: 12 chats live on the host, one of them long into a turn, then a reply
+  // that streams to three apps (this page, another app as new as this site, one as old as can be).
+  // ms from the socket's open; host and page CPU ms while the reply streams.
+  if (["wire", "all"].includes(what)) {
+    await stopHost(); await startHost();
+    const app = (query) => new Promise((done) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${hostPort}/bot?k=${KEY}${query}`), a = { ws, frames: 0, bytes: 0, send: (m) => ws.send(JSON.stringify(m)) };
+      ws.binaryType = "arraybuffer";
+      ws.onmessage = (e) => { a.frames++; a.bytes += e.data.length ?? e.data.byteLength; };
+      ws.onopen = () => done(a);
+    });
+    const other = await app("&pack=gzip"), old = await app("");
+    for (let i = 0; i < 12; i++) { other.send({ type: "start", id: "live-" + i, agent: "claude", cwd: work, permissionMode: "default" });
+      other.send({ type: "prompt", id: "live-" + i, text: i ? "hello " + i : "long turn 150 steps" }); }
+    await sleep(3000);
+    const opened = [];
+    let p;
+    for (let k = 0; k < RUNS; k++) {
+      p = await new Page(join(T, "profile" + ++n), mode).open(); await p.until(LIVE); await sleep(2500);
+      opened.push(await p.eval("(({ connected, restored, live, restoredKb, bytes, frames }) => ({ restored: restored - connected, live: live - connected, restoredKb, kb: Math.round(bytes / 1024), frames }))(window.__perf.t)"));
+      if (k < RUNS - 1) await p.close();
+    }
+    const cpu = () => { const f = readFileSync(`/proc/${host.pid}/stat`, "utf8").split(") ")[1].split(" "); return (Number(f[11]) + Number(f[12])) * 10; };
+    await p.cdp("Performance.enable");
+    const page = async () => (await p.cdp("Performance.getMetrics")).metrics.find((m) => m.name === "TaskDuration").value * 1000;
+    const from = { host: cpu(), page: await page(), frames: await p.eval("window.__perf.t.frames"), bytes: await p.eval("window.__perf.t.bytes"), old: old.frames };
+    await p.eval(`document.getElementById("composer-input").focus()`); await p.cdp("Input.insertText", { text: "stream 1500 words" }); await sleep(300);
+    await p.eval(`document.getElementById("send-btn").click()`);
+    await p.until(`[...document.querySelectorAll(".chat-messages:not(.hidden) > .msg")].at(-1)?.textContent.includes("streamend")`, 60000);
+    const mid = (k) => median(opened.map((o) => o[k]));
+    say(`${mode} connect, 12 live`, res.wire = { restored: mid("restored"), live: mid("live"), restoredKb: mid("restoredKb"), kb: mid("kb"), frames: mid("frames") });
+    say(`${mode} stream to 3 apps`, res.stream3 = { hostCpu: cpu() - from.host, pageCpu: Math.round(await page() - from.page), frames: await p.eval("window.__perf.t.frames") - from.frames,
+      kb: Math.round((await p.eval("window.__perf.t.bytes") - from.bytes) / 1024), oldFrames: old.frames - from.old });
+    await p.close(); other.ws.close(); old.ws.close();
   }
 }
 if (flag("--json")) writeFileSync(flag("--json"), JSON.stringify(out, null, 2));

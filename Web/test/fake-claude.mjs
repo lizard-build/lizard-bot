@@ -132,6 +132,28 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     reply(lines.join("") + "\n\nstreamend", 8);
     return;
   }
+  // "long turn N steps": a turn that has read N files and still writes (perf.mjs, the wire).
+  const steps = /\blong turn (\d+) steps\b/i.exec(text);
+  if (steps) {
+    const event = (e) => out({ type: "stream_event", session_id: sessionId, parent_tool_use_id: null, uuid: randomUUID(), event: e });
+    for (let i = 0; i < Number(steps[1]); i++) {
+      const id = "msg_long_" + i, tool = "toolu_long_" + i, input = { file_path: `/workspace/src/file-${i}.js` };
+      event({ type: "message_start", message: { id, type: "message", role: "assistant", model, content: [], usage: { input_tokens: 10, output_tokens: 0 } } });
+      event({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: tool, name: "Read", input: {} } });
+      event({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: JSON.stringify(input) } });
+      const message = { id, type: "message", role: "assistant", model, content: [{ type: "tool_use", id: tool, name: "Read", input }] };
+      out({ type: "assistant", session_id: sessionId, message });
+      event({ type: "content_block_stop", index: 0 });
+      event({ type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 40 } });
+      event({ type: "message_stop" });
+      const body = Array.from({ length: 200 }, (_, l) => `${l + 1}\tconst value${(i * 7919 + l * 104729) % 99991} = read("${(i * l * 31) % 9973}");`).join("\n");
+      out({ type: "user", session_id: sessionId, message: { role: "user", content: [{ type: "tool_result", tool_use_id: tool, content: body }] }, tool_use_result: { file: body } });
+    }
+    event({ type: "message_start", message: { id: "msg_long", type: "message", role: "assistant", model, content: [], usage: { input_tokens: 10, output_tokens: 0 } } });
+    event({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
+    for (let i = 0; i < 400; i++) event({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "still writing " } });
+    return;
+  }
   if (/\bslow\b/i.test(text)) { reply("This slow reply arrives one word at a time and ends with the word done.", 400); return; }
   reply(`You said: ${text.slice(0, 200)}. This is a test reply from the fake Claude.`);
 });

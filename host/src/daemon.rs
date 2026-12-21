@@ -1982,7 +1982,7 @@ impl Hub {
             }
         }
         // The chat says so while its claude comes up (Web/pwa/start.inc.js).
-        if starting { self.broadcast(json!({ "type": "chatStarting", "id": id }).to_string(), None); }
+        if starting { self.broadcast(json!({ "type": "chatStarting", "id": id }), None); }
         // The other apps show the prompt in this chat too, before its reply streams in: each app
         // draws the prompts it sends itself, so another app on the same chat showed the reply
         // run on into the last one, without the words that asked it (Web/pwa/chat-sync.inc.js).

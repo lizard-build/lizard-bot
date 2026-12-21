@@ -72,9 +72,11 @@
   const botCurrent = (chat) => !!chat.botRevision && chat.botStale !== chat.botRevision;
   function botKeep(old, state) {
     const quiet = old && old.where === "cloud" && old.harness === "claude" && state.agent === "claude" && old.sessionId && old.sessionId === state.sessionId
-      && old.historyLoaded && (old.replayed || old.botKept) && !old.historyRequest && !old.botPrevious && !old.turnRunning && !state.running && !state.failed && !state.waiting
+      && (old.historyLoaded || old.botPrevious) && (old.replayed || old.botKept) && !old.historyRequest && !old.turnRunning && !state.running && !state.failed && !state.waiting
       && !old.sessionFailure && !old.loginCard && !old.permCards.size && !old.bashRuns.size && !old.restartPending && !pendingAsyncQuestion(old)
       && ![old.agents, old.bgTasks, old.previews].some((m) => [...m.values()].some((t) => t.status === "running"));
+    // The line died while the chat was being read again: its words are still here, and it is read again.
+    if (quiet && old.botPrevious) { old.botPrevious = null; old.botStale = old.botRevision; }
     // A reader further up keeps the place only when nothing has to be drawn again.
     if (!quiet || (old.id === activeId && !botCurrent(old) && !atBottom(old))) return null;
     for (const entry of old.queue) { entry.el?.remove(); entry.el = null; } // drawn again by the restore

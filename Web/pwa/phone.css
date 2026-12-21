@@ -1617,11 +1617,13 @@ body.lizard-desk.chat-menu-docked .chat-subbar { gap: 4px; padding-left: 10px; }
 .lizard-desk .chat-messages > .msg-assistant.bot-joined { margin-top: -16px; }
 .bot-saved-view > .msg { flex-shrink: 0; }
 
-/* The CLI owns model selection and permissions in an ACP session. On a phone
-   the same controls live in labelled rows in the settings sheet. */
-.bot-acp #mode-btn, .bot-acp #effort-picker, .bot-acp .usage-picker,
-.bot-acp .phone-sheet-row:not(:has(#model-btn)) { display: none !important; }
-.bot-acp #model-btn:disabled { cursor: default; opacity: 1; }
+/* An ACP session has no plan usage here. Without the host's controls (Gemini, or a host
+   older than ready.acpControls) the CLI also owns the model and permissions. On a phone the
+   same controls live in labelled rows in the settings sheet. */
+.bot-acp .usage-picker, .bot-acp .phone-sheet-row:has(.usage-picker),
+.bot-acp-fixed #mode-btn, .bot-acp-fixed #effort-picker,
+.bot-acp-fixed .phone-sheet-row:not(:has(#model-btn)) { display: none !important; }
+.bot-acp-fixed #model-btn:disabled { cursor: default; opacity: 1; }
 
 /* ---- incognito chats (incognito.inc.js) -------------------------------------------------------
    A dashed line round what is not kept: the user's words, the field with the composer, the chat's row

@@ -1042,7 +1042,9 @@ impl Hub {
         }
         // Grok signs in with its account (`grok login`); the other ACP agent only takes a key.
         let grok_login = agent == "grok" && matches!(kind.as_str(), "authLogin" | "authCancel");
-        if acp::AGENTS.contains(&agent) && !grok_login && matches!(kind.as_str(), "remoteControl" | "listSkills" | "authLogin" | "authCode" | "authCancel" | "refreshModels" | "rewind") {
+        // Grok lists its models (acp::grok_models); the other ACP agent keeps its own.
+        let acp_models = acp::CONTROLS.contains(&agent) && kind == "refreshModels";
+        if acp::AGENTS.contains(&agent) && !grok_login && !acp_models && matches!(kind.as_str(), "remoteControl" | "listSkills" | "authLogin" | "authCode" | "authCancel" | "refreshModels" | "rewind") {
             self.send(json!({ "type": "error", "id": id, "message": "This operation is unavailable for this agent." }));
             return;
         }
@@ -1270,6 +1272,15 @@ impl Hub {
                 let (tx, to) = (self.tx.clone(), self.origin);
                 self.own_models.handle(&msg, move |frame| { let _ = tx.send(Ev::Send(to, frame)); });
             }
+            "refreshModels" if acp_models => {
+                let (tx, to, state) = (self.tx.clone(), self.origin, self.opts.state.clone());
+                tokio::spawn(async move {
+                    let frame = acp::grok_models(&state).await.unwrap_or_else(|e| {
+                        json!({ "type": "modelsError", "agent": "grok", "error": format!("{e:#}") })
+                    });
+                    let _ = tx.send(Ev::Send(to, frame));
+                });
+            }
             "refreshModels" => self.refresh_models(string_of(&msg, "cwd")),
             "authLogin" => self.auth_login(&id, grok_login),
             "authCode" => {
@@ -1340,7 +1351,7 @@ impl Hub {
         let claude = which("claude");
         let mut frames: Vec<Frame> = [Some(json!({ "type": "daemonSnapshot", "sessions": sessions })),
             Some(json!({ "type": "ready", "version": PROTOCOL, "build": BUILD, "home": home(), "claudePath": claude,
-                "ok": claude.is_some(), "user": std::env::var("USER").ok(), "acp": acp::AGENTS, "incognito": true, "tasks": true })),
+                "ok": claude.is_some(), "user": std::env::var("USER").ok(), "acp": acp::AGENTS, "acpControls": acp::CONTROLS, "incognito": true, "tasks": true })),
             self.models.clone(), Some(self.own_models.frame())].into_iter().flatten().map(|m| Frame::text(m.to_string())).collect();
         frames.extend(self.codex_router.ready().into_iter().map(Frame::text));
         // A new client can open inactive conversations from disk. Keep the
@@ -1486,7 +1497,7 @@ impl Hub {
                 return;
             }
         }
-        if acp && want.mode != "default" {
+        if acp && !acp::modes(agent).contains(&want.mode.as_str()) {
             self.send(json!({ "type": "error", "id": id, "message": "This agent uses its own permission settings." }));
             return;
         }
@@ -1867,6 +1878,7 @@ impl Hub {
             let options = acp::Options {
                 agent: s.agent.clone(), cwd: s.cwd.clone(), state: self.opts.state.clone(),
                 resume: s.session_id.clone(), servers,
+                model: s.model.clone(), effort: s.effort.clone(), mode: s.mode.clone(),
             };
             let (input, rx) = mpsc::unbounded_channel();
             let (kill, stop) = oneshot::channel();
@@ -1883,7 +1895,7 @@ impl Hub {
                     _ = stop => (),
                 }
             });
-            let started = json!({ "type": "started", "id": id, "agent": s.agent, "cwd": s.cwd, "model": s.model, "permissionMode": s.mode });
+            let started = json!({ "type": "started", "id": id, "agent": s.agent, "cwd": s.cwd, "model": s.model, "effort": s.effort, "permissionMode": s.mode });
             self.send_chat(id, started);
             return;
         }

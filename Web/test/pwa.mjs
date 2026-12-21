@@ -1316,6 +1316,51 @@ const scenarios = {
       await evaluate(yes + ".click()");
       await waitFor('document.body.innerText.includes("approved once")');
     });
+    await step("Grok's models, effort levels and permission modes come from Grok and reach it", async () => {
+      const text = (sel) => `document.querySelector(${JSON.stringify(sel)})?.textContent.trim()`;
+      const choose = async (menu, item, label) => {
+        await evaluate(`[...document.querySelectorAll(${JSON.stringify(menu + " " + item)})].find(e => e.textContent.includes(${JSON.stringify(label)})).click()`);
+      };
+      await waitFor(text("#model-btn .model-label") + ' === "Grok Main" && ' + text("#effort-btn .effort-label") + ' === "High"');
+      if (await evaluate('getComputedStyle(document.getElementById("mode-btn")).display === "none" || document.getElementById("model-btn").disabled'))
+        throw Error("Grok's controls are hidden");
+      if (await evaluate('getComputedStyle(document.querySelector(".usage-picker")).display !== "none"')) throw Error("Claude's usage shown for Grok");
+      if (!DESK) {
+        await evaluate('document.querySelector(".phone-more").click()');
+        await waitFor('!document.querySelector(".phone-sheet").hidden');
+        const rows = await evaluate('[...document.querySelectorAll(".phone-sheet-row")].filter(r => getComputedStyle(r).display !== "none").map(r => r.querySelector(".phone-sheet-label").textContent).join("/")');
+        if (rows !== "Permissions/Model/Effort") throw Error("Phone sheet: " + rows);
+        await screenshot("grok-phone-sheet");
+        await evaluate('document.querySelector(".phone-more").click()');
+      }
+      await send("which settings");
+      await waitFor('document.body.innerText.includes("settings grok-main/high/ask")');
+      await evaluate('document.getElementById("model-btn").click()');
+      await waitFor('[...document.querySelectorAll("#model-menu .model-item-label")].map(e => e.textContent).join("/") === "Grok Main/Grok Fast"');
+      await screenshot("grok-models");
+      await choose("#model-menu", ".model-item", "Grok Fast");
+      await waitFor(text("#model-btn .model-label") + ' === "Grok Fast"');
+      // Grok Fast has Low and High: Home moves the slider to the lowest.
+      await evaluate('document.getElementById("effort-btn").click()');
+      await evaluate('document.querySelector("#effort-menu .effort-range").dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }))');
+      await waitFor(text("#effort-btn .effort-label") + ' === "Low"');
+      await evaluate('document.getElementById("mode-btn").click()');
+      await waitFor('[...document.querySelectorAll("#mode-menu .mode-item-label")].map(e => e.textContent).join("/") === "Ask permissions/Accept edits/Auto mode/Always approve"');
+      await screenshot("grok-modes");
+      await choose("#mode-menu", ".mode-item", "Always approve");
+      await waitFor(text("#mode-btn") + ' === "Always"');
+      await send("which settings");
+      await waitFor('document.body.innerText.includes("settings grok-fast/low/always")');
+    });
+    await step("Accept edits lets an edit in the chat's folder through without a card", async () => {
+      await evaluate('document.getElementById("mode-btn").click()');
+      await waitFor('document.querySelector("#mode-menu .mode-item")');
+      await evaluate('[...document.querySelectorAll("#mode-menu .mode-item")].find(e => e.textContent.includes("Accept edits")).click()');
+      await waitFor(`document.getElementById("mode-btn").textContent.trim() === "Accept"`);
+      await send("edit inside");
+      await waitFor('document.body.innerText.includes("edited without asking")');
+      if (await evaluate('[...document.querySelectorAll("button")].some(e => /^Yes/.test(e.textContent.trim()) && e.offsetWidth)')) throw Error("Asked for an edit");
+    });
     await step("Gemini starts independently and survives reload", async () => {
       await evaluate(DESK ? 'document.querySelector(".desk-nav #first-new").click()' : 'document.getElementById("new-chat-btn").click()');
       await pick("Gemini");

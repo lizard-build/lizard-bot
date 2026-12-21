@@ -14,6 +14,17 @@ use tokio::sync::{mpsc::UnboundedReceiver, Mutex};
 use tokio::time::timeout;
 
 pub const AGENTS: [&str; 2] = ["grok", "gemini"];
+/// Agents whose model, effort and permission mode the panel sets (`ready.acpControls`).
+pub const CONTROLS: [&str; 1] = ["grok"];
+
+/// The permission modes each agent takes. Grok's ACP has no acceptEdits of its own (its
+/// `--permission-mode acceptEdits` needs Grok's daemon): this host approves those edits.
+pub fn modes(agent: &str) -> &'static [&'static str] {
+    match agent {
+        "grok" => &["default", "acceptEdits", "auto", "bypassPermissions"],
+        _ => &["default"],
+    }
+}
 
 pub struct Options {
     pub agent: String,
@@ -21,6 +32,10 @@ pub struct Options {
     pub state: PathBuf,
     pub resume: Option<String>,
     pub servers: Value,
+    /// "default" or no value keeps the CLI's own choice.
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub mode: String,
 }
 
 pub fn root(agent: &str) -> PathBuf {
@@ -130,6 +145,8 @@ struct Client {
     rpc: Rpc,
     id: String,
     file: tokio::fs::File,
+    /// The session's model once the chat's choice is applied, when the agent reports one.
+    model: Option<String>,
 }
 
 struct Rpc {
@@ -234,24 +251,30 @@ impl Client {
                 rpc.call("authenticate", json!({"methodId":"gemini-api-key"})).await?;
             }
             let mut params = json!({"cwd":cwd,"mcpServers":mcp_servers(&opts.servers)});
-            let id = if let Some(sid) = &opts.resume {
+            if !gemini {
+                // Grok's per-session switches, sent both ways: a fresh process may load a
+                // session that last ran always-approve.
+                params["_meta"] = json!({"yoloMode": opts.mode == "bypassPermissions", "autoMode": opts.mode == "auto"});
+            }
+            let (id, opened) = if let Some(sid) = &opts.resume {
                 ensure!(matches_agent(&opts.agent, sid), "This session belongs to another agent.");
                 ensure!(info["agentCapabilities"]["loadSession"] == true, "This agent cannot resume chats.");
                 let native = sid.split_once('-').unwrap().1;
                 params["sessionId"] = json!(native);
-                rpc.call("session/load", params).await?;
-                native.to_owned()
+                (native.to_owned(), rpc.call("session/load", params).await?)
             } else {
-                string_of(&rpc.call("session/new", params).await?, "sessionId").context("No session ID from agent")?
+                let opened = rpc.call("session/new", params).await?;
+                (string_of(&opened, "sessionId").context("No session ID from agent")?, opened)
             };
             ensure!(valid_id(&id), "Invalid agent session ID");
-            Ok::<_, anyhow::Error>(id)
+            let model = configure(&mut rpc, &id, &opened["configOptions"], opts.model.as_deref(), opts.effort.as_deref()).await?;
+            Ok::<_, anyhow::Error>((id, model))
         };
-        let id = timeout(Duration::from_secs(90), initialize).await.context("The agent took too long to start.")??;
+        let (id, model) = timeout(Duration::from_secs(90), initialize).await.context("The agent took too long to start.")??;
         let path = transcript(&format!("{}-{id}", opts.agent)).context("Invalid session")?;
         tokio::fs::create_dir_all(path.parent().unwrap()).await?;
         let file = tokio::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(path).await?;
-        Ok(Self {rpc, id, file})
+        Ok(Self {rpc, id, file, model})
     }
 
     async fn record(&mut self, opts: &Options, mut line: Value) -> Result<()> {
@@ -265,8 +288,12 @@ impl Client {
         Ok(())
     }
 
-    async fn permission(&mut self, msg: &Value, input: &mut UnboundedReceiver<String>, emit: &impl Fn(Value)) -> Result<()> {
+    async fn permission(&mut self, opts: &Options, msg: &Value, input: &mut UnboundedReceiver<String>, emit: &impl Fn(Value)) -> Result<()> {
         let tool = &msg["params"]["toolCall"];
+        if opts.mode == "acceptEdits" && edit_inside(tool, &crate::cloud_files::real_path(&opts.cwd)) {
+            let outcome = permission_outcome(&msg["params"]["options"], true);
+            return self.rpc.write(json!({"jsonrpc":"2.0","id":msg["id"],"result":{"outcome":outcome}})).await;
+        }
         let rid = format!("acp-{}-{}", self.id, msg["id"]);
         let name = str_of(tool, "title").unwrap_or("Tool");
         let raw = tool.get("rawInput").cloned().unwrap_or_else(|| json!({}));
@@ -320,7 +347,7 @@ impl Client {
                         _ => {}
                     }
                 }
-                Some("session/request_permission") if same && msg.get("id").is_some() => self.permission(&msg, input, emit).await?,
+                Some("session/request_permission") if same && msg.get("id").is_some() => self.permission(opts, &msg, input, emit).await?,
                 _ => self.rpc.reject(&msg).await?,
             }
         }
@@ -336,6 +363,78 @@ impl Client {
         emit(line);
         Ok(())
     }
+}
+
+/// Applies the chat's model, then its effort, through the session's config options (standard
+/// ACP `session/set_config_option`). A value the agent does not list is left to the agent: the
+/// effort ladder depends on the model, so it is read again after the model changes.
+async fn configure(rpc: &mut Rpc, sid: &str, options: &Value, model: Option<&str>, effort: Option<&str>) -> Result<Option<String>> {
+    let mut options = options.clone();
+    for (category, want) in [("model", model), ("thought_level", effort)] {
+        let Some(want) = want.filter(|w| !w.is_empty() && *w != "default") else { continue };
+        let Some(option) = options.as_array().and_then(|a| a.iter().find(|o| o["category"] == category)).cloned() else { continue };
+        let listed = option["options"].as_array().is_some_and(|a| a.iter().any(|o| o["value"] == want));
+        if option["currentValue"] == want || !listed { continue; }
+        let changed = rpc.call("session/set_config_option", json!({"sessionId":sid, "configId":option["id"], "value":want})).await?;
+        if changed["configOptions"].is_array() { options = changed["configOptions"].clone(); }
+    }
+    Ok(options.as_array().and_then(|a| a.iter().find(|o| o["category"] == "model"))
+        .and_then(|o| o["currentValue"].as_str()).map(str::to_owned))
+}
+
+/// An edit whose every path is inside the chat's folder. Paths with `..` never count.
+fn edit_inside(tool: &Value, cwd: &Path) -> bool {
+    if tool["kind"] != "edit" { return false; }
+    let mut paths: Vec<&str> = tool["locations"].as_array().into_iter().flatten().filter_map(|l| l["path"].as_str()).collect();
+    for key in ["file_path", "path"] {
+        if let Some(p) = tool["rawInput"][key].as_str() { paths.push(p); }
+    }
+    !paths.is_empty() && paths.iter().all(|p| {
+        let path = Path::new(p);
+        path.is_absolute() && path.starts_with(cwd)
+            && !path.components().any(|c| matches!(c, std::path::Component::ParentDir))
+    })
+}
+
+/// Grok's model list and each model's reasoning levels, from `initialize` alone (Grok's
+/// `_meta.modelState`), so listing them opens no session. Rows use the shape of Codex's catalog.
+pub async fn grok_models(state: &Path) -> Result<Value> {
+    let credential = std::fs::read_to_string(state.join("grok.key")).ok().filter(|k| !k.trim().is_empty())
+        .or_else(|| std::env::var("XAI_API_KEY").ok().filter(|k| !k.trim().is_empty()));
+    let mut cmd = Command::new(executable("grok", credential.is_some()).await?);
+    if let Some(v) = &credential { cmd.env("XAI_API_KEY", v); }
+    if let Some(path) = grok_home(state) { cmd.env("GROK_HOME", path); }
+    let mut child = cmd.args(["agent", "stdio"]).current_dir(home()).stdin(Stdio::piped()).stdout(Stdio::piped())
+        .stderr(Stdio::null()).kill_on_drop(true).spawn().context("Could not start Grok")?;
+    let mut rpc = Rpc {
+        stdin: child.stdin.take().unwrap(), lines: BufReader::new(child.stdout.take().unwrap()).lines(), child, seq: 0,
+    };
+    let info = timeout(Duration::from_secs(30), rpc.call("initialize", json!({
+        "protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"lizard-bot","version":crate::daemon::BUILD}
+    }))).await.context("Grok took too long to start.")??;
+    catalog(&info["_meta"]["modelState"]).context("Sign in to Grok to see its models.")
+}
+
+fn catalog(state: &Value) -> Option<Value> {
+    const LADDER: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+    let rank = |id: &str| LADDER.iter().position(|l| *l == id).unwrap_or(LADDER.len());
+    let models: Vec<Value> = state["availableModels"].as_array()?.iter().filter_map(|m| {
+        let id = m["modelId"].as_str().filter(|id| !id.is_empty())?;
+        let meta = &m["_meta"];
+        let mut rungs: Vec<&Value> = meta["reasoningEfforts"].as_array().into_iter().flatten()
+            .filter(|r| r["id"].is_string()).collect();
+        if meta["supportsReasoningEffort"] == false { rungs.clear(); }
+        rungs.sort_by_key(|r| rank(r["id"].as_str().unwrap_or("")));
+        let info: serde_json::Map<String, Value> = rungs.iter()
+            .map(|r| (r["id"].as_str().unwrap().to_owned(), r["description"].clone())).collect();
+        let default = rungs.iter().find(|r| r["default"] == true).map(|r| r["id"].clone()).unwrap_or(meta["reasoningEffort"].clone());
+        Some(json!({"id":id, "label":m["name"].as_str().unwrap_or(id), "description":m["description"].as_str().unwrap_or(""),
+            "efforts":rungs.iter().map(|r| r["id"].clone()).collect::<Vec<_>>(), "effortInfo":info,
+            "defaultEffort":default, "contextWindow":meta["totalContextTokens"]}))
+    }).collect();
+    if models.is_empty() { return None; }
+    let current = state["currentModelId"].as_str().filter(|id| models.iter().any(|m| m["id"] == *id));
+    Some(json!({"type":"models","agent":"grok","models":models,"defaultModel":current.map_or(models[0]["id"].clone(), |c| json!(c))}))
 }
 
 fn blocks(content: &Value) -> Vec<Value> {
@@ -421,7 +520,7 @@ pub async fn run(mut opts: Options, mut input: UnboundedReceiver<String>, emit: 
             if client.is_none() {
                 let c = Client::connect(&opts).await?;
                 opts.resume = Some(format!("{}-{}", opts.agent, c.id));
-                emit(json!({"type":"system","subtype":"init","session_id":opts.resume,"cwd":opts.cwd,"slash_commands":[]}));
+                emit(json!({"type":"system","subtype":"init","session_id":opts.resume,"cwd":opts.cwd,"slash_commands":[],"model":c.model}));
                 client = Some(c);
             }
             client.as_mut().unwrap().turn(&opts, user, &mut input, &emit).await
@@ -464,6 +563,42 @@ mod tests {
         assert_eq!(permission_outcome(&options, true)["outcome"], "cancelled");
         assert_eq!(permission_outcome(&options, false)["optionId"], "no");
         assert_eq!(permission_outcome(&json!([{"optionId":"ok","kind":"allow_once"}]), true)["optionId"], "ok");
+    }
+
+    #[test]
+    fn grok_catalog_from_initialize() {
+        let state = json!({"currentModelId":"grok-b","availableModels":[
+            {"modelId":"grok-a","name":"Grok A","_meta":{"supportsReasoningEffort":true,"totalContextTokens":256000,"reasoningEfforts":[
+                {"id":"xhigh","description":"Most"},{"id":"high","description":"More","default":true},{"id":"low","description":"Least"}]}},
+            {"modelId":"grok-b","name":"Grok B","description":"Fast","_meta":{"supportsReasoningEffort":false,"reasoningEfforts":[{"id":"low"}]}},
+            {"name":"no id"}]});
+        let frame = catalog(&state).unwrap();
+        assert_eq!(frame["agent"], "grok");
+        assert_eq!(frame["defaultModel"], "grok-b");
+        let rows = frame["models"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["efforts"], json!(["low", "high", "xhigh"]));
+        assert_eq!(rows[0]["defaultEffort"], "high");
+        assert_eq!(rows[0]["effortInfo"]["xhigh"], "Most");
+        assert_eq!(rows[0]["contextWindow"], 256000);
+        assert_eq!(rows[1]["efforts"], json!([]));
+        assert!(catalog(&json!({})).is_none());
+        let other = catalog(&json!({"currentModelId":"gone","availableModels":[{"modelId":"grok-a"}]})).unwrap();
+        assert_eq!(other["defaultModel"], "grok-a");
+    }
+
+    #[test]
+    fn accept_edits_stays_in_the_folder() {
+        let cwd = Path::new("/work/app");
+        let edit = |path: &str| json!({"kind":"edit","rawInput":{"file_path":path},"locations":[{"path":path}]});
+        assert!(edit_inside(&edit("/work/app/src/a.rs"), cwd));
+        for outside in ["/work/other.rs", "/work/app/../x", "relative.rs", "/work/apple/a.rs"] {
+            assert!(!edit_inside(&edit(outside), cwd), "{outside}");
+        }
+        assert!(!edit_inside(&json!({"kind":"execute","rawInput":{"path":"/work/app/a"}}), cwd));
+        assert!(!edit_inside(&json!({"kind":"edit","rawInput":{}}), cwd));
+        assert_eq!(modes("grok"), ["default", "acceptEdits", "auto", "bypassPermissions"]);
+        assert_eq!(modes("gemini"), ["default"]);
     }
 
     #[test]

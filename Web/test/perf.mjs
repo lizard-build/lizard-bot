@@ -6,7 +6,9 @@
 // bandwidth cap and TCP's slow start (Sofia to us-east-1 by default). The page runs unpatched at its
 // real address; only the names resolve here.
 //
-//   node Web/test/perf.mjs [open|switch|clicks|restart|stream|start|wire|all] [--mode mac|web] [--runs 3] [--json file]
+//   node Web/test/perf.mjs [open|switch|clicks|restart|stream|start|wire|draw|all] [--mode mac|web|phone] [--runs 3] [--json file]
+//     --cpu 4          slow the page's CPU down (a phone is about 4x slower than this computer)
+//     --profile <dir>  write CPU profiles of what is timed (open in Chrome's DevTools)
 //     --host <bin>     lizard-bot-host (default host/target/release, else debug)
 //     --site <dir>     a built site (default: build.sh makes one)
 //     --rtt 180        ms, --mbit 30, --api-ms 60 (the API's own work per call)
@@ -18,6 +20,9 @@
 // mac: the Mac app's window (window.__botMac: no service worker). web: a browser (service worker).
 // Times are ms since the page's navigation or the click. "content": words of that chat on screen,
 // saved or live; "live": its real history from the host (or a checked copy) in the panel.
+// draw: what the page's own work costs: opening 60 chats, scrolling one back, typing, streaming.
+// phone (only when named): a 390 x 844 touch screen. "busy", "script", "style", "layout": ms of
+// the main thread; "shift": how far the text moved by itself (CLS x 1000).
 import { spawn, execFileSync, execSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -34,7 +39,7 @@ const args = process.argv.slice(2);
 const flag = (n, d) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : d; };
 const what = args[0] && !args[0].startsWith("--") ? args[0] : "all";
 const MODES = flag("--mode") ? [flag("--mode")] : ["mac", "web"];
-const RUNS = Number(flag("--runs", 3)), RTT = Number(flag("--rtt", 180)), MBIT = Number(flag("--mbit", 30)), API_MS = Number(flag("--api-ms", 60));
+const RUNS = Number(flag("--runs", 3)), RTT = Number(flag("--rtt", 180)), MBIT = Number(flag("--mbit", 30)), API_MS = Number(flag("--api-ms", 60)), CPU = Number(flag("--cpu", 1));
 const firstOf = (...paths) => paths.find((p) => p && existsSync(p));
 const HOST_BIN = resolve(flag("--host") || firstOf(join(ROOT, "host/target/release/lizard-bot-host"), join(ROOT, "host/target/debug/lizard-bot-host")) || "");
 const CHROME_BIN = flag("--chrome") || firstOf("/usr/lib/chromium/chromium", "/usr/bin/chromium", "/usr/bin/google-chrome", "/usr/bin/chromium-browser");
@@ -185,7 +190,7 @@ const probe = `(() => {
     const saved = live || [...document.querySelectorAll(".bot-saved-view")].some((v) => v.offsetParent !== null && v.textContent.includes(mark));
     return { live, content: live || saved };
   };
-  const p = window.__perf = { t, shows, long: [],
+  const p = window.__perf = { t, shows, long: [], shifts: [],
     // Clicks a chat's row and times its words. Resolves when the live history is there.
     watch(mark, from = performance.now(), ms = 60000) { return new Promise((done) => { const r = {}; const tick = () => {
       const s = shows(mark), n = performance.now() - from;
@@ -195,6 +200,7 @@ const probe = `(() => {
     row(title) { return [...document.querySelectorAll(".chat-menu-item")].find((r) => r.querySelector(".chat-menu-row-title")?.textContent.startsWith(title)); },
   };
   try { new PerformanceObserver((l) => { for (const e of l.getEntries()) p.long.push([Math.round(e.startTime), Math.round(e.duration)]); }).observe({ type: "longtask", buffered: true }); } catch (_) {}
+  try { new PerformanceObserver((l) => { for (const e of l.getEntries()) if (!e.hadRecentInput) p.shifts.push([Math.round(e.startTime), e.value, e.sources.map((s) => s.node?.nodeType === 1 ? s.node.className || s.node.id : s.node?.parentNode?.className).join(",")]); }).observe({ type: "layout-shift", buffered: true }); } catch (_) {}
   const tick = () => {
     if (document.querySelector("#first-list button, .chat-menu-item")) at("list");
     if (document.getElementById("panel-startup")?.hidden) at("panel");
@@ -236,7 +242,12 @@ class Page {
     };
     await new Promise((r) => (this.ws.onopen = r));
     for (const m of ["Page.enable", "Runtime.enable", "Network.enable"]) await this.cdp(m);
-    await this.cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    const phone = this.mode === "phone";
+    await this.cdp("Emulation.setDeviceMetricsOverride", phone ? { width: 390, height: 844, deviceScaleFactor: 1, mobile: true, screenWidth: 390, screenHeight: 844 } : { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    if (phone) await this.cdp("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+    if (CPU > 1) await this.cdp("Emulation.setCPUThrottlingRate", { rate: CPU });
+    await this.cdp("Performance.enable");
+    if (flag("--profile")) { await this.cdp("Profiler.enable"); await this.cdp("Profiler.setSamplingInterval", { interval: 200 }); await this.cdp("Profiler.start"); }
     const setup = this.mode === "mac" ? macBridge(store || { local: seed(), session: {} }) : store ? "" : `window.__botTestSeed = ${JSON.stringify(seed())};`;
     await this.cdp("Page.addScriptToEvaluateOnNewDocument", { source: `if (location.host === ${JSON.stringify(SITE_HOST)}) { ${setup} ${probe} }` });
     await this.cdp("Page.navigate", { url: `https://${SITE_HOST}/src/panel/panel.html` });
@@ -247,6 +258,12 @@ class Page {
   async until(expression, ms = 90000) { const end = Date.now() + ms; while (Date.now() < end) { try { if (await this.eval(expression)) return true; } catch {} await sleep(50); }
     await this.shot("timeout"); const seen = await this.eval("JSON.stringify([window.__perf?.t, document.querySelectorAll(\".chat-menu-item\").length, performance.now()])").catch(String); throw new Error("Timed out: " + expression + " " + seen + "\n" + this.log.slice(-8).join("\n")); }
   async shot(n) { const dir = flag("--shots"); if (!dir) return; mkdirSync(dir, { recursive: true }); const r = await this.cdp("Page.captureScreenshot", { format: "png" }).catch(() => null); if (r) writeFileSync(join(dir, `${this.mode}-${n}.png`), Buffer.from(r.data, "base64")); }
+  // The main thread's work so far, in ms.
+  async work() { const m = Object.fromEntries((await this.cdp("Performance.getMetrics")).metrics.map((x) => [x.name, x.value])); const ms = (k) => Math.round(m[k] * 1000);
+    return { busy: ms("TaskDuration"), script: ms("ScriptDuration"), style: ms("RecalcStyleDuration"), layout: ms("LayoutDuration"), heapMB: Math.round(m.JSHeapUsedSize / 1048576), nodes: m.Nodes }; }
+  async since(from) { const now = await this.work(); return Object.fromEntries(["busy", "script", "style", "layout"].map((k) => [k, now[k] - from[k]])); }
+  // Writes the CPU profile since the last one (or the start) under --profile.
+  async profileTo(n) { const dir = flag("--profile"); if (!dir) return; mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, `${this.mode}-${n}.cpuprofile`), JSON.stringify((await this.cdp("Profiler.stop")).profile)); await this.cdp("Profiler.start"); }
   // Moves the mouse onto a row as a person does, waits `rest` ms, clicks, and times the chat's words.
   async openChat(i, rest = 160) {
     const at = await this.eval(`(() => { const r = window.__perf.row(${JSON.stringify("Chat " + name(i))}); if (!r) return null; r.scrollIntoView({ block: "center" }); const b = r.getBoundingClientRect(); return [b.x + 60, b.y + b.height / 2]; })()`);
@@ -268,8 +285,58 @@ const worst = (a) => Math.max(...a.filter((x) => x != null));
 const out = { rtt: RTT, mbit: MBIT, runs: RUNS };
 const say = (label, o) => console.log(label.padEnd(26), Object.entries(o).map(([k, v]) => `${k} ${v ?? "-"}`).join("  "));
 
-const metrics = async (p) => { await p.until(LIVE + " && window.__perf.t.fullList"); await sleep(400); const t = await p.eval("({ ...window.__perf.t, long: window.__perf.long.reduce((s, [, d]) => s + d, 0) })"); return { ...t, requests: p.net.requests, kb: Math.round(p.net.bytes / 1024) }; };
-const fold = (list) => Object.fromEntries([...KEYS, "long", "requests", "kb"].map((k) => [k, median(list.map((r) => r[k]))]));
+const metrics = async (p) => { await p.until(LIVE + " && window.__perf.t.fullList"); await sleep(400); const t = await p.eval("({ ...window.__perf.t, long: window.__perf.long.reduce((s, [, d]) => s + d, 0) })"); const work = await p.work(), shift = await p.eval("Math.round(window.__perf.shifts.reduce((s, x) => s + x[1], 0) * 1000)"); await p.profileTo("open" + (p.runs = ++openRuns)); return { ...t, requests: p.net.requests, kb: Math.round(p.net.bytes / 1024), ...work, shift }; };
+let openRuns = 0;
+const fold = (list) => Object.fromEntries([...KEYS, "long", "requests", "kb", "busy", "script", "style", "layout", "shift"].map((k) => [k, median(list.map((r) => r[k]))]));
+
+// Frames while fn's work goes on in the page: how many took over 50 ms, and the longest.
+const FRAMES = `window.__frames = { list: [], on: true }; (() => { const f = window.__frames; let last = performance.now(); const t = (n) => { if (!f.on) return; f.list.push(n - last); last = n; requestAnimationFrame(t); }; requestAnimationFrame(t); })(); window.__perf.long.length = 0; window.__perf.shifts.length = 0;`;
+const framesOf = (p) => p.eval(`(() => { const f = window.__frames; f.on = false; const l = f.list.slice(1); return { frames: l.length, over50: l.filter((x) => x > 50).length, worstFrame: Math.round(Math.max(0, ...l)), longTasks: window.__perf.long.reduce((s, [, d]) => s + d, 0) }; })()`);
+// Types text a letter every 40 ms: from each key to the frame that shows it.
+async function typing(p, text) {
+  await p.eval(`(() => { const i = document.getElementById("composer-input"); i.focus(); window.__keys = []; i.addEventListener("keydown", window.__onKey = () => { const at = performance.now(); requestAnimationFrame(() => { const c = new MessageChannel(); c.port1.onmessage = () => window.__keys.push(performance.now() - at); c.port2.postMessage(0); }); }, true); })()`);
+  for (const c of text) { await p.cdp("Input.dispatchKeyEvent", { type: "keyDown", text: c, key: c, unmodifiedText: c }); await p.cdp("Input.dispatchKeyEvent", { type: "keyUp", key: c }); await sleep(40); }
+  await sleep(600);
+  return p.eval(`(() => { const i = document.getElementById("composer-input"); i.removeEventListener("keydown", window.__onKey, true); i.value = ""; i.dispatchEvent(new Event("input", { bubbles: true })); const k = window.__keys.sort((a, b) => a - b); return { typeMid: Math.round(k[k.length >> 1]), typeWorst: Math.round(k.at(-1)) }; })()`);
+}
+// A class on <body> changes (the keyboard, a menu): style and layout of all that is on the page.
+const bodyClass = (p) => p.eval(`(() => { const t = []; for (let i = 0; i < 9; i++) { const at = performance.now(); document.body.classList.toggle("keyboard-open"); document.body.offsetHeight; getComputedStyle(document.querySelector(".composer")).color; t.push(performance.now() - at); } document.body.classList.remove("keyboard-open"); return Math.round(t.sort((a, b) => a - b)[4] * 10) / 10; })()`);
+async function drawing(p, mode, res) {
+  const listed = Array.from({ length: COUNT }, (_, i) => i).filter((i) => i !== 3 && sizeOf(i) < 6e6);
+  const state = async () => { const w = await p.work(); return { heapMB: w.heapMB, nodes: w.nodes, bodyClassMs: await bodyClass(p), ...await typing(p, "typing a line of text") }; };
+  say(`${mode} one chat`, (res.one = await state()));
+  if (mode !== "phone") {
+    // From the click on a row to the first frame that marks it.
+    const marks = [];
+    await p.eval(`addEventListener("click", (e) => { const row = e.target.closest?.(".chat-menu-item"); if (!row) return; const title = row.querySelector(".chat-menu-row-title").textContent, at = performance.now(); const t = () => { const r = window.__perf.row(title); if (r?.classList.contains("active")) (window.__marks ||= []).push(performance.now() - at); else requestAnimationFrame(t); }; requestAnimationFrame(t); }, true)`);
+    for (const i of listed.slice(0, 60)) {
+      for (let k = 0; k < 12 && !await p.eval(`!!window.__perf.row(${JSON.stringify("Chat " + name(i))})`); k++) { await p.eval(`(() => { const l = document.querySelector(".chat-menu-list"); l.scrollTop = l.scrollHeight; })()`); await sleep(150); }
+      const from = await p.work(); await p.openChat(i, 0); await sleep(900); marks.push((await p.since(from)).busy);
+    }
+    const row = await p.eval("window.__marks");
+    say(`${mode} 60 chats open`, (res.many = { rowMid: Math.round(median(row)), rowWorst: Math.round(worst(row)), busyPerChat: median(marks), ...await state() }));
+    await p.profileTo("many");
+  }
+  // One long chat read back page by page.
+  if (mode !== "phone") await p.openChat(listed.find((i) => sizeOf(i) > 3e6), 0);
+  await sleep(600);
+  let from = await p.work(); await p.eval(FRAMES);
+  let pages = 0;
+  for (let k = 0; k < 50; k++) {
+    if (!await p.eval(`(async () => { const b = document.querySelector(".chat-messages:not(.hidden)"), had = b.scrollHeight; b.scrollTop = 400; await new Promise((r) => setTimeout(r, 30)); b.scrollTop = 0; for (let i = 0; i < 60; i++) { await new Promise((r) => setTimeout(r, 50)); if (b.scrollHeight !== had) return true; } return false; })()`)) break;
+    pages++;
+  }
+  say(`${mode} read back`, (res.back = { pages, ...await framesOf(p), ...await p.since(from) }));
+  await p.profileTo("back");
+  say(`${mode} long chat`, (res.long = await state()));
+  // Scrolls through all of it with the wheel.
+  await p.eval(FRAMES); from = await p.work();
+  const x = mode === "phone" ? 195 : 900;
+  for (let k = 0; k < 60; k++) { await p.cdp("Input.dispatchMouseEvent", { type: "mouseWheel", x, y: 400, deltaX: 0, deltaY: k < 45 ? 900 : -900 }); await sleep(16); }
+  await sleep(500);
+  say(`${mode} scroll`, (res.scroll = { ...await framesOf(p), ...await p.since(from), shift: await p.eval("Math.round(window.__perf.shifts.reduce((s, x) => s + x[1], 0) * 1000)") }));
+  await p.profileTo("scroll");
+}
 
 let n = 0;
 for (const mode of MODES) {
@@ -362,7 +429,7 @@ for (const mode of MODES) {
     const p = await new Page(join(T, "profile" + ++n), mode).open(); await p.until(LIVE); await sleep(2500);
     const send = async (text) => {
       await p.eval(`document.getElementById("composer-input").focus()`); await p.cdp("Input.insertText", { text }); await sleep(300);
-      await p.eval(`(() => { const p = window.__perf; const from = performance.now(); p.long.length = 0; p.frames = []; p.sent = {}; let last = from;
+      await p.eval(`(() => { const p = window.__perf; const from = performance.now(); p.long.length = 0; p.shifts.length = 0; p.frames = []; p.sent = {}; let last = from;
         const tick = (n) => { p.frames.push(n - last); last = n; const box = document.querySelector(".chat-messages:not(.hidden)"); const m = [...box.querySelectorAll(":scope > .msg")];
           if (m.slice(-3).some((x) => x.classList.contains("msg-user") && x.textContent.includes(${JSON.stringify(text)}))) p.sent.bubble ??= Math.round(performance.now() - from);
           if (m.at(-1)?.textContent.includes("streamword")) p.sent.first ??= Math.round(performance.now() - from);
@@ -371,7 +438,9 @@ for (const mode of MODES) {
       await p.until("window.__perf.sent.done", 120000);
       return p.eval(`(() => { const p = window.__perf, f = p.frames.slice(1); return { ...p.sent, frames: f.length, over50: f.filter((x) => x > 50).length, worstFrame: Math.round(Math.max(...f)), longTasks: p.long.reduce((s, [, d]) => s + d, 0) }; })()`);
     };
+    const before = await p.work();
     const s = await send("stream 1500 words"); await p.shot("stream");
+    Object.assign(s, await p.since(before), { shift: await p.eval("Math.round(window.__perf.shifts.reduce((s, x) => s + x[1], 0) * 1000)") }); await p.profileTo("stream");
     say(`${mode} send and stream`, res.stream = s);
     await p.close();
     await chatsAsTheyWere();
@@ -446,6 +515,13 @@ for (const mode of MODES) {
       kb: Math.round((await p.eval("window.__perf.t.bytes") - from.bytes) / 1024), oldFrames: old.frames - from.old });
     await p.close(); other.ws.close(); old.ws.close();
     await chatsAsTheyWere();
+  }
+  // What the page's own work costs once chats are many and long.
+  if (["draw", "all"].includes(what)) {
+    await stopHost(); await startHost();
+    const p = await new Page(join(T, "profile" + ++n), mode).open(); await p.until(LIVE); await p.until("window.__perf.t.fullList || document.body.classList.contains('lizard-phone')"); await sleep(1500);
+    await drawing(p, mode, res);
+    await p.close();
   }
 }
 if (flag("--json")) writeFileSync(flag("--json"), JSON.stringify(out, null, 2));

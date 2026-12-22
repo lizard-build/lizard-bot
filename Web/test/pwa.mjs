@@ -403,7 +403,7 @@ ws.onmessage = (e) => {
   const m = JSON.parse(e.data);
   if (m.id && waiting.has(m.id)) { const w = waiting.get(m.id); waiting.delete(m.id); m.error ? w.rej(new Error(m.error.message)) : w.res(m.result); return; }
   if (m.method === "Runtime.consoleAPICalled") log.push(`[${m.params.type}] ` + m.params.args.map((a) => a.value ?? a.description ?? "").join(" "));
-  if (m.method === "Log.entryAdded") log.push(`[${m.params.entry.source}:${m.params.entry.level}] ${m.params.entry.text}`);
+  if (m.method === "Log.entryAdded") log.push(`[${m.params.entry.source}:${m.params.entry.level}] ${m.params.entry.text}${m.params.entry.source === "network" ? " " + (m.params.entry.url || "") : ""}`);
   if (m.method === "Runtime.exceptionThrown") log.push("[exception] " + (m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text));
   // Lizard's sign-in page: it signs the user in at once and sends them back with a code.
   if (m.method === "Fetch.requestPaused") {
@@ -1795,7 +1795,6 @@ const scenarios = {
       await waitFor(`${seen("The command printed hello.")} === 1`, 15000);
     });
     await step("a ChatGPT chat opens from its kept page, and its answer adds nothing twice", async () => {
-      // The stand-in for Codex knows a thread once it was opened.
       await open("gpt");
       await waitFor(`window.__botPages.info(window.__botView.viewKey({ where: "cloud", harness: "codex", sessionId: "thr-old" }))`, 20000);
       await sleep(600);
@@ -2248,6 +2247,27 @@ const scenarios = {
         await cdp("Page.navigate", { url: ORIGIN + "/src/panel/panel.html?chat=offline" });
         await waitFor('performance.getEntriesByType("navigation")[0]?.workerStart > 0 && document.body.innerText.includes("Sign in with Lizard")');
       } finally { await network(false); }
+    });
+    if (!flag("--origin")) await step("a kept page the browser breaks off, or never ends, is read again", async () => {
+      const list = await (await fetch(`http://127.0.0.1:${CHROME}/json/list`)).json();
+      const sw = new WebSocket(list.find((t) => t.type === "service_worker" && t.url.startsWith(ORIGIN)).webSocketDebuggerUrl);
+      await new Promise((r) => (sw.onopen = r));
+      // The worker's reads of its page: `bad` says how each one goes.
+      const reads = (bad) => new Promise((r) => { sw.onmessage = r; sw.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression: `(() => {
+        self.keptMatch ??= Cache.prototype.match; const bad = ${JSON.stringify(bad)};
+        Cache.prototype.match = async function (file) { const res = await keptMatch.call(this, file), how = /panel\\.html$/.test(file) && bad.shift(); if (!how) return res;
+          const text = await res.text(); return new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(text.slice(0, -50))); if (how === "broken") c.error(new Error("broken off")); } }), res); }; })()` } })); });
+      const took = [];
+      for (const bad of [["broken"], ["endless"], ["broken", "broken"]]) {
+        await reads(bad);
+        await evaluate("window.oldPage = true");
+        const at = Date.now();
+        await cdp("Page.reload");
+        await waitFor('!window.oldPage && document.body.innerText.includes("Sign in with Lizard")', 10000);
+        took.push(bad.join("+") + " " + (Date.now() - at) + " ms");
+      }
+      sw.close();
+      return took.join(", ");
     });
     await step("no CSP errors", async () => {
       const bad = log.filter((l) => /Content Security Policy/.test(l));

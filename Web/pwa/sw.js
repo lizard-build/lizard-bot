@@ -111,6 +111,23 @@ async function preview(event, key) {
   return new Response(stream, init);
 }
 
+// A kept file, read to its end before the browser gets it. Chromium's cache now and then breaks a
+// file off (ERR_CACHE_CHECKSUM_MISMATCH) or never ends it, and a page cut short runs none of its
+// scripts: read it again then, and leave it to the server after that, with a new copy for the next
+// time. The answer is without the kept file's address: the page is the one the app asked for.
+async function whole(event, cache, file) {
+  for (let i = 0; i < 2; i++) {
+    const res = await cache.match(file);
+    if (!res) return null;
+    let timer;
+    const body = await Promise.race([res.arrayBuffer().catch(() => null), new Promise((r) => { timer = setTimeout(r, 1500); })]);
+    clearTimeout(timer);
+    if (body?.byteLength) return new Response(body, res);
+  }
+  event.waitUntil(fetch(file, { cache: "reload" }).then((res) => good(res) && cache.put(file, res)).catch(() => {}));
+  return null;
+}
+
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   const url = new URL(req.url);
@@ -130,10 +147,9 @@ self.addEventListener("fetch", (event) => {
   if (!FIRST.includes(file) && !LATER.includes(file)) return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
-    const res = await cache.match(file);
-    // Without the kept file's address: the page is the one the app asked for. Whole, not as a
-    // stream: a page opened again just as the worker went to sleep could wait for its body for good.
-    if (res) return named ? new Response(await res.blob(), res) : res;
+    // Nothing on the page can repair a bad page or app.js: boot.js does it for the other files.
+    const res = await (named || file.endsWith("/app.js") ? whole(event, cache, file) : cache.match(file));
+    if (res) return res;
     const sent = await fetch(req);
     if (!named && good(sent)) event.waitUntil(cache.put(file, sent.clone()).catch(() => {}));
     return sent;

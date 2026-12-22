@@ -11,7 +11,8 @@
 // Every message it receives is appended to $FAKE_CODEX_LOG, one JSON object per line, after a
 // { started: { keys } } line naming the LZS_KEY_* variables it was started with.
 // thread/resume of "missing" fails as Codex does for a thread with no rollout; any other
-// unknown thread is created with $FAKE_CODEX_SEED (default 7) finished turns.
+// unknown thread is created with $FAKE_CODEX_SEED (default 7) finished turns. A thread whose id
+// ends in "-old" is on its disk: its history can be read before it is resumed, as Codex's can.
 
 import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -59,6 +60,8 @@ function thread(id) {
   }
   return threads.get(id);
 }
+
+const known = (id) => (String(id).endsWith("-old") ? thread(id) : threads.get(id));
 
 const MODELS = [
   { id: "gpt-a", model: "gpt-a", displayName: "GPT A", description: "Fast", isDefault: true, defaultReasoningEffort: "low",
@@ -159,7 +162,7 @@ function handle(msg) {
       return reply(id, { thread: { id: thread(params.threadId).id } });
     case "thread/unsubscribe": return reply(id, {});
     case "thread/turns/list": {
-      const t = threads.get(params.threadId);
+      const t = known(params.threadId);
       if (!t) return fail(id, "thread not found: " + params.threadId);
       const newest = t.turns.slice().reverse();
       const from = Number(params.cursor || 0);
@@ -167,7 +170,7 @@ function handle(msg) {
       return reply(id, { data: newest.slice(from, to), nextCursor: to < newest.length ? String(to) : null });
     }
     case "thread/read": {
-      const t = threads.get(params.threadId);
+      const t = known(params.threadId);
       return t ? reply(id, { thread: { id: t.id, turns: t.turns } }) : fail(id, "thread not found: " + params.threadId);
     }
     case "thread/revert": {

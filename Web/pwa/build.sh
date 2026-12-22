@@ -251,7 +251,7 @@ for line in '    if (!post({ type: "prompt", id: chat.id, text: sentText, images
     '    chat.historyLoaded = true;' '      const restoredIds = new Set(backgroundRestoreStates.map((state) => state.id));'; do
   [ "$(grep -acF -- "$line" "$PANEL_JS")" = 1 ] || { echo "build.sh: '$line' is not in chat.js exactly once" >&2; exit 1; }
 done
-sedi 's/^    if (!post({ type: "prompt", id: chat.id, text: sentText, images, messageId })) {$/    if (!post({ type: "prompt", id: chat.id, text: sentText, images, messageId, promptId: botPromptOut(chat, { text, contexts: contexts.slice(), attachments: attachments.slice(), silent }) })) { botUnacked.delete(chat.id);/' "$PANEL_JS"
+sedi 's/^    if (!post({ type: "prompt", id: chat.id, text: sentText, images, messageId })) {$/    if (!post({ type: "prompt", id: chat.id, text: sentText, images, messageId, promptId: botPromptOut(chat, { text, contexts: contexts.slice(), attachments: attachments.slice(), silent }, prompt.promptId) })) { botUnacked.delete(chat.id);/' "$PANEL_JS"
 sedi 's/^  function onHostMessage(msg) {$/  function onHostMessage(msg) { if (botPromptHeard(msg)) return;/' "$PANEL_JS"
 sedi 's/^        if (!chat.backgroundDeferred \&\& chat.started \&\& !chat.turnRunning \&\& !state.failed \&\& !chat.permCards.size) dispatchNextQueued(chat);$/        botCheckLost(chat, state);\
 &/' "$PANEL_JS"
@@ -292,6 +292,13 @@ sedi 's/^    if (msg.type === "hostPlaces") {$/    if (msg.type === "chatStates"
     }\
 &/' "$RUNTIME"
 [ "$(grep -cF 'if (msg.type === "chatStates") {' "$RUNTIME")" = 1 ] || { echo "build.sh: the chatStates patch did not apply" >&2; exit 1; }
+# After 10 s without a host Studio takes the restore as done, for old hosts that never say so. Every
+# host here says it, and a slow reconnect does take longer (a sandbox that wakes): the panel then
+# gave up the turns that still ran and the prompt that went last, and passed over the real restore.
+RESTORE_TIMER='    r.restoreTimer = setTimeout(() => receive(r, { type: "daemonRestoreDone" }), 10000);'
+[ "$(grep -cF -- "$RESTORE_TIMER" "$RUNTIME")" = 1 ] || { echo "build.sh: the restore timer not found in session-runtime.js" >&2; exit 1; }
+sedi '/^    r.restoreTimer = setTimeout(() => receive(r, { type: "daemonRestoreDone" }), 10000);$/d' "$RUNTIME"
+if grep -qF 'r.restoreTimer = setTimeout' "$RUNTIME"; then echo "build.sh: the restore timer is still in session-runtime.js" >&2; exit 1; fi
 
 # Claude's sign-in on the project's Agents page (Web/bot/worker.js) sends authUrl with paste:
 # the card shows the code field at once (__botPasteLogin, Web/pwa/chat-sync.inc.js).
@@ -319,9 +326,9 @@ sedi 's/^        for (const msg of queue.splice(0)) socket.send(JSON.stringify(m
 sedi 's/^        socket.send(JSON.stringify({ type: "cloudHello" }));$/        botSend(socket, { type: "cloudHello" });/' "$CLOUD_JS"
 sedi 's/^        socket.send(JSON.stringify({ type: "cloudConfig", idleMinutes: idleMinutes() }));$/        botSend(socket, { type: "cloudConfig", idleMinutes: idleMinutes() });/' "$CLOUD_JS"
 sedi 's/^        transientFails = 0;$/        transientFails = 0; botUpAt = Date.now();\
-        port.botTest = botTester(() => pongs ? lastPong : Infinity, () => { try { socket.send('\''{"type":"cloudPing"}'\''); } catch (_) {} }, lost);/' "$CLOUD_JS"
+        port.botTest = botTester(() => pongs ? lastPong : Infinity, () => { try { socket.send('\''{"type":"cloudPing"}'\''); } catch (_) {} }, lost, () => socket.bufferedAmount, () => port.botBigAt || 0);/' "$CLOUD_JS"
 # A prompt into a line that died unseen: find out now, so it goes again soon (resend.inc.js).
-sedi 's/^        if (ws \&\& ws.readyState === 1) ws.send(JSON.stringify(msg));$/        if (ws \&\& ws.readyState === 1) { ws.send(JSON.stringify(msg)); if (msg.type === "prompt" \&\& !msg.images?.length) port.botTest?.(4000); }/' "$CLOUD_JS"
+sedi 's/^        if (ws \&\& ws.readyState === 1) ws.send(JSON.stringify(msg));$/        if (ws \&\& ws.readyState === 1) { const text = JSON.stringify(msg); ws.send(text); if (text.length > BOT_BIG) port.botBigAt = Date.now(); if (msg.type === "prompt" \&\& !msg.images?.length) port.botTest?.(4000); }/' "$CLOUD_JS"
 sedi '/^  function cloudPort() {$/,/^    ports.add(port);$/s/^    const fail = (reason) => {$/    port.botHurry = () => { if (trying \&\& Date.now() - triedAt > 3000) try { trying.close(); } catch (_) {} };\
     const giveUp = (reason) => {\
       if (closed) return;\
@@ -379,9 +386,12 @@ sedi 's/^        const chat = botHeld(old, state) || makeChat({/        const ch
 sedi 's/^  function maybeReplay(chat) {$/  function maybeReplay(chat) { if (botStaysShown(chat)) return;/' "$PANEL_JS"
 sedi 's/^    if (!chat.backgroundDeferred \&\& chat.started \&\& !chat.turnRunning) dispatchNextQueued(chat);$/& botSendWaiting();/' "$PANEL_JS"
 sedi 's/^  function endTurn(chat, result) {/& chat.botStale = chat.botRevision;/' "$PANEL_JS"
+# A chat out of sight whose turn ends sends what waits in its queue: no one else does.
+one '      if (state() !== before) updateTabDots();'
+sedi 's/^      if (state() !== before) updateTabDots();$/      if (state() !== before) { updateTabDots(); if (!chat.turnRunning \&\& !msg.failed \&\& chat.queue?.length) botSendWaiting(); }/' "$PANEL_JS"
 sedi 's/^    if (chat.turnRunning || chat.sessionFailure || !connected || !hostReady) {$/    if (chat.turnRunning || chat.sessionFailure || !connected || !hostReady || botHold(chat)) {/' "$PANEL_JS"
 sedi 's/^    if (!Array.isArray(chat.queue) || !chat.queue.length) return;$/& if (botHold(chat)) return;/' "$PANEL_JS"
-for line in '!hostReady || botHold(chat)) {' 'return; if (botHold(chat)) return;' 'botHeld(old, state) || botStays(old, state) || makeChat(' 'if (botStaysShown(chat)) return;' 'dispatchNextQueued(chat); botSendWaiting();' '{ chat.botStale = chat.botRevision;'; do
+for line in '!hostReady || botHold(chat)) {' 'return; if (botHold(chat)) return;' 'botHeld(old, state) || botStays(old, state) || makeChat(' 'if (botStaysShown(chat)) return;' 'dispatchNextQueued(chat); botSendWaiting();' '{ chat.botStale = chat.botRevision;' 'chat.queue?.length) botSendWaiting(); }'; do
   grep -qF -- "$line" "$PANEL_JS" || { echo "build.sh: the reconnect patch '$line' did not apply" >&2; exit 1; }
 done
 

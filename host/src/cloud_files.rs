@@ -23,7 +23,9 @@ use tokio::process::Command;
 /// The folder the panel names; `root()` is where it really is.
 pub const WORKSPACE: &str = "/workspace";
 /// Bytes per `cloudFile` frame, before base64.
-const FILE_CHUNK: usize = 512 * 1024;
+const FILE_CHUNK: usize = 64 * 1024;
+/// The most one `cloudReadRange` brings (Web/pwa/sw.js asks for this much).
+const RANGE_MAX: u64 = 512 * 1024;
 const FILE_MAX: u64 = 1024 * 1024 * 1024;
 const CLONE_LIMIT: Duration = Duration::from_secs(10 * 60);
 
@@ -355,7 +357,7 @@ fn range_in(root: &Path, msg: &Value) -> Option<Vec<u8>> {
     let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path).ok()?;
     let offset = msg.get("offset")?.as_u64()?;
     let length = msg.get("length")?.as_u64()?;
-    if length == 0 || length > FILE_CHUNK as u64 { return None; }
+    if length == 0 || length > RANGE_MAX { return None; }
     let expected = str_of(msg, "identity")?;
     let valid = || {
         let m = file.metadata().ok()?;
@@ -370,7 +372,7 @@ fn range_in(root: &Path, msg: &Value) -> Option<Vec<u8>> {
 }
 
 /// `cloudReadFile {reqId, path}` → `cloudFile` frames `{reqId, seq, data, done, size, name}`,
-/// up to 512 KB (before base64) in each, the last with `done: true`; or one
+/// up to 64 KB (before base64) in each, the last with `done: true`; or one
 /// `{reqId, done: true, error}`. As in Node, any file the host can read, up to 1 GB.
 ///
 /// The reads block: iterate it in `spawn_blocking`, and stop when the client that asked is gone.

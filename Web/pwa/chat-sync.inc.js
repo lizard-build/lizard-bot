@@ -479,7 +479,7 @@
 
   globalThis.__botPromptElsewhere = (msg) => {
     const chat = chats.get(msg?.id);
-    if (!chat || !mounted) return;
+    if (!chat || !mounted || botPromptMine(msg)) return;
     // An edit made in another app: cut this copy back to the edited turn, as that app did, and
     // put the new words there. Without the turn here, the edit just runs on below.
     const turn = Number(msg.turnIndex) || 0;

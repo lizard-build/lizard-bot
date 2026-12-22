@@ -131,8 +131,9 @@ self.addEventListener("fetch", (event) => {
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
     const res = await cache.match(file);
-    // Without the kept file's address: the page is the one the app asked for.
-    if (res) return named ? new Response(res.body, res) : res;
+    // Without the kept file's address: the page is the one the app asked for. Whole, not as a
+    // stream: a page opened again just as the worker went to sleep could wait for its body for good.
+    if (res) return named ? new Response(await res.blob(), res) : res;
     const sent = await fetch(req);
     if (!named && good(sent)) event.waitUntil(cache.put(file, sent.clone()).catch(() => {}));
     return sent;

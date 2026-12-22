@@ -55,6 +55,22 @@ const tests = {
   async "an older app's start begins a claude at once"(h) {
     const a = await h.app(); a.open("t1", { lazy: undefined }); await h.settle(() => h.starts().length === 1, "no claude");
   },
+  async "the same prompt again, also after the host restarted, is answered once"(h) {
+    let a = await h.app(); a.open("t1"); const sid = (await a.ask("t1", "one")).data.session_id;
+    a.say("t1", "one"); await h.settle(() => a.got.filter((m) => m.type === "promptAck").length === 2, "no second ack");
+    await sleep(300); check(h.prompts("one").length === 1, "it ran twice");
+    await h.end(); await h.start();
+    a = await h.app(); a.open("t1", { resume: sid }); a.say("t1", "one"); await a.until((m) => m.type === "promptAck", "an ack");
+    await a.ask("t1", "two"); check(h.prompts("one").length === 1, "it ran again after the restart");
+  },
+  async "an app that connects in a turn claude began itself sees it running"(h) {
+    const a = await h.app(); a.open("t1"); a.say("t1", "background work");
+    await h.settle(() => a.got.filter((m) => m.data?.event?.type === "message_start").length === 2, "no turn of its own", 9000);
+    const b = await h.app("mac"); b.send({ type: "runtimeAttach", activeId: "t1" }); await b.until((m) => m.type === "daemonRestoreDone", "the restore");
+    const before = b.got.slice(0, b.got.findIndex((m) => m.type === "daemonRestoreDone"));
+    check(before.find((m) => m.type === "daemonSnapshot").sessions.find((s) => s.id === "t1").running, "not running");
+    check(!before.some((m) => m.data?.type === "result"), "the last turn's end is told again");
+  },
   async "chatWake has the claude up before the prompt"(h) {
     const a = await h.app(); a.open("t1"); a.send({ type: "chatWake", id: "t1" });
     await h.settle(() => h.notes((n) => n.control === "mcp_set_servers").length === 1, "no claude after chatWake");
@@ -156,7 +172,7 @@ const tests = {
     a.open("t1", { cwd: h.w, resume: sid }); await a.ask("t1", "two"); check(h.starts().length === 1, "a new process");
   },
   async "many idle claudes: the least used end, one with a job stays"(h) {
-    const a = await h.app(); for (let i = 0; i < 9; i++) { a.open("t" + i); await a.ask("t" + i, i ? "hello " + i : "background 0"); }
+    const a = await h.app(); for (let i = 0; i < 9; i++) { a.open("t" + i); a.say("t" + i, i ? "hello " + i : "background 0"); await a.done("t" + i, i ? "hello " + i : "Started it"); }
     check(h.up().length === 9, "recent ones stay");
     // Six idle ones, the one with a job and the spare.
     await h.settle(() => h.up().length === 8 && h.starts().length === 10, "the least used stayed", 100000);

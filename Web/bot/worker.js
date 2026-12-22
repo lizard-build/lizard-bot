@@ -227,6 +227,11 @@
   // Web/pwa/chat-sync.inc.js): on every live entry, and on a later full list for what moved while
   // the connection was down. Not on this page's first list: its tabs have just read the host.
   let listsSeen = 0;
+  // A chat grew and no live entry said so: it moved on while the connection was down
+  // (Web/pwa/resend.inc.js). Not up to the page's first whole list. After a host restart a delta
+  // or the past chats can bring the news before the whole list does.
+  let listed = false;
+  const movedAway = (sid) => { if (listed) quietly("a chat that moved on", () => globalThis.__botMoved?.(sid)); };
   const reloads = new Map();
   function reloadSoon(sid, tab, delay = 0) {
     clearTimeout(reloads.get(sid));
@@ -251,6 +256,7 @@
       chatTimes.set(s.sessionId, t);
       changed = true;
       if (reload && (live || known)) reloadSoon(s.sessionId, live ? s.tab : null);
+      else if (known) movedAway(s.sessionId);
     }
     if (!changed) return;
     quietly("chat list", () => globalThis.__botRenderChats?.());
@@ -322,6 +328,7 @@
       book.chats.set(e.sessionId, e);
       book.removed.delete(e.sessionId);
       const t = Number(e.updatedAt);
+      if (t > chatTimes.get(e.sessionId)) movedAway(e.sessionId);
       // A whole list is the host's word, also when it is older than what this app kept: a host
       // restart used to stamp dozens of old chats "now" (the file's time), and each app kept it.
       if (t > 0 && (msg.delta ? !(chatTimes.get(e.sessionId) >= t) : chatTimes.get(e.sessionId) !== t)) { chatTimes.set(e.sessionId, t); moved = true; }
@@ -344,6 +351,7 @@
       else if (!msg.delta) { try { hostPost?.(m); } catch (_) {} }
     }
     if (moved) saveTimes();
+    if (!msg.delta) listed = true;
     applyBook();
   }
   let bookTimer = 0;

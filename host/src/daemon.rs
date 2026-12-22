@@ -1197,7 +1197,7 @@ impl Hub {
                 tokio::spawn(async move { let _ = tx.send(Ev::Send(to, crate::cloud_files::stats(&msg).await)); });
             }
             "cloudReadFile" => {
-                // A download goes out in 512 KB pieces, each read when the app has taken the ones
+                // A download goes out in 64 KB pieces, each read when the app has taken the ones
                 // before; it stops when the app that asked is gone.
                 let Some(files) = self.origin.and_then(|o| self.clients.get(&o)).map(|c| c.files.clone()) else { return };
                 tokio::task::spawn_blocking(move || {
@@ -1668,6 +1668,7 @@ impl Hub {
         s.hidden = true;
         s.title = string_of(&chat, "title");
         s.used_at = chat.get("usedAt").and_then(Value::as_u64).unwrap_or(0);
+        s.prompt_ids = chat.get("promptIds").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
         self.sessions.insert(id.clone(), s);
         self.spawn(&id);
     }
@@ -1680,7 +1681,7 @@ impl Hub {
             let Some(sid) = &s.session_id else { continue };
             let mut c = s.spec().json();
             for (k, v) in [("id", json!(s.id)), ("cwd", json!(s.cwd)), ("sessionId", json!(sid)), ("title", json!(s.title)),
-                ("usedAt", json!(s.used_at)), ("pid", json!(s.pid)), ("born", json!(s.born))] { c[k] = v; }
+                ("usedAt", json!(s.used_at)), ("pid", json!(s.pid)), ("born", json!(s.born)), ("promptIds", json!(s.prompt_ids))] { c[k] = v; }
             chats.push(c);
         }
         chats.extend(self.orphans.iter().filter(|(sid, _)| !self.sessions.values().any(|s| s.session_id.as_ref() == Some(sid))).map(|(_, c)| c.clone()));
@@ -1955,6 +1956,12 @@ impl Hub {
             return;
         }
         s.hidden = false;
+        // The app sent it again, not knowing that it had arrived: once is enough.
+        let prompt_id = string_of(msg, "promptId");
+        if let Some(pid) = prompt_id.as_ref().filter(|p| s.prompt_ids.contains(p)) {
+            self.send(json!({ "type": "promptAck", "id": id, "promptId": pid }));
+            return;
+        }
         s.used_at = now_ms();
         self.live_dirty = true;
         // Not up: it starts now (or comes from another chat), and the prompt goes to it.
@@ -1975,7 +1982,6 @@ impl Hub {
         // promptAck tells the app that sent it the prompt arrived. A connection that drops as it
         // goes may lose the ack too: the app then finds the id in attach's promptIds, or sends
         // the prompt again (Web/pwa/resend.inc.js).
-        let prompt_id = string_of(msg, "promptId");
         let starting = s.agent == "claude" && !s.up;
         let waits = s.blocked || s.stopping.is_some() || !s.waits.is_empty();
         if waits { s.held.push(line.clone()); }
@@ -1989,16 +1995,18 @@ impl Hub {
                 self.send(json!({ "type": "promptAck", "id": id, "promptId": pid }));
             }
         }
-        // The chat says so while its claude comes up (Web/pwa/start.inc.js).
-        if starting { self.broadcast(json!({ "type": "chatStarting", "id": id }), None); }
         // The other apps show the prompt in this chat too, before its reply streams in: each app
         // draws the prompts it sends itself, so another app on the same chat showed the reply
         // run on into the last one, without the words that asked it (Web/pwa/chat-sync.inc.js).
         // turnIndex: an edit, which cuts the chat back to that turn first.
-        let echo = json!({ "type": "promptElsewhere", "id": id, "text": text,
+        // promptId: the app that sent it may be back on a new connection already.
+        let echo = json!({ "type": "promptElsewhere", "id": id, "text": text, "promptId": msg.get("promptId").cloned().unwrap_or(Value::Null),
             "images": msg.get("images").cloned().unwrap_or_else(|| json!([])),
             "turnIndex": msg.get("turnIndex").cloned().unwrap_or(Value::Null) });
         self.broadcast(echo, self.origin);
+        // The chat says so while its claude comes up (Web/pwa/start.inc.js), in the apps that have
+        // just heard of the prompt too.
+        if starting { self.broadcast(json!({ "type": "chatStarting", "id": id }), None); }
         self.broadcast_chat(id);
     }
 
@@ -2156,6 +2164,10 @@ impl Hub {
                 // Claude answers without a prompt when a background task of its own ends.
                 if stream.as_deref() == Some("message_start") && line.get("parent_tool_use_id").map_or(true, Value::is_null) {
                     if let Some(s) = self.sessions.get_mut(id).filter(|s| !s.running) {
+                        // The last turn's `result` would tell an app that connects now that
+                        // nothing runs here.
+                        s.journal.clear();
+                        s.stream_frames.clear();
                         s.running = true;
                         s.hidden = false;
                         s.failed = false;

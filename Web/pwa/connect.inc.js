@@ -106,18 +106,21 @@
     return botJitter([0, 400, 1000, 2000, 4000, 8000, 15000][Math.min(botFails++, 6)]);
   }
   // Does this connection still live? After a sleep or a network change a dead one looks open.
-  // Any frame counts as an answer.
-  function botTester(heard, ping, lost) {
+  // Any frame counts as an answer. left: the bytes that have not gone yet; bigAt: when a big message
+  // (a file, pictures) went last. The question waits behind them, on a slow line for a while.
+  const BOT_BIG = 100000;
+  function botTester(heard, ping, lost, left, bigAt) {
     let timer = 0;
     return function test(ms = 2000) {
       if (timer || Date.now() - heard() < 1000) return;
-      const asked = Date.now();
+      const asked = Date.now(), unsent = left();
+      if (unsent > BOT_BIG || asked - bigAt() < 30000) ms = Math.max(ms, 8000);
       ping();
       timer = setTimeout(() => {
         timer = 0;
         if (heard() >= asked) return;
         // The page itself stood still meanwhile: the answer may wait behind this timer.
-        if (Date.now() - asked > ms + 1500) test(ms);
+        if (Date.now() - asked > ms + 1500 || unsent > BOT_BIG && left() < unsent) test(ms);
         else lost("The cloud stopped answering.");
       }, ms);
     };

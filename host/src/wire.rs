@@ -381,8 +381,9 @@ impl Outbox {
 const MARK_EVERY: usize = 16 * 1024;
 const WINDOW_MIN: usize = 32 * 1024;
 const WINDOW_MAX: usize = 8 * 1024 * 1024;
-/// File pieces on the way at once.
-const PIECES: usize = 2;
+/// File pieces on the way at once (cloud_files.rs FILE_CHUNK). Small ones, so that a slow line
+/// brings something every moment: an app takes seconds of silence for a dead one (connect.inc.js).
+const PIECES: usize = 16;
 
 /// Bytes on the way to an app, by the pongs that came back. The window grows while they come back
 /// about as fast as the line allows and shrinks when they queue on the way.
@@ -683,11 +684,13 @@ mod tests {
         assert!(!w.open());
         w.heard(marks[2], t + ms(200));
         assert!(w.open() && w.marks.is_empty());
-        // Two pieces of a file at a time.
+        // So many pieces of a file at a time.
         w.size = WINDOW_MAX;
-        let first = w.sent(700_000, true, t).unwrap();
-        assert!(w.open_for_piece());
-        w.sent(700_000, true, t);
+        let first = w.sent(88_000, true, t).unwrap();
+        for _ in 1..PIECES {
+            assert!(w.open_for_piece());
+            w.sent(88_000, true, t);
+        }
         assert!(!w.open_for_piece() && w.open());
         w.heard(first, t + ms(300));
         assert!(w.open_for_piece());

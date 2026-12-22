@@ -84,6 +84,13 @@ jobs:
           node Web/test/pwa.mjs together --out dist/pwa-together
           node Web/test/pwa.mjs drop --out dist/pwa-drop
           node Web/test/pwa.mjs pages --out dist/pwa-pages
+          node Web/test/pwa.mjs startup --out dist/pwa-startup
+          node Web/test/pwa.mjs sync --out dist/pwa-sync
+          node Web/test/pwa.mjs kept --out dist/pwa-kept
+          node Web/test/pwa.mjs dots --out dist/pwa-dots
+          node Web/test/pwa.mjs connect --out dist/pwa-connect
+          node Web/test/warm.mjs
+          node Web/test/stream-render.mjs
 
       - uses: actions/upload-artifact@v4
         if: always()

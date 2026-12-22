@@ -180,14 +180,18 @@ if (scenario === "harness") {
   for (const agent of ["grok", "gemini"]) writeFileSync(join(home, ".local/bin", agent),
     '#!/bin/sh\nexec node "' + join(ROOT, "Web/test/fake-acp.mjs") + '" ' + agent + ' "$@"\n', { mode: 0o755 });
 }
+let hostLog = "";
+const startHost = async () => {
 const host = spawn(HOST_BIN, ["serve", "--port", String(HOST_PORT), "--state", state], {
   env: { ...process.env, ...agentEnv, HOME: home, LIZARD_BOT_ROOT: work, FAKE_CLAUDE_LOG: join(state, "claude.log"), PATH: join(ROOT, "Web/test/bin") + ":" + process.env.PATH },
   stdio: ["ignore", "pipe", "pipe"],
 });
-let hostLog = "";
 host.stdout.on("data", (d) => { hostLog += d; });
 host.stderr.on("data", (d) => { hostLog += d; });
 for (let i = 0; i < 50; i++) { try { if ((await fetch(`http://127.0.0.1:${HOST_PORT}/health`)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 100)); }
+return host;
+};
+let host = await startHost();
 
 // The way to the host: "open", "hold" (a handshake nobody answers yet) or "refuse". gate.dead():
 // the connections there are go quiet and stay open, as after a laptop slept.
@@ -1636,12 +1640,14 @@ const scenarios = {
     const kept = `[...${JSON.stringify(KEPT)}].map((id) => window.__botPages.info(window.__botView.viewKey({ where: "cloud", harness: "claude", sessionId: id })))`;
     const away = async () => {
       await evaluate(`window.oldPage = true; sessionStorage.holdHome = "yes"; Promise.all([chrome.storage.session.remove("botHome"), chrome.storage.local.remove("botVerifiedHome")])`);
+      gate.set("hold");
       await cdp("Page.reload");
       await waitFor(`!window.oldPage && !!window.releaseHome && ${opened}`, 20000);
       if (await evaluate("window.__botConnected()")) throw Error("Connected already");
     };
     const connect = async (id) => {
       await evaluate("sessionStorage.removeItem('holdHome'); releaseHome()");
+      gate.set("open");
       await waitFor(`window.__historyAsks?.some((m) => m.sessionId === "${id}")`, 20000);
       await sleep(700);
     };
@@ -1729,7 +1735,7 @@ const scenarios = {
     });
     await step("a chat picked before the panel is up shows its words too", async () => {
       await cdp("Network.enable");
-      await cdp("Network.setBlockedURLs", { urls: ["*/startup.js"] });
+      await cdp("Network.setBlockedURLs", { urls: ["*/panel.js", "*/heal.js"] });
       await evaluate("window.oldPage = true");
       await cdp("Page.reload");
       const pick = `[...document.querySelectorAll("#first-list button")].find((b) => /^(Chat two$|two question 1)/.test(b.textContent))`;
@@ -1964,6 +1970,81 @@ const scenarios = {
       await once("second offline"); await once("typed offline"); await idle();
       if (tries > 20) throw Error(tries + " tries in 8 s");
       return tries + " tries in 8 s without a host";
+    });
+    const openChat = async (title) => {
+      await evaluate(`document.getElementById("menu-btn").click()`); await sleep(500);
+      await evaluate(`[...document.querySelectorAll(".chat-menu-item")].find((r) => r.textContent.includes(${JSON.stringify(title)})).click()`);
+      await waitFor(`${chat}.textContent.includes(${JSON.stringify(title)}) && !${chat}.querySelector(".msg.queued")`, 20000);
+      await sleep(1500);
+    };
+    const queue = async (text) => {
+      await evaluate(`document.querySelector("textarea").focus()`); await type(text);
+      await waitFor(`document.getElementById("send-btn").classList.contains("phone-draft")`, 5000);
+      await tap(`document.getElementById("send-btn")`);
+      await waitFor(`!!${chat}.querySelector(".msg.queued")`, 2000);
+    };
+    const leave = async () => { await evaluate(`document.getElementById("new-chat-btn").click()`); await sleep(400); };
+    const turns = () => evaluate(`[...${chat}.querySelectorAll(".msg-user[data-turn-index]")].map((m) => Number(m.dataset.turnIndex))`);
+    const inOrder = async (last) => {
+      const list = await turns();
+      if (list.at(-1) !== last || list.some((n, i) => i && n !== list[i - 1] + 1)) throw Error("turns " + list + ", the last should be " + last);
+    };
+    await step("away longer than a turn: what waits behind it goes out under the chat's own words", async () => {
+      await openChat("words 1");
+      const n = (await turns()).at(-1);
+      await send("slow while away"); await sleep(800);
+      await queue("queued while away");
+      await leave();
+      gate.set("refuse"); gate.drop();
+      await sleep(12500);
+      gate.set("open");
+      await evaluate(`window.dispatchEvent(new Event("online"))`);
+      for (let i = 0; i < 100 && !written("queued while away"); i++) await sleep(200);
+      await sleep(1000);
+      await openChat("words 1");
+      await once("queued while away");
+      await inOrder(n + 2);
+      if (await evaluate(`document.body.textContent.includes("disconnected mid-turn")`)) throw Error("the turn was given up");
+    });
+    await step("a queue in a chat out of sight goes out when its turn ends", async () => {
+      const n = (await turns()).at(-1);
+      await send("slow out of sight"); await sleep(800);
+      await queue("queued out of sight");
+      await leave();
+      gate.drop();
+      for (let i = 0; i < 80 && !written("queued out of sight"); i++) await sleep(200);
+      if (!written("queued out of sight")) throw Error("still waits");
+      await sleep(1000);
+      await openChat("words 1");
+      await once("queued out of sight");
+      await inOrder(n + 2);
+    });
+    await step("the same prompt twice is answered once", async () => {
+      const id = await evaluate(`window.__botNative.storage.local.rkChatV2.activeId`);
+      await evaluate(`for (let i = 0; i < 2; i++) window.__bridges.at(-1).send(JSON.stringify({ type: "prompt", id: ${JSON.stringify(id)}, text: "only once please", promptId: "same" }))`);
+      await waitFor(`${chat}.textContent.includes("You said: only once please")`, 10000);
+      await sleep(1500);
+      if (written("only once please") !== 1) throw Error(written("only once please") + " times");
+    });
+    await step("a chat that moved on while the host restarted is read again", async () => {
+      await send("before the restart"); await once("before the restart"); await idle(); await sleep(1500);
+      const { id, sessionId, cwd } = await evaluate(`(({ tabs, activeId }) => { const { id, sessionId, cwd } = tabs.find((t) => t.id === activeId); return { id, sessionId, cwd }; })(window.__botNative.storage.local.rkChatV2)`);
+      const n = await bridges();
+      gate.set("refuse"); gate.drop();
+      // Another device goes on with the chat; then the host restarts, and restores no chat.
+      const ws = new WebSocket(`ws://127.0.0.1:${HOST_PORT}/bot?k=${KEY}&client=other`), heard = [];
+      ws.onmessage = (e) => heard.push(e.data);
+      await new Promise((r) => (ws.onopen = r));
+      ws.send(JSON.stringify({ type: "start", id, agent: "claude", cwd, resume: sessionId, lazy: true }));
+      ws.send(JSON.stringify({ type: "prompt", id, agent: "claude", text: "said during the restart", promptId: "elsewhere" }));
+      for (let i = 0; i < 100 && !heard.some((m) => m.includes('"type":"result"') && m.includes("said during the restart")); i++) await sleep(100);
+      await sleep(500);
+      host.kill(); await sleep(500);
+      host = await startHost();
+      gate.set("open");
+      await waitFor(`window.__bridges.length > ${n} && window.__botConnected() && ${chat}.textContent.includes("You said: said during the restart")`, 15000);
+      if ((await said("said during the restart")).bubbles !== 1 || (await said("before the restart")).bubbles !== 1) throw Error("doubled");
+      await send("after the restart"); await once("after the restart"); await idle();
     });
     await step("a prompt sent before the page's first connection goes out once", async () => {
       gate.set("hold");

@@ -35,10 +35,41 @@
   // and tells every device. `elsewhere`: the host said so, nothing to send back.
   let hostPost = null;
   const resultTimes = new Map();
+  // Each chat's state as the host says it (host/src/daemon.rs tell_states): the whole of it in
+  // cloudHello, then what changes. The panel draws its dots from it (Web/pwa/dots.inc.js), and
+  // the unread results here follow it, so they are the same in every app and after a reload.
+  const states = new Map(), idsOf = new Map();
+  const readHere = new Map(); // id -> the result read here, which the host may not have heard yet
+  function takeStates(chats, whole) {
+    if (whole) { states.clear(); idsOf.clear(); }
+    let changed = false;
+    for (const [id, c] of Object.entries(chats || {})) {
+      if (typeof c?.unread !== "boolean") continue; // an older host
+      states.set(id, c);
+      if (c.sessionId) idsOf.set(c.sessionId, (idsOf.get(c.sessionId) || new Set()).add(id));
+      if (c.lastResultAt > (resultTimes.get(id) || 0)) resultTimes.set(id, c.lastResultAt);
+      const unread = c.unread && !(readHere.get(id) >= c.lastResultAt);
+      if (unread === unreadResults.has(id)) continue;
+      if (unread) unreadResults.set(id, prefix + "-" + ++serial); else unreadResults.delete(id);
+      changed = true;
+    }
+    if (changed) publishActivity();
+    globalThis.__botPaintDots?.();
+  }
+  globalThis.__botStates = {
+    of(id, sid) {
+      const ids = new Set(sid && idsOf.get(sid) || []).add(id);
+      const known = [...ids].filter((i) => states.has(i));
+      if (!known.length) return null;
+      const any = (k) => known.some((i) => states.get(i)[k]);
+      return { running: any("running"), waiting: any("waiting"), unread: known.some((i) => unreadResults.has(i)) };
+    },
+    read(sid) { for (const id of idsOf.get(sid) || []) resultStatus(id, false); },
+  };
   function resultStatus(id, unread, elsewhere) {
     if (typeof id !== "string" || !id) return;
     if (unread) { unreadResults.set(id, prefix + "-" + ++serial); notifyDone(id); }
-    else if (!unreadResults.delete(id)) return;
+    else if (readHere.set(id, resultTimes.get(id)), !unreadResults.delete(id)) return;
     else if (!elsewhere && hostPost) { try { hostPost({ type: "chatSeen", where: "cloud", id, resultAt: resultTimes.get(id) }); } catch (_) {} }
     publishActivity();
   }
@@ -50,7 +81,7 @@
     // Establish the baseline without notifying for the entire archive.
     const previousVisit = Number(this._test.state.lastSeenAt);
     const finished = finishedWhileAway.call(this, hello) || [];
-    return previousVisit > 0 ? finished.filter((id) => !readSince(hello?.chats?.[id])) : [];
+    return previousVisit > 0 ? finished.filter((id) => hello?.chats?.[id]?.unread ?? !readSince(hello?.chats?.[id])) : [];
   };
 
   // A Mac tool the user allowed in Claude's own permission card runs without a second ask from
@@ -69,7 +100,9 @@
       if (msg?.type === "promptElsewhere") quietly("a prompt from another app", () => globalThis.__botPromptElsewhere?.(msg));
       if (msg?.type === "event" && msg.resultAt > (resultTimes.get(msg.id) || 0)) resultTimes.set(msg.id, msg.resultAt);
       if (msg?.type === "chatSeen" && msg.at === resultTimes.get(msg.id)) resultStatus(msg.id, false, true);
+      if (msg?.type === "chatStates") quietly("chat dots", () => takeStates(msg.chats));
       if (msg?.type === "cloudHello") {
+        quietly("chat dots", () => takeStates(msg.chats, true));
         for (const [id, c] of Object.entries(msg.chats || {})) {
           resultTimes.set(id, c.lastResultAt);
           if (readSince(c)) resultStatus(id, false, true);
@@ -194,6 +227,11 @@
   // Web/pwa/chat-sync.inc.js): on every live entry, and on a later full list for what moved while
   // the connection was down. Not on this page's first list: its tabs have just read the host.
   let listsSeen = 0;
+  // A chat grew and no live entry said so: it moved on while the connection was down
+  // (Web/pwa/resend.inc.js). Not up to the page's first whole list. After a host restart a delta
+  // or the past chats can bring the news before the whole list does.
+  let listed = false;
+  const movedAway = (sid) => { if (listed) quietly("a chat that moved on", () => globalThis.__botMoved?.(sid)); };
   const reloads = new Map();
   function reloadSoon(sid, tab, delay = 0) {
     clearTimeout(reloads.get(sid));
@@ -218,12 +256,15 @@
       chatTimes.set(s.sessionId, t);
       changed = true;
       if (reload && (live || known)) reloadSoon(s.sessionId, live ? s.tab : null);
+      else if (known) movedAway(s.sessionId);
     }
     if (!changed) return;
     quietly("chat list", () => globalThis.__botRenderChats?.());
     saveTimes();
   }
+  // Called for every change of the times: a chat that moved has a newer page to keep, too.
   function saveTimes() {
+    globalThis.__botFillPages?.();
     clearTimeout(timesSave);
     timesSave = setTimeout(() => {
       const newest = [...chatTimes].sort((a, b) => b[1] - a[1]).slice(0, 1000);
@@ -275,7 +316,9 @@
     if (target?.sessionId && target.titleEdited && target.title) sendHost({ type: "chatRename", sessionId: target.sessionId, title: target.title });
   };
   globalThis.__botForget = (item) => {
-    if (item?.sessionId) sendHost({ type: "chatRemove", sessionId: item.sessionId });
+    if (!item?.sessionId) return;
+    globalThis.__botPages?.drop((page) => page.sessionId === item.sessionId);
+    sendHost({ type: "chatRemove", sessionId: item.sessionId });
   };
   function takeChatList(msg) {
     if (!msg.delta) for (const e of book.chats.values()) delete e.tab;
@@ -285,6 +328,7 @@
       book.chats.set(e.sessionId, e);
       book.removed.delete(e.sessionId);
       const t = Number(e.updatedAt);
+      if (t > chatTimes.get(e.sessionId)) movedAway(e.sessionId);
       // A whole list is the host's word, also when it is older than what this app kept: a host
       // restart used to stamp dozens of old chats "now" (the file's time), and each app kept it.
       if (t > 0 && (msg.delta ? !(chatTimes.get(e.sessionId) >= t) : chatTimes.get(e.sessionId) !== t)) { chatTimes.set(e.sessionId, t); moved = true; }
@@ -307,6 +351,7 @@
       else if (!msg.delta) { try { hostPost?.(m); } catch (_) {} }
     }
     if (moved) saveTimes();
+    if (!msg.delta) listed = true;
     applyBook();
   }
   let bookTimer = 0;
@@ -340,7 +385,8 @@
     setTimeout(apply, 10000);
   }
   const sessions = createStudioSessions({ chrome, prefsStore, createBrowser: createBotBrowser, resultStatus,
-    activity(count) { running = globalThis.__botRunning = count; publishActivity(); } });
+    // session-runtime.js says so after every frame; each telling draws the tab's icon again.
+    activity(count) { if (globalThis.__botRunning === count) return; running = globalThis.__botRunning = count; publishActivity(); } });
 
   chrome.runtime.onConnect.addListener((port) => {
     if (sessions.connect(port)) return;

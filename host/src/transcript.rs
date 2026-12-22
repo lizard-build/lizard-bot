@@ -5,13 +5,16 @@
 
 use crate::log;
 use crate::util::home;
+use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, Visitor};
+use serde_json::value::RawValue;
 use serde_json::{json, Map, Value};
 use std::borrow::Cow;
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
+use std::io::{self, BufRead, BufReader, Read};
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 /// Real user turns per page; a page also stops at the first turn past PAGE_BYTES.
 const PAGE_TURNS: u64 = 30;
@@ -21,8 +24,17 @@ const MIN_PAGE_BYTES: u64 = 4_000;
 /// An index is a few numbers per event, so many fit; the least recently read goes first.
 const INDEX_MAX: usize = 32;
 /// The bytes just before the indexed end, checked on every read to notice a file rewritten in
-/// place (rewind cuts it, then the session appends again).
-const SIG_BYTES: u64 = 64;
+/// place (rewind cuts it, then the session appends again). Enough to hold a line's own id and
+/// time: the last fields of every line are the same.
+const SIG_BYTES: u64 = 1024;
+/// A file is scanned in pieces of this size, a few at a time.
+const SCAN_BYTES: u64 = if cfg!(test) { 64 << 10 } else { 1 << 20 };
+const SCAN_THREADS: usize = 4;
+/// An index is kept on disk once this much of its file would have to be scanned again without
+/// it: a few ms of work. Most chats are smaller and have none.
+const KEEP_BYTES: u64 = if cfg!(test) { 128 << 10 } else { 2 << 20 };
+/// The most indexes kept on disk (the newest chats').
+const KEEP_MAX: usize = 500;
 /// A bigger page goes as `transcriptPart` pieces: the Node host's cap, under Chrome's 1 MB
 /// limit for one native message.
 const MAX_FRAME: usize = 900 * 1024;
@@ -83,6 +95,9 @@ pub struct HistoryRequest {
     pub bytes: Option<u64>,
     /// The last snapshot the reader displayed, only on a live refresh.
     pub after: Option<String>,
+    /// The `revision` of the newest page the app kept (`ifRevision`): when the file is still that
+    /// one, the answer is `unchanged` with no events, and the app shows its own copy.
+    pub kept: Option<String>,
 }
 
 impl HistoryRequest {
@@ -99,6 +114,7 @@ impl HistoryRequest {
             recent: msg.get("recent").and_then(Value::as_bool) == Some(true),
             bytes: msg.get("pageBytes").and_then(Value::as_u64).map(|b| b.clamp(MIN_PAGE_BYTES, PAGE_BYTES)),
             after: msg.get("afterRevision").and_then(Value::as_str).filter(|s| s.len() <= 100).map(str::to_owned),
+            kept: msg.get("ifRevision").and_then(Value::as_str).filter(|s| s.len() <= 100).map(str::to_owned),
         }
     }
 }
@@ -119,7 +135,7 @@ pub async fn wait_for_write(path: &Path, previous: &str) {
 
 /// The frames that answer a `loadTranscript`, in order. Paged: one `transcript` page (or its
 /// `transcriptPart` pieces), or one `missing`/`error` reply. It reads files and may wait for
-/// another read of the cache, so call it from `spawn_blocking`.
+/// another read of the same chat, so call it from `spawn_blocking`.
 pub fn history_page(req: &HistoryRequest) -> Vec<Value> {
     let file = find(&req.session_id, req.cwd.as_deref());
     if req.paged {
@@ -131,29 +147,31 @@ pub fn history_page(req: &HistoryRequest) -> Vec<Value> {
 
 /// Where each visible event sits in a session file, so a page parses only its own lines and a
 /// file that grew is indexed from where the last read stopped. A live session appends after
-/// every message, and parsing a 100 MB file for each page is slow.
+/// every message, and reading a 100 MB file for each page is slow.
 struct Index {
     ino: u64,
     /// Bytes indexed so far: just past the last complete line.
     offset: u64,
     /// The bytes before `offset`, to notice a rewrite.
     sig: Vec<u8>,
-    turn_count: u64,
+    turn_count: u32,
     /// The first event that is a turn.
     first_turn: Option<usize>,
     /// The last line indexed is Claude's (an assistant line).
     last_assistant: bool,
     lines: Vec<Line>,
+    /// `offset` of the copy on disk; 0 without one.
+    kept: u64,
 }
 
 struct Line {
     start: u64,
-    /// Where the line ends, before its newline.
-    end: u64,
+    /// Its length, without the newline.
+    len: u32,
     /// Its bytes less the screenshots it won't send: the page budget's measure.
-    size: u64,
+    size: u32,
     /// Its turn number, or 0 for an event that is not a turn.
-    turn: u64,
+    turn: u32,
     /// A page may open here: a turn, or the first of Claude's lines after anything else (a tool
     /// result, say). Never between a tool call and its result, or between the blocks of one
     /// message, so every result on a page has its call on the page.
@@ -162,38 +180,208 @@ struct Line {
 
 impl Index {
     fn empty(ino: u64) -> Self {
-        Index { ino, offset: 0, sig: Vec::new(), turn_count: 0, first_turn: None, last_assistant: false, lines: Vec::new() }
+        Index { ino, offset: 0, sig: Vec::new(), turn_count: 0, first_turn: None, last_assistant: false, lines: Vec::new(), kept: 0 }
+    }
+
+    fn push(&mut self, start: u64, len: u32, seen: Seen) {
+        let turn = if seen.turn { self.turn_count += 1; self.turn_count } else { 0 };
+        if seen.turn && self.first_turn.is_none() {
+            self.first_turn = Some(self.lines.len());
+        }
+        let cut = seen.turn || (seen.assistant && !self.last_assistant);
+        self.last_assistant = seen.assistant;
+        self.lines.push(Line { start, len, size: u64::from(len).saturating_sub(seen.unsent) as u32, turn, cut });
+    }
+
+    // The copy on disk: KEPT_MARK, inode, offset, last_assistant, the signature's length and
+    // bytes, then 17 bytes a line, then a checksum. Numbers and bytes of the file's last line,
+    // no more of its words. Anything odd about it, and the file is scanned as if it were not there.
+    fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(48 + self.sig.len() + self.lines.len() * 17);
+        out.extend(KEPT_MARK);
+        out.extend(self.ino.to_le_bytes());
+        out.extend(self.offset.to_le_bytes());
+        out.push(self.last_assistant as u8);
+        out.extend((self.sig.len() as u32).to_le_bytes());
+        out.extend(&self.sig);
+        for l in &self.lines {
+            out.extend(l.start.to_le_bytes());
+            out.extend(l.len.to_le_bytes());
+            out.extend(l.size.to_le_bytes());
+            out.push((l.turn > 0) as u8 | (l.cut as u8) << 1);
+        }
+        out.extend(checksum(&out).to_le_bytes());
+        out
+    }
+
+    fn decode(data: &[u8]) -> Option<Index> {
+        let (body, sum) = data.split_at_checked(data.len().checked_sub(8)?)?;
+        if checksum(body).to_le_bytes() != sum { return None; }
+        let (ino, offset) = kept_head(body)?;
+        let rest = &body[KEPT_HEAD..];
+        let (last, rest) = rest.split_first()?;
+        let (n, rest) = rest.split_first_chunk::<4>()?;
+        let (sig, rest) = rest.split_at_checked(u32::from_le_bytes(*n) as usize)?;
+        let mut ix = Index { offset, sig: sig.to_vec(), last_assistant: *last != 0, kept: offset, ..Index::empty(ino) };
+        ix.lines.reserve_exact(rest.len() / 17);
+        for r in rest.chunks_exact(17) {
+            let four = |at: usize| u32::from_le_bytes([r[at], r[at + 1], r[at + 2], r[at + 3]]);
+            let turn = if r[16] & 1 != 0 { ix.turn_count += 1; ix.turn_count } else { 0 };
+            if turn == 1 { ix.first_turn = Some(ix.lines.len()); }
+            ix.lines.push(Line { start: four(0) as u64 | (four(4) as u64) << 32, len: four(8), size: four(12), turn, cut: r[16] & 2 != 0 });
+        }
+        Some(ix)
     }
 }
 
-/// Indexes of recently read files, least recently read first.
-struct Indexes(Vec<(PathBuf, Index)>);
+/// Changes whenever the format does, or what counts as a turn or an event.
+const KEPT_MARK: &[u8; 8] = b"LBINDEX1";
+const KEPT_HEAD: usize = 24;
+
+/// The inode and the offset a kept index is for.
+fn kept_head(data: &[u8]) -> Option<(u64, u64)> {
+    let rest = data.strip_prefix(KEPT_MARK)?;
+    let (ino, rest) = rest.split_first_chunk::<8>()?;
+    Some((u64::from_le_bytes(*ino), u64::from_le_bytes(*rest.first_chunk::<8>()?)))
+}
+
+fn checksum(data: &[u8]) -> u64 {
+    data.chunks(8).fold(0xcbf2_9ce4_8422_2325 ^ data.len() as u64, |h, c| {
+        let mut word = [0; 8];
+        word[..c.len()].copy_from_slice(c);
+        (h ^ u64::from_le_bytes(word)).wrapping_mul(0x0100_0000_01b3).rotate_left(29)
+    })
+}
+
+/// A chat's index, behind its own lock: it is held for a whole read, so rewind never cuts the
+/// file in the middle of one, and no chat waits for another.
+type Slot = Arc<Mutex<Option<Index>>>;
+
+/// Indexes of recently read files, least recently read first, and the folder that keeps the big
+/// ones across restarts (a release restarts the host, many times a day).
+struct Indexes {
+    slots: Mutex<Vec<(PathBuf, Slot)>>,
+    dir: OnceLock<PathBuf>,
+    /// Files whose copy on disk is missing or old (keep_indexes).
+    grown: Mutex<Vec<PathBuf>>,
+}
 
 impl Indexes {
     const fn new() -> Self {
-        Indexes(Vec::new())
+        Indexes { slots: Mutex::new(Vec::new()), dir: OnceLock::new(), grown: Mutex::new(Vec::new()) }
     }
 
-    fn take(&mut self, file: &Path) -> Option<Index> {
-        let i = self.0.iter().position(|(p, _)| p == file)?;
-        Some(self.0.remove(i).1)
+    fn slot(&self, file: &Path) -> Slot {
+        let mut slots = lock(&self.slots);
+        let entry = match slots.iter().position(|(p, _)| p == file) {
+            Some(i) => slots.remove(i),
+            None => (file.to_owned(), Slot::default()),
+        };
+        let slot = entry.1.clone();
+        slots.push(entry);
+        // One in use stays: a second lock for the same file would let rewind cut it mid-read.
+        while slots.len() > INDEX_MAX {
+            let Some(i) = slots.iter().position(|(_, s)| Arc::strong_count(s) == 1) else { break };
+            slots.remove(i);
+        }
+        slot
     }
 
-    fn put(&mut self, file: &Path, index: Index) {
-        self.0.push((file.to_owned(), index));
-        while self.0.len() > INDEX_MAX {
-            self.0.remove(0);
+    fn kept_path(&self, file: &Path) -> Option<PathBuf> {
+        use sha2::Digest;
+        use std::os::unix::ffi::OsStrExt;
+        let name = sha2::Sha256::digest(file.as_os_str().as_bytes());
+        Some(self.dir.get()?.join(name[..16].iter().map(|b| format!("{b:02x}")).collect::<String>()))
+    }
+
+    fn load(&self, file: &Path) -> Option<Index> {
+        Index::decode(&std::fs::read(self.kept_path(file)?).ok()?)
+    }
+
+    fn store(&self, file: &Path, index: &mut Index) {
+        static WRITING: Mutex<()> = Mutex::new(());
+        let Some(path) = self.kept_path(file) else { return };
+        let _one = lock(&WRITING);
+        if crate::util::write_private(&path, &index.encode()).is_ok() {
+            index.kept = index.offset;
+        }
+    }
+
+    /// Keeps the file's index on disk when it covers much more than the copy there.
+    fn keep(&self, file: &Path) {
+        let Some(slot) = lock(&self.slots).iter().find(|(p, _)| p == file).map(|(_, s)| s.clone()) else { return };
+        let mut index = lock(&slot);
+        if let Some(ix) = index.as_mut().filter(|ix| ix.offset >= ix.kept + KEEP_BYTES) {
+            self.store(file, ix);
+        }
+    }
+
+    fn forget(&self, file: &Path) {
+        if let Some(path) = self.kept_path(file) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    /// Indexes the big files that have none on disk, or an old one, newest first, so the first
+    /// look at any chat is quick. Works on its own copies: a chat being read waits for nothing.
+    fn warm(&self, mut files: Vec<PathBuf>) {
+        let Some(dir) = self.dir.get() else { return };
+        files.retain(|f| f.metadata().is_ok_and(|m| m.len() >= KEEP_BYTES));
+        files.sort_by_cached_key(|f| std::cmp::Reverse(f.metadata().and_then(|m| m.modified()).ok()));
+        files.truncate(KEEP_MAX);
+        let wanted: std::collections::HashSet<PathBuf> = files.iter().filter_map(|f| self.kept_path(f)).collect();
+        for old in std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()) {
+            if !wanted.contains(&old) {
+                let _ = std::fs::remove_file(old);
+            }
+        }
+        for file in files {
+            let began = std::time::Instant::now();
+            let Ok(meta) = file.metadata() else { continue };
+            let mut head = [0; KEPT_HEAD];
+            let kept = self.kept_path(&file).and_then(|p| File::open(p).ok()?.read_exact(&mut head).ok()).and_then(|()| kept_head(&head));
+            if kept.is_some_and(|(ino, offset)| ino == meta.ino() && meta.len() >= offset && meta.len() - offset < KEEP_BYTES) { continue; }
+            let index = File::open(&file).and_then(|f| refresh(&f, self.load(&file), 1));
+            if let Ok(mut ix) = index {
+                if ix.offset > ix.kept { self.store(&file, &mut ix); }
+            }
+            // Half the time at most, so the disk and a core stay free for the chats.
+            std::thread::sleep(began.elapsed());
         }
     }
 }
 
-/// One cache for the process. Its lock is held for a whole read, so reads run one at a time
-/// (Node queues them per file) and rewind never cuts a file in the middle of one. A page is at
-/// most about 1.5 MB, so the wait is short.
-static INDEXES: Mutex<Indexes> = Mutex::new(Indexes::new());
+static INDEXES: Indexes = Indexes::new();
 
-fn lock(indexes: &Mutex<Indexes>) -> MutexGuard<'_, Indexes> {
-    indexes.lock().unwrap_or_else(|e| e.into_inner())
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Where the host keeps what it learned about the session files. Call it before anything reads
+/// one; without it nothing is kept.
+pub fn keep_in(state: &Path) {
+    let dir = state.join("chat-index");
+    if std::fs::create_dir_all(&dir).is_ok() {
+        let _ = INDEXES.dir.set(dir);
+    }
+    let _ = PAST_FILE.set(state.join("past-chats.json"));
+}
+
+/// Writes down what the pages read so far learned, after they went out.
+pub fn keep_indexes() {
+    let grown = std::mem::take(&mut *lock(&INDEXES.grown));
+    for file in grown { INDEXES.keep(&file); }
+}
+
+/// See Indexes::warm. For a thread of its own: it lowers the thread's priority.
+pub fn warm_indexes() {
+    // On Linux this is the calling thread's, not the process's.
+    unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 19) };
+    let mut files = message_files(&home().join(".claude").join("projects"));
+    for agent in crate::acp::AGENTS {
+        files.extend(message_files(&crate::acp::root(agent)));
+    }
+    INDEXES.warm(files);
 }
 
 /// One page: its events, where the page before it ends, and (newest page only) the turn count
@@ -206,7 +394,7 @@ struct Page {
     continues: bool,
 }
 
-fn page(indexes: &Mutex<Indexes>, req: &HistoryRequest, file: Option<PathBuf>) -> Vec<Value> {
+fn page(indexes: &Indexes, req: &HistoryRequest, file: Option<PathBuf>) -> Vec<Value> {
     let mut reply = json!({ "type": "transcript", "id": req.id, "sessionId": req.session_id,
         "requestId": req.request_id, "paged": true, "done": true });
     let Some(file) = file else {
@@ -219,7 +407,14 @@ fn page(indexes: &Mutex<Indexes>, req: &HistoryRequest, file: Option<PathBuf>) -
     // extra read at worst, never suppress a newer version.
     if req.cursor.is_null() {
         if let Ok(meta) = file.metadata() {
-            reply["revision"] = json!(revision(&meta));
+            let now = revision(&meta);
+            let same = req.kept.as_deref() == Some(now.as_str());
+            reply["revision"] = json!(now);
+            if same {
+                reply["events"] = json!([]);
+                reply["unchanged"] = json!(true);
+                return vec![reply];
+            }
         }
     }
     match read_page_with_limit(indexes, &file, &req.cursor, turns, req.bytes) {
@@ -246,12 +441,32 @@ fn page(indexes: &Mutex<Indexes>, req: &HistoryRequest, file: Option<PathBuf>) -
 /// Pages go newest first: the last turns now, earlier ones when the panel scrolls up. Each
 /// real user turn carries `historyTurnIndex`, counted as rewind counts, so editing an old
 /// message cuts the right line.
-fn read_page_with_limit(indexes: &Mutex<Indexes>, file: &Path, cursor: &Value, limit: u64, budget: Option<u64>) -> io::Result<Page> {
-    let mut indexes = lock(indexes);
-    // Put back only after a good read, so a failed one starts from scratch next time.
-    let old = indexes.take(file);
+fn read_page_with_limit(indexes: &Indexes, file: &Path, cursor: &Value, limit: u64, budget: Option<u64>) -> io::Result<Page> {
+    let slot = indexes.slot(file);
+    let mut slot = lock(&slot);
     let f = File::open(file)?;
-    let index = refresh(&f, old)?;
+    // Put back only after a good read, so a failed one starts from scratch next time.
+    let old = slot.take().or_else(|| (f.metadata().ok()?.len() >= KEEP_BYTES).then(|| indexes.load(file)).flatten());
+    let mut index = refresh(&f, old, SCAN_THREADS)?;
+    let page = match cut_page(&f, &index, cursor, limit, budget) {
+        // The index does not fit the file: rewritten under it, or a line glance() took wrong.
+        Err(e) if e.kind() != io::ErrorKind::NotFound => {
+            log!("transcript index rebuilt {}: {e}", file.display());
+            index = Index::empty(f.metadata()?.ino());
+            index_lines(&f, &mut index, f.metadata()?.len(), SCAN_THREADS, look)?;
+            cut_page(&f, &index, cursor, limit, budget)?
+        }
+        page => page?,
+    };
+    if index.offset >= index.kept + KEEP_BYTES {
+        let mut grown = lock(&indexes.grown);
+        if !grown.iter().any(|f| f == file) { grown.push(file.to_owned()); }
+    }
+    *slot = Some(index);
+    Ok(page)
+}
+
+fn cut_page(f: &File, index: &Index, cursor: &Value, limit: u64, budget: Option<u64>) -> io::Result<Page> {
     let asked = cursor_end(cursor);
     let total = index.lines.len();
     let end = asked.map_or(total, |e| e.min(total));
@@ -260,7 +475,7 @@ fn read_page_with_limit(indexes: &Mutex<Indexes>, file: &Path, cursor: &Value, l
         start -= 1;
         // The line's size on disk less its screenshots stands in for its event's: close
         // enough for a soft budget, and no parse.
-        bytes += index.lines[start].size;
+        bytes += u64::from(index.lines[start].size);
         if index.lines[start].turn > 0 {
             turns += 1;
             if turns >= limit || bytes > PAGE_BYTES {
@@ -275,11 +490,9 @@ fn read_page_with_limit(indexes: &Mutex<Indexes>, file: &Path, cursor: &Value, l
     if start > 0 && index.first_turn.map_or(true, |t| t >= start) {
         start = 0;
     }
-    let events = read_events(&f, &index, start, end)?;
+    let events = read_events(f, &index.lines[start..end])?;
     let continues = start > 0 && start < end && index.lines[start].turn == 0;
-    let page = Page { events, next: (start > 0).then_some(start), total_turns: asked.is_none().then_some(index.turn_count), continues };
-    indexes.put(file, index);
-    Ok(page)
+    Ok(Page { events, next: (start > 0).then_some(start), total_turns: asked.is_none().then_some(index.turn_count.into()), continues })
 }
 
 /// `cursor.end` as the Node host reads it: no cursor means the newest page; a cursor without a
@@ -299,7 +512,7 @@ fn cursor_end(cursor: &Value) -> Option<usize> {
 
 /// The file's index brought up to date: built again if the file was replaced or rewritten under
 /// the indexed part, extended if it only grew.
-fn refresh(f: &File, old: Option<Index>) -> io::Result<Index> {
+fn refresh(f: &File, old: Option<Index>, threads: usize) -> io::Result<Index> {
     let meta = f.metadata()?;
     let (ino, size) = (meta.ino(), meta.len());
     let fresh = |ix: &Index| {
@@ -310,67 +523,95 @@ fn refresh(f: &File, old: Option<Index>) -> io::Result<Index> {
     };
     let mut index = old.filter(fresh).unwrap_or_else(|| Index::empty(ino));
     if size > index.offset {
-        index_lines(f, &mut index, size)?;
+        index_lines(f, &mut index, size, threads, seen)?;
     }
     Ok(index)
 }
 
 /// Indexes the complete lines from `index.offset` to `to`. A line still being written (no
-/// newline yet) waits for the next read.
-fn index_lines(f: &File, index: &mut Index, to: u64) -> io::Result<()> {
-    let mut file = f;
-    file.seek(SeekFrom::Start(index.offset))?;
-    let mut reader = BufReader::with_capacity(1 << 20, file.take(to - index.offset));
-    let mut pos = index.offset;
-    let mut buf = Vec::new();
-    loop {
-        buf.clear();
-        let n = reader.read_until(b'\n', &mut buf)?;
-        if n == 0 || buf[n - 1] != b'\n' {
-            break;
+/// newline yet) waits for the next read. `look_at` says what a line is (seen, or look).
+fn index_lines(f: &File, index: &mut Index, to: u64, threads: usize, look_at: fn(&[u8]) -> Option<Seen>) -> io::Result<()> {
+    let from = index.offset;
+    let pieces = (to - from).div_ceil(SCAN_BYTES);
+    let threads = threads.min(pieces as usize).min(std::thread::available_parallelism().map_or(1, usize::from)).max(1);
+    let next = AtomicU64::new(0);
+    let work = || {
+        let (mut done, mut buf) = (Vec::new(), Vec::new());
+        loop {
+            let k = next.fetch_add(1, Ordering::Relaxed);
+            if k >= pieces { return done; }
+            done.push((k, scan_piece(f, from, k, to, look_at, &mut buf)));
         }
-        let (start, end) = (pos, pos + n as u64 - 1);
-        pos += n as u64;
-        let Some(o) = parse(&buf[..n - 1]).filter(visible) else { continue };
-        let turn = if is_turn(&o) {
-            index.turn_count += 1;
-            index.turn_count
-        } else {
-            0
-        };
-        if turn > 0 && index.first_turn.is_none() {
-            index.first_turn = Some(index.lines.len());
-        }
-        // What the page sends of it: its message without screenshots or thinking (event()). The
-        // line's other fields (toolUseResult, a second copy of a tool's output, above all) stay.
-        let unsent = image_bytes(o.get("message")) + thinking_bytes(o.get("message"))
-            + o.get("toolUseResult").map_or(0, |v| v.to_string().len() as u64);
-        let size = (end - start).saturating_sub(unsent);
-        let assistant = o.get("type").and_then(Value::as_str) == Some("assistant");
-        let cut = turn > 0 || (assistant && !index.last_assistant);
-        index.last_assistant = assistant;
-        index.lines.push(Line { start, end, size, turn, cut });
+    };
+    let mut done = if threads == 1 { work() } else {
+        std::thread::scope(|s| {
+            let others: Vec<_> = (1..threads).map(|_| s.spawn(work)).collect();
+            let mut done = work();
+            for t in others { done.extend(t.join().unwrap_or_else(|e| std::panic::resume_unwind(e))); }
+            done
+        })
+    };
+    done.sort_unstable_by_key(|(k, _)| *k);
+    let mut pos = from;
+    for (_, piece) in done {
+        let (lines, end) = piece?;
+        index.lines.reserve(lines.len());
+        for (start, len, seen) in lines { index.push(start, len, seen); }
+        pos = pos.max(end);
     }
-    if pos > index.offset {
+    if pos > from {
         index.sig = read_span(f, pos.saturating_sub(SIG_BYTES), pos)?;
         index.offset = pos;
     }
     Ok(())
 }
 
-/// Events `start..end` of an indexed file, parsed from one read of their span.
-fn read_events(f: &File, index: &Index, start: usize, end: usize) -> io::Result<Vec<Value>> {
-    if start >= end {
-        return Ok(Vec::new());
+/// The visible lines that start in piece `k` of the file from `base` (a line's start) on, and
+/// where the last complete line that starts there ends (0: none does). The piece that holds a
+/// line's start reads on to its end, however far. `buf` is only room to work in.
+fn scan_piece(f: &File, base: u64, k: u64, to: u64, look_at: fn(&[u8]) -> Option<Seen>, buf: &mut Vec<u8>) -> io::Result<(Vec<(u64, u32, Seen)>, u64)> {
+    let from = base + k * SCAN_BYTES;
+    let until = (from + SCAN_BYTES).min(to);
+    // From one byte before: when that is a newline, a line starts right at `from`.
+    let first = from - u64::from(k > 0);
+    buf.resize((until - first) as usize, 0);
+    f.read_exact_at(buf, first)?;
+    let mut at = if k == 0 { 0 } else {
+        match memchr::memchr(b'\n', buf) { Some(i) => i + 1, None => return Ok((Vec::new(), 0)) }
+    };
+    let (mut lines, mut end, mut searched) = (Vec::new(), 0, at);
+    while first + (at as u64) < until {
+        let Some(i) = memchr::memchr(b'\n', &buf[searched..]) else {
+            let have = first + buf.len() as u64;
+            if have >= to { break; }
+            // Twice as much each time: a line of many megabytes is still read once or so.
+            searched = buf.len();
+            buf.resize((have + buf.len() as u64).min(to).saturating_sub(first) as usize, 0);
+            f.read_exact_at(&mut buf[searched..], have)?;
+            continue;
+        };
+        let line = &buf[at..searched + i];
+        let start = first + at as u64;
+        if let Some(seen) = look_at(line) {
+            lines.push((start, u32::try_from(line.len()).map_err(io::Error::other)?, seen));
+        }
+        at = searched + i + 1;
+        searched = at;
+        end = first + at as u64;
     }
-    let lines = &index.lines[start..end];
-    let from = lines[0].start;
-    let buf = read_span(f, from, lines[lines.len() - 1].end)
-        .map_err(|e| if e.kind() == io::ErrorKind::UnexpectedEof { changed() } else { e })?;
+    Ok((lines, end))
+}
+
+/// These lines' events.
+fn read_events(f: &File, lines: &[Line]) -> io::Result<Vec<Value>> {
     let mut events = Vec::with_capacity(lines.len());
     for line in lines {
-        let text = String::from_utf8_lossy(&buf[(line.start - from) as usize..(line.end - from) as usize]);
-        let mut ev = event(serde_json::from_str(&text)?).ok_or_else(changed)?;
+        let text = read_span(f, line.start, line.start + u64::from(line.len))?;
+        let o = parse_shown(&text).ok_or_else(changed)?;
+        if is_turn(&o) != (line.turn > 0) {
+            return Err(changed());
+        }
+        let mut ev = event(o).ok_or_else(changed)?;
         if line.turn > 0 {
             ev["historyTurnIndex"] = json!(line.turn);
         }
@@ -470,6 +711,136 @@ fn parse(line: &[u8]) -> Option<Value> {
     serde_json::from_str(&String::from_utf8_lossy(line)).ok()
 }
 
+/// The fields of a line that say what it is and that a page sends.
+const FIELDS: [&str; 10] = ["type", "subtype", "content", "message", "timestamp", "isSidechain", "isMeta", "isCompactSummary",
+    "isVisibleInTranscriptOnly", "toolUseResult"];
+
+/// A line for a page: as parse(), without the fields no page sends (a second copy of every
+/// tool's output, above all).
+fn parse_shown(line: &[u8]) -> Option<Value> {
+    let quick = || {
+        let raw = fields(std::str::from_utf8(line).ok()?, &FIELDS)?;
+        let mut o = Map::new();
+        for (name, v) in FIELDS.iter().zip(raw).take(FIELDS.len() - 1) {
+            if let Some(v) = v { o.insert((*name).into(), serde_json::from_str(v.get()).ok()?); }
+        }
+        Some(Value::Object(o))
+    };
+    quick().or_else(|| parse(line))
+}
+
+/// What the index needs to know of a visible line.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Seen {
+    turn: bool,
+    assistant: bool,
+    /// Bytes no page sends of it: its screenshots, thinking and toolUseResult (event()).
+    unsent: u64,
+}
+
+/// What a line is; None when it does not show. Tool results are most of a file and nothing in
+/// them matters here, so they are skipped over, not parsed: glance() says so when it can't tell.
+fn seen(line: &[u8]) -> Option<Seen> {
+    match std::str::from_utf8(line).ok().and_then(glance) {
+        Some(answer) => answer,
+        None => look(line),
+    }
+}
+
+/// seen(), from the parsed line.
+fn look(line: &[u8]) -> Option<Seen> {
+    let o = parse(line).filter(visible)?;
+    let unsent = image_bytes(o.get("message")) + thinking_bytes(o.get("message"))
+        + o.get("toolUseResult").map_or(0, |v| v.to_string().len() as u64);
+    Some(Seen { turn: is_turn(&o), assistant: o.get("type").and_then(Value::as_str) == Some("assistant"), unsent })
+}
+
+/// seen() without building the line's values. The outer None: anything unusual, look() decides.
+fn glance(text: &str) -> Option<Option<Seen>> {
+    // Half of an escaped surrogate pair makes a line unreadable to parse(), but not to a skip.
+    if memchr::memmem::find_iter(text.as_bytes(), b"\\u").any(|i| matches!(text.as_bytes().get(i + 2), Some(b'd' | b'D'))) {
+        return None;
+    }
+    let [kind, subtype, content, message, _, flags @ .., result] = fields(text, &FIELDS)?;
+    for flag in flags.into_iter().flatten() {
+        if truthy(Some(&serde_json::from_str(flag.get()).ok()?)) { return Some(None); }
+    }
+    let unsent = result.map_or(0, |r| r.get().len() as u64);
+    let assistant = match kind.map(RawValue::get) {
+        Some("\"user\"") => false,
+        Some("\"assistant\"") => true,
+        Some("\"system\"") => {
+            let shows = subtype.map(RawValue::get) == Some("\"local_command\"") && content.is_some_and(|c| c.get().starts_with('"'));
+            return Some(shows.then_some(Seen { turn: false, assistant: false, unsent }));
+        }
+        Some(k) if k.contains('\\') => return None,
+        _ => return Some(None),
+    };
+    let message = message.map(RawValue::get).filter(|m| m.starts_with('{'))?;
+    let mut s = Seen { turn: false, assistant, unsent };
+    let [Some(content)] = fields(message, &["content"])? else { return Some(Some(s)) };
+    let has = |word: &str| memchr::memmem::find(content.get().as_bytes(), word.as_bytes()).is_some();
+    let words = content.get().starts_with('"') || has("\"text\"");
+    if content.get().starts_with('[') && (has("thinking\"") || has("\"image\"") || (words && !assistant)) {
+        let mut said = false;
+        for block in serde_json::from_str::<Vec<&RawValue>>(content.get()).ok()? {
+            if !block.get().starts_with('{') { continue; }
+            let [kind, parts] = fields(block.get(), &["type", "content"])?;
+            match kind.map(RawValue::get) {
+                Some("\"text\"") => said = true,
+                Some("\"thinking\"" | "\"redacted_thinking\"") => s.unsent += block.get().len() as u64,
+                Some("\"tool_result\"") if parts.is_some_and(|p| p.get().starts_with('[') && p.get().contains("\"image\"")) => {
+                    s.unsent += image_bytes(Some(&json!({ "content": [serde_json::from_str::<Value>(block.get()).ok()?] })));
+                }
+                _ => {}
+            }
+        }
+        if !said { return Some(Some(s)); }
+    }
+    if words && !assistant {
+        // Maybe is_note.
+        if has("[Request interrupted by user") || has("<local-command-stdout>Set model to ") { return None; }
+        s.turn = is_turn_content(Some(&serde_json::from_str(content.get()).ok()?));
+    }
+    Some(Some(s))
+}
+
+/// The named fields of a JSON object, each as its own text; the rest is skipped. None when the
+/// text is not one whole object.
+fn fields<'a, const N: usize>(text: &'a str, names: &[&str; N]) -> Option<[Option<&'a RawValue>; N]> {
+    struct Name<'n>(&'n [&'n str]);
+    impl<'de> DeserializeSeed<'de> for Name<'_> {
+        type Value = Option<usize>;
+        fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
+            d.deserialize_str(self)
+        }
+    }
+    impl Visitor<'_> for Name<'_> {
+        type Value = Option<usize>;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("a name") }
+        fn visit_str<E>(self, s: &str) -> Result<Self::Value, E> { Ok(self.0.iter().position(|n| *n == s)) }
+    }
+    struct Pick<'n, const N: usize>(&'n [&'n str; N]);
+    impl<'de, const N: usize> Visitor<'de> for Pick<'_, N> {
+        type Value = [Option<&'de RawValue>; N];
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("an object") }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut out = [None; N];
+            while let Some(name) = map.next_key_seed(Name(self.0))? {
+                match name {
+                    Some(i) => out[i] = Some(map.next_value()?),
+                    None => { map.next_value::<IgnoredAny>()?; }
+                }
+            }
+            Ok(out)
+        }
+    }
+    let mut d = serde_json::Deserializer::from_str(text);
+    let out = serde::Deserializer::deserialize_map(&mut d, Pick(names)).ok()?;
+    d.end().ok()?;
+    Some(out)
+}
+
 /// JavaScript's truthiness, which the Node host's tests rely on.
 fn truthy(v: Option<&Value>) -> bool {
     match v {
@@ -491,9 +862,20 @@ fn visible(o: &Value) -> bool {
         Some("system") => {
             o.get("subtype").and_then(Value::as_str) == Some("local_command") && o.get("content").is_some_and(Value::is_string)
         }
-        Some("user" | "assistant") => truthy(o.get("message")),
+        Some("user") => truthy(o.get("message")) && !is_note(o),
+        Some("assistant") => truthy(o.get("message")),
         _ => false,
     }
+}
+
+/// A line claude writes for what the host asked of it, a Stop or another model: no one's words.
+pub fn is_note(o: &Value) -> bool {
+    let text = match o.pointer("/message/content") {
+        Some(Value::Array(blocks)) if blocks.len() == 1 => blocks[0].get("text").and_then(Value::as_str),
+        other => other.and_then(Value::as_str),
+    };
+    matches!(text, Some("[Request interrupted by user]" | "[Request interrupted by user for tool use]"))
+        || text.is_some_and(|t| t.starts_with("<local-command-stdout>Set model to "))
 }
 
 /// The panel's copy of a visible line; tool screenshots are dropped (the model saw them).
@@ -519,10 +901,13 @@ fn event(mut o: Value) -> Option<Value> {
 /// is not a bare /usage command. The panel shows one bubble for each, and pages number them as
 /// rewind counts them.
 fn is_turn(o: &Value) -> bool {
-    if o.get("type").and_then(Value::as_str) != Some("user") {
+    if o.get("type").and_then(Value::as_str) != Some("user") || is_note(o) {
         return false;
     }
-    let content = o.get("message").and_then(|m| m.get("content"));
+    is_turn_content(o.get("message").and_then(|m| m.get("content")))
+}
+
+fn is_turn_content(content: Option<&Value>) -> bool {
     let has_text = match content {
         Some(Value::String(s)) => !strip_synthetic(s).trim().is_empty(),
         Some(Value::Array(blocks)) => {
@@ -674,15 +1059,16 @@ pub fn rewind(session_id: &str, cwd: Option<&str>, turn: u64) -> bool {
 
 /// Cuts `file` just before its `turn`-th turn. None when there is no such turn (the file is
 /// left alone); otherwise whether any message remains.
-fn cut(indexes: &Mutex<Indexes>, file: &Path, turn: u64) -> io::Result<Option<bool>> {
+fn cut(indexes: &Indexes, file: &Path, turn: u64) -> io::Result<Option<bool>> {
     // Held throughout, so no page indexes the file halfway through the cut.
-    let mut indexes = lock(indexes);
+    let slot = indexes.slot(file);
+    let mut index = lock(&slot);
     let data = std::fs::read(file)?;
     let (mut count, mut pos, mut at) = (0, 0, None);
     for line in data.split(|b| *b == b'\n') {
         let start = pos;
         pos += line.len() + 1;
-        if parse(line).is_some_and(|o| visible(&o) && is_turn(&o)) {
+        if seen(line).is_some_and(|s| s.turn) {
             count += 1;
             if count == turn {
                 at = Some(start);
@@ -691,8 +1077,9 @@ fn cut(indexes: &Mutex<Indexes>, file: &Path, turn: u64) -> io::Result<Option<bo
         }
     }
     let Some(at) = at else { return Ok(None) };
+    *index = None;
+    indexes.forget(file);
     std::fs::OpenOptions::new().write(true).open(file)?.set_len(at as u64)?;
-    indexes.take(file);
     Ok(Some(has_messages(&data[..at])))
 }
 
@@ -714,17 +1101,17 @@ fn has_messages(data: &[u8]) -> bool {
 const PAST_MAX: usize = 300;
 const HEAD_BYTES: usize = 64 * 1024;
 
-fn head_lines(path: &Path) -> Vec<String> {
-    let Ok(mut f) = File::open(path) else { return Vec::new() };
-    let mut buf = vec![0u8; HEAD_BYTES];
-    let mut n = 0;
-    while n < HEAD_BYTES {
-        match f.read(&mut buf[n..]) { Ok(0) | Err(_) => break, Ok(k) => n += k }
-    }
-    let text = String::from_utf8_lossy(&buf[..n]).into_owned();
-    // A line cut at the buffer's end is not JSON: drop it.
-    let text = if n == HEAD_BYTES { text[..text.rfind('\n').unwrap_or(0)].to_owned() } else { text };
-    text.lines().map(str::to_owned).collect()
+/// The lines in the file's head, read as they are asked for: most say it all in the first few.
+fn head_lines(file: File) -> impl Iterator<Item = Vec<u8>> {
+    let mut reader = BufReader::new(file.take(HEAD_BYTES as u64));
+    let mut left = HEAD_BYTES;
+    std::iter::from_fn(move || {
+        let mut line = Vec::new();
+        left -= reader.read_until(b'\n', &mut line).ok().filter(|n| *n > 0)?;
+        // A line cut at the head's end is not JSON: drop it.
+        if line.last() == Some(&b'\n') { line.pop(); } else if left == 0 { return None; }
+        Some(line)
+    })
 }
 
 /// A prompt as a chat's title: not the panel's context marks, tags, or housekeeping commands.
@@ -771,44 +1158,101 @@ fn text_of(content: Option<&Value>, kind: &str) -> String {
     }
 }
 
-/// The host and each reconnecting client ask for the same history. Reuse only
-/// successful reads of unchanged files. Never hold the lock during disk I/O.
-type FileStamp = (u64, u64, u64, i64, i64, i64, i64);
-type ChatCache = std::collections::HashMap<PathBuf, (FileStamp, Value)>;
-static PAST: std::sync::LazyLock<Mutex<ChatCache>> = std::sync::LazyLock::new(|| Mutex::new(ChatCache::new()));
-
-fn past_entry(path: &Path, out: &mut Vec<Value>, scan: impl FnOnce(u64) -> Option<Value>) {
-    let Ok(m) = std::fs::metadata(path) else { return };
-    if !m.is_file() || m.len() == 0 { return; }
-    let stamp = (m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec());
-    {
-        let cache = PAST.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((saved, entry)) = cache.get(path) {
-            if *saved == stamp {
-                out.push(entry.clone());
-                return;
-            }
-        }
-    }
-    let updated = (m.mtime() as u64) * 1000 + (m.mtime_nsec() as u64) / 1_000_000;
-    let Some(entry) = scan(updated) else { return };
-    // Bound both the number of paths and the size of untrusted fields we keep.
-    if entry.to_string().len() <= 8192 {
-        let mut cache = PAST.lock().unwrap_or_else(|e| e.into_inner());
-        if cache.len() >= 2048 && !cache.contains_key(path) {
-            if let Some(old) = cache.keys().next().cloned() { cache.remove(&old); }
-        }
-        cache.insert(path.to_owned(), (stamp, entry.clone()));
-    }
-    out.push(entry);
+/// The host and each reconnecting client ask for the same history, and the host restarts with
+/// every release: what each file said is kept, here and on disk (keep_past), until the file
+/// changes. Null: read, and not a chat to list (a subagent's file, say). A file that could not be
+/// read is tried again. Never hold the lock during disk I/O.
+type FileStamp = (u64, u64, i64, i64, i64, i64);
+#[derive(Default)]
+struct ChatCache {
+    files: std::collections::HashMap<PathBuf, (FileStamp, Value)>,
+    /// The copy on disk was read; what is here is not in it yet.
+    loaded: bool,
+    changed: bool,
 }
+static PAST: std::sync::LazyLock<Mutex<ChatCache>> = std::sync::LazyLock::new(Default::default);
+static PAST_FILE: OnceLock<PathBuf> = OnceLock::new();
+const PAST_CACHE_MAX: usize = 2048;
+/// Changes with what a chat's line holds, or how it is found.
+const PAST_VERSION: u64 = 1;
+
+fn load_past(cache: &mut ChatCache, file: &Path) {
+    let mut saved = crate::util::read_json(file);
+    if saved["version"] != PAST_VERSION { return; }
+    let Some(rows) = saved["files"].as_array_mut() else { return };
+    for row in rows.iter_mut().take(PAST_CACHE_MAX) {
+        let Some(path) = row[0].as_str().map(PathBuf::from) else { continue };
+        let n = |i: usize| row[1][i].as_i64();
+        let (Some(ino), Some(len), Some(a), Some(b), Some(c), Some(d)) = (row[1][0].as_u64(), row[1][1].as_u64(), n(2), n(3), n(4), n(5)) else { continue };
+        cache.files.entry(path).or_insert(((ino, len, a, b, c, d), row[2].take()));
+    }
+}
+
+fn saved_past(cache: &ChatCache) -> Value {
+    let rows: Vec<Value> = cache.files.iter().filter_map(|(p, (stamp, entry))| Some(json!([p.to_str()?, stamp, entry]))).collect();
+    json!({ "version": PAST_VERSION, "files": rows })
+}
+
+/// Writes down what past_chats learned, once its answer went out.
+pub fn keep_past() {
+    static WRITING: Mutex<()> = Mutex::new(());
+    let Some(file) = PAST_FILE.get() else { return };
+    let _one = lock(&WRITING);
+    let body = {
+        let mut cache = lock(&PAST);
+        if !std::mem::take(&mut cache.changed) { return; }
+        saved_past(&cache)
+    };
+    let _ = crate::util::write_private(file, body.to_string().as_bytes());
+}
+
+fn past_entry(path: &Path, scan: impl FnOnce(File, u64, u64) -> Option<Value>) -> Option<Value> {
+    let m = std::fs::metadata(path).ok()?;
+    if !m.is_file() || m.len() == 0 { return None; }
+    let stamp = (m.ino(), m.len(), m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec());
+    if let Some((_, entry)) = lock(&PAST).files.get(path).filter(|(saved, _)| *saved == stamp) {
+        return Some(entry.clone()).filter(|e| !e.is_null());
+    }
+    let file_time = (m.mtime() as u64) * 1000 + (m.mtime_nsec() as u64) / 1_000_000;
+    let entry = scan(File::open(path).ok()?, m.len(), file_time);
+    let saved = entry.clone().unwrap_or(Value::Null);
+    // Bound both the number of paths and the size of untrusted fields we keep.
+    if saved.to_string().len() <= 8192 {
+        let mut cache = lock(&PAST);
+        if cache.files.len() >= PAST_CACHE_MAX && !cache.files.contains_key(path) {
+            if let Some(old) = cache.files.keys().next().cloned() { cache.files.remove(&old); }
+        }
+        cache.files.insert(path.to_owned(), (stamp, saved));
+        cache.changed = true;
+    }
+    entry
+}
+
+/// past_entry for many files, a few at a time: after a restart the disk is most of the wait.
+fn past_entries(files: &[PathBuf], out: &mut Vec<Value>, scan: impl Fn(&Path, File, u64, u64) -> Option<Value> + Sync) {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let work = || {
+        let mut found = Vec::new();
+        while let Some(path) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
+            found.extend(past_entry(path, |f, len, at| scan(path, f, len, at)));
+        }
+        found
+    };
+    std::thread::scope(|s| {
+        let others: Vec<_> = (1..PAST_THREADS.min(files.len())).map(|_| s.spawn(work)).collect();
+        out.extend(work());
+        for t in others { out.extend(t.join().unwrap_or_default()); }
+    });
+}
+
+/// More than there are cores: they mostly wait for the disk.
+const PAST_THREADS: usize = 8;
 
 /// When the conversation last moved: the newest record with a `timestamp`, from the file's end.
 /// Not the file's time: Claude Code adds lines without one (cost-state, last-prompt) when it
 /// quits, and a host restart ends every idle claude, so dozens of old chats got the same new
 /// time and jumped above the day's real ones. None when the tail holds no such record.
-fn last_stamp(path: &Path, len: u64) -> Option<u64> {
-    let file = File::open(path).ok()?;
+fn last_stamp(file: &File, len: u64) -> Option<u64> {
     for tail in [64 * 1024u64, 1024 * 1024] {
         let from = len.saturating_sub(tail);
         let mut buf = vec![0u8; (len - from) as usize];
@@ -821,7 +1265,7 @@ fn last_stamp(path: &Path, len: u64) -> Option<u64> {
         // A tail that starts inside a line: that piece is not JSON.
         if from > 0 && !lines.is_empty() { lines.remove(0); }
         for line in lines.into_iter().rev() {
-            if let Some(t) = parse(line).and_then(|o| o.get("timestamp").and_then(Value::as_str).and_then(crate::util::ms_of_iso)) {
+            if let Some(t) = parse_shown(line).and_then(|o| o.get("timestamp").and_then(Value::as_str).and_then(crate::util::ms_of_iso)) {
                 return Some(t);
             }
         }
@@ -830,47 +1274,44 @@ fn last_stamp(path: &Path, len: u64) -> Option<u64> {
     None
 }
 
+/// The session files in a folder of project folders.
+fn message_files(root: &Path) -> Vec<PathBuf> {
+    let Ok(dirs) = std::fs::read_dir(root) else { return Vec::new() };
+    dirs.flatten().filter_map(|dir| std::fs::read_dir(dir.path()).ok()).flat_map(|files| files.flatten().map(|f| f.path()))
+        .filter(|p| p.extension().is_some_and(|e| e == "jsonl")).collect()
+}
+
 fn message_chats(root: &Path, agent: &str, out: &mut Vec<Value>) {
-    let Ok(dirs) = std::fs::read_dir(root) else { return };
-    for dir in dirs.flatten() {
-        let Ok(files) = std::fs::read_dir(dir.path()) else { continue };
-        for f in files.flatten() {
-            let path = f.path();
-            let Some(id) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".jsonl")).map(str::to_owned) else { continue };
-            past_entry(&path, out, |file_time| {
-                let len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-                let updated = last_stamp(&path, len).map_or(file_time, |t| t.min(file_time));
-                let (mut cwd, mut title, mut side) = (String::new(), String::new(), false);
-                for line in head_lines(&path) {
-                    let Ok(o) = serde_json::from_str::<Value>(&line) else { continue };
-                    if truthy(o.get("isSidechain")) { side = true; break; }
-                    if cwd.is_empty() { if let Some(c) = o.get("cwd").and_then(Value::as_str) { cwd = c.to_owned(); } }
-                    if title.is_empty() && o.get("type").and_then(Value::as_str) == Some("user") && !truthy(o.get("isMeta")) {
-                        title = prompt_title(&text_of(o.pointer("/message/content"), "text"));
-                    }
-                    if !cwd.is_empty() && !title.is_empty() { break; }
-                }
-                if !side && !cwd.is_empty() && !title.is_empty() {
-                    return Some(json!({ "agent": agent, "sessionId": id, "cwd": cwd, "title": title, "updatedAt": updated }));
-                }
-                None
-            });
+    past_entries(&message_files(root), out, |path, file, len, file_time| {
+        let id = path.file_stem()?.to_str()?;
+        let updated = last_stamp(&file, len).map_or(file_time, |t| t.min(file_time));
+        let (mut cwd, mut title) = (String::new(), String::new());
+        for line in head_lines(file) {
+            let Some(o) = parse(&line) else { continue };
+            if truthy(o.get("isSidechain")) { return None; }
+            if cwd.is_empty() { if let Some(c) = o.get("cwd").and_then(Value::as_str) { cwd = c.to_owned(); } }
+            if title.is_empty() && o.get("type").and_then(Value::as_str) == Some("user") && !truthy(o.get("isMeta")) {
+                title = prompt_title(&text_of(o.pointer("/message/content"), "text"));
+            }
+            if !cwd.is_empty() && !title.is_empty() {
+                return Some(json!({ "agent": agent, "sessionId": id, "cwd": cwd, "title": title, "updatedAt": updated }));
+            }
         }
-    }
+        None
+    });
 }
 
 /// Read candidate records on demand. Once the caller has the id, folder and title,
 /// its break stops file I/O too. Keep the previous byte and user record limits.
-fn codex_head(path: &Path) -> impl Iterator<Item = String> {
+fn codex_head(file: File) -> impl Iterator<Item = String> {
     const MAX: usize = 16 * 1024 * 1024;
-    let mut reader = File::open(path).ok().map(BufReader::new);
+    let mut reader = BufReader::new(file);
     let (mut read, mut users) = (0, 0);
     let mut buf = Vec::new();
     std::iter::from_fn(move || {
-        let r = reader.as_mut()?;
         while read < MAX && users < 4 {
             buf.clear();
-            match r.read_until(b'\n', &mut buf) { Ok(0) | Err(_) => return None, Ok(n) => read += n }
+            match reader.read_until(b'\n', &mut buf) { Ok(0) | Err(_) => return None, Ok(n) => read += n }
             let line = String::from_utf8_lossy(&buf);
             if line.contains("\"session_meta\"") {
                 return Some(line.into_owned());
@@ -889,46 +1330,56 @@ fn codex_context(text: &str) -> bool {
     t.starts_with("# AGENTS.md instructions") || t.starts_with("<environment_context>") || t.starts_with("<user_instructions>")
 }
 
-fn codex_chats(dir: &Path, depth: usize, out: &mut Vec<Value>) {
+fn codex_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     let Ok(names) = std::fs::read_dir(dir) else { return };
     for e in names.flatten() {
         let path = e.path();
-        if depth < 3 { codex_chats(&path, depth + 1, out); continue; }
+        if depth < 3 { codex_files(&path, depth + 1, out); continue; }
         let name = e.file_name().to_string_lossy().into_owned();
-        if !name.starts_with("rollout-") || !name.ends_with(".jsonl") { continue; }
-        past_entry(&path, out, |updated| {
-            let (mut id, mut cwd, mut title) = (String::new(), String::new(), String::new());
-            for line in codex_head(&path) {
-                let Ok(o) = serde_json::from_str::<Value>(&line) else { continue };
-                let p = o.get("payload").cloned().unwrap_or(Value::Null);
-                let kind = o.get("type").and_then(Value::as_str);
-                if kind == Some("session_meta") {
-                    if let Some(v) = p.get("id").and_then(Value::as_str) { id = v.to_owned(); }
-                    if let Some(v) = p.get("cwd").and_then(Value::as_str) { cwd = v.to_owned(); }
-                }
-                if title.is_empty() && kind == Some("response_item") && p.get("type").and_then(Value::as_str) == Some("message")
-                    && p.get("role").and_then(Value::as_str) == Some("user") {
-                    let text = text_of(p.get("content"), "input_text");
-                    if !codex_context(&text) { title = prompt_title(&text); }
-                }
-                if !id.is_empty() && !cwd.is_empty() && !title.is_empty() { break; }
+        if name.starts_with("rollout-") && name.ends_with(".jsonl") { out.push(path); }
+    }
+}
+
+fn codex_chats(dir: &Path, out: &mut Vec<Value>) {
+    let mut files = Vec::new();
+    codex_files(dir, 0, &mut files);
+    past_entries(&files, out, |_, file, _, updated| {
+        let (mut id, mut cwd, mut title) = (String::new(), String::new(), String::new());
+        for line in codex_head(file) {
+            let Ok(o) = serde_json::from_str::<Value>(&line) else { continue };
+            let p = o.get("payload").cloned().unwrap_or(Value::Null);
+            let kind = o.get("type").and_then(Value::as_str);
+            if kind == Some("session_meta") {
+                if let Some(v) = p.get("id").and_then(Value::as_str) { id = v.to_owned(); }
+                if let Some(v) = p.get("cwd").and_then(Value::as_str) { cwd = v.to_owned(); }
+            }
+            if title.is_empty() && kind == Some("response_item") && p.get("type").and_then(Value::as_str) == Some("message")
+                && p.get("role").and_then(Value::as_str) == Some("user") {
+                let text = text_of(p.get("content"), "input_text");
+                if !codex_context(&text) { title = prompt_title(&text); }
             }
             if !id.is_empty() && !cwd.is_empty() && !title.is_empty() {
                 return Some(json!({ "agent": "codex", "sessionId": id, "cwd": cwd, "title": title, "updatedAt": updated }));
             }
-            None
-        });
-    }
+        }
+        None
+    });
 }
 
 pub fn past_chats() -> Vec<Value> {
+    {
+        let mut cache = lock(&PAST);
+        if let Some(file) = PAST_FILE.get().filter(|_| !std::mem::replace(&mut cache.loaded, true)) {
+            load_past(&mut cache, file);
+        }
+    }
     let mut out = Vec::new();
     message_chats(&home().join(".claude").join("projects"), "claude", &mut out);
     for agent in crate::acp::AGENTS {
         message_chats(&crate::acp::root(agent), agent, &mut out);
     }
     let codex = std::env::var_os("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".codex"));
-    codex_chats(&codex.join("sessions"), 0, &mut out);
+    codex_chats(&codex.join("sessions"), &mut out);
     out.sort_by_key(|c| std::cmp::Reverse(c.get("updatedAt").and_then(Value::as_u64).unwrap_or(0)));
     out.truncate(PAST_MAX);
     out
@@ -937,6 +1388,18 @@ pub fn past_chats() -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stop_or_a_model_switch_is_no_turn() {
+        for text in ["[Request interrupted by user]", "[Request interrupted by user for tool use]", "<local-command-stdout>Set model to `sonnet`</local-command-stdout>"] {
+            for content in [json!(text), json!([{ "type": "text", "text": text }])] {
+                let line = json!({ "type": "user", "message": { "role": "user", "content": content } });
+                assert!(!visible(&line) && !is_turn(&line));
+            }
+        }
+        let words = json!({ "type": "user", "message": { "role": "user", "content": "why [Request interrupted by user]" } });
+        assert!(visible(&words) && is_turn(&words));
+    }
 
     /// A fresh folder for one test.
     fn dir(name: &str) -> PathBuf {
@@ -969,7 +1432,7 @@ mod tests {
         json!({ "type": "system", "subtype": "local_command", "content": text }).to_string()
     }
 
-    fn read_page(indexes: &Mutex<Indexes>, file: &Path, cursor: &Value) -> io::Result<Page> {
+    fn read_page(indexes: &Indexes, file: &Path, cursor: &Value) -> io::Result<Page> {
         read_page_with_limit(indexes, file, cursor, PAGE_TURNS, None)
     }
 
@@ -1000,7 +1463,7 @@ mod tests {
         }
         lines.push(reply("the answer"));
         write(&path, &lines);
-        let cache = Mutex::new(Indexes::new());
+        let cache = Indexes::new();
         let ask = |cursor: Value, bytes: u64| HistoryRequest::from_msg("chat", &json!({ "sessionId": "s", "paged": true,
             "recent": cursor.is_null(), "cursor": cursor, "pageBytes": bytes }));
 
@@ -1044,7 +1507,7 @@ mod tests {
             lines.push(reply(&format!("a{k}")));
         }
         write(&path, &lines);
-        let cache = Mutex::new(Indexes::new());
+        let cache = Indexes::new();
 
         let recent = HistoryRequest::from_msg("chat", &json!({ "sessionId": "s", "paged": true, "recent": true }));
         let first = page(&cache, &recent, Some(path.clone()));
@@ -1088,6 +1551,25 @@ mod tests {
     }
 
     #[test]
+    fn a_page_the_app_already_has_is_not_sent_again() {
+        let d = dir("kept");
+        let path = d.join("s.jsonl");
+        write(&path, &[user("q1"), reply("a1")]);
+        let cache = Indexes::new();
+        let ask = |kept: &Value| page(&cache, &HistoryRequest::from_msg("chat", &json!({ "sessionId": "s", "paged": true, "ifRevision": kept })), Some(path.clone())).remove(0);
+        let first = ask(&Value::Null);
+        assert_eq!(first["events"].as_array().unwrap().len(), 2);
+        assert!(first.get("unchanged").is_none());
+        let again = ask(&first["revision"]);
+        assert_eq!((&again["unchanged"], &again["events"], &again["revision"]), (&json!(true), &json!([]), &first["revision"]));
+        append(&path, &(user("q2") + "\n"));
+        let moved = ask(&first["revision"]);
+        assert!(moved.get("unchanged").is_none());
+        assert_eq!(moved["events"].as_array().unwrap().len(), 3);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
     fn events_before_the_first_turn_join_its_page() {
         let d = dir("first");
         let path = d.join("s.jsonl");
@@ -1097,7 +1579,7 @@ mod tests {
             lines.push(reply("a"));
         }
         write(&path, &lines);
-        let page = read_page(&Mutex::new(Indexes::new()), &path, &Value::Null).unwrap();
+        let page = read_page(&Indexes::new(), &path, &Value::Null).unwrap();
         assert_eq!(page.events.len(), 61);
         assert_eq!(page.next, None);
         assert_eq!(page.events[0]["type"], "local_command");
@@ -1115,7 +1597,7 @@ mod tests {
             lines.push(reply(&big));
         }
         write(&path, &lines);
-        let cache = Mutex::new(Indexes::new());
+        let cache = Indexes::new();
         // Back from the end: past 1.5 MB at turn 7, the fourth turn.
         let page = read_page(&cache, &path, &Value::Null).unwrap();
         assert_eq!(numbers(&page.events), vec![7u64, 8, 9, 10]);
@@ -1144,7 +1626,7 @@ mod tests {
         let d = dir("turns");
         let path = d.join("s.jsonl");
         write(&path, &(1..=31).map(|k| user(&format!("q{k}"))).collect::<Vec<_>>());
-        let page = read_page(&Mutex::new(Indexes::new()), &path, &Value::Null).unwrap();
+        let page = read_page(&Indexes::new(), &path, &Value::Null).unwrap();
         assert_eq!(numbers(&page.events), (2u64..=31).collect::<Vec<_>>());
         assert_eq!(page.next, Some(1));
         std::fs::remove_dir_all(d).unwrap();
@@ -1156,7 +1638,7 @@ mod tests {
         let path = d.join("s.jsonl");
         let big = "é🦎".repeat(200_000);
         write(&path, &[user("q"), reply(&big)]);
-        let frames = page(&Mutex::new(Indexes::new()), &req(Value::Null), Some(path));
+        let frames = page(&Indexes::new(), &req(Value::Null), Some(path));
         assert!(frames.len() > 1);
         let mut text = String::new();
         for (i, f) in frames.iter().enumerate() {
@@ -1181,7 +1663,7 @@ mod tests {
         let d = dir("exclude");
         let path = d.join("s.jsonl");
         write(&path, &[user("q1"), reply("a1"), user("q2")]);
-        let cache = Mutex::new(Indexes::new());
+        let cache = Indexes::new();
         let with = HistoryRequest::from_msg("chat", &json!({ "type": "loadTranscript", "id": "chat", "sessionId": "s", "cwd": "/w",
             "requestId": "r1", "cursor": null, "paged": true, "excludeTurnIds": ["q1", "t-1"], "backgroundRestore": true }));
         let a = page(&cache, &with, Some(path.clone()));
@@ -1195,7 +1677,7 @@ mod tests {
         let d = dir("rewrite");
         let path = d.join("s.jsonl");
         write(&path, &[user("first question"), reply("one")]);
-        let cache = Mutex::new(Indexes::new());
+        let cache = Indexes::new();
         assert_eq!(read_page(&cache, &path, &Value::Null).unwrap().total_turns, Some(1));
 
         // Grown: only the new lines are indexed, after the old ones.
@@ -1224,19 +1706,23 @@ mod tests {
 
     #[test]
     fn the_cache_drops_the_least_recently_read() {
-        let mut ix = Indexes::new();
-        for k in 0..=INDEX_MAX {
-            ix.put(Path::new(&format!("/f{k}")), Index::empty(0));
+        let ix = Indexes::new();
+        let read = |k: usize| ix.slot(Path::new(&format!("/f{k}")));
+        let held = read(0);
+        for k in 1..=INDEX_MAX + 1 {
+            *lock(&read(k)) = Some(Index::empty(0));
         }
-        assert_eq!(ix.0.len(), INDEX_MAX);
-        assert!(ix.take(Path::new("/f0")).is_none());
-        assert!(ix.take(Path::new("/f1")).is_some());
+        assert_eq!(lock(&ix.slots).len(), INDEX_MAX);
+        assert!(lock(&read(1)).is_none());
+        assert!(lock(&read(INDEX_MAX)).is_some());
+        // One being read keeps its lock, or rewind could cut the file under the reader.
+        assert!(Arc::ptr_eq(&held, &read(0)));
     }
 
     #[test]
     fn a_missing_or_vanished_file_says_so() {
         let d = dir("missing");
-        let cache = Mutex::new(Indexes::new());
+        let cache = Indexes::new();
         assert_eq!(page(&cache, &req(Value::Null), None), vec![json!({ "type": "transcript", "id": "chat", "sessionId": "s",
             "requestId": "r1", "paged": true, "done": true, "events": [], "missing": true })]);
         let frames = page(&cache, &req(Value::Null), Some(d.join("gone.jsonl")));
@@ -1275,7 +1761,7 @@ mod tests {
             reply("bye"),
         ];
         write(&path, &lines);
-        let cache = Mutex::new(Indexes::new());
+        let cache = Indexes::new();
         let page = read_page(&cache, &path, &Value::Null).unwrap();
         assert_eq!(page.total_turns, Some(3));
         assert_eq!(page.events.len(), 8, "the meta line stays out; usage cards and notes still show");
@@ -1301,12 +1787,12 @@ mod tests {
         let usage = "<command-name>/usage</command-name>";
         let lines = vec![book.clone(), user("one"), reply("1"), user(usage), user("two"), reply("2")];
         write(&path, &lines);
-        let cache = Mutex::new(Indexes::new());
+        let cache = Indexes::new();
         read_page(&cache, &path, &Value::Null).unwrap();
 
         assert_eq!(cut(&cache, &path, 2).unwrap(), Some(true));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), lines[..4].join("\n") + "\n");
-        assert!(lock(&cache).0.is_empty(), "the cut drops the file's index");
+        assert!(lock(&cache.slot(&path)).is_none(), "the cut drops the file's index");
         assert_eq!(read_page(&cache, &path, &Value::Null).unwrap().total_turns, Some(1));
 
         // No such turn: the file stays as it is.
@@ -1380,17 +1866,292 @@ mod tests {
     fn past_entries_follow_rewrites_and_appends() {
         let d = dir("past-changes");
         let p = d.join("one.jsonl");
-        let mut rows = Vec::new();
-        past_entry(&p, &mut rows, |_| panic!("no file yet"));
+        let get = |scan: &dyn Fn() -> Option<Value>| past_entry(&p, |_, _, _| scan());
+        let unread = || -> Option<Value> { panic!("read again") };
+        assert_eq!(get(&unread), None, "no file yet");
         write(&p, &[user("one")]);
-        past_entry(&p, &mut rows, |_| None);
-        past_entry(&p, &mut rows, |_| Some(json!("one")));
-        past_entry(&p, &mut rows, |_| panic!("unchanged file"));
+        assert_eq!(get(&|| Some(json!("one"))), Some(json!("one")));
+        assert_eq!(get(&unread), Some(json!("one")), "unchanged");
         append(&p, "more\n");
-        past_entry(&p, &mut rows, |_| Some(json!("appended")));
+        assert_eq!(get(&|| None), None, "not a chat to list");
+        assert_eq!(get(&unread), None, "still not");
         write(&p, &[user("a new title")]);
-        past_entry(&p, &mut rows, |_| Some(json!("rewritten")));
-        assert_eq!(rows, vec![json!("one"), json!("one"), json!("appended"), json!("rewritten")]);
+        assert_eq!(get(&|| Some(json!("rewritten"))), Some(json!("rewritten")));
+    }
+
+    #[test]
+    fn what_files_said_is_kept_on_disk() {
+        let d = dir("past-kept");
+        let mut cache = ChatCache::default();
+        cache.files.insert("/a.jsonl".into(), ((1, 2, 3, 4, -5, 6), json!({ "title": "a" })));
+        cache.files.insert("/side.jsonl".into(), ((u64::MAX, 2, 3, 4, 5, 6), Value::Null));
+        let file = d.join("past-chats.json");
+        let mut saved = saved_past(&cache);
+        std::fs::write(&file, saved.to_string()).unwrap();
+        let mut back = ChatCache::default();
+        load_past(&mut back, &file);
+        assert_eq!(back.files, cache.files);
+        // Another version's file, or a broken one: as if there were none.
+        saved["version"] = json!(PAST_VERSION + 1);
+        for text in [saved.to_string(), "{\"version\":1,\"files\":[[1],null,[\"/x\",[1,2],{}]]}".into(), "{\"ver".into(), String::new()] {
+            std::fs::write(&file, text).unwrap();
+            let mut back = ChatCache::default();
+            load_past(&mut back, &file);
+            assert!(back.files.is_empty());
+        }
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    // ---- the quick scan and the kept index against a plain reading of the file ------------------
+
+    struct Dice(u64);
+    impl Dice {
+        fn roll(&mut self, n: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % n as u64) as usize
+        }
+    }
+
+    /// One line of any kind a session file holds, and some it should not.
+    fn any_line(d: &mut Dice) -> String {
+        let texts = ["plain words", "", "  ", "<system-reminder>x</system-reminder>\n", "<command-name>/usage</command-name>", "says \"text\" and \"image\"",
+            "tab\t\"thinking\" \\ é 🦎 \u{1b}[0m", "<local-command-stdout>ok</local-command-stdout> and more"];
+        let t = |d: &mut Dice| texts[d.roll(texts.len())].to_owned() + &"word ".repeat(d.roll(200) * d.roll(5));
+        let part = |d: &mut Dice| match d.roll(3) {
+            0 => json!({ "type": "text", "text": t(d) }),
+            1 => json!({ "type": "image", "source": { "type": "base64", "data": "A".repeat(d.roll(5000)) } }),
+            _ => json!(t(d)),
+        };
+        let block = |d: &mut Dice| match d.roll(7) {
+            0 => json!({ "type": "text", "text": t(d) }),
+            1 => json!({ "type": "thinking", "thinking": t(d), "signature": "s".repeat(d.roll(900)) }),
+            2 => json!({ "type": "tool_use", "id": "t", "name": "Bash", "input": { "type": "text", "text": t(d) } }),
+            3 => json!({ "type": "tool_result", "tool_use_id": "t", "content": t(d) }),
+            4 => json!({ "type": "tool_result", "tool_use_id": "t", "content": (0..d.roll(4)).map(|_| part(d)).collect::<Vec<_>>() }),
+            5 => json!({ "type": "image", "source": { "type": "base64", "data": "QUJD" } }),
+            _ => [json!("text"), json!(7), json!(null), json!({ "text": "no type" }), json!({ "type": "text", "text": null })][d.roll(5)].clone(),
+        };
+        let content = |d: &mut Dice| match d.roll(8) {
+            0..=2 => json!(t(d)),
+            3 => [json!(null), json!({ "text": "x" }), json!(3)][d.roll(3)].clone(),
+            _ => json!((0..d.roll(4)).map(|_| block(d)).collect::<Vec<_>>()),
+        };
+        let mut o = match d.roll(12) {
+            0 => json!({ "type": "attachment", "attachment": { "type": "user", "message": t(d) } }),
+            1 => json!({ "type": "system", "subtype": (["local_command", "init"][d.roll(2)]), "content": ([json!(t(d)), json!([1])][d.roll(2)]) }),
+            2..=5 => json!({ "type": "assistant", "message": { "role": "assistant", "content": content(d) } }),
+            6 => json!({ "type": "user", "message": ([json!(null), json!(""), json!("words"), json!({}), json!([])][d.roll(5)]) }),
+            _ => json!({ "type": "user", "message": { "role": "user", "content": content(d) } }),
+        };
+        if d.roll(4) == 0 { o["toolUseResult"] = json!({ "stdout": t(d), "type": "user", "isMeta": true }); }
+        if d.roll(3) == 0 { o["timestamp"] = json!("2026-12-01T10:00:00Z"); }
+        for flag in ["isSidechain", "isMeta", "isCompactSummary", "isVisibleInTranscriptOnly"] {
+            if d.roll(4) == 0 { o[flag] = [json!(false), json!(false), json!(null), json!(0), json!(""), json!(true), json!("yes")][d.roll(7)].clone(); }
+        }
+        let line = o.to_string();
+        match d.roll(40) {
+            0 => line[..line.floor_char_boundary(line.len() / 2)].to_owned(),
+            1 => String::new(),
+            2 => line.replace("word", r"\ud83d"),
+            3 => line.replace("word", r"\ud83e\udd8e"),
+            4 => line.replace("\"type\"", r#""\u0074ype""#),
+            5 => format!("  {line} "),
+            6 => line + "{}",
+            7 => "[1]".into(),
+            _ => line,
+        }
+    }
+
+    #[test]
+    fn a_glance_sees_what_a_full_read_sees() {
+        let mut d = Dice(7);
+        let mut quick = 0;
+        for _ in 0..8_000 {
+            let line = any_line(&mut d);
+            let (a, b) = (seen(line.as_bytes()), look(line.as_bytes()));
+            assert_eq!(a.map(|s| (s.turn, s.assistant)), b.map(|s| (s.turn, s.assistant)), "{line}");
+            // The size only steers where a page ends; escapes may be written two ways.
+            if !line.contains("\\u") { assert_eq!(a, b, "{line}"); }
+            quick += usize::from(glance(&line).is_some());
+            if a.is_some() {
+                assert_eq!(parse_shown(line.as_bytes()).and_then(event), parse(line.as_bytes()).and_then(event), "{line}");
+            }
+        }
+        assert!(quick > 6_000, "{quick}: the glance almost never answers");
+        // Not UTF-8: read with the bad bytes replaced, as ever.
+        let odd = [&b"{\"type\":\"user\",\"message\":{\"content\":\"a"[..], &[0xff], b"\"}}"].concat();
+        assert_eq!(seen(&odd), Some(Seen { turn: true, assistant: false, unsent: 0 }));
+    }
+
+    /// Every page from the newest back, joined, oldest event first; checks each page's numbers.
+    fn all_pages(cache: &Indexes, file: &Path, bytes: Option<u64>) -> (Vec<Value>, u64) {
+        let (mut events, mut cursor, mut total) = (Vec::new(), Value::Null, None);
+        loop {
+            let page = read_page_with_limit(cache, file, &cursor, 3, bytes).unwrap();
+            total = total.or(page.total_turns);
+            let empty = page.events.is_empty();
+            events.splice(0..0, page.events);
+            let Some(end) = page.next else { return (events, total.unwrap()) };
+            assert!(!empty, "a page with nothing on it, and more before it");
+            cursor = json!({ "kind": "claude", "end": end });
+        }
+    }
+
+    /// What a plain reading of the file's whole lines gives.
+    fn plain(file: &Path) -> (Vec<Value>, u64) {
+        let data = std::fs::read(file).unwrap();
+        let end = data.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+        let mut turns = 0u64;
+        let events = data[..end].split(|b| *b == b'\n').filter_map(parse).filter(visible).map(|o| {
+            let turn = is_turn(&o);
+            let mut ev = event(o).unwrap();
+            if turn { turns += 1; ev["historyTurnIndex"] = json!(turns); }
+            ev
+        }).collect();
+        (events, turns)
+    }
+
+    #[test]
+    fn pages_joined_are_the_whole_file() {
+        let d = dir("joined");
+        let path = d.join("s.jsonl");
+        let mut dice = Dice(99);
+        for round in 0..24 {
+            let mut lines: Vec<String> = (0..dice.roll(400)).map(|_| any_line(&mut dice)).collect();
+            match round % 4 {
+                0 => { // one turn over many pages
+                    let steps = (0..300).flat_map(|k| [reply(&format!("step {k}")), json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "content": "y".repeat(3000) }] } }).to_string()]);
+                    lines.extend(std::iter::once(user("one long turn")).chain(steps));
+                }
+                1 => lines.push(user("the last words, no newline after them")),
+                _ => {}
+            }
+            let text = lines.join("\n") + if round % 4 == 1 { "" } else { "\n" };
+            std::fs::write(&path, text).unwrap();
+            let cache = Indexes::new();
+            for bytes in [None, Some(4_000), Some(48_000)] {
+                assert_eq!(all_pages(&cache, &path, bytes), plain(&path), "round {round}, {bytes:?}");
+            }
+            // The rest of the last line, and more after it.
+            append(&path, &format!("\n{}\n", user("more")));
+            assert_eq!(all_pages(&cache, &path, Some(9_000)), plain(&path), "round {round}, grown");
+        }
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// A file of several pieces, with lines longer than one and lines right on their edges.
+    #[test]
+    fn a_big_file_read_in_pieces_and_kept_on_disk() {
+        let d = dir("pieces");
+        let path = d.join("s.jsonl");
+        let mut dice = Dice(5);
+        let mut text = String::new();
+        let piece = SCAN_BYTES as usize;
+        // A line that ends, newline and all, `past` bytes after the edge of a piece `over` pieces on.
+        let pad = |text: &mut String, over: usize, past: usize| {
+            let to = (text.len() / piece + over) * piece + past;
+            text.push_str(&user(&"p".repeat(to - text.len() - user("").len() - 1)));
+            text.push('\n');
+            assert_eq!(text.len(), to);
+        };
+        pad(&mut text, 1, 0);
+        for _ in 0..500 { text += &any_line(&mut dice); text.push('\n'); }
+        pad(&mut text, 2, 0);
+        text += &(user("right after the edge") + "\n");
+        pad(&mut text, 2, 1);
+        text += &(user("on the edge") + "\n");
+        pad(&mut text, 5, piece - 1); // over several whole pieces
+        text += &(user(&"huge ".repeat(piece / 2)) + "\n" + &reply("after it") + "\n");
+        for _ in 0..500 { text += &any_line(&mut dice); text.push('\n'); }
+        std::fs::write(&path, &text).unwrap();
+        let cache = Indexes::new();
+        let kept = d.join("kept");
+        std::fs::create_dir_all(&kept).unwrap();
+        cache.dir.set(kept.clone()).unwrap();
+        assert_eq!(all_pages(&cache, &path, Some(100_000)), plain(&path));
+        for threads in [1, 3] {
+            let ix = refresh(&File::open(&path).unwrap(), None, threads).unwrap();
+            assert_eq!(ix.encode(), lock(&cache.slot(&path)).as_ref().unwrap().encode(), "{threads} threads");
+        }
+
+        // After a restart: read from the kept index, then only what the file grew by.
+        cache.keep(&path);
+        let restart = || { let c = Indexes::new(); c.dir.set(kept.clone()).unwrap(); c };
+        let name = cache.kept_path(&path).unwrap();
+        let good = std::fs::read(&name).unwrap();
+        let ix = Index::decode(&good).unwrap();
+        assert_eq!((ix.encode(), ix.offset), (good.clone(), text.len() as u64));
+        append(&path, &(user("after the restart") + "\n"));
+        assert_eq!(all_pages(&restart(), &path, None), plain(&path));
+
+        // Broken, cut short, or another file's: as if it were not there.
+        let mut flipped = good.clone();
+        flipped[good.len() / 2] ^= 1;
+        for bad in [&flipped[..], &good[..good.len() - 17], &good[..5], b""] {
+            assert!(Index::decode(bad).is_none());
+            std::fs::write(&name, bad).unwrap();
+            assert_eq!(all_pages(&restart(), &path, None).1, plain(&path).1);
+        }
+        // An index that passes for this file's and is wrong: a page that does not fit it says so.
+        let mut wrong = Index::decode(&good).unwrap();
+        for l in &mut wrong.lines { l.start += 1; }
+        std::fs::write(&name, wrong.encode()).unwrap();
+        assert_eq!(all_pages(&restart(), &path, None), plain(&path));
+
+        // Rewritten in place while the host was down, and longer again than it was.
+        std::fs::write(&name, &good).unwrap();
+        let f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        f.set_len(piece as u64).unwrap();
+        append(&path, &(user("a new way") + "\n" + &reply(&"z".repeat(text.len())) + "\n"));
+        assert_eq!(all_pages(&restart(), &path, None), plain(&path));
+
+        // A rewind drops the kept copy; warm() makes it again, and drops those of files gone.
+        let cache = restart();
+        assert_eq!(cut(&cache, &path, 2).unwrap(), Some(true));
+        assert!(!name.exists());
+        assert_eq!(all_pages(&cache, &path, None).1, 1);
+        std::fs::write(kept.join("00"), "a file that is gone").unwrap();
+        append(&path, &(reply(&"z".repeat(2 * KEEP_BYTES as usize)) + "\n"));
+        cache.warm(vec![path.clone(), d.join("gone.jsonl")]);
+        assert!(name.exists() && !kept.join("00").exists());
+        assert_eq!(Index::decode(&std::fs::read(&name).unwrap()).unwrap().turn_count, 1);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn pages_are_right_while_the_session_appends() {
+        let d = dir("live");
+        let path = d.join("s.jsonl");
+        std::fs::write(&path, "").unwrap();
+        let done = std::sync::atomic::AtomicBool::new(false);
+        let cache = Indexes::new();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                use std::io::Write;
+                let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+                for k in 1..=1500 {
+                    let text = user(&format!("q{k}")) + "\n" + &reply(&"a".repeat(k)) + "\n";
+                    let (a, b) = text.split_at(k % text.len());
+                    f.write_all(a.as_bytes()).unwrap();
+                    f.write_all(b.as_bytes()).unwrap();
+                }
+                done.store(true, Ordering::SeqCst);
+            });
+            // Other readers of the same chat at the same time.
+            for _ in 0..2 { s.spawn(|| while !done.load(Ordering::SeqCst) { all_pages(&cache, &path, Some(4_000)); }); }
+            while !done.load(Ordering::SeqCst) {
+                // Older pages follow the first one's cursor, however much the file grew since.
+                let (events, total) = all_pages(&cache, &path, Some(20_000));
+                assert_eq!(numbers(&events), (1..=total).collect::<Vec<_>>());
+                for e in events.iter().filter(|e| e["type"] == "user") {
+                    assert_eq!(e["message"]["content"], format!("q{}", e["historyTurnIndex"]));
+                }
+            }
+        });
+        assert_eq!(all_pages(&cache, &path, None), plain(&path));
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
@@ -1418,7 +2179,7 @@ mod tests {
             + r##"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions\n\n<INSTRUCTIONS>be brief</INSTRUCTIONS>"}]}}"## + "\n"
             + r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hi codex"}]}}"# + "\n").unwrap();
         let mut out = Vec::new();
-        codex_chats(&dir.join("sessions"), 0, &mut out);
+        codex_chats(&dir.join("sessions"), &mut out);
         assert_eq!(out.len(), 1);
         assert_eq!((out[0]["agent"].as_str(), out[0]["sessionId"].as_str(), out[0]["title"].as_str()), (Some("codex"), Some("c1"), Some("hi codex")));
         std::fs::remove_dir_all(dir).unwrap();

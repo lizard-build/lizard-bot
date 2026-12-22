@@ -48,9 +48,6 @@
     }
     warn(...args);
   };
-  // Critical styles ship in panel.html. Fetch the full theme without
-  // holding the first paint or the local storage read behind it.
-  for (const link of document.querySelectorAll("link[data-panel-style]")) link.media = "all";
   const mac = window.__botMac || null;
   const PAGE = "/src/panel/panel.html";
   const REDIRECT = location.origin + "/callback";
@@ -119,7 +116,9 @@
   const LAST_VIEW = "lizardBotLastView";
   function viewScope() {
     const st = local.studioCloud, auth = local.studioCloudAuth;
-    if (!auth?.accessToken || (auth.expiresAt && auth.expiresAt <= Date.now()) ||
+    // An access token lasts an hour. With a refresh token the account is still signed in, and its
+    // chats show while cloud.js renews it; a refused renewal signs out, which wipes them.
+    if (!auth?.accessToken || (auth.expiresAt && auth.expiresAt <= Date.now() && !auth.refreshToken) ||
         !st?.user?.id || !st.workspaceId || !st.projectId || st.mode !== "cloud") return null;
     return JSON.stringify([st.user.id, st.workspaceId, st.projectId]);
   }
@@ -164,6 +163,105 @@
     const key = viewKey(chat);
     return key && recentViews().find(saved => saved.key === key);
   }
+  // The newest page of the chats at the top of the list, as the host sent it (its events, never
+  // HTML), so a chat opens with its real words before any answer (kept-pages.inc.js). A database
+  // of its own, in the Mac app too: its storage bridge writes one whole file per change. Pages
+  // stay in memory as text, so a click never waits for the disk.
+  const PAGES_MAX = 40, PAGES_BYTES = 10e6, PAGE_MAX_BYTES = 1e6;
+  window.__botPages = (() => {
+    const pages = new Map(); // viewKey -> { key, scope, sessionId, revision, time, used, checked, size, text }
+    let db = null, wipes = 0;
+    const others = "BroadcastChannel" in window ? new BroadcastChannel("lizard-bot-pages") : null;
+    const write = (fn) => { try { if (db) fn(db.transaction("pages", "readwrite").objectStore("pages")); } catch (_) {} };
+    // Kept while the conversation is near the top of the list, or was opened here lately.
+    const rank = (p) => Math.max(p.time || 0, p.used || 0);
+    function save(page) {
+      const gone = [];
+      let bytes = 0, count = 0;
+      for (const p of [...pages.values()].sort((a, b) => rank(b) - rank(a))) {
+        if (++count > PAGES_MAX || (bytes += p.size) > PAGES_BYTES) { pages.delete(p.key); gone.push(p.key); }
+      }
+      write((store) => {
+        for (const key of gone) store.delete(key);
+        if (page && pages.has(page.key)) { const { checked, ...row } = page; store.put(row); }
+      });
+    }
+    function drop(matches, tell = true) {
+      const gone = [...pages.values()].filter(matches).map((p) => p.key);
+      for (const key of gone) pages.delete(key);
+      if (gone.length) write((store) => { for (const key of gone) store.delete(key); });
+      if (gone.length && tell) others?.postMessage(gone);
+    }
+    // Signed out: everything, whatever this page has read so far. Another account or workspace: its pages.
+    function tidy() {
+      const scope = viewScope();
+      if (!local.studioCloudAuth?.accessToken) { wipes++; pages.clear(); write((store) => store.clear()); others?.postMessage("all"); }
+      else if (scope) drop((p) => p.scope !== scope);
+    }
+    if (others) others.onmessage = ({ data }) => {
+      if (data === "all") { wipes++; pages.clear(); }
+      else if (Array.isArray(data)) for (const key of data) pages.delete(key);
+    };
+    const ready = new Promise((resolve) => {
+      const r = indexedDB.open("lizard-bot-pages", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("pages", { keyPath: "key" });
+      r.onerror = r.onblocked = resolve;
+      r.onsuccess = () => {
+        db = r.result;
+        db.onversionchange = () => { db.close(); db = null; };
+        const was = wipes, all = db.transaction("pages").objectStore("pages").getAll();
+        all.onerror = resolve;
+        all.onsuccess = () => {
+          if (was === wipes) for (const p of all.result) if (typeof p.text === "string" && !pages.has(p.key)) pages.set(p.key, p);
+          tidy();
+          resolve();
+        };
+      };
+    }).catch(() => {});
+    return {
+      ready, drop, tidy,
+      info: (key) => pages.get(key),
+      get(key) {
+        const p = key && pages.get(key);
+        if (!p) return null;
+        try { return JSON.parse(p.text); } catch (_) { drop((x) => x === p); return null; }
+      },
+      // time: when the list said the conversation last moved, as the page was asked for.
+      put(key, scope, sessionId, msg, time) {
+        // The answer can land after a sign-out or another account's sign-in.
+        if (!key || !scope || scope !== viewScope()) return;
+        const { events, nextCursor, totalTurns, continues, revision } = msg;
+        const text = JSON.stringify({ events, nextCursor, totalTurns, continues, revision });
+        const size = new Blob([text]).size, old = pages.get(key);
+        if (size > PAGE_MAX_BYTES || !events.length) { drop((p) => p.key === key); return; }
+        const page = { key, scope, sessionId, revision, time: time || 0, used: old?.used || 0, checked: Date.now(), size, text };
+        pages.set(key, page);
+        save(page);
+      },
+      // The host said the page is still the newest, or the user opened it.
+      touch(key, { time, used }) {
+        const p = pages.get(key);
+        if (!p) return;
+        if (time !== undefined) { p.checked = Date.now(); if (!(time > p.time)) return; p.time = time; }
+        if (used) p.used = Date.now();
+        save(p);
+      },
+    };
+  })();
+  // A kept page as plain messages, for the first view: the panel's renderer is not there yet.
+  function pageView(key) {
+    const items = [];
+    for (const { type, message } of (window.__botPages.get(key)?.events || []).slice().reverse()) {
+      if (items.length >= 10) break;
+      const content = message?.content, user = type === "user";
+      if (!content || (!user && type !== "assistant")) continue;
+      let text = typeof content === "string" ? content : content.filter((b) => b?.type === "text").map((b) => b.text).join("\n\n");
+      if (user) text = text.replace(/<([a-z][a-z-]*)>[\s\S]*?<\/\1>\n*/g, "").replace(/\u200b{3}[\s\S]*?\u200c{3}\n*/g, "");
+      text = text.replace(/^#{1,6} /gm, "").replace(/\*\*|```\w*\n?|`/g, "").trim().slice(-8000);
+      if (text) items.unshift({ user, text });
+    }
+    return items.length ? { items, offset: null } : null;
+  }
   function paintSkeleton(parent) {
     const pane = document.createElement("div");
     pane.className = "bot-skeleton";
@@ -190,6 +288,13 @@
     }
     parent.prepend(pane);
     pane.scrollTop = saved.offset == null ? pane.scrollHeight : Math.max(0, -saved.offset);
+    // The font, the styles and the composer's height come after it: keep the last words where they
+    // are, until the reader scrolls.
+    if (saved.offset == null) {
+      const follow = new ResizeObserver(() => { pane.scrollTop = pane.scrollHeight; });
+      for (const node of [pane, ...pane.children]) follow.observe(node);
+      for (const type of ["wheel", "touchmove", "pointerdown", "keydown"]) pane.addEventListener(type, () => follow.disconnect(), { once: true, passive: true });
+    }
     return pane;
   }
   window.__botView = { LAST_VIEW, VIEW_HTML_MAX, viewScope, viewKey, recentViews, savedFor, paintView, paintSkeleton, cleanView };
@@ -281,13 +386,19 @@
       input.value = edits.get(row.chat || row) ?? row.chat?.draft ?? "";
       messages.replaceChildren();
       const chat = row.chat || row.item;
-      const saved = savedFor(chat);
-      if (saved) {
-        paintView(messages, saved);
-        performance.mark("bot-saved-view");
-      } else if (viewKey(chat)) paintSkeleton(messages);
+      paintMessages();
       if (!desk) drawer(false);
     }
+    function paintMessages() {
+      const chat = selected?.chat || selected?.item;
+      const saved = savedFor(chat) || pageView(viewKey(chat));
+      if (saved) {
+        messages.replaceChildren();
+        paintView(messages, saved);
+        performance.mark("bot-saved-view");
+      } else if (viewKey(chat) && !messages.firstChild) paintSkeleton(messages);
+    }
+    window.__botPages.ready.then(() => { if (window.__botView.take && messages.querySelector(".bot-skeleton")) paintMessages(); });
     const active = rows.find((r) => r.chat?.id && r.chat.id === prefs?.activeId) || rows.find((r) => r.open);
     // Same initial page as chat.js, including all open tabs.
     for (const row of rows.slice(0, tabs.length + 40)) {
@@ -457,6 +568,7 @@
     macHidden = !on;
     sendBridge({ type: "clientState", hidden: hidden() });
     if (on) window.dispatchEvent(new Event("rk-chat-view"));
+    if (on) globalThis.StudioCloud?.botReturn?.();
   };
   window.__botHidden = hidden;
   const push = { key: null, endpoint: null, subscribed: false, listeners: new Set() };
@@ -490,11 +602,47 @@
   window.__botSupports = key => !!features[key] && bridgeScope === readScope() && !!viewScope() && window.__botConnected();
   window.__botConnected = () => bridge?.readyState === RealWebSocket.OPEN;
   const sendBridge = (msg) => { try { if (bridge?.readyState === 1) bridge.send(JSON.stringify(msg)); } catch (_) {} };
+  // The host packs what waits for this app into one message (host/src/wire.rs): a frame a line,
+  // and a long one as gzip in a binary message. An older host does not know `pack` and sends a
+  // message a frame, as before. Without DecompressionStream (Safari before 16.4), lines only.
+  let pack = typeof DecompressionStream === "function" ? "gzip" : "lines";
+  const unzip = (data) => new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+  // The frames this file reads. The panel parses every frame itself (cloud.js): a page of
+  // history is worth parsing only once.
+  const OURS = /"bot-read-|"type":"(?:cloudHello|daemonRestoreDone|pushConfig|pushSubscribed)"/;
   const RealWebSocket = window.WebSocket;
   window.WebSocket = class extends RealWebSocket {
     constructor(url, protocols) {
-      super(url, protocols);
-      if (!/\/bot\?/.test(String(url))) return;
+      const ours = /\/bot\?/.test(String(url));
+      super(ours ? url + "&pack=" + pack : url, protocols);
+      if (!ours) return;
+      this.binaryType = "arraybuffer";
+      // Unpacking takes a moment: what comes after waits for it, the close too, so every frame
+      // reaches the listeners below in the order the host sent it.
+      let waiting = 0, turn = Promise.resolve(), ready = false, broken = false;
+      const deliver = (event) => { ready = true; try { this.dispatchEvent(event); } finally { ready = false; } };
+      const frames = (text) => { for (const data of text.split("\n")) deliver(new MessageEvent("message", { data })); };
+      const inTurn = (fn) => { waiting++; turn = turn.then(fn).catch((e) => {
+        // A message that does not unpack: connect again, without gzip.
+        console.warn("[Lizard Bot] unpacking", e);
+        broken = true;
+        pack = "lines";
+        this.close(4000, "unpacking failed");
+      }).then(() => { waiting--; }); };
+      this.addEventListener("message", (e) => {
+        if (ready) return;
+        const zipped = typeof e.data !== "string";
+        if (!zipped && !waiting && !e.data.includes("\n")) return;
+        e.stopImmediatePropagation();
+        if (!zipped && !waiting) { frames(e.data); return; }
+        const text = zipped ? unzip(e.data) : e.data;
+        inTurn(async () => { const all = broken || await text; if (!broken) frames(all); });
+      });
+      this.addEventListener("close", (e) => {
+        if (ready || !waiting) return;
+        e.stopImmediatePropagation();
+        inTurn(() => deliver(new CloseEvent("close", { code: e.code, reason: e.reason, wasClean: e.wasClean })));
+      });
       cancelReads(bridge);
       features = {};
       bridge = this;
@@ -509,6 +657,7 @@
         if (bridge === this) window.dispatchEvent(new Event("bot-socket"));
       });
       this.addEventListener("message", (e) => {
+        if (!OURS.test(e.data)) return;
         let m;
         try { m = JSON.parse(e.data); } catch (_) { return; }
         if (m?.type === "cloudHello" && this === bridge) features = { previewRanges: m.previewRanges, searchIndex: m.searchIndex };
@@ -593,6 +742,60 @@
     sendBridge({ type: "pushConfig", endpoint: push.endpoint });
   }).catch(() => {});
 
+  // ---- the first connection, before Studio's scripts are here --------------------------------
+  // The saved address, key and token are enough to open the socket. It sends what the panel would
+  // (attach, cloud.js's two frames, the open chat's newest page) and keeps the answers until
+  // cloud.js opens the same address and takes it over (Web/pwa/connect.inc.js); the workspace and
+  // the sandbox are checked beside it, below and there.
+  let early = null;
+  function openEarly() {
+    const st = local.studioCloud, auth = local.studioCloudAuth;
+    if (back || !auth?.accessToken || (auth.expiresAt && auth.expiresAt <= Date.now() && !auth.refreshToken) || st?.mode !== "cloud" ||
+        !st.user?.id || !st.workspaceId || !st.projectId || !st.sandboxId || !st.size || !st.bridgeKey || !st.host?.hostname || st.takenOver || st.error) return;
+    const url = `wss://${st.host.hostname}/bot?k=${encodeURIComponent(st.bridgeKey)}&lizard_token=${encodeURIComponent(st.host.token || "")}&client=${mac ? "mac" : "phone"}`;
+    const held = [], socket = new WebSocket(url);
+    // Held from cloud.js too, whose handler is set a moment before the held ones go to it.
+    const hold = (e) => { held.push(e.data); e.stopImmediatePropagation(); };
+    early = { url, socket, held, hold };
+    socket.addEventListener("message", hold);
+    socket.addEventListener("open", () => {
+      const prefs = local.rkChatV2, picked = window.__botView.take?.()?.selected;
+      const chat = picked?.chat || picked?.item || prefs?.tabs?.find((t) => t?.id === prefs.activeId);
+      const first = [{ type: "runtimeAttach", windowId: 1, activeId: picked?.chat?.id || prefs?.activeId }, { type: "cloudHello" },
+        { type: "cloudConfig", idleMinutes: Number.isFinite(st.idleMinutes) ? st.idleMinutes : 30 }];
+      socket.botSent = new Set(first.map((msg) => msg.type));
+      for (const msg of first) socket.send(JSON.stringify(msg));
+      // The same read as chat-sync.inc.js botWarmPage, which hands it to the panel.
+      const key = viewKey(chat);
+      if (!key || chat.bashHistory?.length || savedFor(chat)?.offset != null) return;
+      window.__botEarlyPage = { sid: chat.sessionId, key, data: window.__botRead({ type: "loadTranscript", id: chat.id, agent: chat.harness || "claude",
+        sessionId: chat.sessionId, cwd: chat.cwd, paged: true, recent: true, pageBytes: 48000, ifRevision: window.__botPages.info(key)?.revision }, null, 10000) };
+      window.__botTakeEarly?.();
+    });
+    setTimeout(closeEarly, 30000); // the panel never came
+  }
+  function closeEarly() {
+    const was = early;
+    early = null;
+    delete window.__botEarlyPage;
+    try { was?.socket.close(); } catch (_) {}
+  }
+  window.__botSocket = (url) => {
+    if (!early) return null;
+    if (early.url !== url || early.socket.readyState > 1) { closeEarly(); return null; }
+    const { socket, held, hold } = early;
+    early = null;
+    // cloud.js sets its handlers in this same task: what came before goes to them first.
+    queueMicrotask(() => {
+      socket.removeEventListener("message", hold);
+      if (socket.readyState !== 1) return;
+      socket.onopen?.();
+      for (const data of held) socket.onmessage?.({ data });
+    });
+    return socket;
+  };
+  openEarly();
+
   // ---- the sandbox the Mac app made: /bot/sandbox.js ----------------------------------------
   async function adopt(pick) {
     await window.__botSandbox.adopt(pick);
@@ -631,19 +834,13 @@
   // ---- one workspace for every app: /bot/sandbox.js ------------------------------------------
   // Before cloud.js starts: an app that saved another "Lizard Bot" workspace moves to the
   // account's one, where the Mac app and the other apps keep the volume with the chats.
-  const load = (src) => new Promise((resolve, reject) => {
-    const s = document.createElement("script");
-    s.src = src;
-    s.async = false;
-    s.onload = resolve;
-    s.onerror = () => reject(new Error("Could not load " + src));
-    document.body.appendChild(s);
-  });
-  await Promise.all([load("/pwa/setup-script.js"), load("/bot/sandbox.js"), load("/bot/shim.js")]);
+  // boot.js runs them. build.sh takes the files' names from this line and from "const scripts".
+  for (const src of ["/pwa/setup-script.js", "/bot/sandbox.js", "/bot/shim.js"]) await window.__botRun(src);
 
-  // Start rendering local tabs now. Only the cloud connection waits for the
-  // workspace check. Share a short-lived confirmation across tabs, never
-  // across accounts, projects or sandbox replacements.
+  // Start rendering local tabs now. The saved sandbox is connected beside this
+  // check, and dropped when it disagrees (connect.inc.js botCheck). Share a
+  // short-lived confirmation across tabs, never across accounts, projects or
+  // sandbox replacements.
   const binding = () => {
     const { user, workspaceId, projectId, sandboxId } = local.studioCloud || {};
     return user?.id && workspaceId && projectId && sandboxId && local.studioCloudAuth?.accessToken
@@ -653,8 +850,8 @@
     const token = local.studioCloudAuth?.accessToken;
     if (!token || back || !local.studioCloud?.workspaceId) return;
     const key = binding();
-    // Only overlap a read-only, authenticated metadata lookup. The socket,
-    // setup and any mutations still await the workspace decision.
+    // Only overlap a read-only, authenticated metadata lookup. Setup and any
+    // mutations still await the workspace decision.
     const checkBox = () => {
       const st = local.studioCloud, id = st?.sandboxId, start = Date.now();
       if (!key || key !== binding() || token !== local.studioCloudAuth?.accessToken ||
@@ -678,7 +875,7 @@
     // both lists. Only pick() can use them, for projects it still finds.
     const previous = local.botVerifiedHome, pending = new Map(), volumes = [];
     const volumePath = /^\/api\/projects\/[a-zA-Z0-9_-]+\/volumes$/;
-    if (key && viewScope() && previous?.key === key && previous.at > Date.now() - 86400000 && Array.isArray(previous.volumes)) {
+    if (key && viewScope() && !(local.studioCloudAuth.expiresAt <= Date.now()) && previous?.key === key && previous.at > Date.now() - 86400000 && Array.isArray(previous.volumes)) {
       for (const path of previous.volumes.slice(0, 6)) {
         if (typeof path !== "string" || !volumePath.test(path) || pending.has(path)) continue;
         const read = api("GET", path);
@@ -700,7 +897,7 @@
     }, local.studioCloud, () => { verified = true; });
     signal.throwIfAborted();
     if (token !== local.studioCloudAuth?.accessToken || binding() !== key) return;
-    if (moved) await chrome.storage.local.set({ studioCloud: moved, [LAST_VIEW]: null });
+    if (moved) { closeEarly(); await chrome.storage.local.set({ studioCloud: moved, [LAST_VIEW]: null }); }
     if (binding() && (verified || moved)) {
       const proof = { key: binding(), at: Date.now(), volumes };
       await chrome.storage.session.set({ botHome: proof });
@@ -709,8 +906,10 @@
   })().catch((e) => { delete window.__botInitialSandbox; console.warn("[Lizard Bot] workspace check", e); });
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
+    if (changes.studioCloud || changes.studioCloudAuth) window.__botPages.tidy();
     if (!startup.hidden && firstScope && (changes.studioCloud || changes.studioCloudAuth) && viewScope() !== firstScope) clearFirstView();
     if (changes.studioCloudAuth && !changes.studioCloudAuth.newValue?.accessToken) {
+      closeEarly();
       chrome.storage.session.remove("botHome").catch(() => {});
       chrome.storage.local.remove("botVerifiedHome").catch(() => {});
       if (local[LAST_VIEW]) chrome.storage.local.remove(LAST_VIEW).catch(() => {});
@@ -720,10 +919,8 @@
   // ---- Studio's scripts, in the order panel.html of the Mac app has them --------------------
   // /pwa/config.js tells the host it is a phone (no Mac tools): not in the Mac app.
   const scripts = ["/bot/config.js", ...(mac ? [] : ["/pwa/config.js"]), "../cloud.js", "../prefs-sync.js", "../session-runtime.js", "/bot/worker.js", "/bot/cloud-browser.js", "/pwa/phone.js", "/pwa/desk-lists.js", "/pwa/search.js", "startup.js"];
-  // load() sets async=false. Queue the downloads together in execution order.
-  if (mac || !back) await Promise.all(scripts.map(load));
-  else for (const src of scripts) {
-    await load(src);
+  for (const src of scripts) {
+    await window.__botRun(src);
     if (!mac && back && src === "../cloud.js") {
       const flow = session.studioCloudSignIn;
       if (!flow?.state || flow.state !== params.get("state") || flow.redirect !== REDIRECT) {
@@ -751,15 +948,18 @@
   if (!mac) navigator.serviceWorker?.addEventListener("message", (e) => { if (e.data?.type === "openChat") window.__botPhone?.openChat(e.data.chat); });
 
   // ---- the service worker: the app's files offline, and the pushes --------------------------
-  if (!mac && "serviceWorker" in navigator && window.isSecureContext) {
-    navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch((e) => console.warn("[Lizard Bot] service worker", e));
+  const worker = !mac && window.isSecureContext && navigator.serviceWorker;
+  const kept = !worker?.controller; // the browser's cache gave the page, not a service worker
+  if (worker) {
+    // The first time, it waits for the panel's own downloads to end.
+    setTimeout(() => worker.register("/sw.js", { scope: "/" }).catch((e) => console.warn("[Lizard Bot] service worker", e)), kept ? 1500 : 0);
     // iOS keeps a Home Screen app's page alive for hours: each time it comes back on screen it
     // asks for a newer build. Reload in the background once the user is idle.
-    let fresh = !navigator.serviceWorker.controller;
+    let fresh = kept;
     document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) navigator.serviceWorker.getRegistration("/").then((r) => r?.update()).catch(() => {});
+      if (!document.hidden) worker.getRegistration("/").then((r) => r?.update()).catch(() => {});
     });
-    navigator.serviceWorker.addEventListener("controllerchange", () => {
+    worker.addEventListener("controllerchange", () => {
       if (fresh) { fresh = false; return; }
       // Never under the user's eyes: the new build loads when the app goes to the background.
       if (document.hidden && !busy()) { location.reload(); return; }
@@ -767,26 +967,46 @@
     });
   }
 
-  // ---- the Mac app: a new build of the site -------------------------------------------------
-  // Its window has no service worker, so it kept the page it opened with until the app quit (and
-  // with it, old fixes). It asks for the build every 5 minutes and loads a new one when the
-  // window is off screen, or after 10 minutes without a key or a click while no turn runs; never
-  // with words in the composer.
-  if (mac) {
-    const buildNow = () => fetch("/pwa/build.txt", { cache: "no-store" }).then((r) => (r.ok ? r.text() : "")).then((t) => t.trim()).catch(() => "");
-    let loaded = "", lastInput = Date.now();
-    buildNow().then((t) => { loaded = t; });
+  // ---- no service worker (the Mac app's window): a new build of the site ---------------------
+  // The browser keeps the page for days and its files for good (Caddyfile), so the app starts
+  // without asking the server, on the build it had. Then, and every 5 minutes, it asks for the
+  // build's name; a new one goes into the browser's cache for the next start, the page last, so
+  // that a kept page never misses a file. It shows when the window is off screen, or after 10
+  // minutes without a key or a click while no turn runs; never with words in the composer.
+  if (kept) {
+    const get = (url, cache) => fetch(url, { cache }).then((r) => (r.ok && !r.headers.has("X-Bot-Gone") ? r.text() : "")).catch(() => "");
+    const buildNow = async () => (await get("/pwa/build.txt", "no-store")).trim();
+    const nameOf = (page) => /data-build="(\w+)"/.exec(page)?.[1];
+    const running = document.documentElement.dataset.build;
+    let ready = "", lastInput = Date.now(); // ready: the build the next start opens on
+    const fetchBuild = async () => {
+      const now = await buildNow();
+      if (!now || now === ready) return;
+      // A reload brings a new build under this page's address, not under the one the app starts at.
+      if (nameOf(await get(PAGE, "default")) !== now) {
+        const page = await get(PAGE, "no-store"), name = nameOf(page);
+        if (!page || (name && name !== now)) return; // half way through a release: the next time
+        const files = await Promise.all((page.match(/\/b\/\w+\/[\w./-]+/g) || []).map((f) => get(f, "default")));
+        if (!files.every(Boolean) || !await get(PAGE, "reload")) return;
+      }
+      ready = now;
+    };
     for (const ev of ["keydown", "pointerdown", "wheel"]) addEventListener(ev, () => { lastInput = Date.now(); }, true);
     const quiet = () => !busy()
-      && (macHidden || (Date.now() - lastInput > 10 * 60 * 1000 && !(globalThis.__botRunning > 0)));
+      && (hidden() || (Date.now() - lastInput > 10 * 60 * 1000 && !(globalThis.__botRunning > 0)));
+    setTimeout(fetchBuild, 5000);
     setInterval(async () => {
-      if (!loaded || !quiet()) return;
-      const now = await buildNow();
-      if (now && now !== loaded && quiet()) location.reload();
+      await fetchBuild();
+      if (!ready || ready === running || !quiet() || await buildNow() !== ready || !quiet()) return;
+      // The address the app starts at, without this page's ?mode=tab.
+      history.replaceState(null, "", PAGE);
+      location.reload();
     }, 5 * 60 * 1000);
   }
 })().catch((e) => {
   console.error("[Lizard Bot]", e);
+  // Not the same page the next time, if the server has a better one.
+  fetch("/src/panel/panel.html", { cache: "reload" }).catch(() => {});
   const msg = document.getElementById("panel-startup-message");
   if (msg) msg.textContent = "Lizard Bot could not start: " + (e?.message || e);
   const retry = document.getElementById("panel-startup-retry");

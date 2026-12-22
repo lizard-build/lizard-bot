@@ -39,54 +39,77 @@ node -e 'const fs=require("fs"),f=process.argv[1];let j={};try{j=JSON.parse(fs.r
   j.hasCompletedOnboarding=true;j.bypassPermissionsModeAccepted=true;j.projects=j.projects||{};
   j.projects["/workspace"]={...(j.projects["/workspace"]||{}),hasTrustDialogAccepted:true};
   fs.writeFileSync(f,JSON.stringify(j,null,2))' "$HOME/.claude.json" 2>/dev/null || true
-have=$(cat "$B/bin/.version" 2>/dev/null || true)
-# The newest release; the one installed when GitHub can't be asked.
-want=$(curl -fsSIL --retry 2 -m 30 -o /dev/null -w '%{url_effective}' '${RELEASES}/latest' 2>/dev/null | sed -n 's|.*/tag/v\\([0-9A-Za-z._-]*\\)$|\\1|p')
-[ -n "$want" ] || want="$have"
-[ -n "$want" ] || want=dev
+# The host's loop: at once after a host that ran (an update), a moment after one that fails to start.
+cat > "$B/bin/host-loop.sh.new" <<'LOOP'
+B=$1; P=$2
+while true; do
+  s=$SECONDS
+  "$B/bin/lizard-bot-host" serve --port "$P" --state "$B/state"
+  [ $((SECONDS - s)) -gt 10 ] || sleep 2
+done
+LOOP
+mv "$B/bin/host-loop.sh.new" "$B/bin/host-loop.sh"
+# Everything that asks the internet, in a script of its own: with a host installed it runs behind
+# the apps' connection (a sandbox that wakes answers with the host it slept with).
+#   install   no host yet: the newest one, waited for
+#   update    a newer host, when no turn runs, and a newer Codex
+#   idle      waits until no turn runs, then swaps the host
+cat > "$B/bin/update.sh.new" <<'UPD'
+B=$1; P=$2
+export PATH="$HOME/.local/bin:$PATH"
 # The Mac app and the phone's web app share this host: never go back to an older one.
 older() { [ -z "$1" ] || [ "$1" = dev ] || { [ "$1" != "$2" ] && [ "$(printf '%s\\n%s\\n' "$1" "$2" | sort -V | head -1)" = "$1" ]; }; }
+busy() { curl -fsS -m 2 "http://127.0.0.1:$P/health" 2>/dev/null | grep -q '"busy":[1-9]'; }
 # The release, into the file given.
 fetch_host() {
   # The lizard-bot template carries a host; use it when it is this version.
   if [ "$want" != dev ] && [ "$(cat /usr/local/share/lizard-bot-host.version 2>/dev/null)" = "$want" ]; then
     cp /usr/local/bin/lizard-bot-host "$1"
-  elif [ "$want" != dev ]; then
-    curl -fsSL --retry 3 -m 180 "${RELEASES}/download/v$want/lizard-bot-host-x86_64-linux" -o "$1" \\
-      || curl -fsSL --retry 3 -m 180 '${RELEASES}/latest/download/lizard-bot-host-x86_64-linux' -o "$1"
   else
-    curl -fsSL --retry 3 -m 180 '${RELEASES}/latest/download/lizard-bot-host-x86_64-linux' -o "$1"
-  fi
-  chmod 755 "$1"
+    { [ "$want" != dev ] && curl -fsSL --retry 3 -m 180 "${RELEASES}/download/v$want/lizard-bot-host-x86_64-linux" -o "$1"; } \\
+      || curl -fsSL --retry 3 -m 180 '${RELEASES}/latest/download/lizard-bot-host-x86_64-linux' -o "$1"
+  fi && chmod 755 "$1"
 }
-# A host with turns running stays as it is: replacing it would stop them. The new one waits in
-# lizard-bot-host.next and takes over when no turn runs (update-when-idle.sh), so a host that is
-# always in use still gets each release.
-busy() { curl -fsS -m 2 http://127.0.0.1:${PORT}/health 2>/dev/null | grep -q '"busy":[1-9]'; }
-if [ ! -x "$B/bin/lizard-bot-host" ] || { older "$have" "$want" && ! busy; }; then
-  fetch_host "$B/bin/lizard-bot-host.new"
-  mv "$B/bin/lizard-bot-host.new" "$B/bin/lizard-bot-host"
-  echo "$want" > "$B/bin/.version"
-  rm -f "$B/bin/lizard-bot-host.next" "$B/bin/.next-version"
+# The new host in place of the old one. The loop goes first: an older one waits 2 s before each start.
+swap() {
+  [ -x "$B/bin/lizard-bot-host.next" ] || return 0
+  mv "$B/bin/lizard-bot-host.next" "$B/bin/lizard-bot-host"
+  mv "$B/bin/.next-version" "$B/bin/.version"
+  pkill -f "^lizard-bot-loop" || true
   pkill -f "[l]izard-bot-host serve" || true
-elif older "$have" "$want" && [ "$(cat "$B/bin/.next-version" 2>/dev/null)" != "$want" ]; then
+  for i in $(seq 1 40); do pgrep -f "[l]izard-bot-host serve" >/dev/null || break; sleep 0.05; done
+  cd /workspace && IS_SANDBOX=1 setsid nohup bash -c 'exec -a lizard-bot-loop bash "$0" "$1" "$2"' "$B/bin/host-loop.sh" "$B" "$P" >>"$B/state/loop.out" 2>&1 </dev/null &
+}
+if [ "$3" = idle ]; then
+  # A host with turns running stays as it is: replacing it would stop them.
+  for i in $(seq 1 5760); do
+    [ -x "$B/bin/lizard-bot-host.next" ] || exit 0
+    busy || { swap; exit 0; }
+    sleep 30
+  done
+  exit 0
+fi
+have=$(cat "$B/bin/.version" 2>/dev/null)
+# The newest release; the one installed when GitHub can't be asked.
+want=$(curl -fsSIL --retry 2 -m 30 -o /dev/null -w '%{url_effective}' '${RELEASES}/latest' 2>/dev/null | sed -n 's|.*/tag/v\\([0-9A-Za-z._-]*\\)$|\\1|p')
+want=\${want:-\${have:-dev}}
+if [ "$3" = install ]; then
+  fetch_host "$B/bin/lizard-bot-host.new" && mv "$B/bin/lizard-bot-host.new" "$B/bin/lizard-bot-host" && echo "$want" > "$B/bin/.version"
+  exit
+fi
+if older "$have" "$want" && [ "$(cat "$B/bin/.next-version" 2>/dev/null)" != "$want" ]; then
   fetch_host "$B/bin/lizard-bot-host.part" && mv "$B/bin/lizard-bot-host.part" "$B/bin/lizard-bot-host.next" && echo "$want" > "$B/bin/.next-version"
 fi
 if [ -x "$B/bin/lizard-bot-host.next" ] && ! pgrep -f "^lizard-bot-update" >/dev/null 2>&1; then
-  cat > "$B/bin/update-when-idle.sh" <<'UPD'
-B=$1; P=$2
-for i in $(seq 1 5760); do
-  sleep 30
-  [ -x "$B/bin/lizard-bot-host.next" ] || exit 0
-  curl -fsS -m 2 "http://127.0.0.1:$P/health" 2>/dev/null | grep -q '"busy":[1-9]' && continue
-  mv "$B/bin/lizard-bot-host.next" "$B/bin/lizard-bot-host"
-  mv "$B/bin/.next-version" "$B/bin/.version"
-  pkill -f "[l]izard-bot-host serve" || true
-  exit 0
-done
-UPD
-  (setsid nohup bash -c 'exec -a lizard-bot-update bash "$0" "$1" "$2"' "$B/bin/update-when-idle.sh" "$B" ${PORT} >/dev/null 2>&1 </dev/null &)
+  setsid nohup bash -c 'exec -a lizard-bot-update bash "$0" "$1" "$2" idle' "$B/bin/update.sh" "$B" "$P" >/dev/null 2>&1 </dev/null &
 fi
+# Codex (the ChatGPT chats): the image's falls behind, and its model list with it (no new
+# models). The newest from npm goes to ~/.local, which lives on the volume.
+cw=$(npm view @openai/codex version 2>/dev/null); ch=$(codex --version 2>/dev/null | sed -n "s/^codex-cli //p")
+[ -n "$cw" ] && [ "$cw" != "$ch" ] && [ "$(printf "%s\\n%s\\n" "$ch" "$cw" | sort -V | tail -1)" = "$cw" ] && npm install -g --prefix "$HOME/.local" "@openai/codex@$cw"
+UPD
+mv "$B/bin/update.sh.new" "$B/bin/update.sh"
+[ -x "$B/bin/lizard-bot-host" ] || bash "$B/bin/update.sh" "$B" ${PORT} install
 # Claude Code, where the image has none (desktop-camoufox): the native build in ~/.local, which
 # lives on the volume, so the next sandbox has it too. npm's when that installer can't run.
 export PATH="$HOME/.local/bin:$PATH"
@@ -94,23 +117,19 @@ if ! command -v claude >/dev/null 2>&1; then
   curl -fsSL -m 120 https://claude.ai/install.sh 2>/dev/null | bash >>"$B/state/claude-install.log" 2>&1 \
     || npm install -g @anthropic-ai/claude-code >>"$B/state/claude-install.log" 2>&1 || true
 fi
-# Codex (the ChatGPT chats): the image's falls behind, and its model list with it (no new
-# models). The newest from npm goes to ~/.local, which lives on the volume, in the background.
-if ! pgrep -f "npm install -g --prefix $HOME/.local @openai/codex" >/dev/null 2>&1; then
-  (setsid nohup bash -c 'cw=$(npm view @openai/codex version 2>/dev/null); ch=$(codex --version 2>/dev/null | sed -n "s/^codex-cli //p");
-    [ -n "$cw" ] && [ "$cw" != "$ch" ] && [ "$(printf "%s\\n%s\\n" "$ch" "$cw" | sort -V | tail -1)" = "$cw" ] && npm install -g --prefix "$HOME/.local" "@openai/codex@$cw"' \\
-    >>"$B/state/codex-install.log" 2>&1 </dev/null &)
-fi
 [ -s "$B/state/key" ] || (umask 077; head -c 24 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\\n' > "$B/state/key")
 node -e 'const fs=require("fs"),f=process.argv[1];let j={};try{j=JSON.parse(fs.readFileSync(f,"utf8"))}catch{}
   j.sandboxId=process.argv[2];j.api=process.argv[3];if(!Number.isFinite(j.idleMinutes))j.idleMinutes=30;
   fs.writeFileSync(f,JSON.stringify(j),{mode:0o600})' "$B/state/config.json" '${sandbox}' '${base}'
 if ! pgrep -f "^lizard-bot-loop" >/dev/null 2>&1; then
-  (cd /workspace; IS_SANDBOX=1 setsid nohup bash -c 'exec -a lizard-bot-loop bash -c "while true; do \\"\\$0\\" serve --port ${PORT} --state \\"\\$1\\"; sleep 2; done" "$0" "$1"' "$B/bin/lizard-bot-host" "$B/state" >>"$B/state/loop.out" 2>&1 </dev/null &)
+  (cd /workspace; IS_SANDBOX=1 setsid nohup bash -c 'exec -a lizard-bot-loop bash "$0" "$1" "$2"' "$B/bin/host-loop.sh" "$B" ${PORT} >>"$B/state/loop.out" 2>&1 </dev/null &)
 fi
 for i in $(seq 1 100); do curl -fsS -m 1 http://127.0.0.1:${PORT}/health >/dev/null 2>&1 && break; sleep 0.1; done
 curl -fsS -m 2 http://127.0.0.1:${PORT}/health >/dev/null || { echo "The Lizard Bot host did not start" >&2; tail -5 "$B/state/loop.out" >&2 || true; exit 4; }
-printf '@@HOST@@%s\\n' "$(cat "$B/bin/.version" 2>/dev/null || echo "$want")"
+if ! pgrep -f "[u]pdate.sh $B ${PORT} update" >/dev/null 2>&1; then
+  (setsid nohup bash "$B/bin/update.sh" "$B" ${PORT} update >>"$B/state/update.log" 2>&1 </dev/null &)
+fi
+printf '@@HOST@@%s\\n' "$(cat "$B/bin/.version" 2>/dev/null || echo dev)"
 printf '@@KEY@@%s\\n' "$(cat "$B/state/key")"
 `;
   };

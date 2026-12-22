@@ -85,10 +85,12 @@
   font-size: 12px;
   font-weight: 500;
 }
-.files-columns > div + div { border-left: 1px solid #ffffff20; }
+.files-columns > div:not(:first-child) { border-left: 1px solid #ffffff20; }
 .files-columns button { width: 100%; height: 18px; padding: 0 10px; justify-content: flex-start; gap: 8px; }
 .files-columns button:hover, .files-columns [aria-sort] { color: #eeeef0; }
-.files-columns [aria-sort] button::after, .files-path > * + *::before {
+/* No * + * or div + div here: with one, every node added anywhere on the page (a row of the chat
+   list, a streamed word) made the browser style all that comes after it again. */
+.files-columns [aria-sort] button::after, .files-path > button:not(:first-child)::before {
   content: "";
   width: 5px;
   height: 5px;
@@ -147,7 +149,7 @@
 .files-path { display: flex; flex: 1; min-width: 0; align-items: center; overflow-x: auto; scrollbar-width: none; }
 .files-path::before { content: ""; flex: none; width: 15px; height: 10px; margin-right: 6px; background: #55b9fd; border-radius: 2px; box-shadow: inset 0 1px #92d8ff; }
 .files-path button { flex: none; padding: 4px 6px; border-radius: 4px; }
-.files-path > * + *::before { display: inline-block; transform: rotate(45deg); margin: 0 9px 1px 0; color: #818187; }
+.files-path > button:not(:first-child)::before { display: inline-block; transform: rotate(45deg); margin: 0 9px 1px 0; color: #818187; }
 .files-path button:disabled { color: #e0e0e3; opacity: 1; }
 .files-count { white-space: nowrap; }
 .files-grid .files-columns, .files-grid .files-open > span:not(.files-name) { display: none; }

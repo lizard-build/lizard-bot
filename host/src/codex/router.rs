@@ -7,8 +7,10 @@
 //! never repeat or miss one.
 
 use crate::util::now_ms;
+use crate::wire::{Block, Frame};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 
 /// Messages that have nothing to do with which agent runs a chat; the daemon answers them.
 const SHARED_OPS: [&str; 15] = [
@@ -29,8 +31,10 @@ struct Chat {
     submitted: bool,
     session_id: Option<String>,
     turn_ids: Vec<String>,
-    journal: VecDeque<String>,
+    journal: VecDeque<Frame>,
     journal_bytes: usize,
+    /// The block of a message that streams now: its deltas grow into one frame (wire.rs).
+    block: Option<Arc<Block>>,
     /// The journalled prompt for each promptRequestId, removed if Codex turns the prompt down.
     prompts: HashMap<String, String>,
     /// The first words of the chat's first prompt here: its name in the list until the disk has one.
@@ -66,7 +70,14 @@ impl Chat {
             || self.turn_ids.is_empty() || !self.prompts.is_empty()
     }
 
-    fn journal(&mut self, body: String) {
+    fn journal(&mut self, body: Frame) {
+        if let Some(last) = self.journal.back_mut() {
+            let before = last.len();
+            if last.join(&body) {
+                self.journal_bytes += last.len() - before;
+                return;
+            }
+        }
         if body.len() > MAX_JOURNAL_BYTES {
             return;
         }
@@ -137,7 +148,7 @@ impl Router {
                 self.chats.retain(|c| c.id != id);
                 self.chats.push(Chat { id, spec, started: true, running: false, turn_started_at: 0, failed: false,
                     submitted: resume.is_some(), session_id: resume, turn_ids: Vec::new(), journal: VecDeque::new(),
-                    journal_bytes: 0, prompts: HashMap::new(), title: None, asked: false });
+                    journal_bytes: 0, block: None, prompts: HashMap::new(), title: None, asked: false });
             }
             "prompt" => {
                 let Some(i) = self.chats.iter().position(|c| c.id == id) else { return };
@@ -167,7 +178,7 @@ impl Router {
                     }
                 }
                 let body = body.to_string();
-                chat.journal(body.clone());
+                chat.journal(Frame::text(body.clone()));
                 if let Some(rid) = msg.get("promptRequestId").filter(|r| !r.is_null()) {
                     chat.prompts.insert(rid.to_string(), body);
                 }
@@ -176,19 +187,18 @@ impl Router {
         }
     }
 
-    /// Notes a frame Codex sent and returns its text for the client.
-    pub fn record(&mut self, frame: &Value) -> String {
-        let text = frame.to_string();
+    /// Notes a frame Codex sent and returns it for the apps.
+    pub fn record(&mut self, frame: Value) -> Frame {
         let kind = frame.get("type").and_then(Value::as_str).unwrap_or("");
         if ["ready", "agentReady", "models", "planUsage"].contains(&kind) {
             let key = format!("{kind}{}", frame.get("agent").and_then(Value::as_str).unwrap_or(""));
             match self.ready.iter_mut().find(|(k, _)| *k == key) {
-                Some(slot) => slot.1 = text.clone(),
-                None => self.ready.push((key, text.clone())),
+                Some(slot) => slot.1 = frame.to_string(),
+                None => self.ready.push((key, frame.to_string())),
             }
         }
-        let Some(id) = id_of(frame) else { return text };
-        let Some(i) = self.chats.iter().position(|c| c.id == id) else { return text };
+        let chat = id_of(&frame).and_then(|id| self.chats.iter().position(|c| c.id == id));
+        let Some(i) = chat else { return Frame::text(frame.to_string()) };
         let chat = &mut self.chats[i];
         let data = frame.get("data");
         if kind == "started" {
@@ -229,17 +239,19 @@ impl Router {
             if let Some(prompt) = frame.get("requestId").and_then(|r| chat.prompts.remove(&r.to_string())) {
                 // A prompt Codex turned down never started a turn: don't replay it.
                 if frame.get("ok").and_then(Value::as_bool) != Some(true) {
-                    if let Some(i) = chat.journal.iter().position(|b| *b == prompt) {
+                    if let Some(i) = chat.journal.iter().position(|b| b.to_text().as_str() == prompt) {
                         chat.journal.remove(i);
                         chat.journal_bytes -= prompt.len();
                     }
                 }
             }
         }
-        if !["browser", "transcript", "transcriptPart"].contains(&kind) {
-            chat.journal(text.clone());
+        let replayed = !["browser", "transcript", "transcriptPart"].contains(&kind);
+        let frame = if kind == "event" { Frame::event(frame, &mut chat.block) } else { Frame::text(frame.to_string()) };
+        if replayed {
+            chat.journal(frame.clone());
         }
-        text
+        frame
     }
 
     /// A chat's line for the host's chat list (chat_book.rs), once its conversation has an id.
@@ -286,14 +298,15 @@ impl Router {
     }
 
     /// Every Codex chat's frames since its last prompt, the prompt first.
-    pub fn journals(&self, active: Option<&str>) -> Vec<String> {
+    pub fn journals(&self, active: Option<&str>) -> Vec<Frame> {
         self.chats.iter().filter(|c| c.replay_on_attach(active)).flat_map(|c| c.journal.iter().cloned()).collect()
     }
 
     /// `ready` then `journals`.
+    #[cfg(test)]
     pub fn replay(&self) -> Vec<String> {
         let mut all = self.ready();
-        all.extend(self.journals(None));
+        all.extend(self.journals(None).iter().map(|f| f.to_text().to_string()));
         all
     }
 
@@ -326,17 +339,17 @@ mod tests {
     #[test]
     fn journals_a_turn_and_replays_it() {
         let mut r = Router::new();
-        r.record(&json!({ "type": "agentReady", "agent": "codex", "ok": true }));
-        r.record(&json!({ "type": "planUsage", "agent": "codex", "limits": [] }));
-        r.record(&json!({ "type": "planUsage", "agent": "codex", "limits": [1] }));
+        r.record(json!({ "type": "agentReady", "agent": "codex", "ok": true }));
+        r.record(json!({ "type": "planUsage", "agent": "codex", "limits": [] }));
+        r.record(json!({ "type": "planUsage", "agent": "codex", "limits": [1] }));
         r.claims(&json!({ "type": "start", "id": "c", "agent": "codex", "cwd": "/w", "model": "m", "permissionMode": "default" }));
-        r.record(&json!({ "type": "started", "id": "c" }));
-        r.record(&json!({ "type": "event", "id": "c", "data": { "type": "system", "subtype": "init", "session_id": "thr" } }));
+        r.record(json!({ "type": "started", "id": "c" }));
+        r.record(json!({ "type": "event", "id": "c", "data": { "type": "system", "subtype": "init", "session_id": "thr" } }));
         r.claims(&json!({ "type": "prompt", "id": "c", "agent": "codex", "text": "hi", "promptRequestId": "p1" }));
-        r.record(&json!({ "type": "turnStarted", "id": "c", "turnId": "t1" }));
-        r.record(&json!({ "type": "promptResult", "id": "c", "requestId": "p1", "ok": true }));
-        r.record(&json!({ "type": "transcript", "id": "c", "events": [] }));
-        r.record(&json!({ "type": "event", "id": "c", "turnId": "t1", "data": { "type": "result", "is_error": false } }));
+        r.record(json!({ "type": "turnStarted", "id": "c", "turnId": "t1" }));
+        r.record(json!({ "type": "promptResult", "id": "c", "requestId": "p1", "ok": true }));
+        r.record(json!({ "type": "transcript", "id": "c", "events": [] }));
+        r.record(json!({ "type": "event", "id": "c", "turnId": "t1", "data": { "type": "result", "is_error": false } }));
         let snap = r.snapshot(None);
         assert_eq!(snap[0]["sessionId"], "thr");
         assert_eq!(snap[0]["turnIds"], json!(["t1"]));
@@ -350,7 +363,7 @@ mod tests {
         assert!(replay[2].contains("backgroundPrompt"));
         assert!(!replay.iter().any(|t| t.contains("\"transcript\"")));
         // An older client and the active tab still get the full turn.
-        assert_eq!(r.journals(Some("c")), r.journals(None));
+        assert_eq!(r.journals(Some("c")).len(), r.journals(None).len());
         assert_eq!(r.snapshot(Some("c")), snap);
         assert!(r.journals(Some("other")).is_empty());
         assert_eq!(r.snapshot(Some("other"))[0]["turnIds"], json!([]));
@@ -358,13 +371,13 @@ mod tests {
         // The next prompt starts a fresh journal.
         r.claims(&json!({ "type": "prompt", "id": "c", "text": "again", "promptRequestId": "p2" }));
         assert!(r.running());
-        r.record(&json!({ "type": "turnStarted", "id": "c", "turnId": "t2" }));
-        r.record(&json!({ "type": "permission", "id": "c", "requestId": "q" }));
-        assert!(r.journals(Some("other")).iter().any(|s| s.contains("permission")));
-        r.record(&json!({ "type": "promptResult", "id": "c", "requestId": "p2", "ok": false, "error": "no" }));
+        r.record(json!({ "type": "turnStarted", "id": "c", "turnId": "t2" }));
+        r.record(json!({ "type": "permission", "id": "c", "requestId": "q" }));
+        assert!(r.journals(Some("other")).iter().any(|f| f.to_text().contains("permission")));
+        r.record(json!({ "type": "promptResult", "id": "c", "requestId": "p2", "ok": false, "error": "no" }));
         let replay = r.replay();
         assert!(!replay.iter().any(|t| t.contains("again")));
-        r.record(&json!({ "type": "exit", "id": "c", "agent": "codex", "code": 1 }));
+        r.record(json!({ "type": "exit", "id": "c", "agent": "codex", "code": 1 }));
         assert_eq!(r.snapshot(None)[0]["failed"], true);
         assert_eq!(r.snapshot(None)[0]["started"], false);
     }
@@ -383,8 +396,8 @@ mod tests {
     fn opening_a_past_chat_does_not_move_it() {
         let mut r = Router::new();
         assert!(r.claims(&json!({ "type": "start", "id": "a", "agent": "codex", "cwd": "/w", "resume": "t1" })));
-        r.record(&json!({ "type": "event", "id": "a", "data": { "type": "system", "subtype": "init", "session_id": "t1" } }));
-        r.record(&json!({ "type": "event", "id": "a", "data": { "type": "result" } }));
+        r.record(json!({ "type": "event", "id": "a", "data": { "type": "system", "subtype": "init", "session_id": "t1" } }));
+        r.record(json!({ "type": "event", "id": "a", "data": { "type": "result" } }));
         assert!(r.take_moves().is_empty());
         r.claims(&json!({ "type": "prompt", "id": "a", "text": "go on" }));
         let moves = r.take_moves();

@@ -4,10 +4,17 @@
 #   /src/panel/panel.html   the web app's page (Web/pwa/panel.html) in place of Studio's
 #   /icons/, /bot/, /pwa/   Studio's icons, Lizard Bot's shim and worker, the web app's own files
 #   /sw.js, /manifest.webmanifest
+#   /b/<hash>/...           what the app loads, each file at an address of its own content: the
+#                           scripts in three files (app.js, panel.js, chat.js), one stylesheet, and
+#                           copies of the rest. The addresses above stay for pages of older builds.
 # and names the build after its files, so a new build is a new service worker. The Mac app's
 # window shows this same site (Sources/LizardBot/Web/WebPanel.swift).
 #
 #   build.sh [out]
+#
+# esbuild, when there is one, takes out comments and spaces (names stay, for the errors people
+# send) and writes source maps; brotli compresses. Without them the site works the same, bigger.
+# RELEASE=1 (the Dockerfile) insists on both.
 set -euo pipefail
 WEB=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${1:-$WEB/pwa/site}
@@ -18,7 +25,7 @@ mkdir -p "$OUT/pwa"
 cp -R "$WEB/studio/src" "$OUT/src"
 cp -R "$WEB/studio/icons" "$OUT/icons"
 cp -R "$WEB/bot" "$OUT/bot"
-for f in app.js phone.js desk-lists.js search.js pdf-viewer.js phone.css config.js setup-script.js; do cp "$WEB/pwa/$f" "$OUT/pwa/"; done
+for f in boot.js heal.js app.js phone.js desk-lists.js search.js pdf-viewer.js phone.css config.js setup-script.js; do cp "$WEB/pwa/$f" "$OUT/pwa/"; done
 # The viewer loads this module on demand. Send the sandbox program as a
 # separate argument to python3, alongside the requested path.
 {
@@ -48,7 +55,7 @@ done
 # start. head and tail copy it as it is.
 at=$(grep -an '^  function chatMenuEntries() {$' "$PANEL_JS" | cut -d: -f1)
 [ "$(printf '%s\n' "$at" | wc -l | tr -d ' ')" = 1 ] || { echo "build.sh: chatMenuEntries() is not in chat.js exactly once" >&2; exit 1; }
-{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/resend.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
+{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
 sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => renderChatMenuList(); function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; } function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
 
 # Add the Bot host's ACP agents while leaving the pinned Studio source untouched.
@@ -83,6 +90,8 @@ sedi '/^  function renderChatMenuList() {$/,/^  }$/ {
     if (list.scrollTop !== scrollTop) list.scrollTop = scrollTop;
 }' "$PANEL_JS"
 grep -qF 'botPaintRows(list, rows.slice(0, visibleCount))' "$PANEL_JS"
+sedi '/^  function applySharedPrefs(prefs) {$/,/^  }$/s/^      history = prefs.history || \[\];$/      history = botSameItems(prefs.history || []);/' "$PANEL_JS"
+grep -qF 'history = botSameItems(prefs.history || []);' "$PANEL_JS" || { echo "build.sh: the shared prefs patch did not apply" >&2; exit 1; }
 
 # Keep actionable history errors and the older-page button. Placeholder
 # messages live outside the transcript so replay and scrolling ignore them.
@@ -125,13 +134,74 @@ sedi 's/return !!chat.unseen || workerUnread.has(chat.id)/return workerUnread.ha
 sedi 's/return !document.hidden \&\& connected \&\& !backgroundRestoring/return !globalThis.__botHidden() \&\& connected \&\& !backgroundRestoring/' "$PANEL_JS"
 grep -qF 'return !globalThis.__botHidden()' "$PANEL_JS"
 grep -qF 'return workerUnread.has(chat.id)' "$PANEL_JS"
+
+# The dots go by the host's word (Web/pwa/dots.inc.js), on past chats' rows too.
+for fn in paintTabDot renderTabs; do
+  sedi "/^  function $fn(/,/^  }\$/{
+    s/ tabDotWaiting(chat)/ botDotWaiting(chat)/
+    s/ tabDotRunning(chat)/ botDotRunning(chat)/
+    s/ tabDotUnseen(chat)/ botDotUnseen(chat)/
+  }" "$PANEL_JS"
+done
+sedi '/^  function updateTabDots() {$/,/^  }$/s/^    window.dispatchEvent(new Event("rk-chat-view"));$/    botPaintPastDots(); window.dispatchEvent(new Event("rk-chat-view"));/' "$PANEL_JS"
+[ "$(grep -acE ' botDot(Waiting|Running|Unseen)\(chat\)' "$PANEL_JS")" = 6 ] && [ "$(grep -acF 'botPaintPastDots(); window' "$PANEL_JS")" = 1 ] || { echo "build.sh: the dots patch did not apply" >&2; exit 1; }
 # Keep the previous transcript on screen until its replacement has rendered.
 sedi '/^    box.prepend(fragment);$/i\
-    botFinishRefresh(chat, fragment, msg, request);
+    botFinishRefresh(chat, fragment, msg, request, page);
 ' "$PANEL_JS"
-grep -qF '    botFinishRefresh(chat, fragment, msg, request);' "$PANEL_JS"
+grep -qF '    botFinishRefresh(chat, fragment, msg, request, page);' "$PANEL_JS"
 sedi 's/const anchor = \[...box.children\].find((node) => node !== chat.historyNav/const anchor = [...box.children].find((node) => !chat.botPrevious?.has(node) \&\& node !== chat.historyNav/' "$PANEL_JS"
 grep -qF '!chat.botPrevious?.has(node)' "$PANEL_JS"
+
+# A chat opens with the page kept on this device, then asks the host for a newer one
+# (Web/pwa/kept-pages.inc.js): the first request goes again for a kept page, the host's snapshot
+# leaves such a page on screen, and a turn is edited or marked read only once the page is confirmed.
+one() { [ "$(grep -acF -- "$1" "$PANEL_JS")" = 1 ] || { echo "build.sh: '$1' is not in chat.js exactly once" >&2; exit 1; }; }
+for line in '    if (!chat || chat.id !== activeId || chat.replayed) return;' '    if (chat.historyRequest || !chat.sessionId || (chat.historyLoaded && !chat.historyCursor)) return;' \
+    'initial: !chat.historyLoaded, parts: [], timer: null };' 'cursor: chat.historyCursor, recent: request.initial' '    if (chat.historyRequest !== request || !chats.has(chat.id)) return;' \
+    '    if (msg.error || !Array.isArray(msg.events)) { historyFailed(chat, request); return; }' '    if (chat.harness === "codex" && !confirmed) return;' \
+    '!chat.historyRequest && !chat.historyError && chat.messagesEl?.childElementCount' '        const chat = makeChat({ ...old, id: state.id, harness: state.agent,' '        if (old) {' \
+    '  function resetChatSession(chat) { forgetViews(v => v.key === viewKey(chat));'; do one "$line"; done
+sedi 's/^    if (!chat || chat.id !== activeId || chat.replayed) return;$/    botPaintKept(chat);\
+&/
+  s/^    if (chat.historyRequest || !chat.sessionId || (chat.historyLoaded \&\& !chat.historyCursor)) return;$/    if (chat.historyRequest || !chat.sessionId || (chat.historyLoaded \&\& !chat.historyCursor \&\& !chat.botKept) || !botMayAsk(chat)) return;/
+  s/initial: !chat.historyLoaded, parts: \[\], timer: null };/initial: !chat.historyLoaded || !!chat.botKept, parts: [], timer: null };/
+  s/cursor: chat.historyCursor, recent: request.initial/cursor: chat.botKept ? null : chat.historyCursor, recent: request.initial/
+  s/^    if (chat.historyRequest !== request || !chats.has(chat.id)) return;$/    if (chat.historyRequest !== request || !chats.has(chat.id) || botKeptFailed(chat, request)) return;/
+  s/^    if (msg.error || !Array.isArray(msg.events)) { historyFailed(chat, request); return; }$/&\
+    if (chat.botKept \&\& botSettle(chat, msg, request)) return;/
+  s/^    if (chat.harness === "codex" \&\& !confirmed) return;$/&\
+    if (chat.botKept \&\& !confirmed) return botHoldEdit(chat, turnIndex, newText, attachments);/
+  s/!chat.historyRequest \&\& !chat.historyError \&\& chat.messagesEl?.childElementCount/!chat.historyRequest \&\& !chat.botKept \&\& !chat.historyError \&\& chat.messagesEl?.childElementCount/
+  s/^        const chat = makeChat({ ...old, id: state.id, harness: state.agent,$/        const chat = botHeld(old, state) || makeChat({ ...old, id: state.id, harness: state.agent,/
+  s/^        if (old) {$/        if (old === chat) { \/* its kept page stays *\/ } else if (old) {/
+  s/^  function resetChatSession(chat) { forgetViews(v => v.key === viewKey(chat));$/& chat.botKept = chat.botEdit = null;/' "$PANEL_JS"
+# The button above a kept page stays as it is while the host is asked.
+sedi '/^  function requestHistoryPage(chat) {$/,/^  }$/s/^    historyNav(chat);$/    if (!chat.botKept) historyNav(chat);/' "$PANEL_JS"
+for line in '    botPaintKept(chat);' '!chat.botKept) || !botMayAsk(chat)) return;' 'initial: !chat.historyLoaded || !!chat.botKept,' 'cursor: chat.botKept ? null : chat.historyCursor,' 'botKeptFailed(chat, request)) return;' \
+    'if (chat.botKept && botSettle(chat, msg, request)) return;' 'if (chat.botKept && !confirmed) return botHoldEdit(' '!chat.historyRequest && !chat.botKept && !chat.historyError' \
+    'const chat = botHeld(old, state) || makeChat({' 'if (old === chat) {' 'chat.botKept = chat.botEdit = null;' '    if (!chat.botKept) historyNav(chat);'; do one "$line"; done
+
+# A chat opened from the list drew the list and the tabs twice, with a layout each: setActive
+# draws them.
+sedi '/^  function createChat(opts, { activate = true } = {}) {$/,/^  }$/s/^    renderTabs();$/    if (!activate) renderTabs();/' "$PANEL_JS"
+one '    if (!activate) renderTabs();'
+# It also saved the whole list of chats three times before the first frame. Once, a moment later
+# (savePrefsSoon, as for typing; leaving the page saves what waits).
+sedi '/^  function createChat(opts, { activate = true } = {}) {$/,/^  }$/s/^    savePrefs();$/    savePrefsSoon();/
+  /^  function setActive(id) {$/,/^  }$/s/^    savePrefs();$/    savePrefsSoon();/
+  /^  function reopenFromHistory(item) {/,/^  }$/s/^    savePrefs();$/    savePrefsSoon();/' "$PANEL_JS"
+for fn in createChat setActive reopenFromHistory; do
+  sed -n "/^  function $fn(/,/^  }\$/p" "$PANEL_JS" | grep -qx '    savePrefsSoon();' || { echo "build.sh: the save patch did not apply to $fn()" >&2; exit 1; }
+done
+
+# The message box of a chat that is live on the host is inert for the moment its state takes to
+# come over, just when a click on the chat focuses it: give it the focus then.
+one '    if (els.composerBox) els.composerBox.inert = !!chat.backgroundDeferred;'
+sedi 's/^    if (els.composerBox) els.composerBox.inert = !!chat.backgroundDeferred;$/    const wasInert = els.composerBox?.inert;\
+&\
+    if (wasInert \&\& !chat.backgroundDeferred \&\& chatMenuIsDocked() \&\& document.activeElement === document.body) els.input.focus({ preventScroll: true });/' "$PANEL_JS"
+one '    const wasInert = els.composerBox?.inert;'
 
 # One chat list in every app (Web/pwa/chat-sync.inc.js, host/src/chat_book.rs): a chat reopened
 # from the list opens under the host's chat for that conversation (or the one open here already);
@@ -181,7 +251,7 @@ for line in '    if (!post({ type: "prompt", id: chat.id, text: sentText, images
     '    chat.historyLoaded = true;' '      const restoredIds = new Set(backgroundRestoreStates.map((state) => state.id));'; do
   [ "$(grep -acF -- "$line" "$PANEL_JS")" = 1 ] || { echo "build.sh: '$line' is not in chat.js exactly once" >&2; exit 1; }
 done
-sedi 's/^    if (!post({ type: "prompt", id: chat.id, text: sentText, images, messageId })) {$/    if (!post({ type: "prompt", id: chat.id, text: sentText, images, messageId, promptId: botPromptOut(chat, { text, contexts: contexts.slice(), attachments: attachments.slice(), silent }) })) { botUnacked.delete(chat.id);/' "$PANEL_JS"
+sedi 's/^    if (!post({ type: "prompt", id: chat.id, text: sentText, images, messageId })) {$/    if (!post({ type: "prompt", id: chat.id, text: sentText, images, messageId, promptId: botPromptOut(chat, { text, contexts: contexts.slice(), attachments: attachments.slice(), silent }, prompt.promptId) })) { botUnacked.delete(chat.id);/' "$PANEL_JS"
 sedi 's/^  function onHostMessage(msg) {$/  function onHostMessage(msg) { if (botPromptHeard(msg)) return;/' "$PANEL_JS"
 sedi 's/^        if (!chat.backgroundDeferred \&\& chat.started \&\& !chat.turnRunning \&\& !state.failed \&\& !chat.permCards.size) dispatchNextQueued(chat);$/        botCheckLost(chat, state);\
 &/' "$PANEL_JS"
@@ -190,6 +260,18 @@ sedi 's/^      const restoredIds = new Set(backgroundRestoreStates.map((state) =
 for line in 'promptId: botPromptOut(chat, {' 'function onHostMessage(msg) { if (botPromptHeard(msg)) return;' '        botCheckLost(chat, state);' 'chat.historyLoaded = true; setTimeout(() => botResendLost(chat), 0);' 'if (!backgroundRestorePartial) botForgetMissing(restoredIds);'; do
   grep -qF -- "$line" "$PANEL_JS" || { echo "build.sh: the resend patch '$line' did not apply" >&2; exit 1; }
 done
+# A chat's claude starts when the user is about to write, not for every tab shown, and the chat says
+# when a prompt waits for one (Web/pwa/start.inc.js). Older hosts ignore `lazy` and chatWake.
+for line in '      type: "start",' '      const compacting = !!chat.compacting;' '        word.textContent = `${chat.statusWord || "Compacting"}…`;'; do
+  [ "$(grep -acF -- "$line" "$PANEL_JS")" = 1 ] || { echo "build.sh: '$line' is not in chat.js exactly once" >&2; exit 1; }
+done
+sedi 's/^      type: "start",$/      type: "start", lazy: true,/' "$PANEL_JS"
+sedi 's/^      const compacting = !!chat.compacting;$/      const compacting = !!chat.compacting || !!chat.botStarting;/' "$PANEL_JS"
+sedi 's/^        word.textContent = `${chat.statusWord || "Compacting"}…`;$/        word.textContent = chat.botStarting ? "Starting Claude…" : `${chat.statusWord || "Compacting"}…`;/' "$PANEL_JS"
+sedi 's/^  function onHostMessage(msg) { if (botPromptHeard(msg)) return;$/  function onHostMessage(msg) { if (botPromptHeard(msg) || botStartHeard(msg)) return;/' "$PANEL_JS"
+for line in 'type: "start", lazy: true,' '|| !!chat.botStarting;' '? "Starting Claude…" :' '|| botStartHeard(msg)) return;'; do
+  grep -qF -- "$line" "$PANEL_JS" || { echo "build.sh: the start patch '$line' did not apply" >&2; exit 1; }
+done
 RUNTIME="$OUT/src/session-runtime.js"
 for line in '        s.turnIds = new Set(state.turnIds || []);' '    fromDaemon: !!s.fromDaemon });'; do
   [ "$(grep -cF -- "$line" "$RUNTIME")" = 1 ] || { echo "build.sh: '$line' is not in session-runtime.js exactly once" >&2; exit 1; }
@@ -197,6 +279,26 @@ done
 sedi 's/^        s.turnIds = new Set(state.turnIds || \[\]);$/& s.promptIds = state.promptIds;/' "$RUNTIME"
 sedi 's/^    fromDaemon: !!s.fromDaemon });$/    fromDaemon: !!s.fromDaemon, promptIds: s.promptIds });/' "$RUNTIME"
 grep -qF 's.promptIds = state.promptIds;' "$RUNTIME" && grep -qF 'promptIds: s.promptIds });' "$RUNTIME" || { echo "build.sh: the promptIds patch did not apply" >&2; exit 1; }
+# A turn another app started, or claude itself, runs here too: opening the chat shows it going.
+sedi 's/^    if (msg.type === "hostPlaces") {$/    if (msg.type === "chatStates") {\
+      for (const [id, c] of Object.entries(msg.chats || {})) {\
+        const s = r.sessions.get(id);\
+        if (!s) continue;\
+        if (c.running) startTurn(s, c.turnStartedAt); else s.running = false;\
+        if (r.restored) for (const panel of panels()) if (deferredReplays.get(panel)?.has(id)) sendDeferredState(panel, s);\
+      }\
+      update();\
+      return;\
+    }\
+&/' "$RUNTIME"
+[ "$(grep -cF 'if (msg.type === "chatStates") {' "$RUNTIME")" = 1 ] || { echo "build.sh: the chatStates patch did not apply" >&2; exit 1; }
+# After 10 s without a host Studio takes the restore as done, for old hosts that never say so. Every
+# host here says it, and a slow reconnect does take longer (a sandbox that wakes): the panel then
+# gave up the turns that still ran and the prompt that went last, and passed over the real restore.
+RESTORE_TIMER='    r.restoreTimer = setTimeout(() => receive(r, { type: "daemonRestoreDone" }), 10000);'
+[ "$(grep -cF -- "$RESTORE_TIMER" "$RUNTIME")" = 1 ] || { echo "build.sh: the restore timer not found in session-runtime.js" >&2; exit 1; }
+sedi '/^    r.restoreTimer = setTimeout(() => receive(r, { type: "daemonRestoreDone" }), 10000);$/d' "$RUNTIME"
+if grep -qF 'r.restoreTimer = setTimeout' "$RUNTIME"; then echo "build.sh: the restore timer is still in session-runtime.js" >&2; exit 1; fi
 
 # Claude's sign-in on the project's Agents page (Web/bot/worker.js) sends authUrl with paste:
 # the card shows the code field at once (__botPasteLogin, Web/pwa/chat-sync.inc.js).
@@ -205,20 +307,93 @@ grep -qF "$AUTH_LINE" "$PANEL_JS" || { echo "build.sh: authUrl's line not found 
 sedi 's/^        if (chat) loginShowUrl(chat, msg.url, msg.code);$/        if (chat) { loginShowUrl(chat, msg.url, msg.code); if (msg.paste) globalThis.__botPasteLogin?.(chat); }/' "$PANEL_JS"
 grep -qF 'if (msg.paste) globalThis.__botPasteLogin?.(chat); }' "$PANEL_JS" || { echo "build.sh: the authUrl patch did not apply" >&2; exit 1; }
 
-# A tab in the background runs its timers once a minute (Chrome's intensive throttling), so
-# cloud.js's "no answer for 45 s" fired on a connection that was fine and dropped it again and
-# again while the tab was away. Count pings that got no answer instead: four in a row is gone.
-# Read the authoritative workspace before connectHost drains its queue. The
-# panel and draft use local storage independently of the worker's ready promise.
-sedi '/^  const ready = new Promise((resolve) => {$/,/^  });$/ {
-  s/^  const ready = new Promise((resolve) => {$/  const ready = globalThis.__botHomeReady.then(() => new Promise((resolve) => {/
-  s/^  });$/  }));/
-}' "$CLOUD_JS"
-grep -qF 'const ready = globalThis.__botHomeReady.then' "$CLOUD_JS"
+# Connecting (Web/pwa/connect.inc.js, spliced in before the port): the saved address is opened at
+# once and checked beside it; ensure() is for the first time and for when that fails.
+for line in '  // ---- the port session-runtime.js uses --------------------------------------------' '    let ws = null, closed = false, ping = null;' \
+    '      const socket = new WebSocket(url);' '        for (const msg of queue.splice(0)) socket.send(JSON.stringify(msg));' '        socket.send(JSON.stringify({ type: "cloudHello" }));' \
+    '        socket.send(JSON.stringify({ type: "cloudConfig", idleMinutes: idleMinutes() }));' '        transientFails = 0;' '        let url = await ensure();' '          await open(url);' \
+    '      await runSetup(sb.id);' '    step(steps, HOST_LABEL, state.hostVersion || "", "done");' '    if (!auth?.accessToken) { setStatus({ phase: "signedOut" }); throw new CloudError("Sign in with Lizard to use the cloud.", "SIGNED_OUT"); }' \
+    '  function setStatus(next) {' '    if (!composites.size) return false;' '        if (transient && ++transientFails < 4) {' '        if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg));' \
+    '  function cloudPort() {' '    ports.add(port);' '    const fail = (reason) => {' '    ready, isCloud, storeKey, syncsChats,' '  async function handle(msg) {' '    await ready;' '      if (closed || cloud || !isCloud()) return;'; do
+  grep -qF -- "$line" "$CLOUD_JS" || { echo "build.sh: '$line' not found in cloud.js (Web/pwa/connect.inc.js)" >&2; exit 1; }
+done
+at=$(grep -n '^  // ---- the port session-runtime.js uses -' "$CLOUD_JS" | cut -d: -f1)
+{ head -n $((at - 1)) "$CLOUD_JS"; cat "$WEB/pwa/connect.inc.js"; tail -n +"$at" "$CLOUD_JS"; } > "$CLOUD_JS.inc" && mv "$CLOUD_JS.inc" "$CLOUD_JS"
+sedi 's/^    let ws = null, closed = false, ping = null;$/    let ws = null, closed = false, ping = null, trying = null, triedAt = 0;/' "$CLOUD_JS"
+# app.js opened the first connection already (__botSocket): take it over when the address is the same.
+sedi 's/^      const socket = new WebSocket(url);$/      const socket = trying = globalThis.__botSocket?.(url) || new WebSocket(url); triedAt = Date.now();/' "$CLOUD_JS"
+sedi 's/^        for (const msg of queue.splice(0)) socket.send(JSON.stringify(msg));$/        for (const msg of queue.splice(0)) botSend(socket, msg);/' "$CLOUD_JS"
+sedi 's/^        socket.send(JSON.stringify({ type: "cloudHello" }));$/        botSend(socket, { type: "cloudHello" });/' "$CLOUD_JS"
+sedi 's/^        socket.send(JSON.stringify({ type: "cloudConfig", idleMinutes: idleMinutes() }));$/        botSend(socket, { type: "cloudConfig", idleMinutes: idleMinutes() });/' "$CLOUD_JS"
+sedi 's/^        transientFails = 0;$/        transientFails = 0; botUpAt = Date.now();\
+        port.botTest = botTester(() => pongs ? lastPong : Infinity, () => { try { socket.send('\''{"type":"cloudPing"}'\''); } catch (_) {} }, lost, () => socket.bufferedAmount, () => port.botBigAt || 0);/' "$CLOUD_JS"
+# A prompt into a line that died unseen: find out now, so it goes again soon (resend.inc.js).
+sedi 's/^        if (ws \&\& ws.readyState === 1) ws.send(JSON.stringify(msg));$/        if (ws \&\& ws.readyState === 1) { const text = JSON.stringify(msg); ws.send(text); if (text.length > BOT_BIG) port.botBigAt = Date.now(); if (msg.type === "prompt" \&\& !msg.images?.length) port.botTest?.(4000); }/' "$CLOUD_JS"
+sedi '/^  function cloudPort() {$/,/^    ports.add(port);$/s/^    const fail = (reason) => {$/    port.botHurry = () => { if (trying \&\& Date.now() - triedAt > 3000) try { trying.close(); } catch (_) {} };\
+    const giveUp = (reason) => {\
+      if (closed) return;\
+      try { trying?.close(); } catch (_) {}\
+      if (ws) { setStatus({ phase: "reconnecting" }); fail(reason); }\
+    };\
+    const fail = (reason) => {/' "$CLOUD_JS"
+sedi '/^        let url = await ensure();$/,/^        }$/c\
+        await botConnect(open, () => closed, giveUp);
+' "$CLOUD_JS"
+sedi 's/^      await runSetup(sb.id);$/      await botSetup(sb.id);/' "$CLOUD_JS"
+sedi 's/^    step(steps, HOST_LABEL, state.hostVersion || "", "done");$/    step(steps, HOST_LABEL, state.hostVersion || "", botSettingUp ? "run" : "done");/' "$CLOUD_JS"
+sedi 's/^    if (!auth?.accessToken) { setStatus({ phase: "signedOut" }); throw/    if (auth?.accessToken) await botHome();\
+&/' "$CLOUD_JS"
+sedi 's/^  function setStatus(next) {$/  function setStatus(next) { if (["setup", "waking", "connecting"].includes(next.phase) \&\& botOpen()) return;/' "$CLOUD_JS"
+# Blips come quicker now: an error shows once they last, not after four of them.
+sedi 's/^        if (transient \&\& ++transientFails < 4) {$/        if (transient \&\& (++transientFails < 4 || Date.now() - botDownAt < 15000)) {/' "$CLOUD_JS"
+# There is no helper on this computer (shim.js connectNative says so in a moment). Studio starts the
+# cloud before it knows; app.js's socket may hold the whole restore already, and what came before
+# "no helper" was taken for a second host's and dropped, for 10 s.
+sedi 's/^      if (closed || cloud || !isCloud()) return;$/      if (closed || cloud || !localGone || !isCloud()) return;/' "$CLOUD_JS"
+# Changes the user asks for wait for the workspace check; reading the state does not.
+sedi '/^  async function handle(msg) {$/,/^    try {$/s/^    await ready;$/    await ready; if (msg.action !== "state") await botHome();/' "$CLOUD_JS"
+# No port because the panel waits for its next try: a retry, a size or a sign-in starts it now.
+sedi 's/^    if (!composites.size) return false;$/    if (!composites.size) { botReturned = 0; setTimeout(botReturn, 0); return false; }/' "$CLOUD_JS"
+sedi '/^    ready, isCloud, storeKey, syncsChats,/i\
+    botReturn, retryDelay,
+' "$CLOUD_JS"
+for line in 'trying = null, triedAt = 0;' 'globalThis.__botSocket?.(url) || new WebSocket(url)' 'for (const msg of queue.splice(0)) botSend(socket, msg);' 'botSend(socket, { type: "cloudHello" });' 'botSend(socket, { type: "cloudConfig"' \
+    'port.botTest = botTester(' 'port.botTest?.(4000)' 'const giveUp = (reason) => {' 'await botConnect(open, () => closed, giveUp);' 'await botSetup(sb.id);' 'botSettingUp ? "run" : "done"' 'if (auth?.accessToken) await botHome();' \
+    '&& botOpen()) return;' 'Date.now() - botDownAt < 15000' 'if (msg.action !== "state") await botHome();' 'cloud || !localGone || !isCloud()' 'setTimeout(botReturn, 0); return false;' '    botReturn, retryDelay,'; do
+  [ "$(grep -cF -- "$line" "$CLOUD_JS")" = 1 ] || { echo "build.sh: the connect patch '$line' did not apply" >&2; exit 1; }
+done
+if grep -qF 'await open(url)' "$CLOUD_JS"; then echo "build.sh: Studio's connect sequence is still in cloud.js" >&2; exit 1; fi
 sedi 's/let sb = known ? await sandboxInfo(state.sandboxId) : null;/let sb = known ? (await globalThis.__botInitialSandbox?.(state.sandboxId) || await sandboxInfo(state.sandboxId)) : null;/' "$CLOUD_JS"
 grep -qF 'await globalThis.__botInitialSandbox?.(state.sandboxId)' "$CLOUD_JS"
 sedi 's/try { sb = await waitRunning(sb.id); }/try { if (sb.status !== "running") sb = await waitRunning(sb.id); }/' "$CLOUD_JS"
 grep -qF 'if (sb.status !== "running") sb = await waitRunning(sb.id)' "$CLOUD_JS"
+# The panel's own wait between two connections (1.2 s, always): cloud.js knows better.
+for line in '    reconnectTimer = setTimeout(connect, RECONNECT_MS);' '  function scheduleReconnect() {'; do
+  [ "$(grep -acF -- "$line" "$PANEL_JS")" = 1 ] || { echo "build.sh: '$line' is not in chat.js exactly once" >&2; exit 1; }
+done
+sedi 's/^    reconnectTimer = setTimeout(connect, RECONNECT_MS);$/    reconnectTimer = setTimeout(connect, globalThis.StudioCloud?.retryDelay?.() ?? RECONNECT_MS);/' "$PANEL_JS"
+sedi 's/^  function scheduleReconnect() {$/  globalThis.__botConnectNow = () => { if (!port \&\& started) connect(); };\
+&/' "$PANEL_JS"
+grep -qF 'globalThis.StudioCloud?.retryDelay?.() ?? RECONNECT_MS' "$PANEL_JS" && grep -qF 'globalThis.__botConnectNow = () =>' "$PANEL_JS" || { echo "build.sh: the reconnect patch did not apply" >&2; exit 1; }
+
+# A reconnect leaves an idle chat's messages in place, and sends what waited (Web/pwa/resend.inc.js).
+for line in '        const chat = botHeld(old, state) || makeChat({ ...old, id: state.id, harness: state.agent,' '  function maybeReplay(chat) {' \
+    '    if (!chat.backgroundDeferred && chat.started && !chat.turnRunning) dispatchNextQueued(chat);' \
+    '    if (chat.turnRunning || chat.sessionFailure || !connected || !hostReady) {' '    if (!Array.isArray(chat.queue) || !chat.queue.length) return;'; do
+  [ "$(grep -acF -- "$line" "$PANEL_JS")" = 1 ] || { echo "build.sh: '$line' is not in chat.js exactly once" >&2; exit 1; }
+done
+sedi 's/^        const chat = botHeld(old, state) || makeChat({/        const chat = botHeld(old, state) || botStays(old, state) || makeChat({/' "$PANEL_JS"
+sedi 's/^  function maybeReplay(chat) {$/  function maybeReplay(chat) { if (botStaysShown(chat)) return;/' "$PANEL_JS"
+sedi 's/^    if (!chat.backgroundDeferred \&\& chat.started \&\& !chat.turnRunning) dispatchNextQueued(chat);$/& botSendWaiting();/' "$PANEL_JS"
+sedi 's/^  function endTurn(chat, result) {/& chat.botStale = chat.botRevision;/' "$PANEL_JS"
+# A chat out of sight whose turn ends sends what waits in its queue: no one else does.
+one '      if (state() !== before) updateTabDots();'
+sedi 's/^      if (state() !== before) updateTabDots();$/      if (state() !== before) { updateTabDots(); if (!chat.turnRunning \&\& !msg.failed \&\& chat.queue?.length) botSendWaiting(); }/' "$PANEL_JS"
+sedi 's/^    if (chat.turnRunning || chat.sessionFailure || !connected || !hostReady) {$/    if (chat.turnRunning || chat.sessionFailure || !connected || !hostReady || botHold(chat)) {/' "$PANEL_JS"
+sedi 's/^    if (!Array.isArray(chat.queue) || !chat.queue.length) return;$/& if (botHold(chat)) return;/' "$PANEL_JS"
+for line in '!hostReady || botHold(chat)) {' 'return; if (botHold(chat)) return;' 'botHeld(old, state) || botStays(old, state) || makeChat(' 'if (botStaysShown(chat)) return;' 'dispatchNextQueued(chat); botSendWaiting();' '{ chat.botStale = chat.botRevision;' 'chat.queue?.length) botSendWaiting(); }'; do
+  grep -qF -- "$line" "$PANEL_JS" || { echo "build.sh: the reconnect patch '$line' did not apply" >&2; exit 1; }
+done
 
 # app.js already loaded the shared preferences helper.
 STARTUP="$OUT/src/panel/startup.js"
@@ -231,11 +406,22 @@ grep -qF 'els.root.inert = false; restoreFirstView();' "$PANEL_JS"
 sedi 's/"activity.js", "..\/prefs-sync.js", "cloud-panel.js"/"activity.js", "cloud-panel.js"/' "$STARTUP"
 grep -qF '"activity.js", "cloud-panel.js"' "$STARTUP"
 
+# boot.js has the scripts and the stylesheet already, asked for with the page. Studio waits for the
+# window's load event, for Chrome's side panel; here that is every icon and font.
+sedi 's/^  function load(tag, path) {$/  function load(tag, path) { return globalThis.__botLoad(tag, path).then(() => { timings[path + ":loaded"] = Math.round(performance.now()); });/' "$STARTUP"
+sedi 's/^  if (document.readyState === "complete") afterLoad();$/  if (globalThis.__botFrame) globalThis.__botFrame().then(afterLoad);/' "$STARTUP"
+for line in 'return globalThis.__botLoad(tag, path)' 'globalThis.__botFrame().then(afterLoad);'; do
+  grep -qF "$line" "$STARTUP" || { echo "build.sh: the startup.js patch '$line' did not apply" >&2; exit 1; }
+done
+
 # Let a compatible host skip completed background journals. Older hosts ignore activeId.
 sedi 's/function create(windowId) {/function create(windowId, options) {/; s/|| create(windowId);/|| create(windowId, options);/; s/type: "runtimeAttach", windowId }/type: "runtimeAttach", windowId, activeId: options.lazyReplay ? options.activeId : undefined }/' "$RUNTIME"
 for line in 'function create(windowId, options)' '|| create(windowId, options);' 'activeId: options.lazyReplay ? options.activeId : undefined'; do
   grep -qF "$line" "$RUNTIME"
 done
+# A tab in the background runs its timers once a minute (Chrome's intensive throttling), so
+# cloud.js's "no answer for 45 s" fired on a connection that was fine and dropped it again and
+# again while the tab was away. Count pings that got no answer instead: four in a row is gone.
 for line in 'let opened = false, pongs = false, lastPong = 0;' 'if (pongs && Date.now() - lastPong > PING_MS \* 2 + 5000)' '        if (msg.type === "cloudPong") return;'; do
   grep -q "$line" "$CLOUD_JS" || { echo "build.sh: '$line' not found in cloud.js" >&2; exit 1; }
 done
@@ -271,15 +457,186 @@ sedi 's/mode: "local", user: undefined/mode: "local", lastUserId: state.user?.id
 CLOUD_PANEL="$OUT/src/panel/cloud-panel.js"
 sedi 's/d.parts.map((b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)))/d.parts.map(globalThis.__botSearch.bytes)/' "$CLOUD_PANEL"
 grep -qF 'd.parts.map(globalThis.__botSearch.bytes)' "$CLOUD_PANEL"
+# ---- drawing (Web/pwa/render.inc.js): what the page does again and again, done once -----------
+drawn() { grep -qF -- "$2" "$1" || { echo "build.sh: the drawing patch '$2' did not apply" >&2; exit 1; }; }
+at=$(grep -an '^  function chatMenuIsOpen() {$' "$PANEL_JS" | cut -d: -f1)
+[ "$(printf '%s\n' "$at" | wc -l | tr -d ' ')" = 1 ] && [ -n "$at" ] || { echo "build.sh: chatMenuIsOpen() is not in chat.js exactly once" >&2; exit 1; }
+{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/render.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
+sedi 's/^  function savePrefs(done) {$/  function savePrefs(done) { if (!done \&\& botSaveLater()) return;/' "$PANEL_JS"
+drawn "$PANEL_JS" 'function savePrefs(done) { if (!done && botSaveLater()) return;'
+# The list keeps its place by itself (overflow-anchor in phone.css): reading scrollTop before and
+# after each repaint made the browser lay the whole page out twice.
+sedi '/^  function renderChatMenuList() {$/,/^  }$/ {
+  /^    const scrollTop = list.scrollTop;$/d
+  /^    if (list.scrollTop !== scrollTop) list.scrollTop = scrollTop;$/d
+}' "$PANEL_JS"
+if sed -n '/^  function renderChatMenuList() {$/,/^  }$/p' "$PANEL_JS" | grep -q scrollTop; then echo "build.sh: renderChatMenuList() still reads scrollTop" >&2; exit 1; fi
+# Neither layout shows the strip's sliding mark (phone.css), and placing it measured the strip.
+sedi 's/^  function placeTabInd() {$/  function placeTabInd() { return;/' "$PANEL_JS"
+drawn "$PANEL_JS" 'function placeTabInd() { return;'
+# A sent message shows at once.
+sedi 's/^    const tabsBlock = isCommand ? "" : await buildTabsContextBlock(chat);$/    const messageId = chat.harness === "codex" ? newId() : undefined;\
+    const botSent = botDrawSent(chat, text, contexts, attachments, messageId, silent);\
+&/
+/^    const messageId = chat.harness === "codex" ? newId() : undefined;$/d
+s/^      chat.turnRunning = false; \/\/ hand the turn back.*$/      botSent.undo();\
+&/
+/^    else userBubble(chat, text || (hasContext ? bubbleHint : ""), attachments, USAGE_CMD_RE.test(text) ? null : {$/,/^    });$/d
+/^    \/\/ Reset the running-status metrics for this turn.$/,/^    refreshStatusWord(chat);$/d' "$PANEL_JS"
+drawn "$PANEL_JS" 'const botSent = botDrawSent(chat, text, contexts, attachments, messageId, silent);'
+drawn "$PANEL_JS" 'botSent.undo();'
+[ "$(grep -acF 'const messageId = chat.harness === "codex"' "$PANEL_JS")" = 1 ] && ! grep -aqF 'else userBubble(chat, text || (hasContext' "$PANEL_JS" || { echo "build.sh: the sent message patch did not apply" >&2; exit 1; }
+sedi 's/^        blk.el.replaceChildren(R.markdown(blk.buf));$/        if (!botFinishStream(blk)) blk.el.replaceChildren(R.markdown(blk.buf));/' "$PANEL_JS"
+drawn "$PANEL_JS" 'if (!botFinishStream(blk)) blk.el.replaceChildren(R.markdown(blk.buf));'
+# A save comes back from storage twice; draw the chats again only when it says something new.
+PREFS="$OUT/src/prefs-sync.js"
+sedi 's/^      const local = diff(last, read());$/      const now = read(), local = diff(last, now);/
+s/^      apply(merge(next, local));$/      const merged = merge(next, local);\
+      if (news(now, merged)) apply(merged);/
+s/^  function createStore(chrome) {$/  \/\/ Whether next says anything the panel does not show already. The open chat is the panel'"'"'s own.\
+  function news(now, next) {\
+    const differ = (a, b, keys) => keys.some((k) => b[k] !== undefined \&\& !equal(a[k], b[k]));\
+    if (differ(now, next, Object.keys(now).filter((k) => !["tabs", "history", "activeId"].includes(k)))) return true;\
+    return ["tabs", "history"].some((list) => {\
+      const a = now[list] || [], b = next[list] || [];\
+      return a.length !== b.length || a.some((item, i) => item.id !== b[i].id || differ(item, b[i], Object.keys(list === "tabs" ? item : b[i])));\
+    });\
+  }\
+&/' "$PREFS"
+drawn "$PREFS" 'if (news(now, merged)) apply(merged);'
+drawn "$PREFS" 'function news(now, next) {'
+# The worker sends the counts on every streamed word; the tab's icon was painted on a canvas and
+# made a PNG each time.
+PANEL_MAIN="$OUT/src/panel/panel.js"
+sedi 's/^    faviconCount = count;$/    if (faviconDrawn === count + ":" + unread) return;\
+&/
+s/^  function setFavicon(href) {$/  let faviconDrawn = "";\
+  function setFavicon(href) {\
+    faviconDrawn = faviconCount + ":" + faviconUnread;/' "$PANEL_MAIN"
+drawn "$PANEL_MAIN" 'if (faviconDrawn === count + ":" + unread) return;'
+drawn "$PANEL_MAIN" 'faviconDrawn = faviconCount + ":" + faviconUnread;'
 # A patch that breaks a script stops the page from starting ("Couldn't open chats"): fail here.
 if command -v node >/dev/null; then
-  for f in "$PANEL_JS" "$CLOUD_JS" "$CLOUD_PANEL" "$RUNTIME" "$STARTUP" "$OUT"/bot/*.js "$OUT"/pwa/*.js "$WEB/pwa/sw.js"; do node --check "$f" || { echo "build.sh: $f no longer parses" >&2; exit 1; }; done
+  for f in "$PANEL_JS" "$CLOUD_JS" "$CLOUD_PANEL" "$RUNTIME" "$STARTUP" "$PREFS" "$PANEL_MAIN" "$OUT"/bot/*.js "$OUT"/pwa/*.js "$WEB/pwa/sw.js"; do node --check "$f" || { echo "build.sh: $f no longer parses" >&2; exit 1; }; done
 fi
 cp "$WEB/pwa/manifest.webmanifest" "$OUT/manifest.webmanifest"
 
-# Every file the app may load, for the service worker to keep.
-(cd "$OUT" && find . -type f ! -path ./pwa/files.json | sed 's|^\.||' | sort | sed 's/.*/"&"/' | paste -sd, - | sed 's/^/[/; s/$/]/' > pwa/files.json)
-BUILD=$({ (cd "$OUT" && find . -type f | sort | xargs sha256sum); cat "$WEB/pwa/sw.js"; } | sha256sum | cut -c1-12)
-sed "s/__BUILD__/$BUILD/" "$WEB/pwa/sw.js" > "$OUT/sw.js"
+# ---- what the app loads: /b/<hash>/... --------------------------------------------------------
+ESBUILD=${ESBUILD-$(command -v esbuild || true)}
+BROTLI=${BROTLI-$(command -v brotli || true)}
+if [ -n "${RELEASE:-}" ] && { [ -z "$ESBUILD" ] || [ -z "$BROTLI" ]; }; then echo "build.sh: a release needs esbuild and brotli" >&2; exit 1; fi
+fail() { echo "build.sh: $1" >&2; exit 1; }
+# Copies a file of the site to the address with its hash, and says that address.
+hashed() {
+  local at
+  at="/b/$(sha256sum "$OUT$1" | cut -c1-12)$1"
+  mkdir -p "$OUT$(dirname "$at")"
+  cp "$OUT$1" "$OUT$at"
+  echo "$at"
+}
+# "text" -> "address" in a file, which must have it.
+point() {
+  grep -qF "$2" "$OUT$1" || fail "'$2' not found in $1"
+  sedi "s|$2|$3|g" "$OUT$1"
+}
+
+# Loaded when first needed: each names the next by its address, so the innermost comes first.
+A2UI=$(hashed /src/panel/vendor/a2ui.js)
+point /src/panel/a2ui.js '"vendor/a2ui.js"' "\"$A2UI\""
+PDF=$(hashed /pwa/pdfjs/pdf.min.js)
+PDF_WORKER=$(hashed /pwa/pdfjs/pdf.worker.min.js)
+point /pwa/pdf-viewer.js '"./pdfjs/pdf.min.js"' "\"$PDF\""
+point /pwa/pdf-viewer.js '"/pwa/pdfjs/pdf.worker.min.js"' "\"$PDF_WORKER\""
+VIEWER=$(hashed /pwa/pdf-viewer.js)
+FILES=$(hashed /pwa/files.js)
+point /pwa/search.js '"./pdf-viewer.js"' "\"$VIEWER\""
+point /pwa/search.js '"./files.js"' "\"$FILES\""
+LATER="$A2UI $PDF $PDF_WORKER $VIEWER $FILES"
+
+# Puts scripts into one file: each a function under its address, which boot.js runs in turn. In
+# app.js they stand as they are. The map is an index of the scripts' own maps, by first line.
+bundle() {
+  local out="$OUT$1" f js wrap=1 comma=""
+  [ "$1" != /app.js ] || wrap=""
+  shift
+  : > "$out"
+  printf '{"version":3,"sections":[' > "$out.map"
+  for f in "$@"; do
+    js="$OUT$f"
+    if [ -n "$ESBUILD" ]; then
+      (cd "$OUT" && "$ESBUILD" ".$f" --minify-whitespace --charset=utf8 --sourcemap=external --log-level=warning --outfile=min.js)
+      js="$OUT/min.js"
+    fi
+    [ -z "$wrap" ] || printf '__botFiles["%s"] = (function () {\n' "$f" >> "$out"
+    if [ -n "$ESBUILD" ]; then
+      printf '%s{"offset":{"line":%d,"column":0},"map":' "$comma" "$(wc -l < "$out")" >> "$out.map"
+      cat "$js.map" >> "$out.map"
+      printf '}' >> "$out.map"
+      comma=","
+    fi
+    cat "$js" >> "$out"
+    [ -z "$wrap" ] || printf '\n});' >> "$out"
+    printf '\n' >> "$out"
+  done
+  printf ']}\n' >> "$out.map"
+  if [ -n "$ESBUILD" ]; then echo "//# sourceMappingURL=${out##*/}.map" >> "$out"; else rm "${out:?}.map"; fi
+}
+# The scripts app.js runs and then the ones startup.js runs, in their order (as addresses).
+scripts() {
+  grep -h -e '^  for (const src of \["/pwa/setup-script.js"' -e '^  const scripts = \[' "$OUT/pwa/app.js"
+  grep -h '^      for (const path of \["window-mode.js"' "$STARTUP"
+}
+LIST=$(scripts | grep -o '"[^"]*\.js"' | tr -d '"' | sed -e 's|^\.\./|/src/|' -e 's|^\([^/]\)|/src/panel/\1|')
+for f in /bot/shim.js /src/cloud.js /src/panel/startup.js /src/panel/window-mode.js /src/panel/chat.js /src/panel/panel.js; do
+  printf '%s\n' "$LIST" | grep -qxF "$f" || fail "$f is not in the lists of scripts in app.js and startup.js"
+done
+# chat.js changes with almost every release, the others less: a file of its own.
+bundle /app.js /pwa/boot.js /pwa/app.js
+# shellcheck disable=SC2046
+bundle /panel.js $(printf '%s\n' "$LIST" | grep -vxF /src/panel/chat.js)
+bundle /chat.js /src/panel/chat.js
+rm -f "${OUT:?}/min.js" "${OUT:?}/min.js.map"
+if grep -aqE 'import\("\.' "$OUT/panel.js" "$OUT/chat.js"; then fail "a script imports by a relative address: give it one with its hash, as files.js"; fi
+
+# One stylesheet, in the order the page had them.
+cat "$OUT/bot/bot.css" "$OUT/pwa/phone.css" "$OUT/src/panel/panel.css" > "$OUT/panel.css"
+for f in InterVariable JetBrainsMono-Variable-latin JetBrainsMono-Variable-cyrillic; do
+  at=$(hashed "/src/terminal/vendor/fonts/$f.woff2")
+  point /panel.css "../terminal/vendor/fonts/$f.woff2" "$at"
+  LATER="$LATER $at"
+done
+if [ -n "$ESBUILD" ]; then "$ESBUILD" "$OUT/panel.css" --minify-whitespace --charset=utf8 --log-level=warning --outfile="$OUT/panel.css" --allow-overwrite; fi
+
+if command -v node >/dev/null; then for f in app panel chat; do node --check "$OUT/$f.js" || fail "$f.js does not parse"; done; fi
+PAGE=/src/panel/panel.html
+FIRST=""
+for f in app.js panel.js chat.js panel.css; do
+  at=$(hashed "/$f")
+  [ ! -f "$OUT/$f.map" ] || mv "$OUT/$f.map" "$OUT$at.map"
+  rm "${OUT:?}/${f:?}"
+  point "$PAGE" "{$f}" "$at"
+  FIRST="$FIRST $at"
+done
+
+# A page from before these addresses, caught in the middle of a release, asks for app.js here and
+# would run it without boot.js: give it the script that loads the new page.
+mv "$OUT/pwa/heal.js" "$OUT/pwa/app.js"
+cp "$OUT/pwa/app.js" "$OUT/pwa/heal.js"
+
+# The service worker's lists, and the build's name: the hash of all it is made of.
+NAMES=""
+for f in /icons/lizard.svg /icons/icon48.png /pwa/icons/favicon-32.png /pwa/icons/icon-192.png /pwa/icons/apple-touch-icon.png /manifest.webmanifest; do
+  at=$(hashed "$f")
+  NAMES="$NAMES,\"$f\":\"$at\""
+  LATER="$LATER $at"
+done
+BUILD=$({ cat "$OUT$PAGE" "$WEB/pwa/sw.js" "$OUT/pwa/heal.js"; echo "$NAMES$FIRST$LATER"; } | sha256sum | cut -c1-12)
+point "$PAGE" __BUILD__ "$BUILD"
+at=$(hashed "$PAGE")
+FIRST="$FIRST $at"
+json() { printf '%s\n' "$@" | sed 's/.*/"&"/' | paste -sd, - | sed 's/^/[/; s/$/]/'; }
+# shellcheck disable=SC2086
+sed -e "s|__NAMES__|{\"$PAGE\":\"$at\"$NAMES}|" -e "s|__FIRST__|$(json $FIRST)|" -e "s|__LATER__|$(json $LATER)|" "$WEB/pwa/sw.js" > "$OUT/sw.js"
 echo "$BUILD" > "$OUT/pwa/build.txt"
+if [ -n "$BROTLI" ]; then find "$OUT/b" "$OUT$PAGE" -type f \( -name '*.js' -o -name '*.css' -o -name '*.html' \) -print0 | xargs -0 -P 8 -n 1 "$BROTLI" -q 11 -k; fi
 echo "site $OUT, build $BUILD"

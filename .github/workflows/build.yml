@@ -65,6 +65,10 @@ jobs:
             --remote-debugging-port=9333 --user-data-dir=/tmp/prof about:blank > /tmp/chrome.log 2>&1 &
           for i in $(seq 1 50); do curl -s 127.0.0.1:9333/json/version >/dev/null && break; sleep 0.2; done
 
+      # Web/pwa/build.sh minifies with it: test the scripts as the Dockerfile ships them.
+      - name: esbuild
+        run: npm install -g esbuild@0.21.5
+
       # Lizard Studio's panel with Lizard Bot's worker, against lizard-bot-host and the fake claude.
       - name: Panel test
         run: |
@@ -74,12 +78,20 @@ jobs:
           node Web/test/run.mjs claudemd --out dist/web-claudemd
           node Web/test/run.mjs chatgpt --out dist/web-chatgpt
           node Web/test/run.mjs inapp --out dist/web-inapp
+          node Web/test/pwa.mjs site --out dist/pwa-site
           node Web/test/pwa.mjs phone --out dist/pwa-phone
           node Web/test/pwa.mjs signin --out dist/pwa-signin
           node Web/test/pwa.mjs chat --out dist/pwa-chat
           node Web/test/pwa.mjs together --out dist/pwa-together
           node Web/test/pwa.mjs drop --out dist/pwa-drop
           node Web/test/pwa.mjs pages --out dist/pwa-pages
+          node Web/test/pwa.mjs startup --out dist/pwa-startup
+          node Web/test/pwa.mjs sync --out dist/pwa-sync
+          node Web/test/pwa.mjs kept --out dist/pwa-kept
+          node Web/test/pwa.mjs dots --out dist/pwa-dots
+          node Web/test/pwa.mjs connect --out dist/pwa-connect
+          node Web/test/warm.mjs
+          node Web/test/stream-render.mjs
 
       - uses: actions/upload-artifact@v4
         if: always()

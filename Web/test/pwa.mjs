@@ -11,6 +11,8 @@
 //   harness    Grok and Gemini login, selection, permission, history and reload
 //   ranges   stream video and PDF previews over the connected host
 //   sync   empty and cached chat views while connecting, paging and live refresh
+//   kept   chats open with the page kept on this device: before the connection, then unchanged,
+//          grown, cut back or gone on the host; edits, the reading place, removal and sign-out
 //   documents   Markdown, PDF, chat links and downloads
 //   phone   signed in: chats, the chat list, a tool ask, settings, push's frames
 //   signin  signed out: Lizard's sign-in and back, then the account's sandbox is taken over
@@ -18,14 +20,18 @@
 //   site    a deployed site (--origin https://…): the service worker keeps the build, no CSP errors
 //   pages   a chat whose last turn is long opens on its newest steps, fills the screen from the
 //           pages before, and reads as one reply
+//   connect  a dead line, a restart, a sleeping or moved sandbox, prompts without a connection
 //   drop    the connection to the host drops: in the middle of a turn, with a prompt lost on the
 //           way, and with a prompt the host got before its ack came back
+//   dots      a chat's dot is the same on the phone and the Mac: running, asking, unread, read,
+//             for a chat only the other one made, a turn claude starts itself, and after a reload
 //   together  the phone and the Mac app's panel on one host at once: neither takes it from the
 //             other, both list the sandbox's past chats, an ask shows on both and leaves both when
 //             answered, and a Mac tool from the phone's chat runs on the Mac
 import { spawn, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync, statSync } from "node:fs";
+import net from "node:net";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync, statSync } from "node:fs";
 import { join, extname, resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -59,8 +65,8 @@ const server = createServer(async (req, res) => {
   const u = new URL(req.url, "http://x");
   if (u.pathname === "/") { res.writeHead(302, { Location: "/src/panel/panel.html" }); res.end(); return; }
   if (u.pathname === "/callback") { res.writeHead(302, { Location: "/src/panel/panel.html?signin=1&" + u.searchParams }); res.end(); return; }
-  if (staged && u.pathname === "/pwa/app.js") await appGate;
-  if (staged && (u.pathname === "/bot/shim.js" || u.pathname.endsWith(".css"))) await panelGate;
+  if (staged && u.pathname.endsWith("/app.js")) await appGate;
+  if (staged && /\/(panel\.js|panel\.css)$/.test(u.pathname)) await panelGate;
   const file = join(SITE, decodeURIComponent(u.pathname));
   if (!file.startsWith(SITE) || !existsSync(file) || statSync(file).isDirectory()) { res.writeHead(404); res.end(); return; }
   res.writeHead(200, { "Content-Type": TYPES[extname(file)] || "application/octet-stream", "Cache-Control": "no-cache",
@@ -105,6 +111,24 @@ if (scenario === "sync") {
     writeFileSync(join(home, ".claude/projects/-workspace-demo-app", id + ".jsonl"), events.join("\n") + "\n");
   }
 }
+// Chats for "kept", with a reply and a tool call in each turn. More turns are added while the app
+// is not connected, as another device would.
+const KEPT = ["one", "two", "three", "four", "five", "six"];
+// Where the claude of these chats writes too.
+const keptDir = join(home, ".claude/projects", join(work, "demo-app").replace(/[^A-Za-z0-9]/g, "-"));
+const keptFile = (id) => join(keptDir, id + ".jsonl");
+let keptClock = Date.UTC(2026, 11, 1, 10);
+function keptTurn(id, k, { open = false, rest = false, size = 1 } = {}) {
+  const line = (o) => JSON.stringify({ sessionId: id, cwd: join(work, "demo-app"), timestamp: new Date(keptClock += 1000).toISOString(), ...o }) + "\n";
+  const say = (n, content) => line({ type: "assistant", message: { id: `${id}-m${k}-${n}`, role: "assistant", content: [content] } });
+  const start = line({ type: "user", message: { role: "user", content: `${id} question ${k}` } }) +
+    say(1, { type: "tool_use", id: `${id}-t${k}`, name: "Bash", input: { command: "echo " + k } }) +
+    line({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: `${id}-t${k}`, content: "out " + k }] } });
+  const end = say(2, { type: "text", text: (`${id} answer ${k}. ` + "Some more words to read here. ".repeat(12 * size)) });
+  return (rest ? "" : start) + (open ? "" : end);
+}
+if (scenario === "kept") mkdirSync(keptDir, { recursive: true });
+if (scenario === "kept") for (const id of KEPT) writeFileSync(keptFile(id), Array.from({ length: 6 }, (_, k) => keptTurn(id, k + 1, { open: id === "three" && k === 5 })).join(""));
 // A key of this run's own: a tab left open by an earlier run can't join this host.
 const KEY = "test-key-" + Math.random().toString(36).slice(2, 10);
 // A one-second 1920x1080 video on the "sandbox", for the viewer's player: bigger than any viewer.
@@ -156,14 +180,39 @@ if (scenario === "harness") {
   for (const agent of ["grok", "gemini"]) writeFileSync(join(home, ".local/bin", agent),
     '#!/bin/sh\nexec node "' + join(ROOT, "Web/test/fake-acp.mjs") + '" ' + agent + ' "$@"\n', { mode: 0o755 });
 }
+let hostLog = "";
+const startHost = async () => {
 const host = spawn(HOST_BIN, ["serve", "--port", String(HOST_PORT), "--state", state], {
-  env: { ...process.env, ...agentEnv, HOME: home, LIZARD_BOT_ROOT: work, PATH: join(ROOT, "Web/test/bin") + ":" + process.env.PATH },
+  env: { ...process.env, ...agentEnv, HOME: home, LIZARD_BOT_ROOT: work, FAKE_CLAUDE_LOG: join(state, "claude.log"), PATH: join(ROOT, "Web/test/bin") + ":" + process.env.PATH },
   stdio: ["ignore", "pipe", "pipe"],
 });
-let hostLog = "";
 host.stdout.on("data", (d) => { hostLog += d; });
 host.stderr.on("data", (d) => { hostLog += d; });
 for (let i = 0; i < 50; i++) { try { if ((await fetch(`http://127.0.0.1:${HOST_PORT}/health`)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 100)); }
+return host;
+};
+let host = await startHost();
+
+// The way to the host: "open", "hold" (a handshake nobody answers yet) or "refuse". gate.dead():
+// the connections there are go quiet and stay open, as after a laptop slept.
+const GATE_PORT = 18793;
+const gate = { mode: ["sync"].includes(scenario) ? "hold" : "open", tries: 0, pipes: new Set(), held: [],
+  set(mode) { gate.mode = mode; if (mode === "open") for (const go of gate.held.splice(0)) go(); },
+  drop() { for (const p of gate.pipes) p.end(); },
+  dead() { for (const p of gate.pipes) p.dead(); } };
+net.createServer((c) => {
+  gate.tries++;
+  c.on("error", () => {});
+  if (gate.mode === "refuse") { c.destroy(); return; }
+  const go = () => {
+    const up = net.connect(HOST_PORT, "127.0.0.1");
+    const pipe = { end() { c.destroy(); up.destroy(); gate.pipes.delete(pipe); }, dead() { c.unpipe(up); up.unpipe(c); up.destroy(); c.resume(); gate.pipes.delete(pipe); } };
+    gate.pipes.add(pipe);
+    up.on("error", () => pipe.end()); up.on("close", () => { if (gate.pipes.has(pipe)) pipe.end(); }); c.on("close", () => { up.destroy(); gate.pipes.delete(pipe); });
+    c.pipe(up); up.pipe(c);
+  };
+  if (gate.mode === "hold") gate.held.push(go); else go();
+}).listen(GATE_PORT, "127.0.0.1");
 
 // ---- Lizard's API, and the signed-in start ----------------------------------------------------
 const { seed } = await import("./mock.mjs");
@@ -183,10 +232,14 @@ const pageScript = `
 (() => {
   ${signedIn ? `window.__botTestSeed = ${JSON.stringify(seed(KEY))};` : ""}
   if (${scenario === "sync"}) {
-    sessionStorage.holdHome = "yes";
     window.__botTestSeed.rkChatV2 = { activeId: "alpha", history: [], tabs: ["alpha", "beta"].map(id => ({
       id, sessionId: id, where: "cloud", harness: "claude", title: "Chat " + id, cwd: ${JSON.stringify(join(work, "demo-app"))},
     })) };
+  }
+  if (${scenario === "kept"}) {
+    window.__botTestSeed.rkChatV2 = { activeId: "one", tabs: [{ id: "one", sessionId: "one", where: "cloud", harness: "claude", title: "Chat one", cwd: ${JSON.stringify(join(work, "demo-app"))} },
+      { id: "gpt", sessionId: "thr-old", where: "cloud", harness: "codex", title: "Chat gpt", titleEdited: true, cwd: ${JSON.stringify(join(work, "demo-app"))} }],
+      history: ${JSON.stringify(KEPT.slice(1))}.map((id, i) => ({ id: "past-" + id, sessionId: id, where: "cloud", harness: "claude", title: "Chat " + id, ts: Date.now() - i * 60000, cwd: ${JSON.stringify(join(work, "demo-app"))} })) };
   }
   if (${scenario === "pages"}) {
     window.__botTestSeed.rkChatV2 = { activeId: "long", history: [], tabs: [{ id: "long", sessionId: "long-turn", where: "cloud",
@@ -237,14 +290,16 @@ const pageScript = `
     if (sessionStorage.twoHomes) {
       if (p === "/api/workspaces") return json(["w1", "w2"].map(id => ({ id, name: "Lizard Bot", role: "owner" })));
       if (p === "/api/projects") return json([1, 2].map(i => ({ id: "p" + i, name: "Lizard Bot", workspaceId: "w" + i })));
-      if (p.endsWith("/volumes")) return json([{ name: "bot-data", lastUsedBytes: p.includes("/p1/") ? 4000 : 1 }]);
+      if (p.endsWith("/volumes")) return json([{ name: "bot-data", lastUsedBytes: p.includes(sessionStorage.twoHomes === "moved" ? "/p2/" : "/p1/") ? 4000 : 1 }]);
     }
     if (p === "/api/workspaces" && ${scenario === "newaccount"}) return json([]);
     if (p === "/api/workspaces") return json([{ id: "w1", name: "Lizard Bot", slug: "lizard-bot-w1" }, { id: "w2", name: "Other" }]);
     if (p === "/api/projects") return json([{ id: "p1", name: "Lizard Bot", slug: "lizard-bot-p1", workspaceId: "w1" }]);
     if (p === "/api/projects/p1/sandboxes") return json([{ id: "old-box", status: "paused", size: "small", createdAt: "2026-12-01" },
       { id: "test-box", status: "running", size: "big", createdAt: "2026-12-09" }]);
-    if (p === "/api/sandboxes/test-box") return json({ id: "test-box", status: "running", exposedPorts: [{ port: 8790 }], accessToken: "t" });
+    if (p === "/api/sandboxes/test-box") return json({ id: "test-box", status: "running", exposedPorts: [{ port: 8790 }], accessToken: "t", ...JSON.parse(sessionStorage.box || "{}") });
+    if (p === "/api/sandboxes/test-box/resume") { delete sessionStorage.box; return json({}); }
+    if (p === "/api/sandboxes/test-box/exec" && sessionStorage.holdSetup && opts?.body?.includes("lizard-bot-host")) await new Promise(r => { window.releaseSetup = r; });
     if (p === "/api/sandboxes/test-box/expose/8790") return json({ hostname: "test-box-8790.local", accessToken: "t" });
     if (p === "/api/sandboxes/test-box/exec") {
       // search.js: the find script, then the viewer's; anything else is the host's setup.
@@ -303,7 +358,7 @@ const pageScript = `
   window.WebSocket = class extends RealWS {
     constructor(url, protocols) {
       const u = new URL(url);
-      if (u.hostname === "test-box-8790.local") url = "ws://127.0.0.1:${HOST_PORT}" + u.pathname + u.search;
+      if (u.hostname === "test-box-8790.local") url = "ws://127.0.0.1:${GATE_PORT}" + u.pathname + u.search;
       super(url, protocols);
       (window.__bridges ??= []).push(this);
     }
@@ -318,8 +373,12 @@ const pageScript = `
         return;
       }
       if (m.type === "cloudRange") window.ranges.push(m);
+      (window.__sentTypes ??= []).push(m.type);
       if (m.type === "runtimeAttach") window.attachedChat = m.activeId;
-      if (m.type === "loadTranscript") (window.__historyAsks ??= []).push({ cursor: m.cursor ?? null, pageBytes: m.pageBytes });
+      if (m.type === "loadTranscript") (window.__historyAsks ??= []).push({ cursor: m.cursor ?? null, pageBytes: m.pageBytes, sessionId: m.sessionId, ifRevision: m.ifRevision, bg: String(m.requestId).startsWith("bot-read-") });
+      if (m.type === "rewind") (window.__rewinds ??= []).push(m);
+      // A host from before ifRevision never sees it.
+      if (m.ifRevision && sessionStorage.oldHost) { delete m.ifRevision; data = JSON.stringify(m); }
       if (${scenario === "sync"} && m.type === "loadTranscript") {
         (window.readHistory ??= []).push(m);
         window.notifyChange = sessionId => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({
@@ -344,7 +403,7 @@ ws.onmessage = (e) => {
   const m = JSON.parse(e.data);
   if (m.id && waiting.has(m.id)) { const w = waiting.get(m.id); waiting.delete(m.id); m.error ? w.rej(new Error(m.error.message)) : w.res(m.result); return; }
   if (m.method === "Runtime.consoleAPICalled") log.push(`[${m.params.type}] ` + m.params.args.map((a) => a.value ?? a.description ?? "").join(" "));
-  if (m.method === "Log.entryAdded") log.push(`[${m.params.entry.source}:${m.params.entry.level}] ${m.params.entry.text}`);
+  if (m.method === "Log.entryAdded") log.push(`[${m.params.entry.source}:${m.params.entry.level}] ${m.params.entry.text}${m.params.entry.source === "network" ? " " + (m.params.entry.url || "") : ""}`);
   if (m.method === "Runtime.exceptionThrown") log.push("[exception] " + (m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text));
   // Lizard's sign-in page: it signs the user in at once and sends them back with a code.
   if (m.method === "Fetch.requestPaused") {
@@ -360,7 +419,7 @@ await new Promise((r) => (ws.onopen = r));
 await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Log.enable");
 // An iPhone 15/16 Pro with the app's opaque status bar: the page starts under it (852 - 54 pt).
 // "desktop": a computer's browser window, with a mouse and no notch.
-const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages"].includes(scenario) && Number(flag("--width", 1440)) >= 900);
+const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept"].includes(scenario) && Number(flag("--width", 1440)) >= 900);
 const W = Number(flag("--width", DESK ? 1440 : 390)), H = Number(flag("--height", DESK ? 900 : 844));
 if (DESK) {
   await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
@@ -590,11 +649,11 @@ const scenarios = {
       if (!DESK) await sleep(450);
     };
     await step("only message outlines until the first history arrives", async () => {
-      await waitFor(`${opened} && !!window.releaseHome && !!${skeleton}?.offsetHeight`);
+      await waitFor(`${opened} && !!${skeleton}?.offsetHeight`);
       await sleep(1050);
       if (await evaluate(`!!document.querySelector(".phone-status, .bot-saved-view") || /Connecting|Syncing|Loading messages/.test(document.body.innerText)`)) throw Error("Visible loading text");
       await screenshot("skeleton");
-      await evaluate("releaseHome()");
+      gate.set("open");
       await waitFor(`!${skeleton} && ${box}?.textContent.includes("alpha message 12")`);
       // The opening page is about a screen (3 turns at most here); the rest comes after it.
       const first = await evaluate('window.readHistory.find(m => m.sessionId === "alpha")');
@@ -632,9 +691,10 @@ const scenarios = {
       if (await evaluate(`!!${skeleton}`) || lines.length !== 13 || !lines.every((s, i) => s === "beta message " + (i + 1))) throw Error("Live refresh dropped or doubled messages: " + JSON.stringify(lines));
     });
     await step("switch between previews before connecting, then sign out", async () => {
-      await evaluate('window.wasOpen = true; Promise.all([chrome.storage.session.remove("botHome"), chrome.storage.local.remove("botVerifiedHome")])');
+      await evaluate('window.wasOpen = true; window.__botPages.drop(() => true); Promise.all([chrome.storage.session.remove("botHome"), chrome.storage.local.remove("botVerifiedHome")])');
+      gate.set("hold");
       await cdp("Page.reload");
-      await waitFor(`!window.wasOpen && !!window.releaseHome && ${opened} && ${preview}?.innerText.includes("beta message")`);
+      await waitFor(`!window.wasOpen && ${opened} && ${preview}?.innerText.includes("beta message")`);
       await choose("alpha");
       await waitFor(`${preview}?.innerText.includes("alpha message")`);
       if (await evaluate(`!!${skeleton} || ${preview}.innerText.includes("beta message") || document.querySelectorAll(".bot-saved-view").length !== 1`)) throw Error("Wrong cached chat");
@@ -723,7 +783,8 @@ const scenarios = {
     await step("save only safe message text and send the foreground id", async () => {
       await waitFor(opened, 20000);
       await waitFor(`${cached}?.items.some(m => m.text.includes("Old chat from the Mac"))`, 15000);
-      if (await evaluate("window.attachedChat") !== "saved") throw Error("Active chat not sent to host");
+      // The first connection opens before the panel: it names the chat that was in front then.
+      if (await evaluate("window.attachedChat") !== (staged ? "other" : "saved")) throw Error("Active chat not sent to host");
       const saved = await evaluate(cached);
       if (/test-token|test-key-|accessToken|bridgeKey/.test(JSON.stringify(saved))) throw Error("Saved credentials");
       // The message as the panel drew it, so the preview shows it formatted.
@@ -741,7 +802,10 @@ const scenarios = {
           '<img src="x" onerror="window.__xss=3"><button>copy</button><svg onload="window.__xss=4"></svg><script>window.__xss=5<\/script>' +
           '<em style="color:red" onmouseover="window.__xss=6">end</em></p>' });
         await chrome.storage.local.set({ lizardBotLastView: saved });
+        // Without the kept page ("kept" covers it), which would take the preview's place at once.
+        window.__botPages.drop(() => true);
       })()`);
+      gate.set("hold");
       await cdp("Page.reload");
       await waitFor(`!!window.releaseHome && ${opened} && ${pane}?.innerText.includes("stale answer")`, 10000);
       if (!await evaluate('performance.getEntriesByName("bot-saved-view")[0]?.startTime < window.RKPanelStartup.snapshot().timings.ready')) throw Error("Missed early preview");
@@ -765,9 +829,12 @@ const scenarios = {
       await evaluate('document.getElementById("send-btn").click()');
       if (!await evaluate('document.getElementById("composer-input").value.includes("edit")')) throw Error("Sent before upload");
       await screenshot("saved-view");
-      await evaluate("sessionStorage.removeItem('holdHome'); releaseHome()");
+      // The connection does not wait for the workspace check (connect.inc.js); a wrong one is dropped.
+      gate.set("open");
       await waitFor(`!${pane} && document.querySelector(".chat-messages:not(.hidden)")?.innerText.includes("Old chat from the Mac")`, 20000);
       await waitFor('!document.querySelector(".bot-pending-file") && document.getElementById("context-chips").innerText.includes("test.pdf")');
+      if (await evaluate('window.__lizardCalls.some(p => !p.startsWith("GET "))')) throw Error("Wrote to Lizard before the workspace check");
+      await evaluate("sessionStorage.removeItem('holdHome'); releaseHome()");
       const draft = await evaluate('document.getElementById("composer-input").value');
       if (!draft.includes("draft") || !draft.includes("edit")) throw Error("Lost draft after restore");
       await waitFor(`${cached} && !JSON.stringify(${cached}).includes("stale answer")`);
@@ -814,14 +881,14 @@ const scenarios = {
       })()`);
       await cdp("Page.reload");
       await waitFor('!!window.releaseHome && window.__lizardCalls.filter(p => p.endsWith("/volumes")).length === 2');
-      if (await evaluate('!!window.attachedChat || window.__botConnected()')) throw Error("Connected before choosing workspace");
       await evaluate("sessionStorage.removeItem('holdHome'); releaseHome()");
       await waitFor(`window.attachedChat && ${local}.botVerifiedHome?.at > Date.now() - 10000`, 15000);
       if (await evaluate('window.__lizardCalls.filter(p => p.endsWith("/volumes")).length !== 2')) throw Error("Read volumes twice");
       await evaluate("sessionStorage.removeItem('twoHomes')");
     });
     await step("a warm reload reuses the binding, sign-out clears the saved text", async () => {
-      await evaluate('window.oldPage = true; chrome.storage.session.remove("botHome")');
+      // The last write waits for the ones before it: the binding is on disk when the page goes.
+      await evaluate('window.oldPage = true; chrome.storage.session.remove("botHome"); chrome.storage.local.set({ lizardBotSetupAt: Date.now() })');
       await cdp("Page.reload");
       await waitFor(`!window.oldPage && window.attachedChat && ${cached}`, 15000);
       if (await evaluate('window.__lizardCalls.includes("GET /api/workspaces")')) throw Error("Checked a fresh binding twice");
@@ -1559,6 +1626,209 @@ const scenarios = {
       return await evaluate(`window.__botNative.call("browserOp", { op: "mac_shell" }).then((r) => r.error)`);
     });
   },
+  async kept() {
+    const box = `document.querySelector(".chat-messages:not(.hidden)")`;
+    const row = (id) => `[...document.querySelectorAll(".chat-menu-item")].find((r) => r.querySelector(".chat-menu-row-title")?.textContent.match(/^(Chat ${id}$|${id} question 1)/))`;
+    const open = async (id) => {
+      if (!DESK) { await evaluate('document.getElementById("menu-btn").click()'); await sleep(450); }
+      await waitFor(`!!${row(id)}`);
+      // In one go: what the click itself drew, before any answer or timer.
+      const text = await evaluate(`(() => { ${row(id)}.click(); return ${box}.textContent; })()`);
+      if (!DESK) await sleep(450);
+      return text;
+    };
+    const kept = `[...${JSON.stringify(KEPT)}].map((id) => window.__botPages.info(window.__botView.viewKey({ where: "cloud", harness: "claude", sessionId: id })))`;
+    const away = async () => {
+      await evaluate(`window.oldPage = true; sessionStorage.holdHome = "yes"; Promise.all([chrome.storage.session.remove("botHome"), chrome.storage.local.remove("botVerifiedHome")])`);
+      gate.set("hold");
+      await cdp("Page.reload");
+      await waitFor(`!window.oldPage && !!window.releaseHome && ${opened}`, 20000);
+      if (await evaluate("window.__botConnected()")) throw Error("Connected already");
+    };
+    const connect = async (id) => {
+      await evaluate("sessionStorage.removeItem('holdHome'); releaseHome()");
+      gate.set("open");
+      await waitFor(`window.__historyAsks?.some((m) => m.sessionId === "${id}")`, 20000);
+      await sleep(700);
+    };
+    const turns = `[...${box}.querySelectorAll(":scope > .msg-user .md")].map((n) => n.textContent.trim().replace(/^.*question /, "")).join()`;
+    // A phone's screen is full with three turns: ask for the ones before, as a reader does.
+    const earlier = () => evaluate(`${box}.querySelector(":scope > .history-more:not([hidden]):not(:disabled)")?.click()`);
+    const seen = (text) => `(${box}.textContent.split(${JSON.stringify(text)}).length - 1)`;
+    await step("the chats of the list are kept while the app is idle", async () => {
+      await waitFor(`${opened} && ${box}?.textContent.includes("one answer 6")`, 20000);
+      await waitFor(`${kept}.every((p) => p?.revision)`, 20000);
+      const n = await evaluate(`new Promise((done) => { const r = indexedDB.open("lizard-bot-pages"); r.onsuccess = () => { const a = r.result.transaction("pages").objectStore("pages").count(); a.onsuccess = () => { r.result.close(); done(a.result); }; }; })`);
+      if (n < KEPT.length) throw Error(n + " pages on disk");
+      const stored = await evaluate("JSON.stringify(window.__botNative.storage.local)");
+      if (stored.includes("two answer 5")) throw Error("Pages went through the settings store");
+      return n + " pages";
+    });
+    await step("with no connection every chat opens in its click, as the panel draws it", async () => {
+      await away();
+      for (const id of KEPT.slice(1)) {
+        const text = await open(id);
+        if (!text.includes(id + " answer 5") || !text.includes(id + " question 6") || KEPT.some((x) => x !== id && text.includes(x + " answer"))) throw Error(id + ": " + text.slice(0, 200));
+      }
+      await open("two");
+      const state = await evaluate(`({ saved: !!document.querySelector("#chat-stack .bot-saved-view, #chat-stack .bot-skeleton"), cards: ${box}.querySelectorAll(".tool-card").length,
+        turn: ${box}.querySelector(":scope > .msg-user:last-of-type, :scope > .msg-user").dataset.turnIndex, editable: !!${box}.querySelector(".bubble.editable"), turns: ${turns}, error: /Couldn't load/.test(document.body.innerText) })`);
+      if (state.saved || !state.cards || !state.turn || !state.editable || state.error) throw Error(JSON.stringify(state));
+      await screenshot("offline");
+      return JSON.stringify(state);
+    });
+    await step("the host says unchanged: the same rows stay, earlier turns load, one ask", async () => {
+      await evaluate(`window.first = ${box}.querySelector(":scope > .msg-user"); 0`);
+      await connect("two");
+      await earlier();
+      await waitFor(`${turns} === "1,2,3,4,5,6"`);
+      const asks = await evaluate(`window.__historyAsks.filter((m) => m.sessionId === "two" && !m.cursor)`);
+      if (!asks[0].ifRevision || asks.length !== 1) throw Error(JSON.stringify(asks));
+      if (!await evaluate("first.isConnected")) throw Error("The rows were drawn again");
+      return JSON.stringify(asks);
+    });
+    await step("turns from elsewhere come in below: the place, an open edit and its words stay", async () => {
+      await away();
+      await open("four");
+      writeFileSync(keptFile("four"), keptTurn("four", 7) + keptTurn("four", 8), { flag: "a" });
+      await evaluate(`(() => { const b = ${box}, rows = b.querySelectorAll(":scope > .msg-user"); window.first = rows[0]; rows[0].querySelector(".bubble").click();
+        const edit = b.querySelector(".msg-edit"); edit.value = "half an edit"; edit.focus({ preventScroll: true }); b.scrollTop = 0; b.dispatchEvent(new Event("scroll")); window.at = rows[0].getBoundingClientRect().top; })()`);
+      await connect("four");
+      await waitFor(`${box}.textContent.includes("four answer 8")`);
+      const state = await evaluate(`({ same: first.isConnected, edit: ${box}.querySelector(".msg-edit")?.value, focus: document.activeElement?.className, moved: Math.abs(first.getBoundingClientRect().top - at) })`);
+      if (!state.same || state.edit !== "half an edit" || state.focus !== "msg-edit" || state.moved > 6) throw Error(JSON.stringify(state));
+      await screenshot("grown");
+      await evaluate(`document.querySelector(".msg-edit").blur()`);
+      for (const k of [6, 7, 8]) if (await evaluate(seen(`four answer ${k}.`)) !== 1) throw Error("answer " + k + " not once");
+      return JSON.stringify(state);
+    });
+    await step("a turn kept half done goes on as one reply under its prompt", async () => {
+      await away();
+      const text = await open("three");
+      if (!text.includes("three question 6") || text.includes("three answer 6")) throw Error("Not the half turn");
+      writeFileSync(keptFile("three"), keptTurn("three", 6, { rest: true }) + keptTurn("three", 7), { flag: "a" });
+      await connect("three");
+      await waitFor(`${box}.textContent.includes("three answer 7")`);
+      const state = await evaluate(`(() => { const rows = [...${box}.querySelectorAll(":scope > .msg")]; const at = rows.findIndex((r) => r.textContent.includes("three question 6"));
+        return { prompts: ${seen("three question 6")}, answers: ${seen("three answer 6.")}, next: rows[at + 1]?.classList.contains("msg-assistant") && rows[at + 1].textContent.includes("three answer 6"),
+          cards: rows[at + 1]?.querySelectorAll(".tool-card").length, then: rows[at + 2]?.textContent.includes("three question 7"), bottom: ${box}.scrollHeight - ${box}.scrollTop - ${box}.clientHeight < 80 }; })()`);
+      if (state.prompts !== 1 || state.answers !== 1 || !state.next || state.cards !== 1 || !state.then || !state.bottom) throw Error(JSON.stringify(state));
+      return JSON.stringify(state);
+    });
+    await step("a chat cut back elsewhere loses the old turns, and an edit in it is not lost", async () => {
+      await away();
+      await open("five");
+      writeFileSync(keptFile("five"), [1, 2, 3, 4].map((k) => keptTurn("five", k)).join("") + keptTurn("five", 5).replaceAll("five answer 5", "five other answer"));
+      await evaluate(`(() => { ${box}.querySelector(":scope > .msg-user .bubble").click(); ${box}.querySelector(".msg-edit").value = "typed on the old page"; })()`);
+      await connect("five");
+      await waitFor(`${box}.textContent.includes("five other answer")`);
+      const state = await evaluate(`({ old: ${box}.textContent.includes("five answer 6") || ${box}.textContent.includes("five question 6"), input: document.getElementById("composer-input").value })`);
+      if (state.old || !state.input.includes("typed on the old page")) throw Error(JSON.stringify(state));
+      await evaluate(`(() => { const i = document.getElementById("composer-input"); i.value = ""; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    });
+    await step("a chat whose file is gone shows nothing of it", async () => {
+      await away();
+      if (!(await open("three")).includes("three answer 7")) throw Error("Not kept");
+      rmSync(keptFile("three"));
+      await connect("three");
+      await waitFor(`!${box}.textContent.includes("three answer")`);
+    });
+    await step("a chat picked before the panel is up shows its words too", async () => {
+      await cdp("Network.enable");
+      await cdp("Network.setBlockedURLs", { urls: ["*/panel.js", "*/heal.js"] });
+      await evaluate("window.oldPage = true");
+      await cdp("Page.reload");
+      const pick = `[...document.querySelectorAll("#first-list button")].find((b) => /^(Chat two$|two question 1)/.test(b.textContent))`;
+      await waitFor(`!window.oldPage && !!${pick}`);
+      await evaluate("window.__botPages.ready");
+      const text = await evaluate(`(() => { ${pick}.click(); return document.getElementById("first-messages").innerText; })()`);
+      await screenshot("first-view");
+      await cdp("Network.setBlockedURLs", { urls: [] });
+      await cdp("Page.reload");
+      if (!text.includes("two answer 6") || !text.includes("two question 6") || text.includes("echo")) throw Error(text.slice(0, 300));
+      await waitFor(opened, 20000);
+    });
+    await step("an older host sends the page again: nothing is drawn twice", async () => {
+      await evaluate(`sessionStorage.oldHost = "yes"`);
+      await away();
+      await open("six");
+      await evaluate(`window.first = ${box}.querySelector(":scope > .msg-user"); 0`);
+      await connect("six");
+      await earlier();
+      await waitFor(`${turns} === "1,2,3,4,5,6"`);
+      if (!await evaluate("first.isConnected") || await evaluate(seen("six answer 6.")) !== 1) throw Error("Drawn again");
+      await evaluate(`sessionStorage.removeItem("oldHost")`);
+    });
+    await step("an edit sent before the page is confirmed waits for it, then cuts the right turn", async () => {
+      await away();
+      await open("six");
+      await evaluate(`(() => { const rows = [...${box}.querySelectorAll(":scope > .msg-user")], row = rows.at(-1); row.querySelector(".bubble").click(); const e = row.querySelector(".msg-edit"); e.value = "six edited";
+        e.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); })()`);
+      await sleep(300);
+      if (await evaluate("!!window.__rewinds")) throw Error("Sent before the page was confirmed");
+      await connect("six");
+      await waitFor("window.__rewinds?.length === 1", 10000);
+      const sent = await evaluate("window.__rewinds[0]");
+      if (sent.turnIndex !== 6 || sent.text !== "six edited") throw Error(JSON.stringify(sent));
+      await waitFor(`${box}.textContent.includes("six edited") && !${box}.textContent.includes("six answer 6.")`, 15000);
+      return `turn ${sent.turnIndex}`;
+    });
+    await step("a turn that waits for an answer: one prompt, one card, over the kept page", async () => {
+      await open("one");
+      // A computer's click on a chat leaves the caret in its message box, live on the host or not.
+      if (DESK) await waitFor(`document.activeElement?.id === "composer-input"`, 1500);
+      else { await waitFor(`!document.getElementById("composer-input").closest("[inert]")`); await evaluate(`document.getElementById("composer-input").focus()`); }
+      await type("run it please");
+      await key("Enter");
+      await waitFor(`!!${box}.querySelector(".perm-card")`, 20000);
+      await away();
+      const text = await evaluate(`${box}.textContent`);
+      if (!text.includes("one answer 6")) throw Error("Not kept: " + text.slice(0, 200));
+      await connect("one");
+      await waitFor(`!!${box}.querySelector(".perm-card") && ${box}.textContent.includes("run it please")`);
+      await sleep(500);
+      const state = await evaluate(`(() => { const rows = [...${box}.children]; return { prompts: ${seen("run it please")}, answers: ${seen("one answer 6.")}, cards: ${box}.querySelectorAll(".perm-card").length,
+        order: rows.findIndex((r) => r.textContent.includes("run it please")) < rows.findIndex((r) => r.classList.contains("perm-card")) }; })()`);
+      if (state.prompts !== 1 || state.answers !== 1 || state.cards !== 1 || !state.order) throw Error(JSON.stringify(state));
+      await screenshot("asks");
+      await evaluate(`[...${box}.querySelectorAll(".perm-card *")].filter((e) => /(^|[^0-9])1\\.\\s*Yes\\s*$/.test(e.textContent.trim())).pop().click()`);
+      await waitFor(`${seen("The command printed hello.")} === 1`, 15000);
+    });
+    await step("a ChatGPT chat opens from its kept page, and its answer adds nothing twice", async () => {
+      await open("gpt");
+      await waitFor(`window.__botPages.info(window.__botView.viewKey({ where: "cloud", harness: "codex", sessionId: "thr-old" }))`, 20000);
+      await sleep(600);
+      await away();
+      const text = await open("gpt");
+      const last = (await evaluate(`[...${box}.querySelectorAll(":scope > .msg-user .md")].map((n) => n.textContent.trim())`)).join("|");
+      if (!last) throw Error("Not kept: " + text.slice(0, 200));
+      await evaluate(`window.first = ${box}.querySelector(":scope > .msg-user"); 0`);
+      await connect("thr-old");
+      await sleep(1000);
+      const now = await evaluate(`[...${box}.querySelectorAll(":scope > .msg-user .md")].map((n) => n.textContent.trim())`);
+      if (new Set(now).size !== now.length || !now.join("|").endsWith(last) || !await evaluate("first.isConnected") || await evaluate(`/Couldn't load/.test(${box}.textContent)`)) throw Error(last + " / " + now.join("|"));
+      return now.join("|");
+    });
+    await step("a chat removed goes from this device, and sign-out leaves nothing", async () => {
+      if (!DESK) await evaluate('document.getElementById("menu-btn").click()');
+      await evaluate(`__botDeleteChat(${row("five")}.dataset.chatId)`);
+      if (!DESK) await evaluate('document.getElementById("menu-btn").click()');
+      await waitFor(`!${kept}[4]`);
+      // An access token that ran out can be renewed: the chats still open. Another account's never do.
+      const scoped = await evaluate(`(() => { const local = window.__botNative.storage.local, st = local.studioCloud, auth = local.studioCloudAuth, target = { where: "cloud", harness: "claude", sessionId: "two" };
+        const read = () => !!window.__botPages.get(window.__botView.viewKey(target));
+        try { const ok = [read()]; local.studioCloudAuth = { ...auth, expiresAt: Date.now() - 1, refreshToken: "r" }; ok.push(read());
+          local.studioCloudAuth = { ...auth, expiresAt: Date.now() - 1, refreshToken: null }; ok.push(!read());
+          local.studioCloudAuth = auth; local.studioCloud = { ...st, user: { id: "other" } }; ok.push(!read()); return ok.join(); } finally { local.studioCloud = st; local.studioCloudAuth = auth; } })()`);
+      if (scoped !== "true,true,true,true") throw Error("Scope: " + scoped);
+      await away();
+      await open("two");
+      await evaluate('chrome.storage.local.remove("studioCloudAuth")');
+      await waitFor(`${kept}.every((p) => !p) && !document.getElementById("chat-stack").textContent.includes("two answer")`);
+      const left = await evaluate(`new Promise((done) => { const r = indexedDB.open("lizard-bot-pages"); r.onsuccess = () => { const a = r.result.transaction("pages").objectStore("pages").count(); a.onsuccess = () => { r.result.close(); done(a.result); }; }; })`);
+      if (left) throw Error(left + " pages left on disk");
+    });
+  },
   async pages() {
     const box = `document.querySelector(".chat-messages:not(.hidden)")`;
     await step("a long turn opens on its newest steps, and the screen fills from the page before", async () => {
@@ -1592,6 +1862,231 @@ const scenarios = {
       return JSON.stringify(state);
     });
   },
+  async connect() {
+    const chat = `document.querySelector(".chat-messages:not(.hidden)")`;
+    const said = (text) => evaluate(`({ bubbles: [...document.querySelectorAll(".chat-messages .msg-user")].filter((m) => m.textContent.includes(${JSON.stringify(text)})).length,
+      replies: [...document.querySelectorAll(".chat-messages .msg-assistant")].filter((m) => m.textContent.includes("You said: " + ${JSON.stringify(text)})).length })`);
+    const written = (text) => readdirSync(join(home, ".claude/projects"), { recursive: true }).filter((f) => String(f).endsWith(".jsonl"))
+      .flatMap((f) => readFileSync(join(home, ".claude/projects", String(f)), "utf8").split("\n")).filter((l) => l.includes('"type":"user"') && l.includes(text)).length;
+    const send = async (text) => { await evaluate(`document.querySelector("textarea").focus()`); await type(text); await key("Enter"); };
+    const idle = () => waitFor(`!document.getElementById("send-btn").classList.contains("busy")`, 15000);
+    const once = async (text) => {
+      await waitFor(`document.querySelector("#chat-stack").textContent.includes("You said: " + ${JSON.stringify(text)})`, 20000);
+      await sleep(1500);
+      const s = { ...await said(text), written: written(text) };
+      if (s.bubbles !== 1 || s.replies !== 1 || s.written !== 1) throw Error(text + ": " + JSON.stringify(s));
+    };
+    // What a person would see of a blip: any screen over the chat, an outline, or its messages gone.
+    const watch = `window.__seen = new Set(); (() => { const look = () => {
+      if (document.querySelector(".bot-skeleton")) __seen.add("skeleton");
+      if ([...document.querySelectorAll(".cloud-gate, #chat-onboarding, .session-failure")].some((g) => g.offsetParent)) __seen.add("screen");
+      if (!${chat}?.querySelector(".msg")) __seen.add("empty");
+      if (!window.__stopLook) requestAnimationFrame(look); }; window.__stopLook = false; look(); })()`;
+    const seen = () => evaluate(`window.__stopLook = true; [...__seen].join()`);
+    const bridges = () => evaluate("window.__bridges.length");
+    await step("the first frames go out together, once each", async () => {
+      await waitFor(`${opened} && window.__botConnected()`, 20000);
+      await sleep(1500);
+      const sent = await evaluate("window.__sentTypes.slice(0, 30)");
+      for (const t of ["runtimeAttach", "cloudHello", "cloudConfig"]) if (sent.filter((x) => x === t).length !== 1) throw Error(sent.join());
+      if (await bridges() !== 1) throw Error("more than one connection");
+      return sent.join();
+    });
+    await step("a short drop leaves an idle chat untouched", async () => {
+      for (let i = 1; i <= 3; i++) { await send("words " + i + " " + "lorem ipsum ".repeat(150)); await once("words " + i); await idle(); }
+      // Read it once from the host, so its revision is known; then read further up.
+      await evaluate(`__botReloadChat(JSON.parse(JSON.stringify(window.__botNative.storage.local.rkChatV2.tabs.find((t) => t.id === window.__botNative.storage.local.rkChatV2.activeId))).sessionId, null)`);
+      await sleep(1500);
+      await evaluate(`(() => { const box = ${chat}; box.dispatchEvent(new WheelEvent("wheel", { deltaY: -300, bubbles: true })); box.scrollTop = Math.round(box.scrollHeight / 2); box.querySelector(".msg").mine = true; window.__top = box.scrollTop; })()`);
+      await sleep(500);
+      const n = await bridges();
+      await evaluate(watch);
+      const from = Date.now();
+      gate.drop();
+      await waitFor(`window.__bridges.length > ${n} && window.__botConnected()`, 5000);
+      const ms = Date.now() - from;
+      await sleep(2000);
+      const s = await evaluate(`({ mine: !!${chat}.querySelector(".msg").mine, top: Math.abs(${chat}.scrollTop - window.__top), n: ${chat}.querySelectorAll(".msg-user").length })`);
+      const bad = await seen();
+      if (bad || !s.mine || s.top > 2 || s.n !== 3) throw Error(JSON.stringify({ bad, ...s }));
+      await evaluate(`${chat}.scrollTop = 1e9`);
+      return "back in under " + ms + " ms, same messages, same place";
+    });
+    await step("a chat that moved on while away is read again, with its words on screen", async () => {
+      await send("one more"); await once("one more"); await idle();
+      const file = readdirSync(join(home, ".claude/projects"), { recursive: true }).map(String).find((f) => f.endsWith(".jsonl") && readFileSync(join(home, ".claude/projects", f), "utf8").includes("one more"));
+      const n = await bridges();
+      await evaluate(watch);
+      gate.set("refuse"); gate.drop();
+      const last = JSON.parse(readFileSync(join(home, ".claude/projects", file), "utf8").trim().split("\n").at(-1));
+      writeFileSync(join(home, ".claude/projects", file), JSON.stringify({ type: "user", sessionId: last.sessionId, cwd: last.cwd, timestamp: new Date().toISOString(), message: { role: "user", content: "said on another device" } }) + "\n", { flag: "a" });
+      await sleep(700);
+      gate.set("open");
+      await waitFor(`window.__bridges.length > ${n} && window.__botConnected() && ${chat}.textContent.includes("said on another device")`, 10000);
+      const bad = await seen();
+      if (bad) throw Error(bad);
+      const s = await said("said on another device");
+      if (s.bubbles !== 1 || (await said("one more")).bubbles !== 1) throw Error("doubled");
+    });
+    await step("a line that died in the night is found dead in about two seconds", async () => {
+      await evaluate(watch);
+      gate.dead();
+      await sleep(1100);
+      const n = await bridges(), from = Date.now();
+      await evaluate(`window.dispatchEvent(new Event("online"))`);
+      await waitFor(`window.__bridges.length > ${n} && window.__botConnected()`, 6000);
+      const ms = Date.now() - from, bad = await seen();
+      if (bad || ms > 3500) throw Error(ms + " ms " + bad);
+      return ms + " ms";
+    });
+    await step("a line that works is left alone when the window comes back", async () => {
+      const n = await bridges();
+      for (let i = 0; i < 3; i++) { await sleep(1100); await evaluate(`window.dispatchEvent(new Event("focus"))`); }
+      await sleep(3000);
+      if (await bridges() !== n) throw Error("dropped a good connection");
+    });
+    await step("a prompt into a dead line shows at once and goes out once", async () => {
+      gate.dead();
+      await sleep(1100);
+      await send("into the void");
+      await waitFor(`[...document.querySelectorAll(".chat-messages:not(.hidden) .msg-user")].some((m) => m.textContent.includes("into the void"))`, 1000);
+      await once("into the void"); await idle();
+    });
+    await step("prompts without a connection wait, in the chat left behind too, and go out once", async () => {
+      gate.set("refuse"); gate.drop();
+      await sleep(300);
+      await send("typed offline");
+      await waitFor(`[...document.querySelectorAll(".chat-messages:not(.hidden) .msg-user")].some((m) => m.textContent.includes("typed offline"))`, 1000);
+      await evaluate(`document.getElementById("new-chat-btn").click()`);
+      await sleep(300);
+      await send("second offline");
+      const before = gate.tries;
+      await sleep(8000);
+      const tries = gate.tries - before;
+      gate.set("open");
+      await evaluate(`window.dispatchEvent(new Event("online"))`);
+      await waitFor(`document.querySelector("#chat-stack").textContent.includes("You said: second offline") && document.querySelector("#chat-stack").textContent.includes("You said: typed offline")`, 20000);
+      await once("second offline"); await once("typed offline"); await idle();
+      if (tries > 20) throw Error(tries + " tries in 8 s");
+      return tries + " tries in 8 s without a host";
+    });
+    const openChat = async (title) => {
+      await evaluate(`document.getElementById("menu-btn").click()`); await sleep(500);
+      await evaluate(`[...document.querySelectorAll(".chat-menu-item")].find((r) => r.textContent.includes(${JSON.stringify(title)})).click()`);
+      await waitFor(`${chat}.textContent.includes(${JSON.stringify(title)}) && !${chat}.querySelector(".msg.queued")`, 20000);
+      await sleep(1500);
+    };
+    const queue = async (text) => {
+      await evaluate(`document.querySelector("textarea").focus()`); await type(text);
+      await waitFor(`document.getElementById("send-btn").classList.contains("phone-draft")`, 5000);
+      await tap(`document.getElementById("send-btn")`);
+      await waitFor(`!!${chat}.querySelector(".msg.queued")`, 2000);
+    };
+    const leave = async () => { await evaluate(`document.getElementById("new-chat-btn").click()`); await sleep(400); };
+    const turns = () => evaluate(`[...${chat}.querySelectorAll(".msg-user[data-turn-index]")].map((m) => Number(m.dataset.turnIndex))`);
+    const inOrder = async (last) => {
+      const list = await turns();
+      if (list.at(-1) !== last || list.some((n, i) => i && n !== list[i - 1] + 1)) throw Error("turns " + list + ", the last should be " + last);
+    };
+    await step("away longer than a turn: what waits behind it goes out under the chat's own words", async () => {
+      await openChat("words 1");
+      const n = (await turns()).at(-1);
+      await send("slow while away"); await sleep(800);
+      await queue("queued while away");
+      await leave();
+      gate.set("refuse"); gate.drop();
+      await sleep(12500);
+      gate.set("open");
+      await evaluate(`window.dispatchEvent(new Event("online"))`);
+      for (let i = 0; i < 100 && !written("queued while away"); i++) await sleep(200);
+      await sleep(1000);
+      await openChat("words 1");
+      await once("queued while away");
+      await inOrder(n + 2);
+      if (await evaluate(`document.body.textContent.includes("disconnected mid-turn")`)) throw Error("the turn was given up");
+    });
+    await step("a queue in a chat out of sight goes out when its turn ends", async () => {
+      const n = (await turns()).at(-1);
+      await send("slow out of sight"); await sleep(800);
+      await queue("queued out of sight");
+      await leave();
+      gate.drop();
+      for (let i = 0; i < 80 && !written("queued out of sight"); i++) await sleep(200);
+      if (!written("queued out of sight")) throw Error("still waits");
+      await sleep(1000);
+      await openChat("words 1");
+      await once("queued out of sight");
+      await inOrder(n + 2);
+    });
+    await step("the same prompt twice is answered once", async () => {
+      const id = await evaluate(`window.__botNative.storage.local.rkChatV2.activeId`);
+      await evaluate(`for (let i = 0; i < 2; i++) window.__bridges.at(-1).send(JSON.stringify({ type: "prompt", id: ${JSON.stringify(id)}, text: "only once please", promptId: "same" }))`);
+      await waitFor(`${chat}.textContent.includes("You said: only once please")`, 10000);
+      await sleep(1500);
+      if (written("only once please") !== 1) throw Error(written("only once please") + " times");
+    });
+    await step("a chat that moved on while the host restarted is read again", async () => {
+      await send("before the restart"); await once("before the restart"); await idle(); await sleep(1500);
+      const { id, sessionId, cwd } = await evaluate(`(({ tabs, activeId }) => { const { id, sessionId, cwd } = tabs.find((t) => t.id === activeId); return { id, sessionId, cwd }; })(window.__botNative.storage.local.rkChatV2)`);
+      const n = await bridges();
+      gate.set("refuse"); gate.drop();
+      // Another device goes on with the chat; then the host restarts, and restores no chat.
+      const ws = new WebSocket(`ws://127.0.0.1:${HOST_PORT}/bot?k=${KEY}&client=other`), heard = [];
+      ws.onmessage = (e) => heard.push(e.data);
+      await new Promise((r) => (ws.onopen = r));
+      ws.send(JSON.stringify({ type: "start", id, agent: "claude", cwd, resume: sessionId, lazy: true }));
+      ws.send(JSON.stringify({ type: "prompt", id, agent: "claude", text: "said during the restart", promptId: "elsewhere" }));
+      for (let i = 0; i < 100 && !heard.some((m) => m.includes('"type":"result"') && m.includes("said during the restart")); i++) await sleep(100);
+      await sleep(500);
+      host.kill(); await sleep(500);
+      host = await startHost();
+      gate.set("open");
+      await waitFor(`window.__bridges.length > ${n} && window.__botConnected() && ${chat}.textContent.includes("You said: said during the restart")`, 15000);
+      if ((await said("said during the restart")).bubbles !== 1 || (await said("before the restart")).bubbles !== 1) throw Error("doubled");
+      await send("after the restart"); await once("after the restart"); await idle();
+    });
+    await step("a prompt sent before the page's first connection goes out once", async () => {
+      gate.set("hold");
+      await evaluate("window.old = true");
+      await cdp("Page.reload");
+      await waitFor(`!window.old && ${opened}`, 20000);
+      await send("early bird");
+      await waitFor(`[...document.querySelectorAll(".chat-messages:not(.hidden) .msg-user")].some((m) => m.textContent.includes("early bird"))`, 1000);
+      gate.set("open");
+      await once("early bird"); await idle();
+    });
+    await step("a sleeping sandbox answers before its setup is done", async () => {
+      gate.set("refuse");
+      await evaluate(`sessionStorage.box = '{"status":"paused"}'; sessionStorage.holdSetup = "yes"; window.old = true`);
+      await cdp("Page.reload");
+      await waitFor(`!window.old && window.__lizardCalls.includes("POST /api/sandboxes/test-box/resume")`, 15000);
+      gate.set("open");
+      await waitFor(`!!window.releaseSetup && window.__botConnected()`, 10000);
+      await sleep(4500);
+      if (await evaluate(`[...document.querySelectorAll(".cloud-gate, #chat-onboarding")].some((g) => g.offsetParent)`)) throw Error("a setup screen over a connected chat");
+      await send("while it sets up"); await once("while it sets up"); await idle();
+      await evaluate("delete sessionStorage.holdSetup; releaseSetup()");
+      if (await evaluate(`window.__lizardCalls.filter((p) => p.endsWith("/exec")).length`) !== 1) throw Error("more than one setup");
+    });
+    await step("a changed token is taken from the check", async () => {
+      await evaluate(`sessionStorage.box = '{"accessToken":"t2"}'; window.old = true`);
+      await cdp("Page.reload");
+      await waitFor(`!window.old && window.__botConnected() && window.__botNative.storage.local.studioCloud.host.token === "t2"`, 15000);
+      await evaluate("delete sessionStorage.box");
+    });
+    await step("nothing goes to a sandbox after the check says it is not home", async () => {
+      await evaluate(`sessionStorage.twoHomes = "moved"; sessionStorage.holdHome = "yes"; window.old = true;
+        Promise.all([chrome.storage.session.remove("botHome"), chrome.storage.local.remove("botVerifiedHome")])`);
+      await cdp("Page.reload");
+      await waitFor(`!window.old && ${opened} && !!window.releaseHome && window.__botConnected()`, 15000);
+      const n = await bridges();
+      await evaluate("delete sessionStorage.holdHome; releaseHome()");
+      await waitFor(`window.__botNative.storage.local.studioCloud.workspaceId === "w2" && !window.__botConnected()`, 10000);
+      const sent = await evaluate("window.__sentTypes.length");
+      await sleep(3000);
+      if (await bridges() !== n || await evaluate("window.__sentTypes.length") !== sent) throw Error("still talks to the old sandbox");
+    });
+  },
   async drop() {
     const chat = `document.querySelector(".chat-messages:not(.hidden)")`;
     const count = (sel, text) => evaluate(`[...${chat}.querySelectorAll(${JSON.stringify(sel)})].filter((m) => m.textContent.includes(${JSON.stringify(text)})).length`);
@@ -1611,6 +2106,29 @@ const scenarios = {
       await key("Enter");
       await waitFor(`document.body.innerText.includes("You said: hello before the drops")`, 20000);
       await waitFor(`!document.getElementById("send-btn").classList.contains("busy")`, 10000);
+    });
+    // host/src/wire.rs sends what waits as one message, gzipped when long (app.js unpacks it).
+    await step("packed messages give their frames in the order they were sent", async () => {
+      const got = await evaluate(`(async () => {
+        const ws = window.__bridges.at(-1), got = [];
+        ws.addEventListener("message", (e) => { const m = JSON.parse(e.data); if (m.type === "test") got.push(m.n + (m.text || "")); });
+        const send = (data) => ws.dispatchEvent(new MessageEvent("message", { data }));
+        const frame = (n, text) => JSON.stringify({ type: "test", n, text });
+        const zip = (text) => new Response(new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
+        const [a, b] = [await zip([frame(3), frame(4, "é\\n")].join("\\n") ), await zip(frame(6))];
+        send(frame(1) + "\\n" + frame(2)); send(a); send(frame(5)); send(b); send(frame(7));
+        await new Promise((r) => setTimeout(r, 300));
+        return [new URL(ws.url).searchParams.get("pack"), ...got];
+      })()`);
+      if (JSON.stringify(got) !== JSON.stringify(["gzip", "1", "2", "3", "4é\n", "5", "6", "7"])) throw new Error(JSON.stringify(got));
+    });
+    await step("a message that does not unpack: connects again without gzip", async () => {
+      const before = await evaluate("window.__bridges.length");
+      await evaluate(`window.__bridges.at(-1).dispatchEvent(new MessageEvent("message", { data: new Uint8Array([1, 2, 3]).buffer }))`);
+      await waitFor(`window.__bridges.length > ${before} && window.__bridges.at(-1).readyState === 1`, 30000);
+      const pack = await evaluate(`new URL(window.__bridges.at(-1).url).searchParams.get("pack")`);
+      if (pack !== "lines") throw new Error("pack " + pack);
+      await waitFor(`document.body.innerText.includes("You said: hello before the drops")`, 20000);
     });
     await step("a drop in the middle of a turn: no error card, the reply goes on", async () => {
       await evaluate(`document.querySelector("textarea").focus()`);
@@ -1730,11 +2248,104 @@ const scenarios = {
         await waitFor('performance.getEntriesByType("navigation")[0]?.workerStart > 0 && document.body.innerText.includes("Sign in with Lizard")');
       } finally { await network(false); }
     });
+    if (!flag("--origin")) await step("a kept page the browser breaks off, or never ends, is read again", async () => {
+      const list = await (await fetch(`http://127.0.0.1:${CHROME}/json/list`)).json();
+      const sw = new WebSocket(list.find((t) => t.type === "service_worker" && t.url.startsWith(ORIGIN)).webSocketDebuggerUrl);
+      await new Promise((r) => (sw.onopen = r));
+      // The worker's reads of its page: `bad` says how each one goes.
+      const reads = (bad) => new Promise((r) => { sw.onmessage = r; sw.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression: `(() => {
+        self.keptMatch ??= Cache.prototype.match; const bad = ${JSON.stringify(bad)};
+        Cache.prototype.match = async function (file) { const res = await keptMatch.call(this, file), how = /panel\\.html$/.test(file) && bad.shift(); if (!how) return res;
+          const text = await res.text(); return new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(text.slice(0, -50))); if (how === "broken") c.error(new Error("broken off")); } }), res); }; })()` } })); });
+      const took = [];
+      for (const bad of [["broken"], ["endless"], ["broken", "broken"]]) {
+        await reads(bad);
+        await evaluate("window.oldPage = true");
+        const at = Date.now();
+        await cdp("Page.reload");
+        await waitFor('!window.oldPage && document.body.innerText.includes("Sign in with Lizard")', 10000);
+        took.push(bad.join("+") + " " + (Date.now() - at) + " ms");
+      }
+      sw.close();
+      return took.join(", ");
+    });
     await step("no CSP errors", async () => {
       const bad = log.filter((l) => /Content Security Policy/.test(l));
       if (bad.length) throw new Error(bad.join("\n"));
       return "none";
     });
+  },
+  async dots() {
+    const row = (title) => `[...document.querySelectorAll(".chat-menu-item")].find((r) => r.querySelector(".chat-menu-row-title")?.textContent.includes(${JSON.stringify(title)}))`;
+    const dot = (title) => `((r) => !r ? "no row" : ["wait", "run", "unseen"].find((d) => r.classList.contains("dot-" + d)) || "none")(${row(title)})`;
+    const both = async (title, want, ms = 6000) => {
+      const until = Date.now() + ms; let phone, onMac;
+      do {
+        [phone, onMac] = await Promise.all([evaluate(dot(title)), mac.evaluate(dot(title))]);
+        if (phone === want && onMac === want) return;
+        await sleep(100);
+      } while (Date.now() < until);
+      throw new Error(`"${title}": phone ${phone}, Mac ${onMac}, not ${want}`);
+    };
+    const say = async (text) => { await evaluate(`document.querySelector("textarea").focus()`); await type(text); await key("Enter"); };
+    const list = async (open) => { if (await evaluate(`!!document.querySelector(".pushed")`) !== open) { await tap(`document.getElementById("menu-btn")`); await sleep(400); } };
+    const newChat = async () => { await evaluate(`document.getElementById("new-chat-btn")?.click() ?? window.__botNewChat?.()`); await sleep(600); };
+    await step("the phone and the Mac open", async () => { await waitFor(opened, 20000); await waitFor(`document.body.innerText.includes("workspace")`, 15000); });
+    const mac = await macPanel();
+    await mac.waitFor(`document.getElementById("panel-startup")?.hidden && !!document.querySelector("textarea")`, 20000);
+    await sleep(2500);
+    await step("a turn started on the phone runs in both lists, and is read in both when it ends on screen", async () => {
+      await say("slow one");
+      await list(true);
+      await both("slow one", "run");
+      await screenshot("phone-running"); await mac.screenshot("mac-running");
+      const running = await mac.evaluate(`document.querySelectorAll(".chat-menu-item.dot-run").length`);
+      if (running !== 1) throw new Error(running + " rows on the Mac for one chat");
+      await list(false);
+      await waitFor(`document.body.innerText.includes("the word done")`, 15000);
+      await mac.waitFor(`${dot("slow one")} === "none"`, 6000);
+    });
+    await step("a turn claude starts itself after a background task runs in both", async () => {
+      await say("background work");
+      await waitFor(`document.body.innerText.includes("Started it in the background")`, 15000);
+      await list(true);
+      await both("slow one", "none");
+      await both("slow one", "run", 8000);
+      const busy = (await (await fetch(`http://127.0.0.1:${HOST_PORT}/health`)).json()).busy;
+      if (busy !== 1) throw new Error("the host counts " + busy + " running turns");
+      await list(false);
+      await waitFor(`document.body.innerText.includes("one word at a time")`, 15000);
+      await mac.waitFor(`${dot("slow one")} === "none"`, 6000);
+    });
+    await step("a result nobody watched is unread in both, also after a reload", async () => {
+      await say("slow two");
+      await sleep(500);
+      await newChat();
+      await list(true);
+      await both("slow one", "run");
+      await both("slow one", "unseen", 12000);
+      await screenshot("phone-unread"); await mac.screenshot("mac-unread");
+      await mac.evaluate(`location.reload()`); await sleep(1500);
+      await mac.waitFor(`document.getElementById("panel-startup")?.hidden && !!document.querySelector("textarea")`, 20000);
+      await both("slow one", "unseen", 10000);
+    });
+    await step("read on the Mac, it is read on the phone, also after a reload", async () => {
+      await mac.evaluate(`${row("slow one")}.click()`);
+      await both("slow one", "none", 8000);
+      await evaluate(`location.reload()`); await sleep(1500);
+      await waitFor(opened, 20000); await sleep(2500);
+      await list(true);
+      await both("slow one", "none", 8000);
+    });
+    await step("an ask waits in both, and in neither once answered", async () => {
+      await mac.evaluate(`document.querySelector("textarea").focus()`);
+      await mac.type("please run it"); await mac.key("Enter");
+      await mac.waitFor(`!!document.querySelector(".perm-card")`, 15000);
+      await both("slow one", "wait");
+      await mac.evaluate(`document.querySelectorAll(".perm-opt")[0].click()`);
+      await both("slow one", "none", 10000);
+    });
+    await mac.close();
   },
   async together() {
     await step("the phone opens and connects", async () => {
@@ -1782,9 +2393,9 @@ const scenarios = {
       return onMac ? "shown on the Mac, then gone" : "not shown on the Mac (the Mac has this chat closed)";
     });
     await step("a Mac tool from the phone's chat runs on the Mac", async () => {
-      const files = readdirSync(state).filter((f) => /^mcp-.*\.json$/.test(f));
-      if (!files.length) throw new Error("no chat's MCP config");
-      const cfg = JSON.parse(readFileSync(join(state, files[0]), "utf8")).mcpServers.mac;
+      const given = readFileSync(join(state, "claude.log"), "utf8").trim().split("\n").map(JSON.parse).filter((n) => n.control === "mcp_set_servers").at(-1);
+      if (!given) throw new Error("no chat's MCP servers");
+      const cfg = given.request.servers.mac;
       const server = spawn(cfg.command, cfg.args, { env: { ...process.env, ...cfg.env }, stdio: ["pipe", "pipe", "inherit"] });
       const answers = [];
       let buf = "";

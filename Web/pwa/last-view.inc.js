@@ -55,6 +55,7 @@
     if (latest) chrome.storage.local.set({ [LAST_VIEW]: { ...latest, recent } }).catch(() => {});
   }
   function forgetViews(matches) {
+    botPages.drop(matches);
     const entries = recentViews(), keep = entries.filter(v => !matches(v));
     if (entries.length === keep.length) return;
     if (savedKey && entries.some(v => v.key === savedKey && matches(v))) hideLastView();
@@ -78,7 +79,7 @@
     saveViewTimer = 0;
     const chat = chats.get(activeId);
     const key = viewKey(chat);
-    if (!key || savedPane || !hostReady || backgroundRestoring || chat.historyRequest ||
+    if (!key || savedPane || chat.botKept || !hostReady || backgroundRestoring || chat.historyRequest ||
         chat.historyError || chat.botPrevious || chat.backgroundDeferred || chat.turnRunning) return;
     const box = chat.messagesEl;
     if (!box?.clientHeight || !box.isConnected) return;

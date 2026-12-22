@@ -376,8 +376,8 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   0%, 100% { opacity: 0.7; transform: scale(1.08); }
   50% { opacity: 0.3; transform: scale(1); }
 }
-.lizard-phone .chat-shell:has(.cloud-gate:not(.hidden) .cloud-ob-actions .cloud-btn) .chat-subbar,
-.lizard-phone .chat-shell:has(.cloud-gate:not(.hidden) .cloud-ob-actions .cloud-btn) .composer { display: none; }
+.lizard-phone .chat-shell.phone-gate-choices .chat-subbar,
+.lizard-phone .chat-shell.phone-gate-choices .composer { display: none; }
 .lizard-phone .cloud-gate,
 .lizard-phone .chat-onboarding.cloud-mode { padding: 0 20px; background: #000; }
 .lizard-phone .cloud-gate .cloud-ob,
@@ -483,9 +483,12 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
 /* Room under the last message for the floating composer. A spacer, not padding-bottom: Safari
    leaves a flex scroller's bottom padding out of what it scrolls (Chrome counts it). */
 .lizard-phone .chat-messages { padding-bottom: 0; }
+/* Not inherited, else each change (every streamed word) works out the style of every message. */
+@property --phone-tail { syntax: "<length>"; inherits: false; initial-value: 0px; }
 .lizard-phone .chat-messages::after {
   content: "";
   flex: 0 0 auto;
+  --phone-tail: inherit;
   /* The flex gap (20 px) plus this leaves 32 px between the last message and the composer. */
   height: calc(var(--composer-h, 120px) + 12px + var(--phone-tail, 0px));
 }
@@ -593,8 +596,8 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
 /* Not while the turn runs: a reply is done when the whole turn is. The panel adds the footer
    only then, but a turn replayed after the app comes back (iOS drops the connection in the
    background) gets footers on its messages so far, with a time that reads as the end. The turn
-   that runs is the messages after the last sent one while the status line spins. */
-.lizard-phone .chat-messages:has(> .turn-status.running) .msg-assistant:not(:has(~ .msg-user:not(.queued))) .msg-footer { display: none; }
+   that runs is the messages after the last sent one while the status line spins (phone.js). */
+.lizard-phone .msg-assistant.phone-running .msg-footer { display: none; }
 .lizard-phone .msg-action { width: 36px; height: 36px; border-radius: 10px; color: var(--text-secondary); }
 .lizard-phone .msg-action svg { width: 20px; height: 20px; }
 /* The composer's + as ChatGPT's: white and bold, bare (no button face), close to the text. */
@@ -1351,6 +1354,8 @@ body.lizard-desk.chat-menu-docked .view { --chat-menu-w: 260px; }
 .desk-nav-item:hover { background: rgba(255, 255, 255, 0.06); }
 .desk-nav-item svg { width: 18px; height: 18px; flex: 0 0 auto; }
 .lizard-desk .chat-menu-list { padding: 0 8px; }
+/* The list keeps its scroll offset when rows change above (chat.js used to put it back itself). */
+.chat-menu-list { overflow-anchor: none; }
 .lizard-desk .chat-menu-list::before {
   content: "Chats";
   display: block;
@@ -1512,7 +1517,11 @@ body.lizard-desk.chat-menu-docked .chat-subbar { gap: 4px; padding-left: 10px; }
   padding: 12px max(24px, calc((100% - var(--desk-col, 780px)) / 2));
   background: var(--bg-primary);
 }
-.lizard-desk .bot-saved-view { background: #212121; }
+/* The room the real messages take: under each reply its row of buttons, under the last one the
+   list's own padding. Without it the words jumped up when the messages replaced this view. */
+.bot-saved-view > .msg-assistant > .assistant-body::after { content: ""; height: 24px; margin-top: -4px; }
+.lizard-phone .bot-saved-view > .msg-assistant > .assistant-body::after { height: 36px; margin-top: -8px; }
+.lizard-desk .bot-saved-view { padding-bottom: 14px; background: #212121; }
 .lizard-phone .bot-saved-view {
   padding: calc(var(--phone-top) + 70px) 16px calc(var(--composer-h, 120px) + 32px);
 }

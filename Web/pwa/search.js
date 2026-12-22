@@ -615,11 +615,14 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
       t.replaceWith(frag);
     }
   }
-  let linkQueued = false;
-  new MutationObserver(() => {
-    if (linkQueued) return;
-    linkQueued = true;
-    requestAnimationFrame(() => { linkQueued = false; for (const box of document.querySelectorAll(".chat-messages:not(.hidden)")) linkPaths(box); });
+  // Only what changed: going over the whole chat again on each streamed word grew with the chat.
+  const unlinked = new Set();
+  new MutationObserver((records) => {
+    if (!unlinked.size) requestAnimationFrame(() => { const roots = [...unlinked]; unlinked.clear(); for (const root of roots) if (root.isConnected && root.closest(".chat-messages")) linkPaths(root); });
+    for (const { target, addedNodes } of records) {
+      if (target.nodeType === 1 && target.matches(".chat-stack, .chat-messages, .assistant-body, .assistant-stream, .md, .md > div")) { for (const n of addedNodes) if (n.nodeType === 1) unlinked.add(n); }
+      else unlinked.add(target.nodeType === 1 ? target : target.parentElement || document.body);
+    }
   }).observe(document.body, { childList: true, subtree: true, characterData: true });
   // Studio renders Markdown file links with the path in data-path and the label as HTML.
   // Handle them before Studio's download listener, including clicks inside a bold label.

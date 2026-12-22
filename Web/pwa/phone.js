@@ -65,6 +65,18 @@
   addEventListener("resize", fit);
   fit();
 
+  // The panel's parts arrive together, in one task after load. What watches them starts then and
+  // watches only them: these used to watch the whole page, so every streamed word and every row
+  // of the list ran them all.
+  const parts = [];
+  function whenPanel(fn) { if (document.getElementById("settings-body")) fn(); else parts.push(fn); }
+  const panelParts = new MutationObserver(() => {
+    if (!document.getElementById("settings-body")) return;
+    panelParts.disconnect();
+    for (const fn of parts.splice(0)) fn();
+  });
+  panelParts.observe(document.body, { childList: true, subtree: true });
+
   const ICON = {
     menu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 9h16"/><path d="M4 15h10"/></svg>',
     plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
@@ -176,7 +188,7 @@
     render();
     list.prepend(row);
   }
-  new MutationObserver(pushRow).observe(document.body, { childList: true, subtree: true });
+  whenPanel(() => new MutationObserver(pushRow).observe(document.getElementById("settings-body"), { childList: true, subtree: true }));
 
 
   // Safari on an iPhone, not from the Home Screen: the app works, but notifications need the
@@ -230,18 +242,15 @@
 
   // The chat ends above the composer however tall it grows (lines of text, the git flap, the
   // setup chips): --composer-h is its height, the messages' bottom padding follows it.
-  const sized = new WeakSet();
-  function watchComposer() {
+  whenPanel(() => {
     const c = document.querySelector(".composer");
-    if (!c || sized.has(c)) return;
-    sized.add(c);
     new ResizeObserver(() => {
       const h = Math.ceil(c.getBoundingClientRect().height);
       if (root.style.getPropertyValue("--composer-h") !== h + "px") root.style.setProperty("--composer-h", h + "px");
     }).observe(c);
-  }
-  new MutationObserver(watchComposer).observe(document.body, { childList: true, subtree: true });
-  watchComposer();
+    new MutationObserver(markDraft).observe(c, { subtree: true, attributes: true, attributeFilter: ["class"], childList: true });
+  });
+  window.addEventListener("rk-chat-view", markDraft); // another chat, with its own draft
 
   // One tap on the chat (or anywhere off the composer) puts the keyboard away, as in the ChatGPT
   // app; iOS keeps it up for a tap on text that is not a field. A tap, not a scroll: the finger
@@ -264,7 +273,6 @@
     touch = null;
   }, { passive: true, capture: true });
   document.addEventListener("touchcancel", () => { touch = null; }, { passive: true, capture: true });
-  new MutationObserver(markDraft).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ["class"], childList: true });
   let sending = false;
   document.addEventListener("click", (e) => {
     const send = e.target?.closest?.("#send-btn");
@@ -283,8 +291,10 @@
   // so the panel's "follow the bottom" leaves the view where it is.
   let sentAt = 0;
   let pin = null; // { box, row }
+  let bars = [];
+  whenPanel(() => { bars = [...document.querySelectorAll(".chat-subbar")]; });
   function headerBottom(box) {
-    const bar = [...document.querySelectorAll(".chat-subbar")].find((b) => b.offsetParent);
+    const bar = bars.find((b) => b.offsetParent);
     const top = box.getBoundingClientRect().top;
     return Math.max(0, (bar ? bar.getBoundingClientRect().bottom : top) - top) + 16;
   }
@@ -299,7 +309,9 @@
     const old = parseFloat(box.style.getPropertyValue("--phone-tail")) || 0;
     const want = row.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - headerBottom(box);
     const tail = Math.max(0, Math.ceil(want - (box.scrollHeight - old - box.clientHeight)));
-    if (tail !== old) box.style.setProperty("--phone-tail", tail + "px");
+    // Only a phone's list has the spacer (phone.css). On a computer the write did nothing but
+    // work out the style of every message again, for each streamed word.
+    if (!desk && tail !== old) box.style.setProperty("--phone-tail", tail + "px");
     return want;
   }
   function pinMessage(box, row) {
@@ -323,7 +335,8 @@
     const before = [...box.querySelectorAll(LIVE)].some((m) => m !== n);
     return before || Date.now() - sentAt < 120000;
   }
-  new MutationObserver((records) => {
+  const inChats = (observer, what) => whenPanel(() => observer.observe(document.getElementById("chat-stack"), what));
+  inChats(new MutationObserver((records) => {
     for (const r of records) {
       for (const n of r.addedNodes) {
         if (!toPin(r, n)) continue;
@@ -335,7 +348,7 @@
     // Now, before the frame is drawn: the panel may already have scrolled to the new bottom,
     // and a shorter tail pulls the view back to the message.
     if (pin) fitTail();
-  }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  }), { childList: true, subtree: true, characterData: true });
   // The keyboard going down (or up) changes the chat's height: keep the message where it is
   // until the reader scrolls the chat themselves.
   addEventListener("resize", () => {
@@ -346,6 +359,27 @@
     const want = fitTail();
     if (pin?.stay && want != null) pin.box.scrollTop = want;
   });
+  // On a phone a reply's buttons always show, but not while its turn runs (phone.css): the replies
+  // after the last sent message, while the status line spins, are marked here. The rule was a pair
+  // of :has(), which made the browser style every message's buttons again on each streamed word.
+  const running = new WeakMap(); // a chat's list -> the replies marked in it
+  function markRunning(box) {
+    const now = new Set();
+    if ([...box.getElementsByClassName("turn-status")].some((x) => x.parentElement === box && x.classList.contains("running"))) {
+      for (let x = box.lastElementChild; x && !x.matches(".msg-user:not(.queued)"); x = x.previousElementSibling) if (x.matches(".msg-assistant")) now.add(x);
+    }
+    for (const x of running.get(box) || []) if (!now.has(x)) x.classList.remove("phone-running");
+    for (const x of now) x.classList.add("phone-running");
+    running.set(box, now);
+  }
+  if (!desk) inChats(new MutationObserver((records) => {
+    const boxes = new Set();
+    for (const { target } of records) {
+      if (target.classList.contains("chat-messages")) boxes.add(target);
+      else if (target.matches(".turn-status, .queued") && target.parentElement) boxes.add(target.parentElement);
+    }
+    boxes.forEach(markRunning);
+  }), { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
   // New things at the end of an open chat come in rather than appear: a sent message rises from
   // the composer, Claude's answer, a tool card or a permission card fades up a few pixels. Only
   // one or two at a time: a page of history, a chat being drawn again or a reconnect's replay
@@ -353,7 +387,7 @@
   // the panel moves to the end again and again.
   const ENTER = ".msg, .tool-group, .perm-card, .sys-note, .session-failure";
   let burst = 0, burstAt = 0;
-  new MutationObserver((records) => {
+  inChats(new MutationObserver((records) => {
     if (still.matches) return;
     const fresh = [];
     for (const r of records) for (const n of r.addedNodes) {
@@ -380,7 +414,7 @@
         n.removeEventListener("animationend", done);
       });
     }
-  }).observe(document.body, { childList: true, subtree: true });
+  }), { childList: true, subtree: true });
   // A picture in the chat fades in when it has loaded instead of popping in.
   document.addEventListener("load", (e) => {
     const img = e.target;
@@ -389,11 +423,12 @@
   }, true);
 
   document.addEventListener("touchmove", (e) => { if (pin && pin.box.contains(e.target)) pin.stay = false; }, { passive: true, capture: true });
+  // The panel empties the composer in code, which sends no input event: look again after it.
   document.addEventListener("click", (e) => {
-    if (e.target?.closest?.("#send-btn") && draft()) sentAt = Date.now();
+    if (e.target?.closest?.("#send-btn") && draft()) { sentAt = Date.now(); setTimeout(markDraft, 0); }
   }, true);
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey && !matchMedia("(pointer: coarse)").matches && e.target?.id === "composer-input" && draft()) sentAt = Date.now();
+    if (e.key === "Enter" && !e.shiftKey && !matchMedia("(pointer: coarse)").matches && e.target?.id === "composer-input" && draft()) { sentAt = Date.now(); setTimeout(markDraft, 0); }
   }, true);
 
   // A picture that loads after its message went in (a sent or queued photo) makes the chat
@@ -436,6 +471,10 @@
     const connecting = !!gate && !gate.querySelector(".cloud-ob-actions .cloud-btn");
     plainConnecting = connecting && !globalThis.__botConnected?.() && !/wak|set/i.test(gate.querySelector("h2")?.textContent || "");
     document.body.classList.toggle("phone-connecting", connecting);
+    // Its buttons take the screen (phone.css): a class, because .chat-shell:has(...) made the
+    // browser match that rule again over the open chat for every node a reply adds.
+    const choices = document.querySelector(".chat-shell .cloud-gate");
+    choices?.closest(".chat-shell").classList.toggle("phone-gate-choices", !choices.classList.contains("hidden") && !!choices.querySelector(".cloud-ob-actions .cloud-btn"));
   }
   const cloudWatch = new MutationObserver(watchCloud);
   function watchGates() {
@@ -562,14 +601,19 @@
   if (!desk) { if (document.readyState === "complete") measure(); else addEventListener("load", measure, { once: true }); }
 
   // Claude Code calls its default model "Default (recommended)": the button and menu say Default.
-  function plainModel() {
-    for (const root of document.querySelectorAll("#model-btn, #model-menu")) {
+  function plainModel(models) {
+    for (const root of models) {
       if (!/\(recommended\)/i.test(root.textContent)) continue;
       const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       for (let t = walk.nextNode(); t; t = walk.nextNode()) if (/\s*\(recommended\)/i.test(t.nodeValue)) t.nodeValue = t.nodeValue.replace(/\s*\(recommended\)/gi, "");
     }
   }
-  new MutationObserver(plainModel).observe(document.body, { subtree: true, childList: true, characterData: true });
+  whenPanel(() => {
+    const models = ["model-btn", "model-menu"].map((id) => document.getElementById(id));
+    const observer = new MutationObserver(() => plainModel(models));
+    for (const node of models) observer.observe(node, { subtree: true, childList: true, characterData: true });
+    plainModel(models);
+  });
 
   // A long press on a chat in the list opens its menu, as in the ChatGPT app: the row lifts over
   // a blurred list, Rename and Delete under it. The row's own buttons (rename, close, delete)

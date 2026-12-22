@@ -1,0 +1,194 @@
+#!/usr/bin/env node
+// The host's claude processes: when one starts, what a live one takes over without a new process,
+// and that a prompt goes to one claude, once. Talks to a real host over its WebSocket, with
+// fake-claude.mjs as claude (its log says which processes ran and what each got).
+//
+//   node Web/test/warm.mjs [--host <bin>] [name of one test]
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import net from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const args = process.argv.slice(2), at = args.indexOf("--host");
+const BIN = resolve(at >= 0 ? args.splice(at, 2)[1] : join(ROOT, "host/target/debug/lizard-bot-host"));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const port = () => new Promise((r) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
+const alive = (pid) => { try { process.kill(pid, 0); return !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8")); } catch { return false; } };
+const check = (ok, what) => { if (!ok) throw new Error(what); };
+
+class Host {
+  constructor(env = {}) { this.dir = mkdtempSync(join(tmpdir(), "lizard-bot-warm-")); this.env = env; this.log = join(this.dir, "claude.log");
+    for (const d of ["state", "home", "w", "w2"]) mkdirSync(join(this.dir, d)); writeFileSync(join(this.dir, "state/key"), "k"); this.w = join(this.dir, "w"); this.w2 = join(this.dir, "w2"); }
+  async start() { this.port = await port();
+    this.child = spawn(BIN, ["serve", "--port", String(this.port), "--state", join(this.dir, "state")], { stdio: "ignore", env: { ...process.env, ...this.env, HOME: join(this.dir, "home"),
+      LIZARD_BOT_ROOT: this.dir, FAKE_CLAUDE_LOG: this.log, PATH: join(ROOT, "Web/test/bin") + ":" + process.env.PATH } });
+    for (let i = 0; i < 300; i++) { try { if ((await fetch(`http://127.0.0.1:${this.port}/health`)).ok) return this; } catch {} await sleep(10); } throw new Error("no host"); }
+  async end(signal = "SIGTERM") { const gone = new Promise((r) => this.child.once("exit", r)); this.child.kill(signal); await gone; }
+  async app(client = "phone") { const ws = new WebSocket(`ws://127.0.0.1:${this.port}/bot?k=k&client=${client}`), app = { ws, got: [], send: (m) => ws.send(JSON.stringify(m)) };
+    ws.onmessage = (e) => app.got.push(JSON.parse(e.data)); await new Promise((r) => (ws.onopen = r));
+    app.until = async (f, what, ms = 6000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(10)) { const m = app.got.find(f); if (m) return m; } throw new Error("never came: " + what); };
+    app.open = (id, o = {}) => app.send({ type: "start", id, agent: "claude", cwd: this.w, model: "opus", effort: "high", permissionMode: "default", lazy: true, ...o });
+    app.say = (id, text) => app.send({ type: "prompt", id, agent: "claude", text, promptId: "p-" + text });
+    app.done = (id, text) => app.until((m) => m.id === id && m.data?.type === "result" && String(m.data.result).includes(text), `the reply to "${text}"`);
+    app.ask = async (id, text) => { app.say(id, text); return app.done(id, text); };
+    return app; }
+  notes(f = () => true) { return existsSync(this.log) ? readFileSync(this.log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter(f) : []; }
+  // Chats' processes: not the throwaway ones that list a folder's commands (plan mode, "hi").
+  starts() { const hi = new Set(this.notes((n) => n.prompt === "hi").map((n) => n.pid)); return this.notes((n) => n.start && !(n.mode === "plan" && !n.effort) && !hi.has(n.pid)); }
+  prompts(text) { return this.notes((n) => n.prompt === text); }
+  up() { return this.starts().filter((n) => alive(n.pid)); }
+  async settle(f, what, ms = 6000) { for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) if (f()) return; throw new Error(what); }
+}
+
+const tests = {
+  async "a chat that is only looked at starts nothing; its prompt does"(h) {
+    const a = await h.app();
+    a.open("t1"); a.open("t2"); a.open("t3");
+    await a.until((m) => m.type === "started" && m.id === "t3", "started");
+    await sleep(500); check(h.starts().length === 0, "a claude started for a chat nobody writes in");
+    await a.ask("t2", "hello");
+    check(h.starts().length === 1 && a.got.some((m) => m.type === "chatStarting" && m.id === "t2"), "one claude, and the app is told it starts");
+  },
+  async "an older app's start begins a claude at once"(h) {
+    const a = await h.app(); a.open("t1", { lazy: undefined }); await h.settle(() => h.starts().length === 1, "no claude");
+  },
+  async "the same prompt again, also after the host restarted, is answered once"(h) {
+    let a = await h.app(); a.open("t1"); const sid = (await a.ask("t1", "one")).data.session_id;
+    a.say("t1", "one"); await h.settle(() => a.got.filter((m) => m.type === "promptAck").length === 2, "no second ack");
+    await sleep(300); check(h.prompts("one").length === 1, "it ran twice");
+    await h.end(); await h.start();
+    a = await h.app(); a.open("t1", { resume: sid }); a.say("t1", "one"); await a.until((m) => m.type === "promptAck", "an ack");
+    await a.ask("t1", "two"); check(h.prompts("one").length === 1, "it ran again after the restart");
+  },
+  async "an app that connects in a turn claude began itself sees it running"(h) {
+    const a = await h.app(); a.open("t1"); a.say("t1", "background work");
+    await h.settle(() => a.got.filter((m) => m.data?.event?.type === "message_start").length === 2, "no turn of its own", 9000);
+    const b = await h.app("mac"); b.send({ type: "runtimeAttach", activeId: "t1" }); await b.until((m) => m.type === "daemonRestoreDone", "the restore");
+    const before = b.got.slice(0, b.got.findIndex((m) => m.type === "daemonRestoreDone"));
+    check(before.find((m) => m.type === "daemonSnapshot").sessions.find((s) => s.id === "t1").running, "not running");
+    check(!before.some((m) => m.data?.type === "result"), "the last turn's end is told again");
+  },
+  async "chatWake has the claude up before the prompt"(h) {
+    const a = await h.app(); a.open("t1"); a.send({ type: "chatWake", id: "t1" });
+    await h.settle(() => h.notes((n) => n.control === "mcp_set_servers").length === 1, "no claude after chatWake");
+    a.send({ type: "chatWake", id: "t1" }); await a.ask("t1", "hello");
+    check(h.starts().length === 1 && !a.got.some((m) => m.type === "chatStarting"), "one claude, up before the prompt");
+    check(!h.starts()[0].flag, "--mcp-config makes claude wait for all of the user's servers");
+  },
+  async "model, effort and mode change on the live claude, before the next prompt"(h) {
+    const a = await h.app(); a.open("t1"); await a.ask("t1", "one");
+    a.send({ type: "restartSession", id: "t1", agent: "claude", model: "sonnet", effort: "low", permissionMode: "auto" }); await a.ask("t1", "two");
+    check(h.starts().length === 1, "a new process for new settings");
+    const two = h.prompts("two")[0]; check(two.model === "sonnet" && two.mode === "auto", "the prompt ran with " + JSON.stringify(two));
+    const allow = () => h.notes((n) => n.control === "apply_flag_settings").at(-1).request.settings.permissions.allow;
+    check(allow().includes("mcp__browser__browser_dom"), "auto allows the browser's reads");
+    a.send({ type: "restartSession", id: "t1", agent: "claude", model: "sonnet", effort: "low", permissionMode: "default" }); await a.ask("t1", "three");
+    check(allow().length === 0 && h.prompts("three")[0].mode === "default", "default asks again for everything");
+  },
+  async "bypassing permissions is a new process, in and out"(h) {
+    const a = await h.app(); a.open("t1"); await a.ask("t1", "one");
+    a.send({ type: "restartSession", id: "t1", agent: "claude", model: "opus", effort: "high", permissionMode: "bypassPermissions" }); await a.ask("t1", "two");
+    a.send({ type: "restartSession", id: "t1", agent: "claude", model: "opus", effort: "high", permissionMode: "plan" }); await a.ask("t1", "three");
+    const by = (t) => h.prompts(t)[0]; check(by("two").mode === "bypassPermissions" && by("three").mode === "plan", "modes");
+    check(new Set(["one", "two", "three"].map((t) => by(t).pid)).size === 3, "three processes"); check(h.up().length === 1, "one left");
+  },
+  async "settings claude refuses bring a new process, and the prompt goes there once"(h) {
+    const a = await h.app(); a.open("t1"); await a.ask("t1", "one");
+    a.send({ type: "restartSession", id: "t1", agent: "claude", model: "sonnet", effort: "high", permissionMode: "default" }); await a.ask("t1", "two");
+    check(h.prompts("two").length === 1 && h.prompts("two")[0].model === "sonnet" && h.starts().length === 2, "a second process with the model");
+  },
+  async "an old claude without mcp_set_servers gets them by --mcp-config"(h) {
+    const a = await h.app(); a.open("t1"); a.send({ type: "chatWake", id: "t1" });
+    await h.settle(() => h.starts().some((n) => n.flag), "no process with --mcp-config"); await a.ask("t1", "one");
+    check(h.starts().length === 2 && h.prompts("one").length === 1, "one more process, one prompt");
+  },
+  async "Stop leaves the claude up; a prompt right after it runs once"(h) {
+    const a = await h.app(); a.open("t1"); a.say("t1", "slow one"); await a.until((m) => m.data?.event?.type === "content_block_delta", "words");
+    a.send({ type: "interrupt", id: "t1" }); a.say("t1", "next"); await a.done("t1", "next");
+    check(h.starts().length === 1 && h.prompts("next").length === 1, "the same process");
+    const cut = a.got.findIndex((m) => m.type === "interrupted"); check(a.got[cut].respawn === false, "respawn");
+    check(!a.got.slice(cut).some((m) => m.data?.type === "result" && m.data.is_error) && !a.got.slice(cut).some((m) => JSON.stringify(m).includes("Request interrupted")), "the stopped turn's end reached the app");
+  },
+  async "Stop while a question waits withdraws it"(h) {
+    const a = await h.app(); a.open("t1"); a.say("t1", "run it"); const ask = await a.until((m) => m.type === "permission", "the question");
+    a.send({ type: "interrupt", id: "t1" }); await a.until((m) => m.type === "permissionCancel" && m.requestId === ask.requestId, "the withdrawal");
+    await a.ask("t1", "next"); check(h.starts().length === 1, "the same process");
+  },
+  async "a claude that does not stop is ended"(h) {
+    const a = await h.app(); a.open("t1"); a.say("t1", "slow stubborn"); await a.until((m) => m.data?.event?.type === "content_block_delta", "words");
+    a.send({ type: "interrupt", id: "t1" }); a.say("t1", "next"); await a.done("t1", "next");
+    check(h.starts().length === 2 && h.up().length === 1 && h.prompts("next").length === 1, "a second process, one prompt");
+  },
+  async "Stop before claude is up drops that prompt only"(h) {
+    const a = await h.app(); a.open("t1"); a.say("t1", "unwanted"); await a.until((m) => m.type === "chatStarting", "chatStarting"); a.send({ type: "interrupt", id: "t1" });
+    await a.ask("t1", "wanted"); check(h.prompts("unwanted").length === 0 && h.prompts("wanted").length === 1, "only the second prompt");
+  },
+  async "a spare takes the first prompt of a new chat, with its settings"(h) {
+    const a = await h.app(); a.send({ type: "runtimeAttach" }); a.open("n1"); await h.settle(() => h.starts().length === 1, "no spare", 9000);
+    a.open("n2", { model: "sonnet", permissionMode: "plan" }); await a.ask("n2", "first");
+    check(h.prompts("first")[0].pid === h.starts()[0].pid && h.prompts("first")[0].model === "sonnet" && h.prompts("first")[0].mode === "plan", "the spare, with the chat's settings");
+    check(!a.got.some((m) => m.id === "spare"), "the spare showed in the app");
+  },
+  async "a Mac tool of a claude that was a spare is its chat's"(h) {
+    const a = await h.app("mac"); a.send({ type: "runtimeAttach" }); a.open("n1"); await h.settle(() => h.starts().length === 1, "no spare", 9000); await a.ask("n1", "first");
+    const { command, args, env } = h.notes((n) => n.control === "mcp_set_servers")[0].request.servers.mac, tool = spawn(command, args, { env: { ...process.env, ...env }, stdio: ["pipe", "ignore", "ignore"] });
+    for (const m of [{ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } }, { id: 2, method: "tools/call", params: { name: "apps", arguments: {} } }]) tool.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\n");
+    const op = await a.until((m) => m.type === "browser", "the tool's call"); tool.kill(); check(op.session === "n1", "for chat " + op.session);
+  },
+  async "a spare whose folder changed is not used"(h) {
+    const a = await h.app(); a.send({ type: "runtimeAttach" }); a.open("n1"); await h.settle(() => h.starts().length === 1, "no spare", 9000); await sleep(400);
+    writeFileSync(join(h.w, "CLAUDE.md"), "new rule"); a.open("n2"); await h.settle(() => h.starts().length === 2, "the old spare stayed"); await sleep(200);
+    await a.ask("n2", "first"); check(h.prompts("first")[0].pid === h.starts()[1].pid, "the new spare");
+    a.open("n3", { cwd: h.w2 }); await a.ask("n3", "elsewhere"); check(h.starts().find((n) => n.pid === h.prompts("elsewhere")[0].pid).cwd === h.w2, "its own folder");
+  },
+  async "one conversation has one claude, also from two chats"(h) {
+    const a = await h.app(); a.open("t1"); const sid = (await a.ask("t1", "one")).data.session_id;
+    a.open("t2", { resume: sid }); await a.ask("t2", "two"); check(h.prompts("two")[0].pid === h.prompts("one")[0].pid, "the claude came over");
+    a.say("t2", "slow three"); await a.until((m) => m.id === "t2" && m.data?.event?.delta?.text?.includes("slow"), "words", 9000);
+    a.open("t1", { resume: sid }); a.say("t1", "four"); await sleep(400); check(h.prompts("four").length === 0, "a second turn beside a running one");
+    await a.until((m) => m.id === "t1" && m.data?.type === "result" && m.data.result.includes("four"), "the waiting prompt", 15000);
+    check(h.up().length === 1 && h.prompts("four").length === 1, "one claude, one prompt");
+  },
+  async "a claude that ends before it takes the prompt: another gets it, once"(h) {
+    const a = await h.app(); a.open("t1"); await a.ask("t1", "one"); await a.ask("t1", "die before this");
+    check(h.prompts("die before this").length === 1 && h.starts().length === 2 && !a.got.some((m) => m.type === "exit"), "a second process and no failure");
+  },
+  async "an idle claude that ends is no failure"(h) {
+    const a = await h.app(); a.open("t1"); await a.ask("t1", "one"); process.kill(h.up()[0].pid, "SIGKILL"); await sleep(300);
+    check(!a.got.some((m) => m.type === "exit" || m.type === "error"), "the app saw a failure"); await a.ask("t1", "two"); check(h.starts().at(-1).resume, "resumed");
+  },
+  async "after a host restart the chats in use are up again, with their settings"(h) {
+    let a = await h.app(); a.open("t1", { model: "sonnet" }); const sid = (await a.ask("t1", "one")).data.session_id; const old = h.up().map((n) => n.pid);
+    await h.end("SIGKILL"); await h.start(); await h.settle(() => h.starts().some((n) => n.resume === sid), "not resumed", 9000);
+    const back = h.starts().at(-1); check(back.model === "sonnet" && !old.some(alive), "its model, and the old one gone");
+    a = await h.app(); a.send({ type: "runtimeAttach" }); const snap = await a.until((m) => m.type === "daemonSnapshot", "snapshot"); check(snap.sessions.length === 0, "an app is told of a chat it did not open here");
+    a.open("t1", { model: "sonnet", resume: sid }); await a.ask("t1", "two"); check(h.prompts("two")[0].pid === back.pid, "the prompt went to another");
+  },
+  async "the same folder by another name keeps the claude"(h) {
+    const link = join(h.dir, "link"); symlinkSync(h.w, link); const a = await h.app(); a.open("t1", { cwd: link }); const sid = (await a.ask("t1", "one")).data.session_id;
+    a.open("t1", { cwd: h.w, resume: sid }); await a.ask("t1", "two"); check(h.starts().length === 1, "a new process");
+  },
+  async "many idle claudes: the least used end, one with a job stays"(h) {
+    const a = await h.app(); for (let i = 0; i < 9; i++) { a.open("t" + i); a.say("t" + i, i ? "hello " + i : "background 0"); await a.done("t" + i, i ? "hello " + i : "Started it"); }
+    check(h.up().length === 9, "recent ones stay");
+    // Six idle ones, the one with a job and the spare.
+    await h.settle(() => h.up().length === 8 && h.starts().length === 10, "the least used stayed", 100000);
+    const job = h.prompts("background 0")[0].pid, next = h.prompts("hello 1")[0].pid; check(alive(job) && !alive(next), "the one with a background job was ended, or the least used was not");
+    await a.ask("t1", "again"); check(h.starts().at(-1).resume, "an ended one goes on where it was");
+  },
+};
+const ENV = { "settings claude refuses bring a new process, and the prompt goes there once": { FAKE_CLAUDE_REFUSE: "set_model" },
+  "an old claude without mcp_set_servers gets them by --mcp-config": { FAKE_CLAUDE_REFUSE: "mcp_set_servers" }, "Stop before claude is up drops that prompt only": { FAKE_CLAUDE_START_MS: "600" },
+  "chatWake has the claude up before the prompt": { FAKE_CLAUDE_START_MS: "300" }, "one conversation has one claude, also from two chats": { FAKE_CLAUDE_START_MS: "100" } };
+let failed = 0;
+for (const [name, test] of Object.entries(tests)) {
+  if (args.length && !name.includes(args.join(" "))) continue;
+  const h = new Host(ENV[name]); let error;
+  try { await h.start(); await test(h); } catch (e) { error = e; failed++; }
+  console.log(error ? `✗ ${name}\n    ${error.message}\n    ${h.notes().slice(-14).map((n) => JSON.stringify(n).slice(0, 170)).join("\n    ")}` : `✓ ${name}`);
+  if (error && process.env.WARM_LOG) console.log(readFileSync(join(h.dir, "state/host.log"), "utf8").split("\n").filter((l) => !/ claude -p/.test(l)).join("\n")); await h.end("SIGKILL").catch(() => {}); for (const n of h.up()) try { process.kill(n.pid, "SIGKILL"); } catch {} rmSync(h.dir, { recursive: true, force: true });
+}
+process.exit(failed ? 1 : 0);

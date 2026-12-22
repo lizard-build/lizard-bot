@@ -1397,7 +1397,9 @@ impl Hub {
         }
         let rc_on = self.sessions.get(id).and_then(|s| s.rc_on.clone());
         let title = self.sessions.get(id).and_then(|s| s.title.clone());
-        let prompt_ids = self.sessions.get(id).map(|s| s.prompt_ids.clone()).unwrap_or_default();
+        // Right after a host restart the app can be here before resume().
+        let prompt_ids = self.sessions.get(id).map(|s| s.prompt_ids.clone())
+            .or_else(|| resume.as_ref().and_then(|sid| self.orphans.get(sid)).map(saved_prompt_ids)).unwrap_or_default();
         self.kill(id);
         // The same conversation opened in another app (from its history): this chat has it now,
         // and every app opens it here (chatList). A claude the other chat has up comes over when
@@ -1668,7 +1670,7 @@ impl Hub {
         s.hidden = true;
         s.title = string_of(&chat, "title");
         s.used_at = chat.get("usedAt").and_then(Value::as_u64).unwrap_or(0);
-        s.prompt_ids = chat.get("promptIds").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+        s.prompt_ids = saved_prompt_ids(&chat);
         self.sessions.insert(id.clone(), s);
         self.spawn(&id);
     }
@@ -2794,6 +2796,11 @@ fn done_note(id: &str, result: &Value) -> crate::push::Note {
         body: if failed { format!("Stopped: {body}") } else { body },
         chat: id.to_owned(),
     }
+}
+
+/// Of a chat in live.json.
+fn saved_prompt_ids(chat: &Value) -> Vec<String> {
+    chat.get("promptIds").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default()
 }
 
 /// A message's token frames leave the journal once it ends (message_stop): its `assistant`

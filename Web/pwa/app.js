@@ -419,7 +419,10 @@
       } else if (viewKey(chat) && !messages.firstChild) paintSkeleton(messages);
     }
     window.__botPages.ready.then(() => { if (window.__botView.take && messages.querySelector(".bot-skeleton")) paintMessages(); });
-    const active = rows.find((r) => r.chat?.id && r.chat.id === prefs?.activeId) || rows.find((r) => r.open);
+    // An empty chat on screen has no row (__botChatOrder), yet it stays the one on screen: else the
+    // first listed chat opened in its place and its unread reply counted as read.
+    const blank = tabs.find((r) => r.chat.id === prefs?.activeId && window.__botBlankChat(r.chat));
+    const active = rows.find((r) => r.chat?.id && r.chat.id === prefs?.activeId) || blank || rows.find((r) => r.open);
     // Same initial page as chat.js, including all open tabs.
     for (const row of rows.slice(0, tabs.length + 40)) {
       const button = document.createElement("button");

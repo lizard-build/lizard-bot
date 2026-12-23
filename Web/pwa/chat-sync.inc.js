@@ -276,6 +276,20 @@
     order.splice(Math.max(0, order.indexOf(chat.id)), 0, fresh.id);
     botDropTab(chat);
   }
+  // New chat (build.sh's hook on the button): the empty chat there is, if any, else a new one.
+  // An empty chat is not listed (app.js __botBlankChat), so each press used to leave one more
+  // unseen "New chat" tab behind, and every other app listed them all. Another app's chat open
+  // here is left to that app.
+  function botNewChat() {
+    const blank = [...chats.values()].filter((c) => globalThis.__botBlankChat?.(c) && !c.sessionObserver && !c.backgroundDeferred);
+    const keep = blank.find((c) => c.id === activeId) || blank.at(-1);
+    for (const c of blank) if (c !== keep && c.id !== activeId) botDropTab(c);
+    if (!keep) return createChat({ where: defaultWhere(), cwd: defaultCwd() });
+    if (keep.id !== activeId) setActive(keep.id);
+    renderTabs();
+    savePrefs();
+    return keep;
+  }
   function botTitle(target, e) {
     if (!e?.title || target.title === e.title && !!target.titleEdited === !!e.titleEdited) return false;
     if (target.titleEdited && !e.titleEdited) { globalThis.__botRenamed?.(target); return false; }
@@ -359,7 +373,14 @@
       if (c.id === activeId) syncComposer();
     }
     // The history: every conversation on the host that is not open here, once; none removed.
+    // Open here also when the host says a chat here holds it (`tab`): a new chat's conversation is
+    // in the host's list before claude's first words tell the chat its id (session-runtime.js's
+    // live entries follow the same rule, build.sh), and a past row for it listed the chat twice.
     const open = new Set([...chats.values()].map((c) => c.sessionId).filter(Boolean));
+    for (const [sid, e] of book.chats) {
+      const holder = e.tab && chats.get(e.tab);
+      if (holder && (!holder.sessionId || holder.sessionId === sid)) open.add(sid);
+    }
     const listed = new Set();
     const before = history.length;
     history = history.filter((h) => {

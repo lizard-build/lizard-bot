@@ -419,7 +419,7 @@ await new Promise((r) => (ws.onopen = r));
 await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Log.enable");
 // An iPhone 15/16 Pro with the app's opaque status bar: the page starts under it (852 - 54 pt).
 // "desktop": a computer's browser window, with a mouse and no notch.
-const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept"].includes(scenario) && Number(flag("--width", 1440)) >= 900);
+const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat"].includes(scenario) && Number(flag("--width", 1440)) >= 900);
 const W = Number(flag("--width", DESK ? 1440 : 390)), H = Number(flag("--height", DESK ? 900 : 844));
 if (DESK) {
   await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
@@ -1117,6 +1117,73 @@ const scenarios = {
     });
   },
   async documents() { await step("preview and download documents", testDocuments); },
+  // New chat on the computer, with the Mac app's window on the same host: the list gets no row
+  // for an empty chat, one row once its first prompt goes, and never two for one conversation.
+  async newchat() {
+    const rows = `[...document.querySelectorAll("#chat-menu-list .chat-menu-row-title")].map((e) => e.textContent)`;
+    const twice = (list) => list.filter((t, i) => list.indexOf(t) !== i);
+    await step("opens signed in and connects", async () => {
+      await waitFor(opened, 20000);
+      await waitFor(`document.body.innerText.includes("workspace")`, 15000);
+      await sleep(1500);
+    });
+    const mac = await macPanel();
+    await step("the Mac app's window opens on the same host", async () => {
+      await mac.waitFor(`document.getElementById("panel-startup")?.hidden && !!document.querySelector("textarea")`, 20000);
+      await mac.waitFor(`document.body.innerText.includes("workspace")`, 15000);
+      await sleep(1500);
+    });
+    for (const round of [1, 2, 3]) {
+      const words = `first words number ${round}`;
+      let before;
+      await step(`round ${round}: New chat adds no row while it is empty`, async () => {
+        before = await evaluate(rows);
+        await evaluate(`document.querySelector(".desk-nav [data-desk=desk-new], #new-chat-btn").click()`);
+        await sleep(600);
+        await evaluate(`document.querySelector(".desk-nav [data-desk=desk-new], #new-chat-btn").click()`);
+        await sleep(600);
+        const now = await evaluate(rows), onMac = await mac.evaluate(rows);
+        if (now.length !== before.length || now.includes("New chat") || onMac.includes("New chat")) throw new Error(`before ${JSON.stringify(before)}, now ${JSON.stringify(now)}, Mac ${JSON.stringify(onMac)}`);
+        return now.length + " rows";
+      });
+      await step(`round ${round}: its first prompt lists it once, here and on the Mac, all the way`, async () => {
+        await evaluate(`document.querySelector("textarea").focus()`);
+        await type(words + " slow");
+        await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+        await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+        const bad = [];
+        const until = Date.now() + 12000;
+        let done = false;
+        while (Date.now() < until) {
+          const here = await evaluate(rows), there = await mac.evaluate(rows);
+          for (const [who, list] of [["here", here], ["Mac", there]]) {
+            const mine = list.filter((t) => t.includes(words) || t === "New chat");
+            if (twice(list).length || mine.length > 1) bad.push(`${who} ${(Date.now() % 100000)}: ${JSON.stringify(list)}`);
+          }
+          if (!done && await evaluate(`document.body.innerText.includes("ends with the word done")`)) { done = Date.now() + 3000; }
+          if (done && Date.now() > done) break;
+          await sleep(50);
+        }
+        const here = await evaluate(rows), there = await mac.evaluate(rows);
+        await screenshot("newchat-round-" + round);
+        if (!here.some((t) => t.includes(words))) bad.push("not listed here: " + JSON.stringify(here));
+        if (!there.some((t) => t.includes(words))) bad.push("not listed on the Mac: " + JSON.stringify(there));
+        if (here.length !== before.length + 1) bad.push(`here ${before.length} -> ${here.length}: ${JSON.stringify(here)}`);
+        if (bad.length) throw new Error(bad.slice(0, 6).join("\n"));
+        return here.length + " rows";
+      }, 30000);
+    }
+    await step("after a reload still one row per chat", async () => {
+      await cdp("Page.reload", {});
+      await sleep(1000);
+      await waitFor(opened, 20000);
+      await sleep(3000);
+      const here = await evaluate(rows), there = await mac.evaluate(rows);
+      if (twice(here).length || twice(there).length || here.includes("New chat")) throw new Error(JSON.stringify({ here, there }));
+      return here.length + " rows";
+    });
+    await mac.close();
+  },
   async desktop() {
     await step("opens signed in and connects", async () => {
       await waitFor(opened, 20000);
@@ -1178,9 +1245,10 @@ const scenarios = {
       const n = await evaluate(`window.__botChatOrder([
         { open: true, chat: { sessionId: "s1" }, ts: 5 }, { open: false, item: { sessionId: "s1" }, ts: 4 },
         { open: false, item: { sessionId: "s2" }, ts: 3 }, { open: false, item: { sessionId: "s2" }, ts: 2 },
-        { open: true, chat: {}, ts: 1 }, { open: false, item: {}, ts: 0 }]).length`);
+        { open: true, chat: {}, ts: 1 }, { open: true, chat: { draft: "unsent" }, ts: 1 }, { open: false, item: {}, ts: 0 }]).length`);
+      // The empty open chat is not listed; the one with a draft is.
       if (n !== 4) throw new Error(n + " rows, want 4");
-      return n + " rows of 6";
+      return n + " rows of 7";
     });
     await step("a right click on a chat: Rename and Delete at the pointer, no blur, no icons on the row", async () => {
       const icons = await evaluate(`[...document.querySelectorAll(".chat-menu-item .chat-menu-rename, .chat-menu-item .chat-menu-del")].filter((b) => b.offsetParent).length`);

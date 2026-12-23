@@ -297,6 +297,11 @@
     }
     return pane;
   }
+  // Nothing in it yet, here or in another app: no conversation, no turn, no prompt waiting, no
+  // message drawn, no name given, no words left unsent (a draft keeps its row, so it is never
+  // out of sight). A saved tab (no page yet) has only its fields.
+  window.__botBlankChat = (chat) => !!chat && !chat.sessionId && !chat.turnRunning && !chat.queue?.length &&
+    !chat.bashHistory?.length && !chat.titleEdited && !String(chat.draft || "").trim() && !chat.messagesEl?.querySelector(".msg");
   window.__botView = { LAST_VIEW, VIEW_HTML_MAX, viewScope, viewKey, recentViews, savedFor, paintView, paintSkeleton, cleanView };
   // The chat list: newest activity first, open and past chats together (build.sh's hook in
   // chat.js). A stable sort, so chats with the same time keep the panel's order.
@@ -304,11 +309,26 @@
   // host's list of chats can add one before the open tab has saved its session), shows once.
   // An open tab still called "New chat" (another app's chat, open here before its name came)
   // takes the name of the past chat it hides.
+  // A chat with nothing sent yet is not listed (as ChatGPT): it joins the list with its first
+  // prompt. New chat opens the empty one there is (chat-sync.inc.js __botNewChat).
+  // A past row the host says an open chat here holds (its chat list's `tab`) is that chat: the
+  // host lists a new conversation before the chat that started it hears its id from claude.
   window.__botChatOrder = (rows, times = globalThis.__botChatTimes, selectedId) => {
-    const seen = new Set(rows.filter((r) => r.open && r.chat?.sessionId).map((r) => r.chat.sessionId));
+    const book = globalThis.__botChatBook?.chats;
+    const openChats = new Map(rows.filter((r) => r.open && r.chat?.id).map((r) => [r.chat.id, r.chat]));
+    const heldHere = (sid) => {
+      const holder = sid && openChats.get(book?.get(sid)?.tab);
+      return !!holder && (!holder.sessionId || holder.sessionId === sid);
+    };
+    // Names from every past row, the hidden ones too: they name the open chat that holds them.
     const names = new Map(rows.filter((r) => !r.open && r.item?.sessionId && r.item.title).map((r) => [r.item.sessionId, r.item.title]));
+    const heldBy = new Map();
+    for (const [sid, e] of book || []) if (e?.tab && heldHere(sid)) heldBy.set(e.tab, sid);
+    rows = rows.filter((r) => !(r.open ? window.__botBlankChat(r.chat) : heldHere(r.item?.sessionId)));
+    const seen = new Set(rows.filter((r) => r.open && r.chat?.sessionId).map((r) => r.chat.sessionId));
     for (const r of rows) {
-      const name = r.open && !r.chat?.titleEdited && (!r.chat?.title || r.chat.title === "New chat") && names.get(r.chat?.sessionId);
+      const name = r.open && !r.chat?.titleEdited && (!r.chat?.title || r.chat.title === "New chat") &&
+        names.get(r.chat?.sessionId || heldBy.get(r.chat?.id));
       // The chat itself too: the panel names an unnamed chat after the next prompt sent from here.
       if (name) { r.title = name; r.chat.title = name; }
     }

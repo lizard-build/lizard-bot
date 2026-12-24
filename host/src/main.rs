@@ -15,6 +15,7 @@ mod commands;
 mod chat_book;
 mod daemon;
 mod git;
+mod incognito;
 mod bash;
 mod shells;
 mod mcp;

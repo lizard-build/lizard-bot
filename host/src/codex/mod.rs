@@ -159,6 +159,8 @@ struct Session {
     thread_id: Option<String>,
     resume_id: Option<String>,
     has_submitted_turn: bool,
+    /// An incognito chat: its thread takes no memory with it, and is not a spare that was ready.
+    incognito: bool,
     /// The relay session name its tools carry (see Codex::browser_owner).
     browser_session: String,
     turn_id: Option<String>,
@@ -194,7 +196,7 @@ impl Session {
     fn new(serial: u64, id: &str, cwd: &str) -> Session {
         Session {
             serial, id: id.to_owned(), cwd: cwd.to_owned(), model: None, provider: None, effort: None, mode: "default".into(),
-            thread_id: None, resume_id: None, has_submitted_turn: false, browser_session: browser_session(), turn_id: None,
+            thread_id: None, resume_id: None, has_submitted_turn: false, incognito: false, browser_session: browser_session(), turn_id: None,
             started: false, running: false, seq: 0, stream_msg_id: None, stream_text: String::new(), exec_out: HashMap::new(),
             open_tools: Vec::new(), usage: None, context_window: None, asks: Vec::new(), touched: Instant::now(), silence: false,
             opening: true, pending: Vec::new(), rewinding: false, rewind_stop: None, discarded_turns: HashSet::new(),
@@ -357,6 +359,32 @@ impl Codex {
         let st = self.inner.lock();
         st.sessions.values().map(|s| (s.id.clone(), json!({ "running": s.running, "waiting": !s.asks.is_empty(),
             "lastResultAt": s.last_result_at, "failed": s.failed }))).collect()
+    }
+
+    /// Deletes threads (an incognito chat's), with a turn that runs in one. `done` is told
+    /// whether Codex deleted them all.
+    pub fn forget(&self, threads: Vec<String>, done: impl FnOnce(bool) + Send + 'static) {
+        let me = self.inner.clone();
+        tokio::spawn(async move {
+            let mut ok = true;
+            if !threads.is_empty() {
+                if let Err(e) = me.start_app_server().await {
+                    log!("codex: no server to delete a thread with: {e}");
+                    ok = false;
+                }
+            }
+            for thread in &threads {
+                if !ok { break; }
+                // A chat nobody wrote in has no thread on disk.
+                if let Err(e) = me.rpc("thread/delete", json!({ "threadId": thread }), 30_000).await {
+                    if !e.contains("no rollout found") {
+                        log!("codex: could not delete a thread: {e}");
+                        ok = false;
+                    }
+                }
+            }
+            done(ok);
+        });
     }
 
     /// Stops the turns that wait for an answer nobody can give (the client is gone and the

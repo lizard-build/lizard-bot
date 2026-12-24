@@ -298,15 +298,16 @@ impl Router {
     }
 
     /// Every Codex chat's frames since its last prompt, the prompt first.
-    pub fn journals(&self, active: Option<&str>) -> Vec<Frame> {
-        self.chats.iter().filter(|c| c.replay_on_attach(active)).flat_map(|c| c.journal.iter().cloned()).collect()
+    /// `hears`: the chats the app may know of (incognito.rs).
+    pub fn journals(&self, active: Option<&str>, hears: impl Fn(&str) -> bool) -> Vec<Frame> {
+        self.chats.iter().filter(|c| c.replay_on_attach(active) && hears(&c.id)).flat_map(|c| c.journal.iter().cloned()).collect()
     }
 
     /// `ready` then `journals`.
     #[cfg(test)]
     pub fn replay(&self) -> Vec<String> {
         let mut all = self.ready();
-        all.extend(self.journals(None).iter().map(|f| f.to_text().to_string()));
+        all.extend(self.journals(None, |_| true).iter().map(|f| f.to_text().to_string()));
         all
     }
 
@@ -363,9 +364,9 @@ mod tests {
         assert!(replay[2].contains("backgroundPrompt"));
         assert!(!replay.iter().any(|t| t.contains("\"transcript\"")));
         // An older client and the active tab still get the full turn.
-        assert_eq!(r.journals(Some("c")).len(), r.journals(None).len());
+        assert_eq!(r.journals(Some("c"), |_| true).len(), r.journals(None, |_| true).len());
         assert_eq!(r.snapshot(Some("c")), snap);
-        assert!(r.journals(Some("other")).is_empty());
+        assert!(r.journals(Some("other"), |_| true).is_empty());
         assert_eq!(r.snapshot(Some("other"))[0]["turnIds"], json!([]));
         assert_eq!(r.snapshot(Some("other"))[0]["sessionId"], "thr");
         // The next prompt starts a fresh journal.
@@ -373,7 +374,7 @@ mod tests {
         assert!(r.running());
         r.record(json!({ "type": "turnStarted", "id": "c", "turnId": "t2" }));
         r.record(json!({ "type": "permission", "id": "c", "requestId": "q" }));
-        assert!(r.journals(Some("other")).iter().any(|f| f.to_text().contains("permission")));
+        assert!(r.journals(Some("other"), |_| true).iter().any(|f| f.to_text().contains("permission")));
         r.record(json!({ "type": "promptResult", "id": "c", "requestId": "p2", "ok": false, "error": "no" }));
         let replay = r.replay();
         assert!(!replay.iter().any(|t| t.contains("again")));

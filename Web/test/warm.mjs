@@ -5,7 +5,7 @@
 //
 //   node Web/test/warm.mjs [--host <bin>] [name of one test]
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -18,6 +18,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const port = () => new Promise((r) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
 const alive = (pid) => { try { process.kill(pid, 0); return !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8")); } catch { return false; } };
 const check = (ok, what) => { if (!ok) throw new Error(what); };
+
+// The files under a folder whose bytes match, by their path in it.
+const files = (dir, re, sub = "") => !existsSync(join(dir, sub)) ? [] : readdirSync(join(dir, sub), { withFileTypes: true }).flatMap((e) => { const p = join(sub, e.name);
+  return e.isDirectory() ? files(dir, re, p) : e.isFile() && re.test(readFileSync(join(dir, p), "latin1")) ? [p] : []; });
 
 class Host {
   constructor(env = {}) { this.dir = mkdtempSync(join(tmpdir(), "lizard-bot-warm-")); this.env = env; this.log = join(this.dir, "claude.log");
@@ -179,6 +183,61 @@ const tests = {
     const job = h.prompts("background 0")[0].pid, next = h.prompts("hello 1")[0].pid; check(alive(job) && !alive(next), "the one with a background job was ended, or the least used was not");
     await a.ask("t1", "again"); check(h.starts().at(-1).resume, "an ended one goes on where it was");
   },
+  async "an incognito chat reaches its own app only and is saved nowhere else"(h) {
+    writeFileSync(join(h.dir, "home/.claude.json"), "{}"); mkdirSync(join(h.dir, "home/.claude/skills"), { recursive: true });
+    const a = await h.app(), b = await h.app("mac");
+    a.open("t1"); await a.ask("t1", "plain"); // a spare claude may wait for the next chat now
+    a.open("i1", { incognito: "leave" }); const sid = (await a.ask("i1", "zebramark party")).data.session_id;
+    const start = h.starts().find((n) => n.pid === h.prompts("zebramark party")[0].pid);
+    check(start.config === join(h.dir, "state/incognito/c-i1/claude") && !start.memory, "its claude has the user's own folder: " + JSON.stringify(start));
+    const rule = await a.until((m) => m.type === "incognito" && m.id === "i1", "its rule"); check(rule.rule === "leave" && rule.endsIn === null, JSON.stringify(rule));
+    for (const type of ["chatList", "cloudSessions", "cloudHello"]) b.send({ type, reqId: type });
+    b.send({ type: "runtimeAttach", activeId: "t1" }); b.send({ type: "cloudSearch", query: "zebramark", reqId: "s" });
+    await b.until((m) => m.type === "cloudSearch" || m.reqId === "s", "the search"); await b.until((m) => m.type === "daemonRestoreDone", "the restore"); await sleep(300);
+    const leaks = b.got.filter((m) => /zebramark|"i1"/.test(JSON.stringify(m)) || JSON.stringify(m).includes(sid));
+    check(!leaks.length, "the other app heard " + JSON.stringify(leaks[0] ?? "").slice(0, 300));
+    check(files(h.dir, /zebramark/).every((f) => f.startsWith("state/incognito/") || f === "claude.log"), "words in " + files(h.dir, /zebramark/));
+    check(files(h.dir, new RegExp(sid)).every((f) => f.startsWith("state/incognito/") || f === "claude.log" || f === "state/host.log"), "its id in " + files(h.dir, new RegExp(sid)));
+    // Undo takes End back; without it the chat goes, its claude and its files.
+    a.send({ type: "incognitoEnd", id: "i1" }); await sleep(200); a.send({ type: "incognitoKeep", id: "i1" });
+    await a.ask("i1", "zebramark again");
+    a.send({ type: "incognitoEnd", id: "i1" }); await sleep(8000); check(h.up().some((n) => n.config), "gone before Undo is");
+    await a.until((m) => m.type === "incognitoEnded" && m.id === "i1", "its end", 5000);
+    await h.settle(() => !h.up().some((n) => n.config) && !files(h.dir, /zebramark/).some((f) => f !== "claude.log"), "left behind: " + files(h.dir, /zebramark/));
+    check(existsSync(join(h.dir, "home/.claude/skills")), "the user's skills went with it");
+    check(!b.got.some((m) => JSON.stringify(m).includes('"i1"')), "the other app heard its end");
+  },
+  async "an incognito chat outlives the host; its app gets it back and hears which ended"(h) {
+    let a = await h.app(); a.open("i1", { incognito: "hour" }); const sid = (await a.ask("i1", "zebramark one")).data.session_id;
+    const rule = await a.until((m) => m.type === "incognito" && m.endsIn > 0, "its hour"); check(rule.endsIn > 3500e3 && rule.endsIn <= 3600e3, JSON.stringify(rule));
+    await h.end(); await h.start();
+    a = await h.app(); a.send({ type: "runtimeAttach", activeId: "i1", incognito: ["i1", "i2"] });
+    check((await a.until((m) => m.type === "incognitoEnded", "the end of the other")).id === "i2", "the wrong one ended");
+    a.open("i1", { resume: sid, incognito: "hour" }); a.send({ type: "loadTranscript", id: "i1", sessionId: sid, cwd: h.w, requestId: "r", paged: true });
+    check(/zebramark one/.test(JSON.stringify(await a.until((m) => m.type === "transcript", "its history"))), "no history");
+    check((await a.ask("i1", "two")).data.session_id === sid && h.starts().at(-1).config, "not the same chat");
+    a.open("i3", { incognito: "leave", resume: "0a1b2c3d-1111-2222-3333-444455556666" }); await a.until((m) => m.type === "incognitoEnded" && m.id === "i3", "one that ended");
+    // Left while claude works: the reply waits an hour.
+    a.send({ type: "incognitoRule", id: "i1", rule: "leave" }); a.say("i1", "slow words"); a.send({ type: "incognitoRule", id: "i1", rule: "leave", left: true });
+    await a.until((m) => m.type === "incognito" && m.left && m.endsIn === null, "left in a turn"); await a.until((m) => m.type === "incognito" && m.left && m.endsIn > 3500e3, "an hour after the reply", 15000);
+  },
+  async "Save to chats makes an incognito chat one like the others"(h) {
+    mkdirSync(join(h.dir, "home/.claude"), { recursive: true });
+    const a = await h.app(), b = await h.app("mac"); a.open("i1", { incognito: "end" });
+    a.send({ type: "incognitoSave", id: "i1" }); check(!(await a.until((m) => m.type === "incognitoSaved", "an answer")).ok, "nothing to save"); a.got.length = 0;
+    const sid = (await a.ask("i1", "Plan the party")).data.session_id; a.send({ type: "incognitoSave", id: "i1" });
+    const saved = await a.until((m) => m.type === "incognitoSaved", "saved"); check(saved.ok && saved.title === "Plan the party" && saved.sessionId === sid, JSON.stringify(saved));
+    const line = await b.until((m) => m.type === "cloudSessions" && m.sessions.some((s) => s.sessionId === sid), "the other app's list"); check(line.sessions[0].title === "Plan the party", JSON.stringify(line));
+    check(files(join(h.dir, "home/.claude/projects"), /Plan the party/).length === 1 && !existsSync(join(h.dir, "state/incognito/c-i1")), "its file");
+    await a.ask("i1", "more"); check(h.starts().at(-1).resume === sid && !h.starts().at(-1).config, "its claude is still incognito");
+    await b.until((m) => m.id === "i1" && m.data?.type === "result", "the reply in the other app");
+  },
+  async "Grok and Gemini have no incognito chats; one nobody wrote in leaves at once"(h) {
+    const a = await h.app(); a.open("i1", { agent: "grok", incognito: "leave" }); check(/Claude and ChatGPT only/.test((await a.until((m) => m.type === "error", "a refusal")).message), "the words");
+    a.open("i2", { incognito: "leave" }); a.send({ type: "chatWake", id: "i2" }); await h.settle(() => h.up().length === 1, "no claude");
+    a.send({ type: "close", id: "i2" }); await h.settle(() => !h.up().length && !existsSync(join(h.dir, "state/incognito/c-i2")), "it is still there");
+    a.send({ type: "remoteControl", id: "i2", enabled: true });
+  },
 };
 const ENV = { "settings claude refuses bring a new process, and the prompt goes there once": { FAKE_CLAUDE_REFUSE: "set_model" },
   "an old claude without mcp_set_servers gets them by --mcp-config": { FAKE_CLAUDE_REFUSE: "mcp_set_servers" }, "Stop before claude is up drops that prompt only": { FAKE_CLAUDE_START_MS: "600" },
@@ -189,6 +248,6 @@ for (const [name, test] of Object.entries(tests)) {
   const h = new Host(ENV[name]); let error;
   try { await h.start(); await test(h); } catch (e) { error = e; failed++; }
   console.log(error ? `✗ ${name}\n    ${error.message}\n    ${h.notes().slice(-14).map((n) => JSON.stringify(n).slice(0, 170)).join("\n    ")}` : `✓ ${name}`);
-  if (error && process.env.WARM_LOG) console.log(readFileSync(join(h.dir, "state/host.log"), "utf8").split("\n").filter((l) => !/ claude -p/.test(l)).join("\n")); await h.end("SIGKILL").catch(() => {}); for (const n of h.up()) try { process.kill(n.pid, "SIGKILL"); } catch {} rmSync(h.dir, { recursive: true, force: true });
+  if (error && process.env.WARM_LOG) console.log(readFileSync(join(h.dir, "state/host.log"), "utf8").split("\n").filter((l) => !/ claude -p/.test(l)).join("\n")); await h.end("SIGKILL").catch(() => {}); for (const n of h.up()) try { process.kill(n.pid, "SIGKILL"); } catch {} rmSync(h.dir, { recursive: true, force: true, maxRetries: 5 });
 }
 process.exit(failed ? 1 : 0);

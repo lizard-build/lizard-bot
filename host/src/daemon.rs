@@ -83,6 +83,10 @@ enum Ev {
     Resume(Value),
     /// Time to see to the spare and to the claudes nobody uses.
     Upkeep,
+    /// Time to delete the incognito chats that have ended.
+    IncognitoOver,
+    /// Codex deleted an incognito chat's threads, or could not.
+    IncognitoGone(Box<crate::incognito::Chat>, bool),
     /// The push service forgot this subscription (the phone turned notifications off).
     PushGone(String),
     /// The conversations on disk (transcript::past_chats), for the chat list; with `reply`, also
@@ -313,6 +317,8 @@ struct Hub {
     live_dirty: bool,
     /// This claude can't take our MCP servers by control request (an old CLI): by --mcp-config.
     mcp_by_flag: bool,
+    /// The chats no list shows, and which app each is for (incognito.rs).
+    incognito: crate::incognito::Book,
     /// Rewinds waiting for the chat's old claude to exit: its generation, the turn, the prompt.
     rewinds: HashMap<String, (u64, u64, Value, Option<u64>)>,
     /// The bundled lizard skill's folder (--plugin-dir), when it could be written.
@@ -418,8 +424,14 @@ pub async fn serve(opts: Options) -> Result<()> {
             }
         });
     }
-    let last_results = read_json(&opts.state.join("chats.json")).as_object().cloned().unwrap_or_default();
-    let seen = read_json(&opts.state.join("seen.json")).as_object().cloned().unwrap_or_default();
+    // Before anything looks for past chats: it tells which are not to be found.
+    let incognito = crate::incognito::Book::open(&opts.state);
+    let mut last_results = read_json(&opts.state.join("chats.json")).as_object().cloned().unwrap_or_default();
+    let mut seen = read_json(&opts.state.join("seen.json")).as_object().cloned().unwrap_or_default();
+    for c in incognito.chats.iter().filter(|c| c.result_at > 0) {
+        last_results.insert(c.id.clone(), json!(c.result_at));
+        seen.insert(c.id.clone(), json!(c.seen_at));
+    }
     let result_sids = read_json(&opts.state.join("chat-sids.json")).as_object().cloned().unwrap_or_default();
     let since = opts.state.join("unread-since");
     let unread_since = std::fs::read_to_string(&since).ok().and_then(|t| t.trim().parse().ok()).unwrap_or_else(|| {
@@ -447,7 +459,8 @@ pub async fn serve(opts: Options) -> Result<()> {
     {
         // The chats in use when the last host ended, one after the other: each claude is a second
         // or more of work. The cloud browser first, or they would start without its tools.
-        let (tx, chats, browser) = (tx.clone(), warm::in_use(&live), cloud_browser.is_some());
+        let (tx, mut chats, browser) = (tx.clone(), warm::in_use(&live), cloud_browser.is_some());
+        chats.extend(incognito.chats.iter().filter(|c| c.agent == "claude" && c.pid.is_some() && c.ended_at == 0).filter_map(resumable));
         tokio::spawn(async move {
             if browser && !chats.is_empty() { crate::cloud_browser::ready(Duration::from_secs(15)).await; }
             for chat in chats {
@@ -479,8 +492,9 @@ pub async fn serve(opts: Options) -> Result<()> {
         commands: crate::commands::Cache::open(commands_path),
         moved: HashMap::new(),
         spare_for,
-        orphans: live.get("chats").and_then(Value::as_array).into_iter().flatten()
-            .filter_map(|c| Some((string_of(c, "sessionId")?, c.clone()))).collect(),
+        orphans: live.get("chats").and_then(Value::as_array).into_iter().flatten().cloned().chain(incognito.chats.iter().filter_map(resumable))
+            .filter_map(|c| Some((string_of(&c, "sessionId")?, c))).collect(),
+        incognito,
         live_saved: String::new(),
         live_dirty: false,
         mcp_by_flag: false,
@@ -626,6 +640,7 @@ impl Hub {
                 Ev::Closed { conn } => {
                     if self.clients.remove(&conn).is_some() {
                         self.codex_asks.retain(|_, c| *c != conn);
+                        self.incognito.gone(conn);
                         if self.clients.is_empty() {
                             self.client_gone_at = now_ms();
                         }
@@ -739,6 +754,8 @@ impl Hub {
                     }
                     self.book.load(list);
                 }
+                Ev::IncognitoOver => self.end_incognito(),
+                Ev::IncognitoGone(chat, ok) => self.incognito_gone(*chat, ok),
                 Ev::Tick => self.tick(),
             }
             if mid_turn {
@@ -747,6 +764,7 @@ impl Hub {
             self.send_book();
             self.release();
             self.tell_states();
+            self.keep_incognito();
             self.save_live();
             let busy = self.sessions.values().filter(|s| s.running || s.in_turn).count()
                 + usize::from(self.codex.running() || self.codex_router.running());
@@ -780,7 +798,7 @@ impl Hub {
 
     fn news(&self, frame: &Frame, chat: wire::Chat, except: Option<u64>) {
         for (conn, c) in &self.clients {
-            if Some(*conn) != except {
+            if Some(*conn) != except && self.incognito.hears(*conn, chat) {
                 c.out.news(frame, chat);
             }
         }
@@ -805,14 +823,23 @@ impl Hub {
     /// A push to every device that turned notifications on, except one whose app is on screen
     /// now: it shows the chat itself. The Mac app or a computer's browser being open does not
     /// keep the phone quiet (the Mac never says it left the screen, so it used to stop them all).
-    fn notify(&mut self, note: crate::push::Note) {
+    fn notify(&mut self, mut note: crate::push::Note) {
         if !self.push.any() {
             return;
         }
+        // An incognito chat's: to the app that made it, and without a word of it.
+        let only = match self.incognito.get(&note.chat) {
+            Some(c) if c.ended_at > 0 => return,
+            Some(c) => {
+                note = crate::incognito::quiet(&c.id, self.sessions.get(&c.id).is_some_and(|s| !s.perm_pending.is_empty()));
+                Some(c.endpoints.clone())
+            }
+            None => None,
+        };
         let watching: Vec<String> = self.clients.values()
             .filter(|c| !c.hidden && !c.endpoint.is_empty()).map(|c| c.endpoint.clone()).collect();
         let tx = self.tx.clone();
-        self.push.send_all(&note, &watching, move |endpoint| { let _ = tx.send(Ev::PushGone(endpoint)); });
+        self.push.send_all(&note, &watching, only.as_deref(), move |endpoint| { let _ = tx.send(Ev::PushGone(endpoint)); });
     }
 
     /// Apps no longer take the host from each other: the Mac and a phone stay connected together.
@@ -833,11 +860,20 @@ impl Hub {
     /// A chat's turn ended: when, and in which conversation, kept across restarts.
     fn keep_result(&mut self, id: &str, at: u64, sid: Option<String>) {
         self.last_results.insert(id.to_owned(), json!(at));
-        let _ = write_private(&self.opts.state.join("chats.json"), Value::Object(self.last_results.clone()).to_string().as_bytes());
+        if let Some(c) = self.incognito.get_mut(id) {
+            (c.result_at, c.last_at) = (at, now_ms());
+            return;
+        }
+        let _ = write_private(&self.opts.state.join("chats.json"), self.kept(&self.last_results).to_string().as_bytes());
         if sid.as_deref().is_some_and(|sid| self.result_sids.get(id).and_then(Value::as_str) != Some(sid)) {
             self.result_sids.insert(id.to_owned(), json!(sid));
             self.save_sids();
         }
+    }
+
+    /// What may be written down of a map by chat: nothing of the incognito ones.
+    fn kept(&self, map: &serde_json::Map<String, Value>) -> Value {
+        map.iter().filter(|(id, _)| !self.incognito.has(id)).map(|(id, v)| (id.clone(), v.clone())).collect()
     }
 
     fn save_sids(&self) {
@@ -901,6 +937,11 @@ impl Hub {
             }
         }
         self.told.extend(now);
+        // Of an incognito chat only its app hears: a frame of its own, by the chat's id.
+        for id in changed.keys().filter(|id| self.incognito.has(id)).cloned().collect::<Vec<_>>() {
+            let state = changed.remove(&id);
+            self.send_all(json!({ "type": "chatStates", "id": id, "chats": { &id: state } }));
+        }
         if !changed.is_empty() {
             self.send_all(json!({ "type": "chatStates", "chats": changed }));
         }
@@ -923,6 +964,10 @@ impl Hub {
             if let Some(at) = self.last_results.get(&id).and_then(Value::as_u64) {
                 if msg.get("resultAt").and_then(Value::as_u64) != Some(at) { return; }
                 self.seen.insert(id.clone(), json!(at));
+                if let Some(c) = self.incognito.get_mut(&id) {
+                    c.seen_at = at;
+                    return;
+                }
                 if self.seen.len() > 2000 {
                     // Keep the newest: the oldest chats have long been read everywhere.
                     let mut all: Vec<(String, u64)> = self.seen.iter().map(|(k, v)| (k.clone(), v.as_u64().unwrap_or(0))).collect();
@@ -939,8 +984,11 @@ impl Hub {
                     self.seen.insert(other.clone(), json!(t));
                     self.send_all(json!({ "type": "chatSeen", "id": other, "at": t }));
                 }
-                let _ = write_private(&self.opts.state.join("seen.json"), Value::Object(self.seen.clone()).to_string().as_bytes());
+                let _ = write_private(&self.opts.state.join("seen.json"), self.kept(&self.seen).to_string().as_bytes());
             }
+            return;
+        }
+        if self.from_incognito(&kind, &id, &msg) {
             return;
         }
         // A ChatGPT chat's messages (by `agent`, or the chat's binding) go to the Codex harness.
@@ -995,6 +1043,7 @@ impl Hub {
                 if let Some(c) = self.origin.and_then(|o| self.clients.get_mut(&o)) {
                     c.endpoint = endpoint.to_owned();
                 }
+                self.incognito_endpoints();
                 let frame = json!({ "type": "pushConfig", "key": self.push.public_key(), "subscribed": self.push.has(endpoint) });
                 self.send(frame);
             }
@@ -1004,6 +1053,7 @@ impl Hub {
                     if let Some(c) = self.origin.and_then(|o| self.clients.get_mut(&o)) {
                         c.endpoint = e.to_owned();
                     }
+                    self.incognito_endpoints();
                 }
                 let frame = match ok {
                     Some(Ok(())) => json!({ "type": "pushSubscribed", "ok": true }),
@@ -1023,7 +1073,8 @@ impl Hub {
                     states.entry(id.clone()).or_insert_with(|| ChatState { result_at: at.as_u64().unwrap_or(0),
                         session_id: self.result_sids.get(id).and_then(Value::as_str).map(str::to_owned), ..Default::default() });
                 }
-                let mut chats: serde_json::Map<String, Value> = states.iter().map(|(id, s)| (id.clone(), self.state_json(id, s))).collect();
+                let origin = self.origin.unwrap_or(0);
+                let mut chats: serde_json::Map<String, Value> = states.iter().filter(|(id, _)| self.incognito.hears(origin, Some(wire::chat_key(id)))).map(|(id, s)| (id.clone(), self.state_json(id, s))).collect();
                 for (id, c) in chats.iter_mut() {
                     if let Some(at) = self.seen.get(id) {
                         c["seenAt"] = at.clone();
@@ -1103,7 +1154,10 @@ impl Hub {
                 }
                 self.pause("asked by the user");
             }
-            "runtimeAttach" => self.attach(str_of(&msg, "activeId").filter(|s| !s.is_empty())),
+            "runtimeAttach" => {
+                self.claim_incognito(&msg);
+                self.attach(str_of(&msg, "activeId").filter(|s| !s.is_empty()));
+            }
             "start" => self.start(&id, &msg, false),
             "prompt" => self.prompt(&id, &msg),
             "interrupt" => self.stop_turn(&id),
@@ -1226,15 +1280,17 @@ impl Hub {
         // One chat per conversation: an app that opens every chat here would list a copy for
         // each chat that once held it.
         let tabs = self.canonical_tabs();
-        let sessions: Vec<Value> = self.sessions.values().filter(|s| !s.hidden)
-            .filter(|s| s.session_id.as_ref().map_or(true, |sid| tabs.get(sid) == Some(&s.id))).map(|s| json!({
+        let origin = self.origin.unwrap_or(0);
+        let hears = |id: &str| self.incognito.hears(origin, Some(wire::chat_key(id)));
+        let sessions: Vec<Value> = self.sessions.values().filter(|s| !s.hidden && hears(&s.id))
+            .filter(|s| self.incognito.has(&s.id) || s.session_id.as_ref().map_or(true, |sid| tabs.get(sid) == Some(&s.id))).map(|s| json!({
             "id": s.id, "agent": s.agent,
             "spec": { "cwd": s.cwd, "model": s.model, "effort": s.effort, "permissionMode": s.mode },
             "started": s.started, "running": s.running, "submitted": s.submitted, "sessionId": s.session_id,
             "turnIds": [], "turnStartedAt": s.turn_started_at, "failed": s.failed, "promptIds": s.prompt_ids,
         })).collect();
         let mut sessions = sessions;
-        sessions.extend(self.codex_router.snapshot(active));
+        sessions.extend(self.codex_router.snapshot(active).into_iter().filter(|c| str_of(c, "id").is_none_or(hears)));
         let Some(out) = self.origin.and_then(|o| self.clients.get(&o)).map(|c| c.out.clone()) else { return };
         let claude = which("claude");
         let mut frames: Vec<Frame> = [Some(json!({ "type": "daemonSnapshot", "sessions": sessions })),
@@ -1248,10 +1304,10 @@ impl Hub {
         // words and tools before daemonRestoreDone, and the panel reads the session file. That
         // was megabytes for a long turn; an app from before `pack` still gets all of it.
         let whole = out.pack == Pack::No;
-        frames.extend(self.sessions.values().filter(|s| !s.hidden).filter(|s| active.is_none() || active == Some(s.id.as_str())
+        frames.extend(self.sessions.values().filter(|s| !s.hidden && hears(&s.id)).filter(|s| active.is_none() || active == Some(s.id.as_str())
             || s.running || s.failed || !s.perm_pending.is_empty() || s.session_id.is_none())
             .flat_map(|s| s.journal.iter().filter(|f| whole || f.is_state()).cloned()));
-        frames.extend(self.codex_router.journals(active));
+        frames.extend(self.codex_router.journals(active, hears));
         frames.push(Frame::text(json!({ "type": "daemonRestoreDone" }).to_string()));
         // The app's chats show with the first of these two; the list may come a moment later.
         out.answer_all(frames);
@@ -1268,14 +1324,14 @@ impl Hub {
     fn canonical_tabs(&self) -> HashMap<String, String> {
         let mut best: HashMap<String, &Session> = HashMap::new();
         for s in self.sessions.values() {
-            let Some(sid) = &s.session_id else { continue };
+            let Some(sid) = s.session_id.as_ref().filter(|_| !self.incognito.has(&s.id)) else { continue };
             let rank = |s: &Session| (s.running, s.stdin.is_some(), s.took_at, s.id.clone());
             if best.get(sid).map_or(true, |b| rank(s) > rank(b)) {
                 best.insert(sid.clone(), s);
             }
         }
         let mut tabs: HashMap<String, String> = best.into_iter().map(|(sid, s)| (sid, s.id.clone())).collect();
-        for (sid, id) in self.codex_router.tabs() {
+        for (sid, id) in self.codex_router.tabs().filter(|(_, id)| !self.incognito.has(id)) {
             tabs.entry(sid.clone()).or_insert_with(|| id.clone());
         }
         tabs
@@ -1285,6 +1341,7 @@ impl Hub {
     /// prompt's words and the time, so every app names and orders them alike.
     fn codex_moves(&mut self) {
         for line in self.codex_router.take_moves() {
+            if str_of(&line, "tab").is_some_and(|id| self.incognito.has(id)) { continue; }
             self.book.touch(line.clone());
             self.send_all(json!({ "type": "cloudSessions", "reqId": "live", "sessions": [line] }));
         }
@@ -1437,6 +1494,7 @@ impl Hub {
         let (frame, model) = (s.started_frame(), s.model.clone());
         self.send_chat(id, frame);
         self.ensure_commands(id, Some(cwd.clone()), model);
+        if self.incognito.has(id) { return; }
         if let Some(spec) = new {
             self.spare_for = Some((cwd, spec));
             self.check_folder(SPARE);
@@ -1462,6 +1520,8 @@ impl Hub {
         }
         let (want, cwd) = (s.spec(), s.cwd.clone());
         let from = match s.session_id.clone() {
+            // A claude with a config folder of its own: never the spare, never another chat's.
+            _ if self.incognito.has(id) => None,
             Some(sid) => self.sessions.values().find(|o| o.id != id && o.stdin.is_some() && o.session_id.as_ref() == Some(&sid)),
             None => self.sessions.get(SPARE).filter(|o| o.stdin.is_some() && same_folder(&o.cwd, &cwd) && o.sign_in == warm::sign_in()
                 && warm::changes(&o.spec(), &want, &[]).is_some()),
@@ -1679,14 +1739,14 @@ impl Hub {
     fn save_live(&mut self) {
         if !std::mem::take(&mut self.live_dirty) { return; }
         let mut chats: Vec<Value> = Vec::new();
-        for s in self.sessions.values().filter(|s| s.agent == "claude") {
+        for s in self.sessions.values().filter(|s| s.agent == "claude" && !self.incognito.has(&s.id)) {
             let Some(sid) = &s.session_id else { continue };
             let mut c = s.spec().json();
             for (k, v) in [("id", json!(s.id)), ("cwd", json!(s.cwd)), ("sessionId", json!(sid)), ("title", json!(s.title)),
                 ("usedAt", json!(s.used_at)), ("pid", json!(s.pid)), ("born", json!(s.born)), ("promptIds", json!(s.prompt_ids))] { c[k] = v; }
             chats.push(c);
         }
-        chats.extend(self.orphans.iter().filter(|(sid, _)| !self.sessions.values().any(|s| s.session_id.as_ref() == Some(sid))).map(|(_, c)| c.clone()));
+        chats.extend(self.orphans.iter().filter(|(_, c)| !str_of(c, "id").is_some_and(|id| self.incognito.has(id))).filter(|(sid, _)| !self.sessions.values().any(|s| s.session_id.as_ref() == Some(sid))).map(|(_, c)| c.clone()));
         chats.sort_by_key(|c| std::cmp::Reverse(c["usedAt"].as_u64()));
         chats.truncate(40);
         let spare = self.spare_for.as_ref().map(|(cwd, spec)| { let mut v = spec.json(); v["cwd"] = json!(cwd); v });
@@ -1811,6 +1871,17 @@ impl Hub {
         let mut cmd = Command::new("claude");
         cmd.args(&args).current_dir(crate::cloud_files::real_path(&s.cwd));
         crate::briefing::apply_env(&mut cmd);
+        if self.incognito.has(id) {
+            match self.incognito.claude_env(id, &home()) {
+                Ok(own) => { cmd.envs(own); }
+                // Without its own folder the chat would be saved: it does not start.
+                Err(e) => {
+                    s.started = false;
+                    self.send(json!({ "type": "error", "id": id, "message": format!("Failed to start an incognito chat: {e}") }));
+                    return;
+                }
+            }
+        }
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
         let mut child: Child = match cmd.spawn() {
             Ok(c) => c,
@@ -2026,6 +2097,7 @@ impl Hub {
     /// reply lands: each app orders its chats by these times (Web/bot/worker.js), so the Mac and
     /// a phone show one order, and a chat used on one moves up on all.
     fn broadcast_chat(&mut self, id: &str) {
+        if self.incognito.has(id) { return; }
         let Some(s) = self.sessions.get(id) else { return };
         if let (Some(sid), Some(title)) = (s.session_id.clone(), s.title.clone()) {
             // tab: the chat that moved it. An app with that tab got its events; one with the same
@@ -2123,7 +2195,7 @@ impl Hub {
                 if kind == "system" && str_of(&line, "subtype") == Some("init") {
                     if let Some(sid) = string_of(&line, "session_id") {
                         new_sid = s.session_id.as_deref() != Some(sid.as_str());
-                        if let Some(old) = s.replaces.take().filter(|o| *o != sid) {
+                        if let Some(old) = s.replaces.take().filter(|o| *o != sid && !self.incognito.has(id)) {
                             self.book.replace(&old, &sid);
                         }
                         s.session_id = Some(sid);
@@ -2302,6 +2374,11 @@ impl Hub {
 
     /// Remote Control (claude.ai and the phone app join the chat): a control request to claude.
     fn remote_control(&mut self, id: &str, msg: &Value) {
+        if self.incognito.has(id) {
+            // It would put the chat in the user's list at claude.ai.
+            self.send(json!({ "type": "remoteControl", "id": id, "ok": false, "enabled": false, "error": "Remote Control does not work in an incognito chat." }));
+            return;
+        }
         self.wake(id);
         if !self.sessions.get(id).map(|s| s.stdin.is_some()).unwrap_or(false) {
             self.send(json!({ "type": "remoteControl", "id": id, "ok": false, "enabled": false, "error": "No active session. Start one first." }));
@@ -2372,6 +2449,205 @@ impl Hub {
             tokio::time::sleep(Duration::from_millis(wait)).await;
             let _ = tx.send(Ev::OpTimeout { bid });
         });
+    }
+
+    // ---- incognito chats (incognito.rs) ---------------------------------------------------------
+
+    /// What an app says of its incognito chats (Web/pwa/incognito.inc.js). True: that was all.
+    fn from_incognito(&mut self, kind: &str, id: &str, msg: &Value) -> bool {
+        use crate::incognito::Rule;
+        let rule = |k: &str| str_of(msg, k).map(|r| Rule::parse(r).unwrap_or(Rule::Leave));
+        match kind {
+            "start" => {
+                let Some(rule) = rule("incognito") else {
+                    self.incognito.claim(id, self.origin);
+                    return false;
+                };
+                let agent = str_of(msg, "agent").unwrap_or("claude");
+                if !matches!(agent, "claude" | "codex") {
+                    // Their CLIs keep each chat in files of their own.
+                    self.send(json!({ "type": "error", "id": id, "message": "Incognito chats work with Claude and ChatGPT only." }));
+                    return true;
+                }
+                if !self.incognito.has(id) {
+                    // A claude that is up for this chat would save it.
+                    self.kill(id);
+                    self.sessions.remove(id);
+                }
+                if !self.incognito.start(id, agent, rule, str_of(msg, "resume").filter(|r| !r.is_empty()), self.origin) {
+                    self.send(json!({ "type": "incognitoEnded", "id": id }));
+                    return true;
+                }
+                self.incognito_endpoints();
+                false
+            }
+            "prompt" | "rewind" => {
+                self.incognito.prompted(id, str_of(msg, "text").unwrap_or(""), &crate::cloud_files::stash_dir());
+                false
+            }
+            "close" if self.incognito.has(id) => {
+                self.drop_incognito(id);
+                true
+            }
+            "incognitoRule" => {
+                if let Some(c) = self.incognito.get_mut(id) {
+                    if let Some(rule) = rule("rule") { c.rule = rule; }
+                    c.left = msg.get("left").and_then(Value::as_bool).unwrap_or(false);
+                }
+                true
+            }
+            // The user is writing: an hour from now.
+            "incognitoTouch" => {
+                if let Some(c) = self.incognito.get_mut(id) { c.last_at = now_ms(); }
+                true
+            }
+            "incognitoEnd" => {
+                match self.incognito.get_mut(id) {
+                    // Kept a moment for Undo, its turn with it.
+                    Some(c) if c.sid().is_some() || c.running => {
+                        if c.ended_at == 0 { c.ended_at = now_ms(); }
+                        self.later(crate::incognito::GRACE_MS + 100, Ev::IncognitoOver);
+                    }
+                    Some(_) => self.drop_incognito(id),
+                    None => {}
+                }
+                true
+            }
+            "incognitoKeep" => {
+                match self.incognito.get_mut(id) {
+                    Some(c) => (c.ended_at, c.left) = (0, false),
+                    None => self.send(json!({ "type": "incognitoEnded", "id": id })),
+                }
+                true
+            }
+            "incognitoSave" => {
+                let answer = match self.save_incognito(id) {
+                    Ok(line) => json!({ "type": "incognitoSaved", "id": id, "ok": true, "title": line["title"], "sessionId": line["sessionId"] }),
+                    Err(error) => json!({ "type": "incognitoSaved", "id": id, "ok": false, "error": error }),
+                };
+                self.send(answer);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The incognito chats an app that connects has open: their frames go to it from here on, and
+    /// it hears which of them ended meanwhile.
+    fn claim_incognito(&mut self, msg: &Value) {
+        for id in msg.get("incognito").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+            if !self.incognito.claim(id, self.origin) {
+                self.send(json!({ "type": "incognitoEnded", "id": id }));
+            } else {
+                self.told.remove(id);
+            }
+        }
+        self.incognito_endpoints();
+    }
+
+    /// Pushes about a chat go to the app that has it.
+    fn incognito_endpoints(&mut self) {
+        let Some(conn) = self.origin else { return };
+        let Some(endpoint) = self.clients.get(&conn).map(|c| c.endpoint.clone()).filter(|e| !e.is_empty()) else { return };
+        for c in self.incognito.chats.iter_mut().filter(|c| c.owners.contains(&conn)) {
+            c.endpoints = vec![endpoint.clone()];
+        }
+    }
+
+    /// Takes what moved in each chat into its record, and tells its app when it ends.
+    fn keep_incognito(&mut self) {
+        if self.incognito.chats.is_empty() { return; }
+        let codex = self.codex_router.snapshot(Some(""));
+        for c in &mut self.incognito.chats {
+            if let Some(s) = self.sessions.get(&c.id) {
+                (c.cwd, c.spec, c.pid, c.born, c.prompt_ids) = (s.cwd.clone(), s.spec().json(), s.pid, s.born, s.prompt_ids.clone());
+                c.running = s.running || s.in_turn;
+                if let Some(sid) = &s.session_id { c.note_sid("claude", sid); }
+            } else if let Some(v) = codex.iter().find(|v| str_of(v, "id") == Some(&c.id)) {
+                (c.cwd, c.spec) = (v.pointer("/spec/cwd").and_then(Value::as_str).unwrap_or("").to_owned(), v["spec"].clone());
+                c.running = v["running"] == true;
+                // A thread nobody wrote in is in no file.
+                if let Some(sid) = str_of(v, "sessionId").filter(|_| v["submitted"] == true) { c.note_sid("codex", sid); }
+            } else {
+                c.running = false;
+            }
+        }
+        for (_, frame) in self.incognito.changes() { self.send_all(frame); }
+    }
+
+    /// Deletes the chats whose time is up.
+    fn end_incognito(&mut self) {
+        for id in self.incognito.over(now_ms()) { self.drop_incognito(&id); }
+    }
+
+    /// Ends a chat now, whatever it does, and deletes it.
+    fn drop_incognito(&mut self, id: &str) {
+        self.bash.kill_chat(id);
+        self.kill(id);
+        self.sessions.remove(id);
+        self.rewinds.remove(id);
+        let Some(chat) = self.incognito.take(id) else { return };
+        log!("incognito: deleting a chat");
+        let ended = Frame::text(json!({ "type": "incognitoEnded", "id": id }).to_string());
+        for conn in &chat.owners { self.send_to(*conn, ended.clone(), Some(wire::chat_key(id))); }
+        self.last_results.remove(id);
+        self.seen.remove(id);
+        self.told.remove(id);
+        self.cwd_by_id.remove(id);
+        // Its claude from before this host started may still be going.
+        let old: Vec<Value> = chat.sids.iter().filter_map(|(_, sid)| self.orphans.remove(sid)).collect();
+        let close = json!({ "type": "close", "id": id, "agent": "codex" });
+        let codex = chat.agent == "codex" || !chat.threads().is_empty();
+        if codex && self.codex_router.claims(&close) { self.codex.handle(&close); }
+        let tx = self.tx.clone();
+        if !chat.threads().is_empty() {
+            self.codex.forget(chat.threads(), move |ok| { let _ = tx.send(Ev::IncognitoGone(Box::new(chat), ok)); });
+            return;
+        }
+        tokio::task::spawn_blocking(move || {
+            for o in old { warm::end_orphan(&o, Duration::ZERO); }
+            crate::incognito::wipe(&chat, &crate::cloud_files::stash_dir(), &home());
+        });
+    }
+
+    /// Codex has answered. When it could not delete the chat it is asked again later, and in the
+    /// end the chat's file goes without it.
+    fn incognito_gone(&mut self, mut chat: crate::incognito::Chat, ok: bool) {
+        if !ok && chat.tries < 5 {
+            chat.tries += 1;
+            self.incognito.retry(chat);
+            return;
+        }
+        tokio::task::spawn_blocking(move || {
+            if crate::incognito::codex_gone(&chat, &home()) {
+                crate::incognito::wipe(&chat, &crate::cloud_files::stash_dir(), &home());
+            }
+        });
+    }
+
+    /// "Save to chats": the chat becomes one like the others, in every app's list.
+    fn save_incognito(&mut self, id: &str) -> Result<Value, String> {
+        let chat = self.incognito.get(id).ok_or("This chat has ended.")?;
+        if chat.running || self.sessions.get(id).is_some_and(Session::busy) {
+            return Err("Save the chat when the reply is in.".into());
+        }
+        if chat.sid().is_none() { return Err("There is nothing to save yet.".into()); }
+        // Its claude writes in the folder that goes: the next prompt starts one like any other.
+        if self.sessions.contains_key(id) {
+            self.kill(id);
+            if let Some(s) = self.sessions.get_mut(id) { s.started = true; }
+        }
+        let chat = self.incognito.save(id, &home()).map_err(|e| format!("Could not save the chat: {e}"))?;
+        let line = chat.line().ok_or("There is nothing to save yet.")?;
+        self.book.touch(line.clone());
+        self.send_all(json!({ "type": "cloudSessions", "reqId": "live", "sessions": [line.clone()] }));
+        if chat.result_at > 0 {
+            self.seen.insert(id.to_owned(), json!(chat.result_at));
+            let _ = write_private(&self.opts.state.join("seen.json"), self.kept(&self.seen).to_string().as_bytes());
+            self.keep_result(id, chat.result_at, chat.sid().map(str::to_owned));
+        }
+        self.live_dirty = true;
+        Ok(line)
     }
 
     // ---- history, models, sign-in -------------------------------------------------------
@@ -2599,6 +2875,7 @@ impl Hub {
         let now = now_ms();
         self.uploads.sweep();
         self.upkeep();
+        self.end_incognito();
         if now.saturating_sub(self.lifetime_at) > 3_600_000 {
             self.lifetime_at = now;
             let cfg = self.config();
@@ -2638,6 +2915,7 @@ impl Hub {
         }
         self.pausing = true;
         log!("pausing the sandbox: {why}");
+        self.end_incognito();
         let cfg = self.config();
         tokio::spawn(async move {
             if let Err(e) = lizard_call(&cfg, "pause", json!({})).await {
@@ -2796,6 +3074,15 @@ fn done_note(id: &str, result: &Value) -> crate::push::Note {
         body: if failed { format!("Stopped: {body}") } else { body },
         chat: id.to_owned(),
     }
+}
+
+/// An incognito Claude chat as live.json has the others.
+fn resumable(c: &crate::incognito::Chat) -> Option<Value> {
+    let mut v = c.spec.clone();
+    if !v.is_object() || c.agent != "claude" { return None; }
+    for (k, x) in [("id", json!(c.id)), ("cwd", json!(c.cwd)), ("sessionId", json!(c.sid()?)), ("title", json!(c.title)),
+        ("usedAt", json!(c.last_at)), ("pid", json!(c.pid)), ("born", json!(c.born)), ("promptIds", json!(c.prompt_ids))] { v[k] = x; }
+    Some(v)
 }
 
 /// Of a chat in live.json.

@@ -492,8 +492,8 @@ pub fn provider_config(p: &Value) -> Map<String, Value> {
 /// The `config` block thread/start and thread/resume share: our MCP servers plus the provider
 /// table. Shared so the two cannot drift: a resume that forgets the provider sends the custom
 /// model's name to Codex's own endpoint, which answers 400.
-pub fn thread_config(provider: Option<&Value>, mcp: Option<Value>) -> Value {
-    if mcp.is_none() && provider.is_none() {
+pub fn thread_config(provider: Option<&Value>, mcp: Option<Value>, incognito: bool) -> Value {
+    if mcp.is_none() && provider.is_none() && !incognito {
         return Value::Null;
     }
     let mut cfg = Map::new();
@@ -502,6 +502,10 @@ pub fn thread_config(provider: Option<&Value>, mcp: Option<Value>) -> Value {
     }
     if let Some(p) = provider {
         cfg.extend(provider_config(p));
+    }
+    if incognito {
+        // Codex neither reads its memories there nor makes one of the chat.
+        cfg.insert("features.memories".into(), json!(false));
     }
     Value::Object(cfg)
 }
@@ -859,11 +863,12 @@ mod tests {
         assert_eq!(provider_env_key("my-proxy.v2"), "LZS_KEY_MY_PROXY_V2");
         assert_eq!(provider_env_key("a--b"), "LZS_KEY_A_B");
         let p = json!({ "id": "local", "baseUrl": "http://x/v1", "model": "m", "contextWindow": 1000 });
-        let cfg = thread_config(Some(&p), Some(json!({ "browser": {} })));
+        let cfg = thread_config(Some(&p), Some(json!({ "browser": {} })), false);
         assert_eq!(cfg["model_providers"]["local"], json!({ "name": "local", "base_url": "http://x/v1", "env_key": "LZS_KEY_LOCAL", "wire_api": "responses" }));
         assert_eq!(cfg["model_context_window"], 1000);
         assert!(cfg["mcp_servers"]["browser"].is_object());
-        assert!(thread_config(None, None).is_null());
+        assert!(thread_config(None, None, false).is_null());
+        assert_eq!(thread_config(None, None, true), json!({ "features.memories": false }));
     }
 
     #[test]

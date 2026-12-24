@@ -255,6 +255,7 @@ impl Inner {
             // An explicit effort is kept before the catalog arrives; the server validates it.
             s.effort = string_of(&msg, "effort");
             s.mode = string_of(&msg, "permissionMode").unwrap_or_else(|| "default".into());
+            s.incognito = truthy(msg.get("incognito").unwrap_or(&Value::Null));
             st.sessions.insert(id.clone(), s);
             serial
         };
@@ -290,10 +291,10 @@ impl Inner {
             return;
         }
 
-        let (cwd, model, provider, mode, browser) = {
+        let (cwd, model, provider, mode, browser, incognito) = {
             let st = self.lock();
             let Some(s) = st.sessions.get(&id).filter(|s| s.serial == serial) else { return };
-            (s.cwd.clone(), s.model.clone(), s.provider.clone(), s.mode.clone(), s.browser_session.clone())
+            (s.cwd.clone(), s.model.clone(), s.provider.clone(), s.mode.clone(), s.browser_session.clone(), s.incognito)
         };
         let opened: Result<String, (String, Option<&str>)> = async {
             let mut thread = Value::Null;
@@ -303,7 +304,7 @@ impl Inner {
                 p["cwd"] = json!(real_path(&cwd));
                 put(&mut p, "model", opt(&model));
                 put(&mut p, "modelProvider", provider.as_ref().map(|p| json!(provider_id(p))).unwrap_or(Value::Null));
-                let config = { let st = self.lock(); thread_config(provider.as_ref(), mcp_servers(&st, &browser)) };
+                let config = { let st = self.lock(); thread_config(provider.as_ref(), mcp_servers(&st, &browser), incognito) };
                 put(&mut p, "config", config);
                 // A failed resume must not discard the conversation: the saved id stays.
                 thread = self.rpc("thread/resume", p, RPC_MS).await
@@ -311,7 +312,7 @@ impl Inner {
             }
             if !truthy(&thread) {
                 // A spare was opened on the default model and provider: no use to a custom one.
-                let spare = if resume.is_none() && provider.is_none() { take_prewarmed(&mut self.lock(), &cwd) } else { None };
+                let spare = if resume.is_none() && provider.is_none() && !incognito { take_prewarmed(&mut self.lock(), &cwd) } else { None };
                 if let Some(spare) = spare {
                     if let Some(s) = self.lock().sessions.get_mut(&id).filter(|s| s.serial == serial) {
                         s.browser_session = spare.browser_session.clone();
@@ -326,7 +327,7 @@ impl Inner {
                         put(&mut p, "modelProvider", provider.as_ref().map(|p| json!(provider_id(p))).unwrap_or(Value::Null));
                         merge(&mut p, thread_profile(&mode));
                         p["developerInstructions"] = json!(developer_instructions(&st));
-                        put(&mut p, "config", thread_config(provider.as_ref(), mcp_servers(&st, &browser)));
+                        put(&mut p, "config", thread_config(provider.as_ref(), mcp_servers(&st, &browser), incognito));
                         p
                     };
                     thread = self.rpc("thread/start", p, RPC_MS).await.map_err(|e| (e, None))?;
@@ -627,6 +628,7 @@ impl Inner {
                 "permissionMode": field(msg, "permissionMode").cloned().unwrap_or_else(|| json!(s.mode)) });
             put(&mut m, "provider", provider);
             put(&mut m, "resume", opt(&resume));
+            if s.incognito { m["incognito"] = json!(true); }
             m
         };
         self.start_session(start);

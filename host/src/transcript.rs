@@ -56,6 +56,9 @@ pub fn find(session_id: &str, cwd: Option<&str>) -> Option<PathBuf> {
     if let Some(path) = crate::acp::transcript(session_id) {
         return path.is_file().then_some(path);
     }
+    if let Some(path) = crate::incognito::transcript(session_id) {
+        return Some(path);
+    }
     let root = home().join(".claude").join("projects");
     if let Some(cwd) = cwd {
         let dir: String = cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
@@ -370,7 +373,7 @@ pub fn keep_in(state: &Path) {
 /// Writes down what the pages read so far learned, after they went out.
 pub fn keep_indexes() {
     let grown = std::mem::take(&mut *lock(&INDEXES.grown));
-    for file in grown { INDEXES.keep(&file); }
+    for file in grown.iter().filter(|f| !crate::incognito::owns(f)) { INDEXES.keep(file); }
 }
 
 /// See Indexes::warm. For a thread of its own: it lowers the thread's priority.
@@ -1330,7 +1333,7 @@ fn codex_context(text: &str) -> bool {
     t.starts_with("# AGENTS.md instructions") || t.starts_with("<environment_context>") || t.starts_with("<user_instructions>")
 }
 
-fn codex_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+pub fn codex_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     let Ok(names) = std::fs::read_dir(dir) else { return };
     for e in names.flatten() {
         let path = e.path();
@@ -1343,6 +1346,7 @@ fn codex_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 fn codex_chats(dir: &Path, out: &mut Vec<Value>) {
     let mut files = Vec::new();
     codex_files(dir, 0, &mut files);
+    files.retain(|f| !crate::incognito::hides(f));
     past_entries(&files, out, |_, file, _, updated| {
         let (mut id, mut cwd, mut title) = (String::new(), String::new(), String::new());
         for line in codex_head(file) {

@@ -78,7 +78,9 @@ swap() {
   pkill -f "^lizard-bot-loop" || true
   pkill -f "[l]izard-bot-host serve" || true
   for i in $(seq 1 40); do pgrep -f "[l]izard-bot-host serve" >/dev/null || break; sleep 0.05; done
-  cd /workspace && IS_SANDBOX=1 setsid nohup bash -c 'exec -a lizard-bot-loop bash "$0" "$1" "$2"' "$B/bin/host-loop.sh" "$B" "$P" >>"$B/state/loop.out" 2>&1 </dev/null &
+  # In a subshell of its own, with only the loop behind it: "cd && loop &" left a copy of this
+  # script, under its name, waiting for the loop for good.
+  (cd /workspace; IS_SANDBOX=1 setsid nohup bash -c 'exec -a lizard-bot-loop bash "$0" "$1" "$2"' "$B/bin/host-loop.sh" "$B" "$P" >>"$B/state/loop.out" 2>&1 </dev/null &)
 }
 if [ "$3" = idle ]; then
   # A host with turns running stays as it is: replacing it would stop them.
@@ -100,8 +102,10 @@ fi
 if older "$have" "$want" && [ "$(cat "$B/bin/.next-version" 2>/dev/null)" != "$want" ]; then
   fetch_host "$B/bin/lizard-bot-host.part" && mv "$B/bin/lizard-bot-host.part" "$B/bin/lizard-bot-host.next" && echo "$want" > "$B/bin/.next-version"
 fi
-if [ -x "$B/bin/lizard-bot-host.next" ] && ! pgrep -f "^lizard-bot-update" >/dev/null 2>&1; then
-  setsid nohup bash -c 'exec -a lizard-bot-update bash "$0" "$1" "$2" idle' "$B/bin/update.sh" "$B" "$P" >/dev/null 2>&1 </dev/null &
+# Not "lizard-bot-update": the copy that older scripts left (swap) still has that name, and while it
+# lived no later host was ever put in.
+if [ -x "$B/bin/lizard-bot-host.next" ] && ! pgrep -f "^lizard-bot-swap" >/dev/null 2>&1; then
+  setsid nohup bash -c 'exec -a lizard-bot-swap bash "$0" "$1" "$2" idle' "$B/bin/update.sh" "$B" "$P" >/dev/null 2>&1 </dev/null &
 fi
 # Codex (the ChatGPT chats): the image's falls behind, and its model list with it (no new
 # models). The newest from npm goes to ~/.local, which lives on the volume.

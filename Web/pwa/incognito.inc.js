@@ -42,7 +42,7 @@
   // ---- on and off ------------------------------------------------------------------------------
   function botIncReady() {
     if (botIncHost !== false) return true;
-    globalThis.__botPhone?.toast("Incognito chats need a newer host. It is updating now: try again in a minute.");
+    globalThis.__botPhone?.toast("Incognito chats need an update. It installs by itself when no chat is working.");
     return false;
   }
   // The empty chat on screen becomes another one, with what is typed there: the host has it as an

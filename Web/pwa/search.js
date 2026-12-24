@@ -424,8 +424,8 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
         }
       });
     }
-    if (!entry || viewer.hidden || !viewer._stack) viewer._stack = [];
-    if (entry) viewer._stack.push(entry);
+    if (viewer.hidden || !viewer._stack) viewer._stack = [];
+    viewer._stack.push(entry);
     viewer.hidden = false;
     viewer.querySelector(".phone-viewer-title b").textContent = title;
     viewer.querySelector(".phone-viewer-title span").textContent = subtitle;
@@ -435,15 +435,6 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
     const body = viewer.querySelector(".phone-viewer-body");
     body.scrollTo(0, 0);
     return { body, actions, token };
-  }
-
-  // Workspace lists use the file window, with no folder to go back to.
-  function viewList(title) {
-    const { body, actions, token } = openViewer(title, "workspace");
-    body.className = "phone-viewer-body list";
-    const back = viewer.querySelector(".phone-viewer-back");
-    back.focus({ preventScroll: true });
-    return { body, actions, signal: token.signal, close: () => { if (!token.signal.aborted) back.click(); } };
   }
 
   async function view(path, dir, q, entry = {}) {
@@ -676,5 +667,5 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
 
   const watch = new MutationObserver(() => { if (button()) watch.disconnect(); });
   watch.observe(document.body, { childList: true, subtree: true });
-  window.__botSearch = { open, close, view, viewList, bytes };
+  window.__botSearch = { open, close, view, bytes };
 })();

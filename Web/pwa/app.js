@@ -909,14 +909,7 @@
     let verified = false;
     const moved = await window.__botSandbox.pin((method, path) => {
       if (method === "GET" && volumePath.test(path) && volumes.length < 6) volumes.push(path);
-      const result = pending.get(path) || api(method, path);
-      if (path === "/api/projects") {
-        const until = Date.now() + 15000;
-        window.__botProjects = () => binding() === key && key && Date.now() < until &&
-          token === local.studioCloudAuth?.accessToken ? result.catch(() => null) : null;
-        setTimeout(() => { delete window.__botProjects; }, 15000);
-      }
-      return result;
+      return pending.get(path) || api(method, path);
     }, local.studioCloud, () => { verified = true; });
     signal.throwIfAborted();
     if (token !== local.studioCloudAuth?.accessToken || binding() !== key) return;

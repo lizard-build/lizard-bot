@@ -76,9 +76,8 @@ const CLOUD_BROWSER: &str = "The mcp__camoufox__* tools drive a browser in this 
 Use it for ordinary web work: reading pages, searching, filling forms, sites that block bots. Use Chrome on the Mac (mcp__browser__*) only when the task needs the user's own sign-ins there or the user asks for their Chrome. \
 navigate, click, type and the other actions answer with the page's snapshot, whose elements carry refs (ref=e12): pass ref to click, type, hover and select; take a new snapshot when a ref no longer works. Its profile keeps sign-ins and cookies between chats.";
 
-/// What the agent builds on Lizard goes in the user's Lizard Bot workspace, where the app lists it
-/// (Web/pwa/desk-lists.js: Routines and Apps). Part of every chat's system prompt, so a user
-/// can't lose it by editing CLAUDE.md.
+/// What the agent builds on Lizard goes in the user's Lizard Bot workspace. Part of every chat's
+/// system prompt, so a user can't lose it by editing CLAUDE.md.
 const LIZARD_WORK: &str = include_str!("hints/lizard-work.txt");
 
 const SANDBOX: &str = include_str!("hints/sandbox.txt");

@@ -277,8 +277,7 @@ const pageScript = `
     if (u.host !== "lizard.build") return realFetch(url, opts);
     const p = u.pathname, m = (opts?.method || "GET").toUpperCase();
     calls.push(m + " " + p);
-    if (window.holdList && (p.endsWith("/services") || p === "/api/sandbox-schedules" ||
-        (p.endsWith("/exec") && opts?.body?.includes("exec python3")))) {
+    if (window.holdList && p.endsWith("/exec") && opts?.body?.includes("exec python3")) {
       await new Promise(r => { window.releaseList = r; });
     }
     if (p === "/oauth/token") return json({ access_token: "signed-in-token", refresh_token: "r1", expires_in: 3600 });
@@ -714,7 +713,7 @@ const scenarios = {
           if (await evaluate(`!!window.__botNative || !!document.querySelector(".phone-mark, .panel-startup-spinner") ||
               !!document.querySelector("#first-side").offsetWidth !== ${DESK}`)) throw Error("Unexpected startup screen");
           const tools = await evaluate('[...document.querySelectorAll("#first-side [data-desk-tool]")].filter(b => b.offsetWidth).map(b => b.textContent).join("/")');
-          if (tools !== (DESK ? "Files/Routines/Apps" : "")) throw Error("Initial tools " + tools);
+          if (tools !== (DESK ? "Files" : "")) throw Error("Initial tools " + tools);
           await screenshot("first-frame");
         } finally { releaseApp(); }
       });
@@ -755,29 +754,13 @@ const scenarios = {
         await tap('document.querySelector(".phone-viewer-back")');
         await screenshot("sidebar");
       });
-      await step("empty Routines and Apps open the Files window without moving the chat list", async () => {
-        const top = 'document.getElementById("chat-menu-list").getBoundingClientRect().top';
-        const before = await evaluate(top);
-        for (const name of ["Routines", "Apps"]) {
-          const tool = name.toLowerCase();
-          await tap(`document.querySelector(".desk-nav [data-desk-tool=${tool}]")`);
-          await waitFor(`document.querySelector(".phone-viewer:not([hidden]) .phone-viewer-title b")?.textContent === "${name}" &&
-            document.querySelector(".phone-viewer-body").innerText.includes("No ${tool} yet.")`);
-          if (await evaluate(top) !== before) throw Error("Chat list moved");
-          await tap('document.querySelector(".phone-viewer-back")');
-          await waitFor('document.querySelector(".phone-viewer").hidden');
-        }
+      await step("reopen Files while its refresh is pending", async () => {
+        await evaluate(`window.releaseList = null; window.holdList = true;
+          document.querySelector(".desk-nav [data-desk-tool=files]").click()`);
+        await waitFor('!!window.releaseList && document.querySelector(".phone-viewer:not([hidden]) .phone-viewer-body")?.innerText.includes("demo-app")');
+        await evaluate('window.holdList = false; window.releaseList(); document.querySelector(".phone-viewer-back").click()');
+        await waitFor('document.querySelector(".phone-viewer").hidden');
         if (await evaluate('document.getElementById("composer-input").value !== "draft + early"')) throw Error("Lost chat draft");
-      });
-      await step("reopen Files, Routines and Apps while their refresh is pending", async () => {
-        for (const tool of ["files", "routines", "apps"]) {
-          const label = tool === "files" ? "demo-app" : "No " + tool + " yet.";
-          await evaluate(`window.releaseList = null; window.holdList = true;
-            document.querySelector(".desk-nav [data-desk-tool=${tool}]").click()`);
-          await waitFor(`!!window.releaseList && document.querySelector(".phone-viewer:not([hidden]) .phone-viewer-body")?.innerText.includes("${label}")`);
-          await evaluate('window.holdList = false; window.releaseList(); document.querySelector(".phone-viewer-back").click()');
-          await waitFor('document.querySelector(".phone-viewer").hidden');
-        }
       });
     }
     await step("save only safe message text and send the foreground id", async () => {
@@ -869,7 +852,7 @@ const scenarios = {
         const r = b.getBoundingClientRect();
         return !b.disabled && b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
       }).map(b => b.textContent).join("/")`);
-      if (buttons !== "Files/Routines/Apps/New chat") throw Error("Clickable buttons: " + buttons);
+      if (buttons !== "Files/New chat") throw Error("Clickable buttons: " + buttons);
       await screenshot("long-history");
     });
     await step("overlap previous volume reads with a fresh check of both workspaces", async () => {
@@ -1212,7 +1195,7 @@ const scenarios = {
           mid: Math.round((box.left + box.right) / 2 - (menu.right + innerWidth) / 2), bubbleRight: Math.round(box.right - bubble.right),
           replyLeft: Math.round(reply.left - box.left), bubbleW: Math.round(bubble.width) };
       })()`);
-      if (m.groups || m.nav !== "Files/Routines/Apps/New chat" || m.phone || m.menu < 200 || m.box > 800 || Math.abs(m.mid) > 2 || m.bubbleRight > 2 || Math.abs(m.replyLeft) > 2 || m.bubbleW > 400) throw new Error(JSON.stringify(m));
+      if (m.groups || m.nav !== "Files/New chat" || m.phone || m.menu < 200 || m.box > 800 || Math.abs(m.mid) > 2 || m.bubbleRight > 2 || Math.abs(m.replyLeft) > 2 || m.bubbleW > 400) throw new Error(JSON.stringify(m));
       return JSON.stringify(m);
     });
     await step("a cloud that stops answering keeps the chats on screen, and comes back", async () => {

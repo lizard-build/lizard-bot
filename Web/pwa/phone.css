@@ -974,7 +974,7 @@ body.lizard-phone { font-size: var(--fs-body); }
 .phone-viewer-actions { margin-left: auto; gap: 4px; }
 .phone-viewer-entry .phone-search-row { min-width: 0; }
 .phone-viewer-entry .phone-search-title { color: var(--text-primary); }
-.phone-viewer-download, .phone-viewer-toggle, .pdf-controls button, .desk-list-more {
+.phone-viewer-download, .phone-viewer-toggle, .pdf-controls button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -993,8 +993,8 @@ body.lizard-phone { font-size: var(--fs-body); }
 }
 .phone-viewer-download svg { width: 19px; height: 19px; }
 .phone-viewer-entry .phone-viewer-download { color: var(--text-secondary); }
-.phone-viewer-actions .phone-viewer-download, .desk-list-more { background: var(--glass); padding: 0 14px; }
-.phone-viewer-download:hover, .phone-viewer-toggle:hover, .pdf-controls button:enabled:hover, .desk-list-more:hover { background: #ffffff17; color: white; }
+.phone-viewer-actions .phone-viewer-download { background: var(--glass); padding: 0 14px; }
+.phone-viewer-download:hover, .phone-viewer-toggle:hover, .pdf-controls button:enabled:hover { background: #ffffff17; color: white; }
 .phone-viewer-body .md, .phone-viewer-text { -webkit-user-select: text; user-select: text; }
 .phone-viewer-body .md { padding: 4px 6px 16px; font-size: 15px; line-height: 1.65; }
 .phone-viewer-body .md-h { margin: 1.25em 0 0.5em; font-size: 1.2em; }
@@ -1018,7 +1018,6 @@ body.lizard-phone { font-size: var(--fs-body); }
 .phone-viewer-title b { font-size: var(--fs-body); font-weight: 600; }
 .phone-viewer-title span { color: var(--text-tertiary); font-size: var(--fs-small); }
 .phone-viewer-body { flex: 1 1 auto; overflow: auto; padding: 6px 16px calc(var(--phone-bottom) + 16px); }
-.phone-viewer-body.list { padding: 0 10px calc(var(--phone-bottom) + 16px); }
 .phone-viewer-body.loading::before {
   content: "";
   display: block;
@@ -1492,17 +1491,6 @@ body.lizard-desk.chat-menu-docked .chat-subbar { gap: 4px; padding-left: 10px; }
 .lizard-phone .msg-user .bubble.editing { width: 82%; }
 .lizard-desk .msg-user .bubble.editing { width: 75%; }
 .lizard-desk .msg-edit { line-height: 1.5; }
-
-/* Routines and Apps share the file viewer's rows and scrolling. */
-.desk-list-item { cursor: pointer; }
-.desk-list-item:hover { background: rgba(255,255,255,.06); }
-.desk-list-note { display: flex; gap: 8px; align-items: center; justify-content: center; padding: 40px 16px; font-size: var(--fs-sub); color: var(--text-secondary); }
-.desk-list-note button { cursor: pointer; color: var(--text-primary); border: 0; background: none; font: inherit; text-decoration: underline; }
-.desk-list-dot { flex: none; margin: 0 12px 0 auto; width: 8px; height: 8px; border-radius: 50%; background: #6b7280; }
-.desk-list-dot[data-status="ok"] { background: #10b981; }
-.desk-list-dot[data-status="running"] { background: #10b981; box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.25); }
-.desk-list-dot[data-status="failed"] { background: #ef4444; }
-.desk-list-dot[data-status="waiting"] { background: #f59e0b; }
 
 /* The last view never enters the live message list or its click handlers. */
 .bot-saved-view {

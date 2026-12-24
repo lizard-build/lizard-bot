@@ -1220,6 +1220,24 @@ const scenarios = {
       await sleep(300);
       return said.join(", ");
     });
+    await step("Auto opens its menu over the button, inside the composer's column", async () => {
+      const said = [];
+      for (const width of [W, 1000]) {
+        await cdp("Emulation.setDeviceMetricsOverride", { width, height: H, deviceScaleFactor: 1, mobile: false });
+        await sleep(400);
+        await evaluate(`document.getElementById("mode-btn").click()`);
+        await sleep(500);
+        const m = await evaluate(`(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(), menu = r("#mode-menu"), b = r("#mode-btn"), other = r("#attach-file-btn");
+          return { left: menu.left - other.left, gap: b.top - menu.bottom, arrow: menu.left + 1 + parseFloat(getComputedStyle(document.getElementById("mode-menu")).getPropertyValue("--pop-arrow-x")) - (b.left + b.width / 2) }; })()`);
+        if (width === W) await screenshot("desk-modes");
+        await evaluate(`document.getElementById("mode-btn").click()`);
+        if (Math.abs(m.left) > 1 || m.gap < 4 || m.gap > 8 || Math.abs(m.arrow) > 1) throw new Error(width + ": " + JSON.stringify(m));
+        said.push(`${width}: ${Math.round(m.gap)} px over it`);
+      }
+      await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
+      await sleep(300);
+      return said.join(", ");
+    });
     await step("the chat list sits beside the chat; the chat is a column in the middle", async () => {
       const m = await evaluate(`(() => {
         const menu = document.getElementById("chat-menu").getBoundingClientRect();

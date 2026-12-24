@@ -1202,6 +1202,24 @@ const scenarios = {
       await sleep(800);
       return await screenshot("desk-replied");
     });
+    await step("/ opens the commands over the composer, as wide as it, in a wide and a narrow window", async () => {
+      const text = (value) => evaluate(`(() => { const i = document.getElementById("composer-input"); i.focus(); i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+      const said = [];
+      await text("/");
+      await waitFor(`!document.getElementById("slash-menu").classList.contains("hidden")`, 5000);
+      for (const width of [W, 1000]) {
+        await cdp("Emulation.setDeviceMetricsOverride", { width, height: H, deviceScaleFactor: 1, mobile: false });
+        await sleep(400);
+        const m = await evaluate(`(() => { const [menu, box] = ["#slash-menu", ".composer-box"].map((s) => document.querySelector(s).getBoundingClientRect()); return { left: menu.left - box.left, right: menu.right - box.right, gap: box.top - menu.bottom, width: menu.width }; })()`);
+        if (Math.abs(m.left) > 1 || Math.abs(m.right) > 1 || m.gap < 0) throw new Error(width + ": " + JSON.stringify(m));
+        said.push(`${width}: ${Math.round(m.width)}`);
+      }
+      await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
+      await screenshot("desk-commands");
+      await text("");
+      await sleep(300);
+      return said.join(", ");
+    });
     await step("the chat list sits beside the chat; the chat is a column in the middle", async () => {
       const m = await evaluate(`(() => {
         const menu = document.getElementById("chat-menu").getBoundingClientRect();

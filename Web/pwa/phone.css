@@ -1268,6 +1268,11 @@ body.lizard-desk.chat-menu-docked .view { --chat-menu-w: 280px; }
   padding-right: max(24px, calc((100% - var(--desk-col)) / 2));
   padding-bottom: 18px;
 }
+/* The list of commands is as wide as the composer under it. */
+.lizard-desk .slash-menu {
+  left: max(24px, calc((100% - var(--desk-col)) / 2));
+  right: max(24px, calc((100% - var(--desk-col)) / 2));
+}
 .lizard-desk .composer-box { border-radius: 24px; }
 .lizard-desk .md { line-height: 1.65; }
 .lizard-desk .msg-user { justify-content: flex-end; }

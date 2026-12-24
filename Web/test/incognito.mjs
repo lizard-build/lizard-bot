@@ -88,6 +88,19 @@ export default async function incognito({ step, evaluate, waitFor, screenshot, s
     await list(false);
     return words;
   });
+  await step("incognito: the line's buttons keep inside the dashed edge, over the + and the send button", async () => {
+    const at = await evaluate(`(() => { const r = (sel) => { const b = document.querySelector(sel).getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom, mid: b.left + b.width / 2 }; };
+      const w = document.querySelector(".bot-inc-words");
+      return { field: r("#bot-pocket"), edge: r(".bot-inc-edge rect"), box: r(".composer-box"), rule: r(".bot-inc-rule"), hat: r(".bot-inc-rule .bot-hat-icon"), plus: r("#attach-file-btn"), end: r(".bot-inc-end"), send: r("#send-btn"), cut: w.scrollWidth > w.clientWidth }; })()`);
+    const bad = [], near = (a, b, by) => Math.abs(a - b) <= by;
+    for (const k of ["rule", "end"]) if (at[k].l < at.edge.l + 5 || at[k].r > at.edge.r - 5 || at[k].t < at.edge.t + 5 || at[k].b > at.box.t - 5) bad.push(k + " leaves the line");
+    if (at.rule.r > at.end.l) bad.push("the buttons overlap");
+    if (at.cut) bad.push("the words are cut");
+    if (!near(at.hat.mid, at.plus.mid, 1)) bad.push("the hat is not over the +");
+    if (!near(at.end.r, at.send.r, 0.5)) bad.push("End is not over the send button");
+    if (!near(at.box.l, at.field.l, 0.5) || !near(at.box.r, at.field.r, 0.5) || !near(at.box.b, at.field.b, 0.5)) bad.push("the composer is not the field's bottom");
+    if (bad.length) throw new Error(bad.join(", ") + " " + JSON.stringify(at));
+  });
   await step("incognito: its words are nowhere on this device, nor on the sandbox outside its folder", async () => {
     await sleep(1500);
     if (await saved(WORDS)) throw new Error("saved in the browser");

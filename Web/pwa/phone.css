@@ -1544,8 +1544,8 @@ body.lizard-desk.chat-menu-docked .chat-subbar { gap: 4px; padding-left: 10px; }
 .bot-acp #model-btn:disabled { cursor: default; opacity: 1; }
 
 /* ---- incognito chats (incognito.inc.js) -------------------------------------------------------
-   A dashed line round what is not kept: the user's words, the composer's pocket, the chat's row in
-   the list. The pocket's line says when the chat ends; a tap on it opens the choice. */
+   A dashed line round what is not kept: the user's words, the field with the composer, the chat's row
+   in the list. The field's first line says when the chat ends; a tap on it opens the choice. */
 body { --inc-dash: 1.5px dashed rgba(233, 237, 244, 0.6); }
 .bot-hat-icon { flex: none; width: 18px; height: 18px; }
 /* The hat on an empty chat: on a phone in the place of New chat, which has nothing to do there. */
@@ -1611,43 +1611,80 @@ body.bot-incognito .msg-user .bubble:not(.editing) { border: var(--inc-dash); ba
 }
 body { --inc-hat: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 18a2 2 0 0 0-4 0'/%3E%3Cpath d='m19 11-2.11-6.657a2 2 0 0 0-2.752-1.148l-1.276.61A2 2 0 0 1 12 4H8.5a2 2 0 0 0-1.925 1.456L5 11'/%3E%3Cpath d='M2 11h20'/%3E%3Ccircle cx='17' cy='18' r='3'/%3E%3Ccircle cx='7' cy='18' r='3'/%3E%3C/svg%3E"); }
 
-/* The composer keeps its place and size inside the pocket. */
+/* The field is one: the line on top, the composer under it on the same 12 px inset, one dashed edge
+   round both. The composer keeps its place and size. */
 .bot-pocket { position: relative; }
-.bot-inc-line { display: none; }
-.bot-incognito .bot-pocket { margin: 0 -6.5px -6.5px; padding: 0 5px 5px; border: var(--inc-dash); border-radius: 33px; background: var(--bg-primary); }
-.lizard-phone.bot-incognito .bot-pocket { margin: 0 -6px -6.5px; border-radius: 35px; }
-.lizard-phone.bot-incognito .composer-box { background: #262629; -webkit-backdrop-filter: none; backdrop-filter: none; }
-.bot-incognito .bot-inc-line { display: flex; align-items: center; justify-content: space-between; animation: bot-inc-in 0.2s ease-out; }
+.bot-inc-line, .bot-inc-edge { display: none; }
+.bot-incognito .bot-pocket { border-radius: 28px; background: #303030; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18); }
+.lizard-phone.bot-incognito .bot-pocket { background: #262629; box-shadow: none; }
+.bot-incognito #bot-pocket .composer-box { border-color: transparent; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
+.bot-incognito #bot-pocket .composer-box::after { content: none; }
+/* Whole pixels: with 20.3 px lines the edge's top would blur. */
+.lizard-desk.bot-incognito :is(.composer-input, .slash-ghost) { line-height: 20px; }
+/* Drawn, as a dashed border has no round ends and bunches up at the corners. */
+.bot-incognito .bot-inc-edge {
+  position: absolute;
+  z-index: 1;
+  inset: 0.75px;
+  display: block;
+  width: calc(100% - 1.5px);
+  height: calc(100% - 1.5px);
+  overflow: visible;
+  fill: none;
+  stroke: rgba(233, 237, 244, 0.5);
+  stroke-width: 1.5;
+  stroke-dasharray: 3.5 5.5;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+.bot-pocket:has(.composer-box:is(.bash-active, .drag-over)) .bot-inc-edge { stroke: var(--control-primary); }
+.bot-incognito .bot-inc-line { position: relative; display: flex; align-items: center; justify-content: space-between; height: 46px; padding: 0 12px 0 7px; animation: bot-inc-in 0.2s ease-out; }
+.bot-inc-line::after { content: ""; position: absolute; left: 12px; right: 12px; bottom: 0; height: 1px; background: rgba(255, 255, 255, 0.08); }
+.lizard-phone.bot-incognito .bot-inc-line { height: 49px; padding-right: 9px; }
 @keyframes bot-inc-in { from { opacity: 0; transform: translateY(6px); } }
+/* Two pills. The hat stands over the +, End chat ends where the send button does. */
 .bot-inc-line button {
+  position: relative;
   display: flex;
   align-items: center;
-  height: 38px;
+  box-sizing: border-box;
+  height: 30px;
   border: 0;
-  border-radius: 14px;
+  border-radius: 15px;
   background: none;
   font: 500 13px var(--font-family);
   cursor: pointer;
+  transition: background 0.15s, color 0.15s;
 }
-.bot-inc-line .bot-inc-rule { gap: 9px; min-width: 0; padding: 0 8px 0 15px; color: #d6dbe4; }
+.bot-inc-line .bot-inc-rule { min-width: 0; padding: 0 9px 0 10px; color: #a3a9b4; }
 .bot-inc-line .bot-inc-rule:disabled { cursor: default; }
-.bot-inc-line .bot-inc-end { flex: none; padding: 0 14px; color: var(--text-primary); font-weight: 600; }
-.bot-inc-rule .bot-hat-icon { width: 17px; height: 17px; }
+.bot-inc-line .bot-inc-end { flex: none; padding: 0 13px; background: rgba(255, 255, 255, 0.1); color: var(--text-primary); font-weight: 600; }
+.bot-inc-rule .bot-hat-icon { width: 17px; height: 17px; margin-right: 9px; color: var(--text-primary); }
 .bot-inc-words { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.bot-inc-words > span:first-child { color: var(--text-primary); font-weight: 600; }
 .bot-inc-rule:enabled .bot-inc-words > span:first-child::after { content: ". "; white-space: pre; }
-.bot-inc-more { flex: none; width: 15px; height: 15px; stroke-width: 2; }
+.bot-inc-more { flex: none; width: 15px; height: 15px; margin-left: 5px; stroke-width: 2; }
 .bot-inc-rule:disabled .bot-inc-more { display: none; }
-.lizard-phone .bot-inc-line button { height: 44px; font-size: 14px; }
-.lizard-phone .bot-inc-line .bot-inc-rule { padding-left: 13px; }
-.lizard-phone .bot-inc-line .bot-inc-end { font-size: 15px; }
+.bot-inc-line .bot-inc-rule[aria-expanded="true"] { background: rgba(255, 255, 255, 0.08); color: #c6cbd4; }
+.bot-inc-line .bot-inc-end:active { background: rgba(255, 255, 255, 0.19); }
+.lizard-phone .bot-inc-line button { height: 34px; border-radius: 17px; font-size: 14px; }
+.lizard-phone .bot-inc-line button::before { content: ""; position: absolute; inset: -6px 0; } /* 46 px to tap */
+.lizard-phone .bot-inc-line .bot-inc-rule { padding-right: 8px; }
+.lizard-phone .bot-inc-line .bot-inc-end { padding: 0 15px; }
 .lizard-phone .bot-inc-rule .bot-hat-icon { width: 19px; height: 19px; }
 .lizard-phone .bot-inc-more { width: 16px; height: 16px; }
-/* The longest one needs the whole line on a phone. */
+/* The longest one needs the whole line on a phone, and smaller letters on a narrow one. */
 @media (max-width: 459px) { .bot-inc-rule[data-rule="leave"] .bot-inc-words > span:first-child { display: none; } }
+@media (max-width: 389px) {
+  .lizard-phone .bot-inc-line .bot-inc-rule { padding: 0 4px 0 10px; font-size: 13px; }
+  .lizard-phone .bot-inc-line .bot-inc-end { padding: 0 12px; }
+  .lizard-phone .bot-inc-rule .bot-hat-icon { margin-right: 8px; }
+  .lizard-phone .bot-inc-more { margin-left: 3px; }
+}
 
 .bot-inc-menu {
   position: absolute;
-  left: 2px;
+  left: 7px;
   bottom: calc(100% + 8px);
   z-index: 30;
   box-sizing: border-box;
@@ -1697,7 +1734,7 @@ body { --inc-hat: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/s
 .bot-inc-left { order: 4; flex: none; color: var(--text-secondary); font-size: 13px; }
 .lizard-phone .bot-inc-left { font-size: var(--fs-sub); }
 @media (hover: hover) {
-  .bot-inc-line button:enabled:hover { background: rgba(255, 255, 255, 0.07); }
-  .lizard-phone .bot-inc-line button:enabled:hover { background: none; }
+  .lizard-desk .bot-inc-line .bot-inc-rule:enabled:hover { background: rgba(255, 255, 255, 0.08); color: #c6cbd4; }
+  .lizard-desk .bot-inc-line .bot-inc-end:hover { background: rgba(255, 255, 255, 0.19); }
 }
 @media (prefers-reduced-motion: reduce) { .bot-incognito .bot-inc-line, .bot-inc-menu { animation: none; } }

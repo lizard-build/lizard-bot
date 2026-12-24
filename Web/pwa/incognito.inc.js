@@ -241,6 +241,7 @@
     menu.setAttribute("aria-label", "When this chat ends");
     line.append(rule, end);
     pocket.prepend(menu, line);
+    pocket.insertAdjacentHTML("beforeend", '<svg class="bot-inc-edge" aria-hidden="true"><rect width="100%" height="100%" rx="27.25"/></svg>');
     const items = () => [...menu.querySelectorAll("button")];
     const show = (on) => {
       if (menu.hidden === !on) return;

@@ -16,7 +16,15 @@
       button.onclick = button.id === "first-new"
         ? () => document.getElementById("new-chat-btn")?.click()
         : openFiles;
-      nav.appendChild(button);
+      nav.appendChild(button.id === "first-new" ? button.parentElement : button);
+    }
+    // The incognito chat's hat, at the end of the New chat row.
+    const hat = document.getElementById("first-hat");
+    if (hat) {
+      hat.disabled = false;
+      hat.className = "desk-side-btn desk-new-hat";
+      hat.removeAttribute("aria-current");
+      hat.onclick = () => globalThis.__botIncognitoChat.make();
     }
     if (pending && nav.contains(pending)) openFiles();
   }

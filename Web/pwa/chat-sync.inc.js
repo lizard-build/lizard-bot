@@ -210,11 +210,12 @@
     const rows = entries.map((entry) => {
       const target = entry.chat || entry.item;
       const stamp = JSON.stringify([entry.open, target.id, entry.title, entry.cwd, target.where, target.moving,
-        target.bookmarkColor, entry.ts && relTime(entry.ts)]);
+        target.bookmarkColor, entry.ts && relTime(entry.ts), target.incognito && ["incognito", botIncLeft(target)]]);
       const cached = botRows.get(target);
       let row = cached?.row;
       if (!row || row.parentNode !== list || cached.stamp !== stamp || row.classList.contains("editing")) {
         row = chatMenuRow(entry);
+        if (target.incognito) botIncRow(row, target);
         row.addEventListener("pointerenter", e => {
           clearTimeout(botHoverTimer);
           if (e.pointerType !== "mouse" || target.id === activeId || navigator.connection?.saveData) return;
@@ -281,7 +282,7 @@
   // unseen "New chat" tab behind, and every other app listed them all. Another app's chat open
   // here is left to that app.
   function botNewChat() {
-    const blank = [...chats.values()].filter((c) => globalThis.__botBlankChat?.(c) && !c.sessionObserver && !c.backgroundDeferred);
+    const blank = [...chats.values()].filter((c) => globalThis.__botBlankChat?.(c) && !c.incognito && !c.sessionObserver && !c.backgroundDeferred);
     const keep = blank.find((c) => c.id === activeId) || blank.at(-1);
     for (const c of blank) if (c !== keep && c.id !== activeId) botDropTab(c);
     if (!keep) return createChat({ where: defaultWhere(), cwd: defaultCwd() });

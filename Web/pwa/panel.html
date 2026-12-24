@@ -40,12 +40,16 @@
       #panel-startup svg { width: 18px; height: 18px; vertical-align: middle; }
       #first-side [data-desk-tool] { display: flex; align-items: center; gap: 10px; flex: none; }
       #first-side [data-desk-tool][aria-busy] { background: #303030; }
-      #panel-startup #first-new { display: flex; align-items: center; gap: 10px; flex: none; }
-      #first-new, #panel-startup #first-new { position: relative; margin-top: 10px; font-weight: 500; }
-      .lizard-desk #first-new::before { content: ""; position: absolute; inset: -6px 8px auto; height: 1px; background: #373737; }
+      #panel-startup #first-new { display: flex; align-items: center; gap: 10px; flex: 1; font-weight: 500; }
+      #first-new-row { position: relative; display: flex; flex: none; gap: 2px; margin-top: 10px; }
+      .lizard-desk #first-new-row::before { content: ""; position: absolute; inset: -6px 8px auto; height: 1px; background: #373737; }
+      #panel-startup #first-hat { display: grid; place-items: center; flex: none; width: 36px; padding: 0; }
       /* Sizes here are the panel's own (panel.css, phone.css), so nothing moves when it takes over. */
       #first-side small { display: block; margin: 19px 10px 5px; color: #969ca5; font-size: 13px; line-height: 18px; }
       #first-list { flex: 1; overflow: auto; }
+      #first-side .first-inc { flex: none; border: 1.5px dashed rgba(233, 237, 244, 0.6); }
+      .lizard-desk #first-side .first-inc { margin: 13px 0 -2px; }
+      #panel-startup :is(.first-inc, #first-title) .bot-hat-icon { margin-right: 8px; }
       #panel-startup #first-list button { margin-bottom: 2px; }
       .lizard-desk #first-chat { border-left: 1px solid #ffffff0d; }
       #first-list button, #first-title { width: 100%; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
@@ -141,7 +145,8 @@
       <aside id="first-side">
         <strong>Lizard Bot</strong>
         <button type="button" data-desk-tool="files" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>Files</span></button>
-        <button id="first-new" type="button" disabled><svg viewBox="0 0 18 18" aria-hidden="true"><rect width="18" height="18" rx="5" fill="#fff"/><path d="M9 4.5v9M4.5 9h9" stroke="#181818" stroke-width="1.5" stroke-linecap="round"/></svg><span>New chat</span></button>
+        <div id="first-new-row"><button id="first-new" type="button" disabled><svg viewBox="0 0 18 18" aria-hidden="true"><rect width="18" height="18" rx="5" fill="#fff"/><path d="M9 4.5v9M4.5 9h9" stroke="#181818" stroke-width="1.5" stroke-linecap="round"/></svg><span>New chat</span></button>
+        <button id="first-hat" type="button" title="New incognito chat" aria-label="New incognito chat" disabled><svg class="bot-hat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 18a2 2 0 0 0-4 0"/><path d="m19 11-2.11-6.657a2 2 0 0 0-2.752-1.148l-1.276.61A2 2 0 0 1 12 4H8.5a2 2 0 0 0-1.925 1.456L5 11"/><path d="M2 11h20"/><circle cx="17" cy="18" r="3"/><circle cx="7" cy="18" r="3"/></svg></button></div>
         <small>Chats</small>
         <nav id="first-list" aria-label="Chats"></nav>
       </aside>

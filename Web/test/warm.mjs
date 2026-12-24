@@ -210,8 +210,11 @@ const tests = {
   async "an incognito chat outlives the host; its app gets it back and hears which ended"(h) {
     let a = await h.app(); a.open("i1", { incognito: "hour" }); const sid = (await a.ask("i1", "zebramark one")).data.session_id;
     const rule = await a.until((m) => m.type === "incognito" && m.endsIn > 0, "its hour"); check(rule.endsIn > 3500e3 && rule.endsIn <= 3600e3, JSON.stringify(rule));
+    a.open("i4", { incognito: "end" }); await a.ask("i4", "quaggamark"); // ended in the app while it had no connection
     await h.end(); await h.start();
-    a = await h.app(); a.send({ type: "runtimeAttach", activeId: "i1", incognito: ["i1", "i2"] });
+    a = await h.app(); a.send({ type: "runtimeAttach", activeId: "i1", incognito: ["i1"], incognitoOver: ["i4"] });
+    await a.until((m) => m.type === "incognitoEnded" && m.id === "i4", "its end"); await h.settle(() => !files(h.dir, /quaggamark/).some((f) => f !== "claude.log"), "left behind: " + files(h.dir, /quaggamark/));
+    a.got.length = 0; a.send({ type: "runtimeAttach", activeId: "i1", incognito: ["i1", "i2"] });
     check((await a.until((m) => m.type === "incognitoEnded", "the end of the other")).id === "i2", "the wrong one ended");
     a.open("i1", { resume: sid, incognito: "hour" }); a.send({ type: "loadTranscript", id: "i1", sessionId: sid, cwd: h.w, requestId: "r", paged: true });
     check(/zebramark one/.test(JSON.stringify(await a.until((m) => m.type === "transcript", "its history"))), "no history");

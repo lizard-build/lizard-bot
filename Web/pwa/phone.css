@@ -208,7 +208,6 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   align-items: center;
   gap: 10px;
   height: 48px;
-  margin-right: auto;
   padding: 0 20px 0 16px;
   border: 0;
   border-radius: 24px;
@@ -217,6 +216,21 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   font-weight: 600; font-family: var(--font-family);
 }
 .lizard-phone .phone-new-chat:active { background: #d9d9d9; }
+.lizard-phone .phone-new-hat {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 48px;
+  height: 48px;
+  margin-right: auto;
+  padding: 0;
+  border: 1px solid var(--phone-raised-line);
+  border-radius: 24px;
+  background: var(--phone-raised);
+  color: var(--text-primary);
+}
+.lizard-phone .phone-new-hat .bot-hat-icon { width: 22px; height: 22px; }
+.lizard-phone .phone-new-hat:active { background: #2c2c2e; transform: scale(0.92); }
 .lizard-phone .phone-new-chat svg { width: 20px; height: 20px; }
 .lizard-phone .chat-menu-foot .chat-menu-foot-btn {
   position: relative;
@@ -334,6 +348,8 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
 .phone-toast button::after { content: ""; position: absolute; inset: -8px; }
 .phone-toast button svg { width: 16px; height: 16px; }
 .phone-toast button:is(:hover, :focus-visible) { background: #ffffff12; color: #fff; }
+.phone-toast .phone-toast-action { width: auto; padding: 0 12px; background: #ffffff1a; color: #fff; font: 600 14px var(--font-family); }
+.phone-toast .phone-toast-action:is(:hover, :focus-visible) { background: #ffffff2b; }
 .phone-toast button:focus-visible { outline: 2px solid currentColor; }
 @media (prefers-reduced-motion: no-preference) {
   .phone-toast { animation: toast-in 220ms cubic-bezier(.22, 1, .36, 1); }
@@ -1526,3 +1542,162 @@ body.lizard-desk.chat-menu-docked .chat-subbar { gap: 4px; padding-left: 10px; }
 .bot-acp #mode-btn, .bot-acp #effort-picker, .bot-acp .usage-picker,
 .bot-acp .phone-sheet-row:not(:has(#model-btn)) { display: none !important; }
 .bot-acp #model-btn:disabled { cursor: default; opacity: 1; }
+
+/* ---- incognito chats (incognito.inc.js) -------------------------------------------------------
+   A dashed line round what is not kept: the user's words, the composer's pocket, the chat's row in
+   the list. The pocket's line says when the chat ends; a tap on it opens the choice. */
+body { --inc-dash: 1.5px dashed rgba(233, 237, 244, 0.6); }
+.bot-hat-icon { flex: none; width: 18px; height: 18px; }
+/* The hat on an empty chat: on a phone in the place of New chat, which has nothing to do there. */
+.bot-hat { display: none; }
+.bot-can-hide .bot-hat { display: inline-flex; }
+.lizard-phone.bot-can-hide .phone-pill #new-chat-btn { display: none; }
+.lizard-phone .phone-hat {
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border: 0;
+  border-radius: 21px;
+  background: none;
+  color: var(--text-primary);
+}
+.lizard-phone .phone-hat .bot-hat-icon { width: 22px; height: 22px; }
+.lizard-phone .phone-hat:active { transform: scale(0.92); }
+.lizard-phone .phone-hat[aria-pressed="true"] { background: radial-gradient(circle, #fff 18.5px, transparent 19px); color: #111; }
+.lizard-desk .desk-hat { flex: none; margin-left: auto; }
+body.lizard-desk .desk-hat[aria-pressed="true"] { background: #fff; color: #111; }
+.lizard-desk .desk-hat .bot-hat-icon { width: 20px; height: 20px; }
+.lizard-desk .desk-new-hat { flex: none; color: var(--text-primary); }
+.lizard-desk .desk-new-hat .bot-hat-icon { width: 18px; height: 18px; }
+#first-new-row .desk-nav-item { flex: 1; }
+
+/* An empty one says what it is. */
+.bot-inc-empty { display: none; }
+.bot-incognito .chat-empty-mark { display: none; }
+.bot-incognito-empty .bot-inc-empty {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px 24px;
+  text-align: center;
+  pointer-events: none;
+}
+.bot-inc-empty svg { flex: none; width: 96px; height: 96px; fill: none; stroke: #c9ced8; stroke-width: 0.95; stroke-dasharray: 2.4 1.7; stroke-linecap: round; }
+.bot-inc-empty h2 { margin: 12px 0 0; color: var(--text-primary); font: 600 20px/1.3 var(--font-family); letter-spacing: -0.01em; }
+.bot-inc-empty p { margin: 0; max-width: 220px; color: var(--text-secondary); font: 400 14px/1.55 var(--font-family); text-wrap: balance; }
+.lizard-phone .bot-inc-empty { padding: calc(var(--phone-top) + 60px) 24px var(--composer-h, 120px); }
+.lizard-phone .bot-inc-empty svg { width: 92px; height: 92px; }
+.lizard-phone.keyboard-open .bot-inc-empty svg { display: none; }
+.lizard-phone .bot-inc-empty h2 { font-size: 22px; }
+.lizard-phone .bot-inc-empty p { max-width: 236px; font-size: 15px; line-height: 1.5; }
+
+body.bot-incognito .msg-user .bubble:not(.editing) { border: var(--inc-dash); background: none; }
+.lizard-desk.bot-incognito .chat-tab.active .tab-label { display: inline-flex; align-items: center; gap: 9px; }
+.lizard-desk.bot-incognito .chat-tab.active .tab-label::before {
+  content: "";
+  flex: none;
+  width: 18px;
+  height: 18px;
+  background: currentColor;
+  -webkit-mask: var(--inc-hat) center / contain no-repeat;
+  mask: var(--inc-hat) center / contain no-repeat;
+}
+body { --inc-hat: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 18a2 2 0 0 0-4 0'/%3E%3Cpath d='m19 11-2.11-6.657a2 2 0 0 0-2.752-1.148l-1.276.61A2 2 0 0 1 12 4H8.5a2 2 0 0 0-1.925 1.456L5 11'/%3E%3Cpath d='M2 11h20'/%3E%3Ccircle cx='17' cy='18' r='3'/%3E%3Ccircle cx='7' cy='18' r='3'/%3E%3C/svg%3E"); }
+
+/* The composer keeps its place and size inside the pocket. */
+.bot-pocket { position: relative; }
+.bot-inc-line { display: none; }
+.bot-incognito .bot-pocket { margin: 0 -6.5px -6.5px; padding: 0 5px 5px; border: var(--inc-dash); border-radius: 33px; background: var(--bg-primary); }
+.lizard-phone.bot-incognito .bot-pocket { margin: 0 -6px -6.5px; border-radius: 35px; }
+.lizard-phone.bot-incognito .composer-box { background: #262629; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.bot-incognito .bot-inc-line { display: flex; align-items: center; justify-content: space-between; animation: bot-inc-in 0.2s ease-out; }
+@keyframes bot-inc-in { from { opacity: 0; transform: translateY(6px); } }
+.bot-inc-line button {
+  display: flex;
+  align-items: center;
+  height: 38px;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  font: 500 13px var(--font-family);
+  cursor: pointer;
+}
+.bot-inc-line .bot-inc-rule { gap: 9px; min-width: 0; padding: 0 8px 0 15px; color: #d6dbe4; }
+.bot-inc-line .bot-inc-rule:disabled { cursor: default; }
+.bot-inc-line .bot-inc-end { flex: none; padding: 0 14px; color: var(--text-primary); font-weight: 600; }
+.bot-inc-rule .bot-hat-icon { width: 17px; height: 17px; }
+.bot-inc-words { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.bot-inc-rule:enabled .bot-inc-words > span:first-child::after { content: ". "; white-space: pre; }
+.bot-inc-more { flex: none; width: 15px; height: 15px; stroke-width: 2; }
+.bot-inc-rule:disabled .bot-inc-more { display: none; }
+.lizard-phone .bot-inc-line button { height: 44px; font-size: 14px; }
+.lizard-phone .bot-inc-line .bot-inc-rule { padding-left: 13px; }
+.lizard-phone .bot-inc-line .bot-inc-end { font-size: 15px; }
+.lizard-phone .bot-inc-rule .bot-hat-icon { width: 19px; height: 19px; }
+.lizard-phone .bot-inc-more { width: 16px; height: 16px; }
+/* The longest one needs the whole line on a phone. */
+@media (max-width: 459px) { .bot-inc-rule[data-rule="leave"] .bot-inc-words > span:first-child { display: none; } }
+
+.bot-inc-menu {
+  position: absolute;
+  left: 2px;
+  bottom: calc(100% + 8px);
+  z-index: 30;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  padding: 6px;
+  border-radius: 20px;
+  background: #252527;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.13), 0 14px 40px rgba(0, 0, 0, 0.55);
+  transform-origin: bottom left;
+  animation: phone-row-menu-pop 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.1);
+}
+.bot-inc-menu[hidden] { display: none; }
+.bot-inc-item {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  height: 36px;
+  padding: 0 18px 0 14px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--text-primary);
+  font: 400 14px var(--font-family);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.bot-inc-item svg { flex: none; width: 18px; height: 18px; stroke-width: 2; }
+.bot-inc-item[role="menuitem"] svg { stroke-width: 1.8; }
+.bot-inc-item[aria-checked="false"] svg { visibility: hidden; }
+.bot-inc-item:is(:hover, :focus-visible) { outline: none; background: rgba(255, 255, 255, 0.08); }
+.bot-inc-rule-line { height: 1px; margin: 5px 12px; background: rgba(255, 255, 255, 0.12); }
+.lizard-phone .bot-inc-item { height: 46px; font-size: 16px; }
+
+/* Its row: above the others and, on a computer, above their heading. */
+.lizard-desk .chat-menu-list { display: flex; flex-direction: column; }
+.lizard-desk .chat-menu-list > * { flex: none; }
+.chat-menu-item.bot-inc { box-sizing: border-box; margin-bottom: 8px; border: var(--inc-dash); }
+.lizard-desk .chat-menu-item.bot-inc { order: -1; margin: 0 0 12px; }
+.chat-menu-item.bot-inc .chat-menu-bookmark { display: none; }
+.lizard-desk .chat-menu-item.bot-inc .bot-hat-icon { margin-right: 2px; }
+.chat-menu-item.bot-inc .chat-menu-dot { order: 5; }
+.chat-menu-item.bot-inc:not(.dot-wait):not(.dot-run):not(.dot-unseen) .chat-menu-dot { display: none; }
+.lizard-phone .chat-menu-item.bot-inc .bot-hat-icon { width: 22px; height: 22px; }
+.bot-inc-left { order: 4; flex: none; color: var(--text-secondary); font-size: 13px; }
+.lizard-phone .bot-inc-left { font-size: var(--fs-sub); }
+@media (hover: hover) {
+  .bot-inc-line button:enabled:hover { background: rgba(255, 255, 255, 0.07); }
+  .lizard-phone .bot-inc-line button:enabled:hover { background: none; }
+}
+@media (prefers-reduced-motion: reduce) { .bot-incognito .bot-inc-line, .bot-inc-menu { animation: none; } }

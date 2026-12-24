@@ -95,7 +95,8 @@
       if (msg?.type === "cloudSessions") { nameTabs(msg.sessions); noteChatTimes(msg.sessions, msg.reqId === "live"); }
       if (msg?.type === "cloudHello") keepHostCurrent();
       // During rollout the web build can arrive a few minutes before the host.
-      if (msg?.type === "ready" && !msg.acp) keepHostCurrent(true);
+      if (msg?.type === "ready" && (!msg.acp || !msg.incognito)) keepHostCurrent(true);
+      if (["incognito", "incognitoEnded", "incognitoSaved"].includes(msg?.type)) { incognitoNews.push(msg); tellIncognito(); }
       if (msg?.type === "chatList") quietly("chat list", () => takeChatList(msg));
       if (msg?.type === "promptElsewhere") quietly("a prompt from another app", () => globalThis.__botPromptElsewhere?.(msg));
       if (msg?.type === "event" && msg.resultAt > (resultTimes.get(msg.id) || 0)) resultTimes.set(msg.id, msg.resultAt);
@@ -200,6 +201,7 @@
   function notifyDone(id) {
     chrome.storage.local.get(["rkChatV2"], (d) => {
       const tab = (d?.rkChatV2?.tabs || []).find((t) => t.id === id);
+      if (tab?.incognito?.over) return;
       native.call("turnDone", { id, title: tab?.title || "Lizard Bot" }).catch(() => {});
     });
   }
@@ -353,6 +355,15 @@
     if (moved) saveTimes();
     if (!msg.delta) listed = true;
     applyBook();
+  }
+  // What the host says of the incognito chats (Web/pwa/incognito.inc.js), in its order, once the
+  // panel is up: which of them ended comes with the first connection.
+  const incognitoNews = [];
+  let incognitoTimer = 0;
+  function tellIncognito() {
+    clearTimeout(incognitoTimer);
+    if (!panelUp() || !globalThis.__botIncognitoHeard) { incognitoTimer = setTimeout(tellIncognito, 250); return; }
+    for (const msg of incognitoNews.splice(0)) quietly("an incognito chat", () => globalThis.__botIncognitoHeard(msg));
   }
   let bookTimer = 0;
   // Once the panel is up, whatever the host: two chats here on one conversation become one.

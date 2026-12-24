@@ -55,7 +55,7 @@ done
 # start. head and tail copy it as it is.
 at=$(grep -an '^  function chatMenuEntries() {$' "$PANEL_JS" | cut -d: -f1)
 [ "$(printf '%s\n' "$at" | wc -l | tr -d ' ')" = 1 ] || { echo "build.sh: chatMenuEntries() is not in chat.js exactly once" >&2; exit 1; }
-{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
+{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/incognito.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
 sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => renderChatMenuList(); function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; } function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
 
 # Add the Bot host's ACP agents while leaving the pinned Studio source untouched.
@@ -422,9 +422,46 @@ for line in 'return globalThis.__botLoad(tag, path)' 'globalThis.__botFrame().th
   grep -qF "$line" "$STARTUP" || { echo "build.sh: the startup.js patch '$line' did not apply" >&2; exit 1; }
 done
 
+# Incognito chats (Web/pwa/incognito.inc.js): what a chat keeps of itself, what is saved of it on
+# this device (never a word), no history when it closes, `start` and `runtimeAttach` naming them to
+# the host, and the pocket round the composer.
+for line in '          for (const t of p.tabs) {' '      titleEdited: !!opts.titleEdited,' 'closedQuestionIds: c.closedQuestionIds || [], moveNote: c.moveNote || null };' \
+    '    if (!chat.empty || resumableSessionId(chat)) {' '      type: "start", lazy: true,' '    if (chat.sessionObserver || applyingSharedPrefs || chat.moving) return;' '    if (!chat || chat.harness === id) return;' \
+    '    els.emptyMark.classList.toggle("hidden", !chatHasEmptyView(chats.get(activeId)));' '      <div class="composer-box">' '          <button id="send-btn" class="send-btn" title="Send" aria-label="Send"></button>' '"lastActivityAt", "moveNote"]) {' \
+    'botPromptHeard(msg) || botStartHeard(msg)) return;'; do one "$line"; done
+sedi 's/^          for (const t of p.tabs) {$/          for (const t of p.tabs.filter((t) => globalThis.__botIncognito.keeps(t, p.activeId))) {/
+  s/^\(            const chat = makeChat({ id: t.id,\) /\1 incognito: t.incognito, /
+  s/^      titleEdited: !!opts.titleEdited,$/&\
+      incognito: opts.incognito,/
+  s/closedQuestionIds: c.closedQuestionIds || \[\], moveNote: c.moveNote || null };$/closedQuestionIds: c.closedQuestionIds || [], moveNote: c.moveNote || null, ...botIncSaved(c) };/
+  s/"lastActivityAt", "moveNote"\]) {$/"lastActivityAt", "moveNote", "incognito"]) {/
+  s/^    if (!chat.empty || resumableSessionId(chat)) {$/    if (!chat.incognito \&\& (!chat.empty || resumableSessionId(chat))) {/
+  s/^      type: "start", lazy: true,$/      type: "start", lazy: true, incognito: chat.incognito?.rule,/
+  s/^    if (chat.sessionObserver || applyingSharedPrefs || chat.moving) return;$/    if (chat.sessionObserver || applyingSharedPrefs || chat.moving || chat.incognito \&\& (!botIncHost || chat.incognito.over)) return;/
+  s/^    if (!chat || chat.harness === id) return;$/    if (!chat || chat.harness === id || botIncRefuses(chat, id)) return;/
+  s/^    els.emptyMark.classList.toggle("hidden", !chatHasEmptyView(chats.get(activeId)));$/&\
+    botIncPaint();/
+  s/botPromptHeard(msg) || botStartHeard(msg)) return;$/botPromptHeard(msg) || botStartHeard(msg) || botIncHeard(msg)) return;/' "$PANEL_JS"
+sedi 's/^      <div class="composer-box">$/      <div id="bot-pocket" class="bot-pocket"><div class="composer-box">/
+/^          <button id="send-btn" class="send-btn"/{
+n
+n
+s/^      <\/div>$/      <\/div><\/div>/
+}' "$PANEL_JS"
+for line in 'globalThis.__botIncognito.keeps(t, p.activeId))) {' 'const chat = makeChat({ id: t.id, incognito: t.incognito,' '      incognito: opts.incognito,' '...botIncSaved(c) };' '"moveNote", "incognito"]) {' \
+    'if (!chat.incognito && (!chat.empty ||' 'incognito: chat.incognito?.rule,' 'chat.incognito && (!botIncHost || chat.incognito.over)) return;' 'botIncRefuses(chat, id)) return;' '    botIncPaint();' '|| botIncHeard(msg)) return;' \
+    '<div id="bot-pocket" class="bot-pocket"><div class="composer-box">' '      </div></div>'; do
+  grep -qF -- "$line" "$PANEL_JS" || { echo "build.sh: the incognito patch '$line' did not apply" >&2; exit 1; }
+done
+# A queue the runtime saves by itself (the connection went) is words too.
+QUEUE_LINE='        if (index >= 0) tabs[index] = { ...tabs[index], sessionId: s.sessionId, queue: s.queue.map((entry) => entry.ui) };'
+[ "$(grep -cF -- "$QUEUE_LINE" "$RUNTIME")" = 1 ] || { echo "build.sh: remember()'s queue is not in session-runtime.js exactly once" >&2; exit 1; }
+sedi 's/^        if (index >= 0) tabs\[index\] = { ...tabs\[index\], sessionId: s.sessionId, queue: s.queue.map((entry) => entry.ui) };$/        if (index >= 0) tabs[index] = { ...tabs[index], sessionId: s.sessionId, queue: tabs[index].incognito ? [] : s.queue.map((entry) => entry.ui) };/' "$RUNTIME"
+grep -qF 'queue: tabs[index].incognito ? [] :' "$RUNTIME" || { echo "build.sh: the incognito queue patch did not apply" >&2; exit 1; }
+
 # Let a compatible host skip completed background journals. Older hosts ignore activeId.
-sedi 's/function create(windowId) {/function create(windowId, options) {/; s/|| create(windowId);/|| create(windowId, options);/; s/type: "runtimeAttach", windowId }/type: "runtimeAttach", windowId, activeId: options.lazyReplay ? options.activeId : undefined }/' "$RUNTIME"
-for line in 'function create(windowId, options)' '|| create(windowId, options);' 'activeId: options.lazyReplay ? options.activeId : undefined'; do
+sedi 's/function create(windowId) {/function create(windowId, options) {/; s/|| create(windowId);/|| create(windowId, options);/; s/type: "runtimeAttach", windowId }/type: "runtimeAttach", windowId, activeId: options.lazyReplay ? options.activeId : undefined, ...globalThis.__botIncognito?.attach() }/' "$RUNTIME"
+for line in 'function create(windowId, options)' '|| create(windowId, options);' 'activeId: options.lazyReplay ? options.activeId : undefined, ...globalThis.__botIncognito?.attach() }'; do
   grep -qF "$line" "$RUNTIME"
 done
 # A tab in the background runs its timers once a minute (Chrome's intensive throttling), so

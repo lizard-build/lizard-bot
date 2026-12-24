@@ -122,9 +122,34 @@
         !st?.user?.id || !st.workspaceId || !st.projectId || st.mode !== "cloud") return null;
     return JSON.stringify([st.user.id, st.workspaceId, st.projectId]);
   }
+  // Incognito chats (incognito.inc.js): what the page knows of them before the panel is up, and what
+  // it tells the host with each connection. Those that ended here stay in `over` until the host has
+  // confirmed it: End may be tapped without a connection.
+  const HAT = '<svg class="bot-hat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 18a2 2 0 0 0-4 0"/><path d="m19 11-2.11-6.657a2 2 0 0 0-2.752-1.148l-1.276.61A2 2 0 0 1 12 4H8.5a2 2 0 0 0-1.925 1.456L5 11"/><path d="M2 11h20"/><circle cx="17" cy="18" r="3"/><circle cx="7" cy="18" r="3"/></svg>';
+  window.__botIncognito = (() => {
+    const OVER = "lizardBot.incognitoOver", RULE = "lizardBot.incognitoRule";
+    const read = (key) => { try { return localStorage.getItem(key); } catch (_) { return null; } };
+    const write = (key, value) => { try { localStorage.setItem(key, value); } catch (_) {} };
+    let over = [];
+    try { over = JSON.parse(read(OVER)) || []; } catch (_) {}
+    const set = (ids) => { over = ids.slice(-50); write(OVER, JSON.stringify(over)); };
+    const gone = (id) => { if (over.includes(id)) set(over.filter((x) => x !== id)); };
+    return {
+      HAT, gone, keep: gone,
+      end(id) { if (!over.includes(id)) set([...over, id]); },
+      // What ends a new one: the user's last choice.
+      rule(next) { if (next) write(RULE, next); const rule = next || read(RULE); return ["hour", "end"].includes(rule) ? rule : "leave"; },
+      // The saved tabs that open again: not one that ended, nor an empty one that was not on screen.
+      keeps: (t, activeId) => !t?.incognito || !t.incognito.over && !over.includes(t.id) && !!(t.incognito.used || t.sessionId || t.id === activeId),
+      attach() {
+        const tabs = window.__botIncognitoTabs?.() || local.rkChatV2?.tabs || [];
+        return { incognito: tabs.filter((t) => t?.incognito && !over.includes(t.id) && (t.incognito.used || t.sessionId)).map((t) => t.id), incognitoOver: over };
+      },
+    };
+  })();
   function viewKey(chat) {
     const scope = viewScope();
-    return scope && chat?.where === "cloud" && chat.sessionId
+    return scope && chat?.where === "cloud" && chat.sessionId && !chat.incognito
       ? JSON.stringify([scope, chat.harness, chat.sessionId]) : null;
   }
   // A saved message keeps the panel's own rendering of it (last-view.inc.js), so the view shows
@@ -313,7 +338,9 @@
   // prompt. New chat opens the empty one there is (chat-sync.inc.js __botNewChat).
   // A past row the host says an open chat here holds (its chat list's `tab`) is that chat: the
   // host lists a new conversation before the chat that started it hears its id from claude.
+  // An incognito chat stays on top while it lasts; one that has ended is gone, Undo or not.
   window.__botChatOrder = (rows, times = globalThis.__botChatTimes, selectedId) => {
+    rows = rows.filter((r) => !r.chat?.incognito?.over);
     const book = globalThis.__botChatBook?.chats;
     const openChats = new Map(rows.filter((r) => r.open && r.chat?.id).map((r) => [r.chat.id, r.chat]));
     const heldHere = (sid) => {
@@ -353,7 +380,8 @@
       const sid = r.open ? r.chat?.sessionId : r.item?.sessionId;
       return (sid && times?.get(sid)) || r.ts || 0;
     };
-    return out.sort((a, b) => when(b) - when(a));
+    const first = (r) => (r.open && r.chat?.incognito ? 1 : 0);
+    return out.sort((a, b) => first(b) - first(a) || when(b) - when(a));
   };
 
   // Use the same ordering and session deduplication as the full panel. Only
@@ -370,13 +398,14 @@
     const input = document.getElementById("first-draft");
     const fresh = document.getElementById("first-new");
     const compose = document.getElementById("first-compose");
+    const hat = document.getElementById("first-hat");
     const newRow = {};
     const cloud = (items) => Array.isArray(items) ? items.filter((t) => t?.where === "cloud") : [];
-    const tabs = cloud(prefs?.tabs).map((tab) => ({ open: true, chat: { ...tab }, title: tab.title, ts: tab.lastActivityAt }));
+    const tabs = cloud(prefs?.tabs).filter((tab) => window.__botIncognito.keeps(tab, prefs.activeId)).map((tab) => ({ open: true, chat: { ...tab }, title: tab.title, ts: tab.lastActivityAt }));
     const past = cloud(prefs?.history).map((item) => ({ open: false, item, title: item.title, ts: item.ts }));
     const rows = window.__botChatOrder([...tabs, ...past], new Map(Object.entries(local.lizardBotChatTimes || {})), prefs?.activeId);
     const edits = new Map();
-    let selected = null, current = null, tool = null;
+    let selected = null, current = null, tool = null, incognito = false;
     // The same buttons move into the full sidebar. Remember an early click
     // only until this user selects another section or chat.
     function chooseTool(button) {
@@ -395,13 +424,18 @@
       } else startup.classList.toggle("first-menu-open", open);
       menu.setAttribute("aria-expanded", String(open));
     }
+    function label(where, row) {
+      where.textContent = row?.title || "New chat";
+      if (row?.chat?.incognito) where.insertAdjacentHTML("afterbegin", window.__botIncognito.HAT);
+    }
     function select(row, button) {
       chooseTool(null);
       current?.removeAttribute("aria-current");
       current = button;
       current?.setAttribute("aria-current", "true");
       selected = row;
-      title.textContent = row?.title || "New chat";
+      incognito = false;
+      label(title, row);
       input.disabled = !row.chat && row !== newRow;
       input.value = edits.get(row.chat || row) ?? row.chat?.draft ?? "";
       messages.replaceChildren();
@@ -416,7 +450,7 @@
         messages.replaceChildren();
         paintView(messages, saved);
         performance.mark("bot-saved-view");
-      } else if (viewKey(chat) && !messages.firstChild) paintSkeleton(messages);
+      } else if ((viewKey(chat) || chat?.incognito && chat.sessionId) && !messages.firstChild) paintSkeleton(messages);
     }
     window.__botPages.ready.then(() => { if (window.__botView.take && messages.querySelector(".bot-skeleton")) paintMessages(); });
     // An empty chat on screen has no row (__botChatOrder), yet it stays the one on screen: else the
@@ -427,14 +461,17 @@
     for (const row of rows.slice(0, tabs.length + 40)) {
       const button = document.createElement("button");
       button.type = "button";
-      button.textContent = row.title || "New chat";
+      label(button, row);
       button.onclick = () => select(row, button);
-      list.appendChild(button);
+      // On a computer an incognito chat stands above the heading, as in the panel.
+      if (row.chat?.incognito) button.className = "first-inc";
+      if (row.chat?.incognito && desk) list.previousElementSibling.before(button); else list.appendChild(button);
       if (row === active) current = button;
     }
     if (active) select(active, current);
-    fresh.disabled = compose.disabled = menu.disabled = false;
+    fresh.disabled = compose.disabled = menu.disabled = hat.disabled = false;
     compose.onclick = fresh.onclick = () => select(newRow, fresh);
+    hat.onclick = () => { select(newRow, hat); incognito = true; label(title, { title: "Incognito chat", chat: { incognito } }); };
     menu.onclick = () => drawer(!startup.classList.contains("first-menu-open"));
     document.getElementById("first-chat").onclick = (event) => {
       if (!desk && !menu.contains(event.target)) drawer(false);
@@ -443,7 +480,7 @@
     // The panel consumes the selection and changed drafts once, before
     // attaching to the host. It validates each tab again against live prefs.
     window.__botView.take = () => scope === viewScope() ? {
-      selected, edits, newRow, tool, scroll: list.scrollTop, menu: startup.classList.contains("first-menu-open"),
+      selected, edits, newRow, tool, incognito, scroll: list.scrollTop, menu: startup.classList.contains("first-menu-open"),
       cursor: document.activeElement === input ? [input.selectionStart, input.selectionEnd] : null,
     } : null;
     performance.mark("bot-first-chats");
@@ -784,7 +821,7 @@
     socket.addEventListener("open", () => {
       const prefs = local.rkChatV2, picked = window.__botView.take?.()?.selected;
       const chat = picked?.chat || picked?.item || prefs?.tabs?.find((t) => t?.id === prefs.activeId);
-      const first = [{ type: "runtimeAttach", windowId: 1, activeId: picked?.chat?.id || prefs?.activeId }, { type: "cloudHello" },
+      const first = [{ type: "runtimeAttach", windowId: 1, activeId: picked?.chat?.id || prefs?.activeId, ...window.__botIncognito.attach() }, { type: "cloudHello" },
         { type: "cloudConfig", idleMinutes: Number.isFinite(st.idleMinutes) ? st.idleMinutes : 30 }];
       socket.botSent = new Set(first.map((msg) => msg.type));
       for (const msg of first) socket.send(JSON.stringify(msg));

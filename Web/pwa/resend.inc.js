@@ -15,6 +15,7 @@
   // only late, or that the list missed, is not answered twice.
   function botPromptOut(chat, prompt, again) {
     if (chat.where !== "cloud") return undefined;
+    if (chat.incognito) chat.incognito.used = true;
     const promptId = again || newId();
     botUnacked.set(chat.id, { ...prompt, promptId, at: Date.now() });
     return promptId;

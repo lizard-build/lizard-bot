@@ -1295,7 +1295,7 @@ impl Hub {
         let claude = which("claude");
         let mut frames: Vec<Frame> = [Some(json!({ "type": "daemonSnapshot", "sessions": sessions })),
             Some(json!({ "type": "ready", "version": PROTOCOL, "build": BUILD, "home": home(), "claudePath": claude,
-                "ok": claude.is_some(), "user": std::env::var("USER").ok(), "acp": acp::AGENTS })),
+                "ok": claude.is_some(), "user": std::env::var("USER").ok(), "acp": acp::AGENTS, "incognito": true })),
             self.models.clone()].into_iter().flatten().map(|m| Frame::text(m.to_string())).collect();
         frames.extend(self.codex_router.ready().into_iter().map(Frame::text));
         // A new client can open inactive conversations from disk. Keep the
@@ -2541,6 +2541,11 @@ impl Hub {
             } else {
                 self.told.remove(id);
             }
+        }
+        // Ended in the app while it could not say so. The answer is its proof that they are gone.
+        for id in msg.get("incognitoOver").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+            self.drop_incognito(id);
+            self.send(json!({ "type": "incognitoEnded", "id": id }));
         }
         self.incognito_endpoints();
     }

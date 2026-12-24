@@ -78,7 +78,7 @@ true`;
   }
   function chatsByTitle(q) {
     const out = [];
-    for (const item of document.querySelectorAll(".chat-menu-item[data-chat-id]")) {
+    for (const item of document.querySelectorAll(".chat-menu-item[data-chat-id]:not(.bot-inc)")) {
       const title = item.querySelector(".chat-menu-row-title")?.textContent || "";
       if (title.toLowerCase().includes(q.toLowerCase())) out.push({ id: item.dataset.chatId, title, where: "Chat" });
     }

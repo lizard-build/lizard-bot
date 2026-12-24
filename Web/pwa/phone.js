@@ -92,7 +92,8 @@
     loading: '<path d="M21 12a9 9 0 1 1-9-9"/>',
   };
   let removeToast;
-  function toast(text, type = "info") {
+  // act: { action, run, ms }: a button with that name, and how long there is to press it.
+  function toast(text, type = "info", act = null) {
     removeToast?.();
     const el = document.createElement("div");
     el.className = "phone-toast";
@@ -102,6 +103,15 @@
       <button type="button" aria-label="Close notification"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>`;
     const button = el.querySelector("button");
     let timer;
+    if (act) {
+      const undo = document.createElement("button");
+      undo.type = "button";
+      undo.className = "phone-toast-action";
+      undo.textContent = act.action;
+      undo.onmousedown = e => e.preventDefault();
+      undo.onclick = () => { if (!el.inert) { remove(); act.run(); } };
+      button.before(undo);
+    }
     const remove = () => {
       clearTimeout(timer);
       el.remove();
@@ -116,10 +126,12 @@
     };
     const schedule = () => {
       clearTimeout(timer);
+      if (act) { timer = setTimeout(dismiss, Math.max(0, until - Date.now())); return; } // after it there is nothing to undo
       if (type === "loading" || el.inert || document.activeElement === button) return;
       if (matchMedia("(hover: hover)").matches && el.matches(":hover")) return;
       timer = setTimeout(dismiss, type === "success" ? 3000 : 5000);
     };
+    const until = act && Date.now() + act.ms;
     removeToast = remove;
     button.onmousedown = e => e.preventDefault();
     button.onclick = dismiss;
@@ -151,7 +163,28 @@
     btn.className = "phone-new-chat";
     btn.innerHTML = ICON.compose + "<span>New chat</span>";
     btn.addEventListener("click", () => { closeMenu(); setTimeout(() => document.getElementById("new-chat-btn")?.click(), 50); });
-    foot.prepend(btn);
+    const hat = document.createElement("button");
+    hat.type = "button";
+    hat.className = "phone-new-hat";
+    hat.setAttribute("aria-label", "New incognito chat");
+    hat.innerHTML = window.__botIncognito.HAT;
+    hat.addEventListener("click", () => { closeMenu(); setTimeout(() => globalThis.__botIncognitoChat?.make(), 50); });
+    foot.prepend(btn, hat);
+  }
+
+  // The hat on an empty chat makes it an incognito one, and back (incognito.inc.js): in the
+  // header's pill on a phone, in the place of New chat, and at the end of the top bar on a computer.
+  function hatButton(cls) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "bot-hat " + cls;
+    btn.title = "Incognito chat";
+    btn.setAttribute("aria-label", "Incognito chat");
+    btn.setAttribute("aria-pressed", String(document.body.classList.contains("bot-incognito")));
+    btn.innerHTML = window.__botIncognito.HAT;
+    btn.addEventListener("mousedown", (e) => e.preventDefault()); // the keyboard stays up
+    btn.addEventListener("click", () => globalThis.__botIncognitoChat?.toggle());
+    return btn;
   }
 
   // Push notifications live in Settings → General, under Notifications, a switch like the
@@ -538,7 +571,7 @@
     const pill = document.createElement("div");
     pill.className = "phone-pill";
     newChat.replaceWith(pill);
-    pill.append(newChat, more);
+    pill.append(hatButton("phone-hat"), newChat, more);
 
     const sheet = document.createElement("div");
     sheet.className = "phone-sheet";
@@ -620,6 +653,8 @@
   // and its time don't show on a phone (phone.css); the menu clicks those hidden buttons.
   const ROW_ICONS = {
     rename: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4z"/></svg>',
+    save: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M5 19.5h14"/></svg>',
+    end: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>',
     del: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M9 7V4h6v3"/></svg>',
   };
   let rowMenu = null;
@@ -674,8 +709,13 @@
     const id = row.dataset.chatId || row.querySelector("[data-bookmark-for]")?.dataset.bookmarkFor;
     const live = () => (id && [...document.querySelectorAll(".chat-menu-item")].find((r) =>
       r.dataset.chatId === id || r.querySelector("[data-bookmark-for]")?.dataset.bookmarkFor === id)) || row;
-    item("rename", "Rename", () => live().querySelector(".chat-menu-rename")?.click());
-    item("del", "Delete", () => deleteRow(live()), "danger");
+    if (row.classList.contains("bot-inc")) {
+      item("save", "Save to chats", () => globalThis.__botIncognitoChat.save(id));
+      item("end", "End chat", () => globalThis.__botIncognitoChat.end(id));
+    } else {
+      item("rename", "Rename", () => live().querySelector(".chat-menu-rename")?.click());
+      item("del", "Delete", () => deleteRow(live()), "danger");
+    }
     box.addEventListener("click", (e) => { if (e.target === box) closeRowMenu(); });
     box.addEventListener("touchmove", (e) => e.preventDefault(), { passive: false });
     document.body.appendChild(box);
@@ -786,7 +826,7 @@
     };
     head.append(side("desk-search"), side("desk-close"));
     const bar = document.querySelector(".chat-subbar");
-    if (bar) bar.prepend(side("desk-open"), side("desk-new"));
+    if (bar) { bar.prepend(side("desk-open"), side("desk-new")); bar.append(hatButton("desk-side-btn desk-hat")); }
     return true;
   }
   const SIDE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9.5 4.5v15"/></svg>';

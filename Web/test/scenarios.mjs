@@ -71,7 +71,7 @@ export default {
     });
     const click = (key) => evaluate(`document.querySelector('.desk-nav [data-desk-tool="${key}"]').click()`);
     await step("the sidebar has Files and New chat, and asks Lizard for no lists", async () => {
-      const items = await evaluate('[...document.querySelectorAll(".desk-nav > button")].filter(b => b.offsetWidth).map(b => b.textContent).join("|")');
+      const items = await evaluate('[...document.querySelectorAll(".desk-nav-item")].filter(b => b.offsetWidth).map(b => b.textContent).join("|")');
       if (items !== "Files|New chat") throw Error(items);
       if (await evaluate('!!document.querySelector(".desk-nav [aria-expanded], .desk-nav [aria-controls]")')) throw Error("Unexpected dropdown");
       if (await evaluate('window.__lizardCalls.some(c => c.includes("sandbox-schedules") || c.endsWith("/services"))')) throw Error("Loaded a removed list");

@@ -15,7 +15,8 @@
       if (chat.id === activeId) { els.input.value = draft; autosize(); }
     }
     // A new draft can be left in the background if the user switched chats.
-    if (selected === newRow || edits.get(newRow)) {
+    if (first.incognito && selected === newRow) botIncNew(edits.get(newRow));
+    else if (selected === newRow || edits.get(newRow)) {
       createChat({ where: defaultWhere(), cwd: defaultCwd(), draft: edits.get(newRow) }, { activate: selected === newRow });
     }
     if (selected?.item) {
@@ -124,7 +125,7 @@
     if (localView[LAST_VIEW]) chrome.storage.local.remove(LAST_VIEW).catch(() => {});
   }
   function syncLastView() {
-    const chat = chats.get(activeId), key = viewKey(chat);
+    const chat = chats.get(activeId), key = viewKey(chat) || chat?.incognito && chat.sessionId && chat.id; // an incognito one gets outlines only
     if (savedKey !== key || savedBox !== chat?.messagesEl) hideLastView();
     if (!key || !resumableSessionId(chat)) {
       hideLastView();

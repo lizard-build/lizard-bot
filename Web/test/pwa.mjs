@@ -21,6 +21,8 @@
 //   pages   a chat whose last turn is long opens on its newest steps, fills the screen from the
 //           pages before, and reads as one reply
 //   connect  a dead line, a restart, a sleeping or moved sandbox, prompts without a connection
+//   incognito  a chat that is not saved (incognito.mjs), with the Mac on the same host; a phone
+//              with --width 390
 //   drop    the connection to the host drops: in the middle of a turn, with a prompt lost on the
 //           way, and with a prompt the host got before its ack came back
 //   dots      a chat's dot is the same on the phone and the Mac: running, asking, unread, read,
@@ -418,7 +420,7 @@ await new Promise((r) => (ws.onopen = r));
 await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Log.enable");
 // An iPhone 15/16 Pro with the app's opaque status bar: the page starts under it (852 - 54 pt).
 // "desktop": a computer's browser window, with a mouse and no notch.
-const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat"].includes(scenario) && Number(flag("--width", 1440)) >= 900);
+const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat", "incognito"].includes(scenario) && Number(flag("--width", 1440)) >= 900);
 const W = Number(flag("--width", DESK ? 1440 : 390)), H = Number(flag("--height", DESK ? 900 : 844));
 if (DESK) {
   await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
@@ -595,7 +597,24 @@ async function testDocuments() {
   await cdp("Page.setDownloadBehavior", { behavior: "default" });
 }
 
+async function testIncognito(mac) {
+  const reload = async () => { await cdp("Page.reload", {}); await sleep(1000); await waitFor(opened, 20000); };
+  if (!mac) await reload(); // the scenario before it leaves settings open, say
+  await (await import("./incognito.mjs")).default({ step, evaluate, waitFor, screenshot, sleep, type, cdp, front, state, home, desk: DESK, mac, reload });
+}
+
 const scenarios = {
+  async incognito() {
+    await step("opens signed in and connects", async () => {
+      await waitFor(opened, 20000);
+      await waitFor(`document.body.innerText.includes("workspace")`, 15000);
+      await sleep(1500);
+    });
+    const mac = await macPanel();
+    await mac.waitFor(`document.getElementById("panel-startup")?.hidden && !!document.querySelector("textarea")`, 20000);
+    await testIncognito(mac);
+    await mac.close();
+  },
   async ranges() {
     await waitFor(opened, 20000);
     await waitFor('window.__botSupports?.("previewRanges") && !!navigator.serviceWorker.controller', 20000);
@@ -848,7 +867,7 @@ const scenarios = {
         list.scrollTop = list.scrollHeight;
         return list.scrollTop > 0 && list.querySelectorAll(".chat-menu-item").length >= 100;
       })()`);
-      const buttons = await evaluate(`[...document.querySelectorAll(".desk-nav > button")].filter(b => {
+      const buttons = await evaluate(`[...document.querySelectorAll(".desk-nav-item")].filter(b => {
         const r = b.getBoundingClientRect();
         return !b.disabled && b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
       }).map(b => b.textContent).join("/")`);
@@ -1042,7 +1061,7 @@ const scenarios = {
     await step("Grok signs in with a Grok account and retries the first message", async () => {
       await waitFor(opened, 20000);
       await waitFor('window.__botConnected() && document.getElementById("harness-btn").offsetWidth');
-      if (DESK && !await evaluate('document.querySelector(".desk-nav > button:last-child rect")?.getAttribute("fill") === "#fff"')) throw Error("Missing white New chat icon");
+      if (DESK && !await evaluate('document.querySelector(".desk-nav #first-new rect")?.getAttribute("fill") === "#fff"')) throw Error("Missing white New chat icon");
       await pick("Grok");
       await send("first grok turn");
       const signIn = '[...document.querySelectorAll(".login-card .login-open")].find(b => b.textContent === "Sign in with Grok")';
@@ -1075,7 +1094,7 @@ const scenarios = {
       await waitFor('document.body.innerText.includes("approved once")');
     });
     await step("Gemini starts independently and survives reload", async () => {
-      await evaluate(DESK ? 'document.querySelector(".desk-nav > button:last-child").click()' : 'document.getElementById("new-chat-btn").click()');
+      await evaluate(DESK ? 'document.querySelector(".desk-nav #first-new").click()' : 'document.getElementById("new-chat-btn").click()');
       await pick("Gemini");
       await send("first gemini turn");
       await waitFor('document.body.innerText.includes("gemini says hello")');
@@ -1364,6 +1383,7 @@ const scenarios = {
       }
       return "removed " + out.join(", ");
     });
+    await testIncognito();
   },
   async phone() {
     await step("opens signed in and connects", async () => {
@@ -1676,6 +1696,7 @@ const scenarios = {
     await step("a phone gets no Mac tools", async () => {
       return await evaluate(`window.__botNative.call("browserOp", { op: "mac_shell" }).then((r) => r.error)`);
     });
+    await testIncognito();
   },
   async kept() {
     const box = `document.querySelector(".chat-messages:not(.hidden)")`;

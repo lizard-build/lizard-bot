@@ -115,6 +115,16 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     out({ type: "control_request", request_id: req, request: { subtype: "can_use_tool", tool_name: name, input, tool_use_id: id } });
     return;
   }
+  // "dev server": a command left running in the background, so the bar over the composer has a task.
+  if (/\bdev server\b/i.test(text)) {
+    const id = "toolu_" + (++n);
+    const message = { id: "msg_" + n, type: "message", role: "assistant", model, content: [{ type: "tool_use", id, name: "Bash", input: { command: "npm run dev", description: "Start it", run_in_background: true } }] };
+    const result = { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "Command running in background with ID: bash_1." }] };
+    out({ type: "assistant", session_id: sessionId, message }); save({ type: "assistant", uuid: randomUUID(), message });
+    out({ type: "user", session_id: sessionId, message: result }); save({ type: "user", uuid: randomUUID(), message: result });
+    reply("The server runs on its own now.");
+    return;
+  }
   // "background": the reply ends, and a turn nobody asked for starts a moment later, as when a
   // background task of claude's ends.
   if (/\bbackground\b/i.test(text)) {

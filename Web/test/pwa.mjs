@@ -458,6 +458,22 @@ const waitFor = async (expression, ms = 15000) => {
 };
 const type = async (text) => { await cdp("Input.insertText", { text }); };
 // On the phone Enter makes a new line (phone.js); a phone user sends with the arrow.
+// Where an element is, and whether a press in its middle reaches it.
+const place = (sel) => evaluate(`(() => { const e = [...document.querySelectorAll(${JSON.stringify(sel)})].find((e) => e.getClientRects().length); if (!e) return null;
+  const r = e.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, free: at === e || e.contains(at) }; })()`);
+// Every tab of Settings is on screen whole and has a page of its own.
+async function settingsTabs() {
+  const tabs = await evaluate(`[...document.querySelectorAll("#settings-tabs button")].map((b) => b.textContent)`), pages = [];
+  for (let i = 0; i < tabs.length; i++) {
+    const seen = await evaluate(`(() => { const row = document.getElementById("settings-tabs"), b = row.querySelectorAll("button")[${i}], r = b.getBoundingClientRect(), all = row.getBoundingClientRect(); b.click();
+      return { cut: r.right > all.right + 0.5 || r.left < all.left - 0.5, page: document.getElementById("settings-body").innerText }; })()`);
+    if (seen.cut) throw new Error(tabs[i] + " is cut off");
+    if (pages.includes(seen.page)) throw new Error(tabs[i] + " shows another tab's page");
+    pages.push(seen.page);
+  }
+  return tabs.join(", ");
+}
 const key = async (k) => {
   if (k === "Enter" && await evaluate(`document.activeElement?.id === "composer-input" && document.getElementById("slash-menu").classList.contains("hidden") && !!document.getElementById("composer-input").value.trim()`)) {
     await evaluate(`document.getElementById("send-btn").click()`);
@@ -1193,6 +1209,32 @@ const scenarios = {
       await sleep(1500);
       return await screenshot("desk-opened");
     });
+    await step("the menus of the folder and the agent open over their own chips; Escape closes both, and the next click opens again", async () => {
+      const click = async (sel) => { const p = await place(sel); for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", { type, x: (p.left + p.right) / 2, y: (p.top + p.bottom) / 2, button: "left", clickCount: 1 }); await sleep(500); };
+      const over = async (menu, chip) => {
+        const [m, c] = [await place(menu), await place(chip)];
+        if (!m || Math.abs(m.left - c.left) > 1 || Math.abs(c.top - m.bottom - 6) > 1) throw new Error(menu + ": " + JSON.stringify({ m, c }));
+      };
+      await click("#folder-btn");
+      await over(".cloud-menu", "#folder-btn");
+      await click("#harness-btn");
+      if (await place(".cloud-menu")) throw new Error("both menus are open");
+      await over("#harness-menu", "#harness-btn");
+      await screenshot("desk-agents");
+      await key("Escape");
+      await sleep(300);
+      if (await place("#harness-menu")) throw new Error("Escape left the agents open");
+      await click("#folder-btn");
+      await key("Escape");
+      if (await place(".cloud-menu")) throw new Error("Escape left the folders open");
+      await click("#folder-btn");
+      await waitFor(`document.querySelectorAll(".cloud-menu .cloud-menu-list button").length > 0`, 5000);
+      await evaluate(`document.querySelector(".cloud-menu .cloud-menu-list button").click()`); // workspace again
+      await sleep(300);
+      await click("#folder-btn");
+      await over(".cloud-menu", "#folder-btn");
+      await key("Escape");
+    });
     await step("sends with Enter and shows the reply", async () => {
       await evaluate(`document.querySelector("textarea").focus()`);
       await type("hello from the computer");
@@ -1237,6 +1279,45 @@ const scenarios = {
       await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
       await sleep(300);
       return said.join(", ");
+    });
+    await step("the background tasks open as wide as the composer, in a wide and a narrow window", async () => {
+      await evaluate(`document.querySelector("textarea").focus()`);
+      await type("start the dev server");
+      await key("Enter");
+      await waitFor(`document.body.innerText.includes("The server runs on its own now") && !!document.getElementById("git-tasks-chip").getClientRects().length`, 20000);
+      const said = [];
+      for (const width of [W, 1000]) {
+        await cdp("Emulation.setDeviceMetricsOverride", { width, height: H, deviceScaleFactor: 1, mobile: false });
+        await sleep(400);
+        await evaluate(`document.getElementById("git-tasks-chip").click()`);
+        await sleep(600);
+        const [d, bar, box] = [await place("#tasks-drawer"), await place("#git-status-bar"), await place(".composer-box")];
+        if (width === W) await screenshot("desk-tasks");
+        await evaluate(`document.getElementById("tasks-drawer-head").click()`);
+        await sleep(500);
+        if (Math.abs(d.left - box.left) > 1 || Math.abs(d.right - box.right) > 1 || Math.abs(d.bottom - bar.top) > 1) throw new Error(width + ": " + JSON.stringify({ d, bar, box }));
+        said.push(`${width}: ${Math.round(d.right - d.left)}`);
+      }
+      await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
+      await sleep(300);
+      return said.join(", ");
+    });
+    await step("a chat that scrolls ends where the composer does, as a short one", async () => {
+      const m = await evaluate(`(() => { const chat = [...document.querySelectorAll(".chat-messages")].find((e) => e.getClientRects().length), right = () => [...chat.querySelectorAll(".msg-user .bubble")].pop().getBoundingClientRect().right;
+        const long = document.createElement("div"); long.style.cssText = "flex:none;height:3000px"; const tall = chat.scrollHeight > chat.clientHeight, before = right(); chat.append(long);
+        const r = { tall, before, after: right(), field: document.querySelector(".composer-box").getBoundingClientRect().right, bar: chat.offsetWidth - chat.clientWidth }; long.remove(); return r; })()`);
+      if (Math.abs(m.before - m.field) > 1 || Math.abs(m.after - m.field) > 1) throw new Error(JSON.stringify(m));
+      return `the scrollbar takes ${m.bar} px`;
+    });
+    await step("each tab of Settings is whole and has its own page", async () => {
+      await evaluate(`document.getElementById("settings-btn").click()`);
+      await waitFor(`!!document.querySelector("#settings-body .phone-push-row")`, 5000);
+      if (await evaluate(`/this phone/.test(document.getElementById("settings-body").innerText)`)) throw new Error("a computer is called a phone");
+      await screenshot("desk-settings");
+      const tabs = await settingsTabs();
+      await key("Escape");
+      await evaluate(`document.getElementById("settings-overlay").classList.contains("hidden") || document.getElementById("settings-close").click()`);
+      return tabs;
     });
     await step("the chat list sits beside the chat; the chat is a column in the middle", async () => {
       const m = await evaluate(`(() => {
@@ -1453,6 +1534,33 @@ const scenarios = {
       await sleep(800);
       return await screenshot("tool-ran");
     });
+    await step("the background tasks open between the header and the composer, and Stop can be pressed", async () => {
+      await evaluate(`(() => { const i = document.getElementById("composer-input"); i.focus(); })()`);
+      await type("start the dev server");
+      await tap(`document.getElementById("send-btn")`);
+      await waitFor(`document.body.innerText.includes("The server runs on its own now") && !!document.getElementById("git-tasks-chip").getClientRects().length`, 20000);
+      await evaluate(`document.activeElement?.blur()`);
+      await sleep(600);
+      await evaluate(`document.getElementById("git-tasks-chip").click()`);
+      await sleep(700);
+      const [d, head, stop, more, bar] = [await place("#tasks-drawer"), await place("#tasks-drawer-head"), await place(".task-card-stop"), await place(".phone-more"), await place("#git-status-bar")];
+      await screenshot("tasks");
+      await evaluate(`document.getElementById("tasks-drawer-head").click()`);
+      await sleep(500);
+      if (!head.free || !stop.free || d.top < more.bottom || Math.abs(d.bottom - bar.top) > 1 || Math.abs(d.left - bar.left) > 1 || Math.abs(d.right - bar.right) > 1) throw new Error(JSON.stringify({ d, head, stop, more, bar }));
+    });
+    await step("the bash pill sits on the line of the command", async () => {
+      await evaluate(`document.getElementById("composer-input").focus()`);
+      await type("!");
+      await sleep(200);
+      await type("ls");
+      await sleep(300);
+      await screenshot("bash");
+      const off = await evaluate(`(() => { const i = document.getElementById("composer-input"), s = getComputedStyle(i), p = document.getElementById("bash-pill").getBoundingClientRect();
+        return (p.top + p.bottom) / 2 - (i.getBoundingClientRect().top + parseFloat(s.paddingTop) + parseFloat(s.lineHeight) / 2); })()`);
+      await evaluate(`(() => { const i = document.getElementById("composer-input"); i.value = ""; i.dispatchEvent(new Event("input", { bubbles: true })); document.getElementById("bash-pill").click(); i.blur(); })()`);
+      if (Math.abs(off) > 1) throw new Error("off by " + off + " px");
+    });
     await step("⋯ holds the chat's settings, and the model menu opens from it", async () => {
       await tap(`document.querySelector(".phone-more")`);
       await waitFor(`!document.querySelector(".phone-sheet").hidden`, 5000);
@@ -1562,6 +1670,8 @@ const scenarios = {
       const pastEnd = await drag(500, 300); // finger up: further down than the end
       const back = await drag(300, 500); // finger down: back up the chat, which has room
       await evaluate(`document.body.classList.remove("keyboard-open")`);
+      // The chat rolls on after the finger lets go: the next steps need it still.
+      await evaluate(`new Promise((done) => { const m = document.querySelector(".chat-messages:not(.hidden)"); let at = -1; const look = () => { if (m.scrollTop === at) return done(); at = m.scrollTop; setTimeout(look, 100); }; look(); })`);
       if (!pastEnd) throw new Error("a drag past the end was let through to the page");
       if (back) throw new Error("a drag the chat could take was stopped");
       return "past the end stopped, up the chat scrolls";
@@ -1705,7 +1815,8 @@ const scenarios = {
       await evaluate(`document.getElementById("settings-btn")?.click()`);
       await sleep(900);
       await waitFor(`!!document.querySelector("#settings-body .phone-push-row .settings-switch")`, 5000);
-      return await screenshot("settings");
+      await screenshot("settings");
+      return await settingsTabs();
     });
     await step("a reconnect leaves the messages visible without a status pill", async () => {
       await evaluate(`(() => { const g = document.querySelector(".chat-shell .cloud-gate"); g.dataset.was = g.innerHTML; g.classList.remove("hidden");

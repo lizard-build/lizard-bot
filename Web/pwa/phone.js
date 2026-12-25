@@ -207,8 +207,8 @@
       sw.classList.toggle("on", on);
       sw.setAttribute("aria-checked", String(on));
       sub.textContent = push.supported()
-        ? "On this phone when Claude finishes or needs your OK while the app is closed."
-        : "Only in the app opened from the Home Screen.";
+        ? `On this ${desk ? "computer" : "phone"} when Claude finishes or needs your OK while the app is closed.`
+        : desk ? "Not in this window. Turn them on in the app on your phone." : "Only in the app opened from the Home Screen.";
     };
     sw.addEventListener("click", async () => {
       try {
@@ -284,6 +284,45 @@
     new MutationObserver(markDraft).observe(c, { subtree: true, attributes: true, attributeFilter: ["class"], childList: true });
   });
   window.addEventListener("rk-chat-view", markDraft); // another chat, with its own draft
+
+  // The menus of the chips over the composer. The agent's and the branch's open over their own chip
+  // (phone.css reads --chip-x and --chip-up). The folder's is the cloud panel's own: Escape closes
+  // it as it does the others, and so does a click on another chip, whose click does not reach the
+  // page. A row picked in it leaves its listener for the next click behind, and that click closed
+  // the menu it had just opened: a click on the page before it takes the listener away.
+  const folders = () => document.querySelector(".cloud-menu");
+  const closeFolders = () => { if (!folders()) return false; document.body.click(); return true; };
+  document.addEventListener("click", (e) => {
+    const chip = e.target.closest?.(".chat-setup > button");
+    if (!chip) return;
+    if (chip.id === "folder-btn") { if (!folders()) document.body.click(); return; }
+    closeFolders();
+    const row = chip.parentElement;
+    row.style.setProperty("--chip-x", chip.offsetLeft + "px");
+    row.style.setProperty("--chip-up", row.clientHeight - chip.offsetTop + "px");
+  }, true);
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !closeFolders()) return;
+    e.preventDefault();
+    e.stopPropagation();
+    document.getElementById("composer-input")?.focus();
+  }, true);
+
+  // How much of the chat's width its scrollbar takes (phone.css, --chat-bar). It can change while
+  // the page is open: a Mac shows bars that take room once a mouse is plugged in.
+  if (desk) {
+    const bar = () => {
+      const probe = document.createElement("div");
+      probe.className = "chat-messages"; // the same bar as the chat's
+      probe.style.cssText = "position:fixed;visibility:hidden;inset:0 auto auto 0;width:60px;height:60px;padding:0;overflow-y:scroll";
+      document.body.append(probe);
+      const w = probe.offsetWidth - probe.clientWidth + "px";
+      probe.remove();
+      if (root.style.getPropertyValue("--chat-bar") !== w) root.style.setProperty("--chat-bar", w);
+    };
+    bar();
+    for (const type of ["resize", "focus"]) window.addEventListener(type, bar);
+  }
 
   // One tap on the chat (or anywhere off the composer) puts the keyboard away, as in the ChatGPT
   // app; iOS keeps it up for a tap on text that is not a field. A tap, not a scroll: the finger

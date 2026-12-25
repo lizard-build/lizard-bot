@@ -286,7 +286,13 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   box-shadow: none;
 }
 .lizard-phone .settings-title { }
-.lizard-phone .settings-tabs button { }
+/* All five tabs in one row on a 360 px screen. */
+.lizard-phone .settings-tabs { justify-content: space-between; gap: 0; }
+.lizard-phone .settings-tabs button { padding-inline: 7px; }
+.lizard-phone .settings-tabs button::after { left: 5px; right: 5px; }
+/* The machine's size with its price on one line, on a 360 px screen too. 16 px: iOS zooms into less. */
+.lizard-phone .settings-kv-val:has(> .cloud-select) { flex: 0 1 auto; min-width: 0; }
+.lizard-phone .settings-kv .cloud-select { max-width: 100%; padding-inline: 8px; font-size: 16px; }
 .lizard-phone .settings-body { }
 
 /* ---- the web app's own notes ------------------------------------------------------------- */
@@ -524,6 +530,8 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
 .lizard-phone .attach-file-btn { order: 1; width: 42px !important; height: 42px !important; border-radius: 21px !important; }
 .lizard-phone .composer-input-wrap { order: 2; flex: 1 1 0; min-width: 0; width: auto; }
 .lizard-phone .composer-input { padding: 10px 6px; }
+/* On the text's first line: the pill is 20 px high, the line 22 px under the field's 10. */
+.lizard-phone .bash-pill { top: 12px; }
 .lizard-phone .send-btn { order: 3; width: 38px; height: 38px; margin: 2px; }
 .lizard-phone .composer-box > .mode-btn,
 .lizard-phone .composer-toolbar > .mode-btn,
@@ -535,6 +543,20 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   -webkit-backdrop-filter: blur(22px);
   backdrop-filter: blur(22px);
 }
+
+/* The diffs and the background tasks: between the buttons at the top and the bar they open from,
+   as wide as the bar. The composer floats over the chat here, so the panel's own place (the whole
+   chat) put the title under the clock, a task's stop button under ⋯ and the last lines of a diff
+   under the composer. */
+.lizard-phone .git-diff-drawer {
+  left: 10px;
+  right: 10px;
+  top: calc(var(--phone-top) + 58px);
+  bottom: var(--composer-h, 120px);
+}
+.lizard-phone .git-diff-drawer-head { min-height: 44px; }
+/* 24 px to see, 44 px to press. */
+.lizard-phone .task-card-stop::before { content: ""; position: absolute; inset: -11px; }
 
 /* ---- ⋯: the chat's settings (permission mode, model, effort, usage) -------------------------
    The panel's own controls, moved here: their menus open below them. */
@@ -687,7 +709,6 @@ body.lizard-phone { font-size: var(--fs-body); }
 .lizard-phone .session-failure-title,
 .lizard-phone .model-item-label,
 .lizard-phone .mode-item-label,
-.lizard-phone .settings-tabs button,
 .lizard-phone .custom-model-label { font-size: var(--fs-body); }
 .lizard-phone .md { line-height: 1.55; }
 .lizard-phone .md-h { font-weight: 650; }
@@ -727,6 +748,7 @@ body.lizard-phone { font-size: var(--fs-body); }
 .lizard-phone .cloud-note,
 .lizard-phone .chat-menu-empty,
 .lizard-phone .settings-body,
+.lizard-phone .settings-tabs button,
 .lizard-phone .set-blurb,
 .lizard-phone .set-field-label,
 .lizard-phone .hint,
@@ -1251,25 +1273,50 @@ body.lizard-phone { font-size: var(--fs-body); }
   .lizard-phone .chat-messages > .phone-in { animation: none; }
 }
 
+/* ---- on both ------------------------------------------------------------------------------------
+   A chip's menu opens over its own chip, 6 px up as the folder's does; the panel hangs them all on
+   the row's left end. --chip-x and --chip-up are the chip's place in the row (phone.js); near the
+   right end the menu ends where the row does. */
+.chat-setup .branch-menu {
+  left: clamp(2px, var(--chip-x, 2px), max(2px, calc(100% - 262px)));
+  right: auto;
+  bottom: calc(var(--chip-up, 100%) + 6px);
+  max-width: 260px;
+}
+.chat-setup .harness-menu { width: 260px; }
+/* What a switch does, whole. */
+.settings-toggle-info .settings-toggle-sub { white-space: normal; }
+
 /* ---- a computer -------------------------------------------------------------------------------
    app.js puts lizard-desk on the body of a wide window: the Mac app's layout (the chat list in a
    column beside the chat), with the chat in one readable column down the middle, your messages
    in bubbles on the right, and search and the file viewer as windows over the page. */
 body.lizard-desk { --desk-col: 780px; }
 body.lizard-desk.chat-menu-docked .view { --chat-menu-w: 280px; }
-.lizard-desk .chat-messages {
+.lizard-desk .chat-messages,
+.lizard-desk .bot-saved-view {
   padding-left: max(24px, calc((100% - var(--desk-col)) / 2));
   padding-right: max(24px, calc((100% - var(--desk-col)) / 2));
-  padding-top: 28px;
-  gap: 20px;
+}
+.lizard-desk .chat-messages { padding-top: 28px; gap: 20px; }
+/* A scrollbar that takes room (a mouse on a Mac, Windows) takes it from the right side's padding,
+   not from the messages: they end where the composer does, in a short chat and in a long one.
+   --chat-bar is its width (phone.js), 0 where it lies over the page. */
+@supports (scrollbar-gutter: stable) {
+  .lizard-desk .chat-messages,
+  .lizard-desk .bot-saved-view {
+    scrollbar-gutter: stable;
+    padding-right: calc(max(24px, calc((100% - var(--desk-col)) / 2)) - var(--chat-bar, 0px));
+  }
 }
 .lizard-desk .composer {
   padding-left: max(24px, calc((100% - var(--desk-col)) / 2));
   padding-right: max(24px, calc((100% - var(--desk-col)) / 2));
   padding-bottom: 18px;
 }
-/* The list of commands is as wide as the composer under it. */
-.lizard-desk .slash-menu {
+/* The list of commands, the diffs and the background tasks are as wide as the composer under them. */
+.lizard-desk .slash-menu,
+.lizard-desk .git-diff-drawer {
   left: max(24px, calc((100% - var(--desk-col)) / 2));
   right: max(24px, calc((100% - var(--desk-col)) / 2));
 }
@@ -1531,6 +1578,8 @@ body.lizard-desk.chat-menu-docked .chat-subbar { gap: 4px; padding-left: 10px; }
   gap: 24px;
   padding: 12px max(24px, calc((100% - var(--desk-col, 780px)) / 2));
   background: var(--bg-primary);
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-primary) transparent;
 }
 /* The room the real messages take: under each reply its row of buttons, under the last one the
    list's own padding. Without it the words jumped up when the messages replaced this view. */

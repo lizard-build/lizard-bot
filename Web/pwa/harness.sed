@@ -1,5 +1,6 @@
 # Keep the upstream Studio copy pristine. The host supplies both ACP agents in ready.
-s/    { id: "codex", label: "ChatGPT" },/    { id: "codex", label: "ChatGPT" },\
+# Only the list of agents: Settings has a tab of files per agent, and these two have none to edit.
+/^  const HARNESSES = \[$/,/^  \];$/s/    { id: "codex", label: "ChatGPT" },/    { id: "codex", label: "ChatGPT" },\
     { id: "grok", label: "Grok" },\
     { id: "gemini", label: "Gemini" },/
 s/^  const lastBy = {$/  const lastBy = {\

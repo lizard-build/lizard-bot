@@ -55,7 +55,7 @@ done
 # start. head and tail copy it as it is.
 at=$(grep -an '^  function chatMenuEntries() {$' "$PANEL_JS" | cut -d: -f1)
 [ "$(printf '%s\n' "$at" | wc -l | tr -d ' ')" = 1 ] || { echo "build.sh: chatMenuEntries() is not in chat.js exactly once" >&2; exit 1; }
-{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/incognito.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
+{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/incognito.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
 sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => renderChatMenuList(); function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; } function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
 
 # Add the Bot host's ACP agents while leaving the pinned Studio source untouched.
@@ -453,6 +453,62 @@ for line in 'globalThis.__botIncognito.keeps(t, p.activeId))) {' 'const chat = m
     '<div id="bot-pocket" class="bot-pocket"><div class="composer-box">' '      </div></div>'; do
   grep -qF -- "$line" "$PANEL_JS" || { echo "build.sh: the incognito patch '$line' did not apply" >&2; exit 1; }
 done
+# The line over the composer (Web/pwa/tasks.inc.js): background work by claude's own events and the
+# host's word, and the changes of the repository the chat works in.
+for line in '    chat.lastEventTs = Date.now(); // feeds the sessionLooksStale idle check' '    noteToolStart(chat, block, card);' '        label: (input.command || "").split("\n")[0].slice(0, 120) || "Background command",' \
+    '        isServer: server, url: port ? "localhost:" + port : "",' '    if (!entry || entry.url) return false;' '    agent.msgs.set(message.id, message);' '  function noteToolResult(chat, toolUseId, name, text, isError, shellId, stopServerId) {' \
+    '  function scanBgNotice(chat, text) {' '  function scanAgentNotice(chat, text) {' '    replayStamp = 0; // back to live time' '    chat.agents.clear();' '|| botIncHeard(msg)) return;' \
+    '    const hasChanges = chat.isRepo && chat.diffFiles.length > 0;' '    els.gitBar.classList.toggle("hidden", !hasChanges && totals.total === 0);' '    const showBranch = chat.isRepo && !!chat.branch;' \
+    '    if ((hasChanges || totals.total > 0) && chat.isRepo && !chat.branch && !chat.branchRequested) {' '    els.gitBarBranch.textContent = showBranch ? chat.branch : folderLabel(chat.cwd);' '      els.gitStatDel.textContent = `-${chat.diffDeletions}`;' \
+    '  function renderTasksDrawer(chat) {' '  function stopTask(chat, item) {' '    return !!chat && [...chat.bgTasks.values()].some((t) => t.status === "running" && t.isServer && !t.url);' '    return !!chat && hostVersion >= 22 && [...chat.bgTasks.values()].some((t) => t.status === "running");' \
+    '  function clearFinishedTasks(chat) {' '    else syncTasks(chat);' '  function syncTasksDrawer(chat) {' '  function renderDiffDrawer(chat) {' '    for (const l of String(diffText || "").split("\n")) {' '      if (holder._built) return;' '      else if (!file.diff) holder.appendChild(el("div", "diff-file-binary", "No content changes"));' \
+    '      case "gitDiff":' '    if (chat && chat.cwd) post({ type: "gitDiff", id: chat.id, cwd: chat.cwd });'; do one "$line"; done
+sedi 's/^    chat.lastEventTs = Date.now(); \/\/ feeds the sessionLooksStale idle check$/&\
+    if (botTaskEvent(chat, d)) return;/
+  s/^    noteToolStart(chat, block, card);$/&\
+    botTaskTool(chat, block);/
+  s/^        label: (input.command || "").split("\\n")\[0\].slice(0, 120) || "Background command",$/        label: input.description || (input.command || "").split("\\n")[0].slice(0, 120) || "Background command", remote: chat.where === "cloud",/
+  s/^        isServer: server, url: port ? "localhost:" + port : "",$/        isServer: server \&\& chat.where !== "cloud", url: port \&\& chat.where !== "cloud" ? "localhost:" + port : "",/
+  s/^    if (!entry || entry.url) return false;$/    if (!entry || entry.url || entry.remote) return false;/
+  s/^    agent.msgs.set(message.id, message);$/    agent.msgs.set(message.id, botWhole(agent.msgs.get(message.id), message));\
+    for (const b of message.content || []) if (b?.type === "tool_use") botPlace(chat, b, true);/
+  s/^  function noteToolResult(chat, toolUseId, name, text, isError, shellId, stopServerId) {$/&\
+    if (botTaskResult(chat, toolUseId, name, text, isError, shellId)) return;/
+  s/^  function scanBgNotice(chat, text) {$/& if (botTasksHost) return;/
+  s/^  function scanAgentNotice(chat, text) {$/& if (botTasksHost) return;/
+  s/^    replayStamp = 0; \/\/ back to live time$/&\
+    botTasksPage(chat);/
+  s/^    chat.agents.clear();$/&\
+    botTasksReset(chat);/
+  s/|| botIncHeard(msg)) return;$/|| botIncHeard(msg) || botTasksHeard(msg)) return;/' "$PANEL_JS"
+sedi 's/^    const hasChanges = chat.isRepo \&\& chat.diffFiles.length > 0;$/    const hasChanges = (chat.isRepo || !!chat.botRepo) \&\& chat.diffFiles.length > 0;/
+  s/^    els.gitBar.classList.toggle("hidden", !hasChanges \&\& totals.total === 0);$/    els.gitBar.classList.toggle("hidden", !hasChanges \&\& !botTasksShow(chat));/
+  s/^    const showBranch = chat.isRepo \&\& !!chat.branch;$/    const showBranch = !!chat.botRepo || chat.isRepo \&\& !!chat.branch;/
+  s/^    if ((hasChanges || totals.total > 0) \&\& chat.isRepo \&\& !chat.branch/    if (!chat.botRepo \&\& (hasChanges || totals.total > 0) \&\& chat.isRepo \&\& !chat.branch/
+  s/^    els.gitBarBranch.textContent = showBranch ? chat.branch : folderLabel(chat.cwd);$/    botBarName(chat, showBranch);/
+  s/^      els.gitStatDel.textContent = `-${chat.diffDeletions}`;$/&\
+      botBarStat(chat);/
+  s/^  function renderTasksDrawer(chat) {$/& if (els.tasksDrawerBody) return botTasksDraw(chat);/
+  s/^  function stopTask(chat, item) {$/& if (botTaskStop(chat, item)) return;/
+  s/^    return !!chat \&\& \[...chat.bgTasks.values()\].some((t) => t.status === "running" \&\& t.isServer/    return !!chat \&\& !botTasksHost \&\& [...chat.bgTasks.values()].some((t) => t.status === "running" \&\& t.isServer/
+  s/^    return !!chat \&\& hostVersion >= 22 \&\& \[/    return !!chat \&\& !botTasksHost \&\& hostVersion >= 22 \&\& [/
+  s/^  function clearFinishedTasks(chat) {$/& botTasksClear(chat);/
+  s/^    else syncTasks(chat);$/    syncTasks(chat);/
+  s/^  function syncTasksDrawer(chat) {$/& botTasksSeen(chat);/
+  s/^  function renderDiffDrawer(chat) {$/& return botDiffsDraw(chat);/
+  s/^    for (const l of String(diffText || "").split("\\n")) {$/    for (const l of String(diffText || "").replace(\/\\n$\/, "").split("\\n").filter((l) => l[0] !== "\\\\")) {/
+  s/^      if (holder._built) return;$/      if (holder._built || file.brief) return;/
+  s/^      else if (!file.diff) holder.appendChild(el("div", "diff-file-binary", "No content changes"));$/      else if (!file.diff) holder.appendChild(el("div", "diff-file-binary", file.tooBig ? "Too long to show here" : "No content changes"));/
+  s/^    if (chat \&\& chat.cwd) post({ type: "gitDiff", id: chat.id, cwd: chat.cwd });$/    botDiffAsk(chat);/' "$PANEL_JS"
+sedi '/^      case "gitDiff":$/,/^        break;$/c\
+      case "gitDiff":\
+        if (chat) botDiffTold(chat, msg);\
+        break;
+' "$PANEL_JS"
+for line in '    if (botTaskEvent(chat, d)) return;' '    botTaskTool(chat, block);' 'label: input.description || (input.command' 'isServer: server && chat.where !== "cloud"' 'entry.url || entry.remote) return false;' 'botPlace(chat, b, true);' \
+    'if (botTaskResult(chat, toolUseId, name, text, isError, shellId)) return;' 'function scanBgNotice(chat, text) { if (botTasksHost) return;' 'function scanAgentNotice(chat, text) { if (botTasksHost) return;' '    botTasksPage(chat);' '    botTasksReset(chat);' '|| botTasksHeard(msg)) return;' \
+    'const hasChanges = (chat.isRepo ||' '!hasChanges && !botTasksShow(chat));' 'const showBranch = !!chat.botRepo' 'if (!chat.botRepo && (hasChanges' '    botBarName(chat, showBranch);' '      botBarStat(chat);' 'return botTasksDraw(chat);' 'if (botTaskStop(chat, item)) return;' \
+    '!botTasksHost && [...chat.bgTasks' '!botTasksHost && hostVersion >= 22' '{ botTasksClear(chat);' '{ botTasksSeen(chat);' 'return botDiffsDraw(chat);' '.replace(/\n$/, "").split("\n").filter((l) => l[0] !== "\\")) {' 'if (holder._built || file.brief) return;' 'file.tooBig ? "Too long' '        if (chat) botDiffTold(chat, msg);' '    botDiffAsk(chat);'; do one "$line"; done
 # A queue the runtime saves by itself (the connection went) is words too.
 QUEUE_LINE='        if (index >= 0) tabs[index] = { ...tabs[index], sessionId: s.sessionId, queue: s.queue.map((entry) => entry.ui) };'
 [ "$(grep -cF -- "$QUEUE_LINE" "$RUNTIME")" = 1 ] || { echo "build.sh: remember()'s queue is not in session-runtime.js exactly once" >&2; exit 1; }
@@ -633,7 +689,7 @@ scripts() {
 }
 LIST=$(scripts | grep -o '"[^"]*\.js"' | tr -d '"' | sed -e 's|^\.\./|/src/|' -e 's|^\([^/]\)|/src/panel/\1|')
 for f in /bot/shim.js /src/cloud.js /src/panel/startup.js /src/panel/window-mode.js /src/panel/chat.js /src/panel/panel.js; do
-  printf '%s\n' "$LIST" | grep -qxF "$f" || fail "$f is not in the lists of scripts in app.js and startup.js"
+  grep -qxF "$f" <<< "$LIST" || fail "$f is not in the lists of scripts in app.js and startup.js"
 done
 # chat.js changes with almost every release, the others less: a file of its own.
 bundle /app.js /pwa/boot.js /pwa/app.js

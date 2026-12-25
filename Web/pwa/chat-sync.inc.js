@@ -72,13 +72,7 @@
       chat.streamedMsgIds.clear();
       chat.streamedText.clear();
       chat.streamMsgId = null;
-      chat.agents.clear();
-      chat.bgTasks.clear();
-      chat.bgShell.clear();
-      chat.agentTask.clear();
-      chat.previews.clear();
-      chat.previewServer.clear();
-      chat.transcriptAgentId = null;
+      // Background work stays (tasks.inc.js): the page adds what is new, the host says what runs.
       chat.turnIndexCounter = 0;
       chat._bashIdx = 0;
       chat.empty = false;

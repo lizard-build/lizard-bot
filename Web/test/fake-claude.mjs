@@ -9,12 +9,13 @@ import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { fakeTasks } from "./fake-tasks.mjs";
 
 const args = process.argv.slice(2);
 const note = (o) => { if (process.env.FAKE_CLAUDE_LOG) appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ pid: process.pid, at: Date.now(), ...o }) + "\n"); };
 const opt = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
 if (args.includes("--version")) { console.log("2.1.999 (Claude Code)"); process.exit(0); }
-const cwd = process.cwd();
+let cwd = process.cwd();
 const sessionId = opt("--resume") || randomUUID();
 let model = opt("--model") || "claude-opus-5-5";
 let mode = opt("--permission-mode") || "default";
@@ -65,8 +66,14 @@ function stopped() {
   out({ type: "user", session_id: sessionId, message }); save({ type: "user", uuid: randomUUID(), message });
   out({ type: "result", subtype: "error_during_execution", is_error: true, session_id: sessionId, num_turns: 1 });
 }
+const tasks = fakeTasks({ out, save, reply, init, file, sessionId, model, busy: () => streaming || !!pendingTool, cwd: () => cwd, setCwd: (to) => { cwd = to; } });
 function control(id, req) {
   note({ control: req.subtype, request: req });
+  if (req.subtype === "stop_task") {
+    const ok = tasks.stop(req.task_id);
+    return out({ type: "control_response", response: { subtype: ok ? "success" : "error", request_id: id, ...(ok ? { response: {} } : { error: `No task found with ID: ${req.task_id}` }) } });
+  }
+  if (req.subtype === "interrupt") tasks.interrupt();
   if ((process.env.FAKE_CLAUDE_REFUSE || "").split(",").includes(req.subtype) || req.subtype === "set_permission_mode" && req.mode === "bypassPermissions")
     return out({ type: "control_response", response: { subtype: "error", request_id: id, error: "refused" } });
   if (req.subtype === "set_model") model = req.model || "claude-opus-5-5";
@@ -104,6 +111,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   // "background": a job that goes on after the reply.
   if (/\bbackground\b/.test(text)) out({ type: "system", subtype: "background_tasks_changed", session_id: sessionId, tasks: [{ task_id: "b1", task_type: "local_bash" }] });
   save({ type: "user", uuid: randomUUID(), message: { role: "user", content: text } });
+  if (tasks.prompt(text)) return; // agents and background commands (fake-tasks.mjs)
   // "run": asks for Bash; "use the mac": asks for a Mac tool (the Mac app's own ask may follow).
   const mac = /\buse the mac\b/i.test(text);
   if (mac || /\brun\b/i.test(text)) {

@@ -558,6 +558,27 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
 /* 24 px to see, 44 px to press. */
 .lizard-phone .task-card-stop::before { content: ""; position: absolute; inset: -11px; }
 
+/* The line over the composer, both layouts (tasks.inc.js): the repository, then its branch. An
+   agent's card opens its steps wherever it is pressed; under it, what the agent does now or the
+   command itself, in one line. */
+:is(.lizard-phone, .lizard-desk) .bot-bar-repo { color: var(--text-primary); }
+:is(.lizard-phone, .lizard-desk) .git-stat-add.bot-plain { color: var(--text-secondary); }
+:is(.lizard-phone, .lizard-desk) .task-card.bot-opens { cursor: pointer; }
+:is(.lizard-phone, .lizard-desk) .task-card.stopped { opacity: 0.82; }
+:is(.lizard-phone, .lizard-desk) .task-card-time { font-variant-numeric: tabular-nums; }
+:is(.lizard-phone, .lizard-desk) .task-card-title { overflow-wrap: anywhere; }
+:is(.lizard-phone, .lizard-desk) .bot-task-doing {
+  margin-top: 6px;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:is(.lizard-phone, .lizard-desk) .bot-task-cmd { font-family: var(--font-mono); }
+.lizard-phone :is(.bot-task-doing, .task-card-stat, .task-card-link) { font-size: var(--fs-small); }
+
 /* ---- ⋯: the chat's settings (permission mode, model, effort, usage) -------------------------
    The panel's own controls, moved here: their menus open below them. */
 .phone-sheet {

@@ -154,6 +154,8 @@ struct Session {
     in_turn: bool,
     /// Background shells and agents run under it, or it set itself a timer: never ended for being idle.
     tasks: bool,
+    /// Those that run now (jobs.rs), for an app that opens the chat.
+    jobs: crate::jobs::Jobs,
     timers: bool,
     /// It has answered something: it is up.
     up: bool,
@@ -216,7 +218,7 @@ impl Session {
             id: id.to_owned(), agent: agent.to_owned(), cwd, model: spec.model, effort: spec.effort, mode: spec.mode,
             submitted: session_id.is_some(), session_id, replaces: None, gen: 0, pid: None, stdin: None, kill: None, started: false,
             running: false, failed: false, saw_init: false, resumed: false, pending: Vec::new(), held: Vec::new(), waits: Default::default(),
-            stopping: None, blocked: false, in_turn: false, tasks: false, timers: false, up: false, born: None, spawned_at: 0, retried: false, relay: String::new(), used_at: now_ms(),
+            stopping: None, blocked: false, in_turn: false, tasks: false, jobs: Default::default(), timers: false, up: false, born: None, spawned_at: 0, retried: false, relay: String::new(), used_at: now_ms(),
             sign_in: 0, stamp: 0, file_len: None, hidden: false, perm_pending: HashMap::new(), ctrl_pending: HashMap::new(),
             rc_on: None, rc_rearm: false, journal: Vec::new(), block: None, stream_frames: Vec::new(), turn_started_at: 0, last_result_at: 0,
             stderr: String::new(), title: None, took_at: now_ms(), prompt_ids: Vec::new(),
@@ -306,6 +308,8 @@ struct Hub {
     codex_router: crate::codex::Router,
     /// Claude pids killed moments ago (killShell must not walk through them).
     recent_claudes: crate::shells::RecentPids,
+    /// Stops of one background job that claude has not answered yet: the job, and the app that asked.
+    job_stops: HashMap<String, (String, String, Option<u64>)>,
     /// A claude handed to another chat (adopt): its generation, and the chat its output is for.
     moved: HashMap<u64, String>,
     /// Folder and settings of the last new chat: the spare's.
@@ -504,6 +508,7 @@ pub async fn serve(opts: Options) -> Result<()> {
         codex_router: crate::codex::Router::new(),
         uploads: crate::cloud_move::Uploads::new(uploads_dir),
         recent_claudes: Default::default(),
+        job_stops: HashMap::new(),
         skill_dir,
         cloud_browser,
         last_results,
@@ -1181,6 +1186,30 @@ impl Hub {
             "rewind" => self.rewind(&id, &msg),
             "bashExec" => self.bash.exec(&id, &msg),
             "bashKill" => self.bash.kill(&msg),
+            "chatTasks" => {
+                let (live, jobs) = self.live_claude(&id, &msg).map_or((false, json!([])), |s| (true, s.jobs.list()));
+                let ids: Vec<String> = msg.get("ids").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).take(500).map(str::to_owned).collect();
+                self.read_session(&id, &msg, move |id, file| {
+                    let ended = file.map_or(json!({}), |f| crate::jobs::ended(&f, &ids));
+                    json!({ "type": "chatTasks", "id": id, "live": live, "jobs": jobs, "ended": ended })
+                });
+            }
+            "taskTranscript" => {
+                let task = str_of(&msg, "taskId").unwrap_or("").to_owned();
+                self.read_session(&id, &msg, move |id, file| {
+                    let (events, cut) = file.map_or((Vec::new(), false), |f| crate::jobs::agent_steps(&f, &task));
+                    json!({ "type": "taskTranscript", "id": id, "taskId": task, "events": events, "cut": cut })
+                });
+            }
+            "stopTask" => {
+                let task = str_of(&msg, "taskId").unwrap_or("").to_owned();
+                if let Some(on) = self.live_claude(&id, &msg).map(|s| s.id.clone()) {
+                    let rid = self.control(&on, "job", json!({ "subtype": "stop_task", "task_id": task }));
+                    self.job_stops.insert(rid, (id, task, self.origin));
+                } else {
+                    self.send(json!({ "type": "taskStopped", "id": id, "taskId": task, "ok": false, "error": "claude is not running" }));
+                }
+            }
             "probeShells" | "probeShellPort" | "killShell" => {
                 let scope = crate::shells::Scope {
                     own: self.sessions.get(&id).and_then(|s| s.pid),
@@ -1295,7 +1324,7 @@ impl Hub {
         let claude = which("claude");
         let mut frames: Vec<Frame> = [Some(json!({ "type": "daemonSnapshot", "sessions": sessions })),
             Some(json!({ "type": "ready", "version": PROTOCOL, "build": BUILD, "home": home(), "claudePath": claude,
-                "ok": claude.is_some(), "user": std::env::var("USER").ok(), "acp": acp::AGENTS, "incognito": true })),
+                "ok": claude.is_some(), "user": std::env::var("USER").ok(), "acp": acp::AGENTS, "incognito": true, "tasks": true })),
             self.models.clone()].into_iter().flatten().map(|m| Frame::text(m.to_string())).collect();
         frames.extend(self.codex_router.ready().into_iter().map(Frame::text));
         // A new client can open inactive conversations from disk. Keep the
@@ -1556,6 +1585,7 @@ impl Hub {
         (s.gen, s.pid, s.stdin, s.kill, s.born, s.spawned_at) = (o.gen, o.pid, o.stdin, o.kill, o.born, o.spawned_at);
         (s.saw_init, s.resumed, s.up, s.stderr, s.relay) = (o.saw_init, o.resumed, o.up, o.stderr, o.relay);
         (s.sign_in, s.stamp, s.waits, s.tasks, s.timers) = (o.sign_in, o.stamp, o.waits, o.tasks, o.timers);
+        s.jobs = o.jobs;
         (s.ctrl_pending, s.rc_on, s.rc_rearm) = (o.ctrl_pending, o.rc_on.or(s.rc_on.take()), o.rc_rearm);
         s.started = true;
         self.live_dirty = true;
@@ -1782,6 +1812,7 @@ impl Hub {
             s.started = false;
             s.born = None;
             (s.up, s.in_turn, s.tasks, s.timers, s.stopping) = (false, false, false, false, None);
+            s.jobs = Default::default();
             s.waits.clear();
             s.pending.clear();
             withdrawn = s.perm_pending.drain().map(|(rid, _)| rid).collect();
@@ -2115,6 +2146,7 @@ impl Hub {
         }
         let kind = str_of(&line, "type").unwrap_or("");
         s.up = true;
+        if kind == "system" { s.jobs.heard(&line); }
         if kind == "system" && str_of(&line, "subtype") == Some("background_tasks_changed") {
             s.tasks = line.get("tasks").and_then(Value::as_array).is_some_and(|t| !t.is_empty());
         }
@@ -2157,6 +2189,14 @@ impl Hub {
             "control_response" => {
                 // The answer to a control request we sent (Remote Control); never a transcript event.
                 let rid = line.pointer("/response/request_id").and_then(Value::as_str).unwrap_or("").to_owned();
+                // Stop on one job: its end comes as events; only a refusal is news.
+                if let Some((chat, task, to)) = self.job_stops.remove(&rid) {
+                    if line.pointer("/response/subtype").and_then(Value::as_str) != Some("success") {
+                        let frame = json!({ "type": "taskStopped", "id": chat, "taskId": task, "ok": false, "error": line.pointer("/response/error") });
+                        let _ = self.tx.send(Ev::Send(to, frame));
+                    }
+                    return;
+                }
                 let refused = (line.pointer("/response/subtype").and_then(Value::as_str) != Some("success"))
                     .then(|| line.pointer("/response/error").and_then(Value::as_str).unwrap_or("?").to_owned());
                 if let Some(error) = refused.as_ref().filter(|_| !rid.starts_with("rc-")) {
@@ -2293,6 +2333,7 @@ impl Hub {
         s.perm_pending.clear();
         s.waits.clear();
         (s.pid, s.born, s.in_turn, s.tasks, s.timers, s.stopping) = (None, None, false, false, false, None);
+        s.jobs = Default::default();
         self.live_dirty = true;
         // A --resume onto a session claude can no longer read dies before `init`: start a
         // fresh session and give it the prompt the dead one never read.
@@ -2656,6 +2697,23 @@ impl Hub {
     }
 
     // ---- history, models, sign-in -------------------------------------------------------
+
+    /// The running claude of a chat, which another app may have opened under an id of its own.
+    fn live_claude(&self, id: &str, msg: &Value) -> Option<&Session> {
+        let sid = str_of(msg, "sessionId");
+        let live = |s: &&Session| s.agent == "claude" && s.stdin.is_some();
+        self.sessions.get(id).filter(live).or_else(|| self.sessions.values().filter(live).find(|s| sid.is_some() && s.session_id.as_deref() == sid))
+    }
+
+    /// Reads the chat's session file off this thread and answers the app that asked.
+    fn read_session(&self, id: &str, msg: &Value, read: impl FnOnce(&str, Option<std::path::PathBuf>) -> Value + Send + 'static) {
+        let (tx, to, id) = (self.tx.clone(), self.origin, id.to_owned());
+        let sid = string_of(msg, "sessionId").or_else(|| self.sessions.get(&id).and_then(|s| s.session_id.clone())).unwrap_or_default();
+        let cwd = self.sessions.get(&id).map(|s| crate::cloud_files::real_path(&s.cwd).to_string_lossy().into_owned());
+        tokio::task::spawn_blocking(move || {
+            let _ = tx.send(Ev::Send(to, read(&id, transcript::find(&sid, cwd.as_deref()))));
+        });
+    }
 
     /// A chat's history from its session file, a page at a time (transcript.rs).
     fn load_transcript(&mut self, id: &str, msg: &Value) {

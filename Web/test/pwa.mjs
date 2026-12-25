@@ -23,6 +23,8 @@
 //   connect  a dead line, a restart, a sleeping or moved sandbox, prompts without a connection
 //   incognito  a chat that is not saved (incognito.mjs), with the Mac on the same host; a phone
 //              with --width 390
+//   bar     the line over the composer (bar.mjs): the branch, the changes, agents and commands in
+//           the background; a phone with --width 390
 //   drop    the connection to the host drops: in the middle of a turn, with a prompt lost on the
 //           way, and with a prompt the host got before its ack came back
 //   dots      a chat's dot is the same on the phone and the Mac: running, asking, unread, read,
@@ -420,7 +422,7 @@ await new Promise((r) => (ws.onopen = r));
 await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Log.enable");
 // An iPhone 15/16 Pro with the app's opaque status bar: the page starts under it (852 - 54 pt).
 // "desktop": a computer's browser window, with a mouse and no notch.
-const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat", "incognito"].includes(scenario) && Number(flag("--width", 1440)) >= 900);
+const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat", "incognito", "bar"].includes(scenario) && Number(flag("--width", 1440)) >= 900);
 const W = Number(flag("--width", DESK ? 1440 : 390)), H = Number(flag("--height", DESK ? 900 : 844));
 if (DESK) {
   await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
@@ -620,6 +622,11 @@ async function testIncognito(mac) {
 }
 
 const scenarios = {
+  async bar() {
+    const reload = async () => { await cdp("Page.reload", {}); await sleep(1000); await waitFor(opened, 20000); };
+    await step("opens on the chat", async () => { await waitFor(opened, 20000); });
+    await (await import("./bar.mjs")).default({ step, evaluate, waitFor, screenshot, sleep, type, cdp, front, work, desk: DESK, reload });
+  },
   async incognito() {
     await step("opens signed in and connects", async () => {
       await waitFor(opened, 20000);

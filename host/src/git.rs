@@ -3,6 +3,11 @@
 //!
 //! Each call runs git in the chat's folder, or in the home folder when that folder is gone, and
 //! returns the reply frames. The daemon runs one task per request and sends what comes back.
+//!
+//! Two fields of `gitDiff` are ours. `dirs`: folders the chat worked in, the latest first; the
+//! answer is about the first repository of them that has changes, as chats in /workspace change
+//! repositories beside their folder. `brief`: the counts without the text, for the line over the
+//! composer; the whole diff goes only to an open drawer.
 
 use crate::util::{home, str_of};
 use serde_json::{json, Value};
@@ -14,6 +19,11 @@ use tokio::process::Command;
 
 /// Git output past this counts as a failure, as Node's `maxBuffer` did.
 const MAX_OUTPUT: usize = 32 * 1024 * 1024;
+/// A file whose diff is longer goes without it (`tooBig`), and so do those past the total.
+const MAX_FILE_DIFF: usize = 512 * 1024;
+const MAX_ALL_DIFFS: usize = 6 * 1024 * 1024;
+/// Repositories looked at for one answer.
+const MAX_REPOS: usize = 4;
 /// An untracked file larger than this is listed as binary, without its text.
 const MAX_UNTRACKED: u64 = 2 * 1024 * 1024;
 /// Enough for `git status` in a big repository; a read that takes longer is stuck.
@@ -31,14 +41,19 @@ pub async fn reply(id: &str, msg: &Value) -> Vec<Value> {
             let create = msg.get("create").and_then(Value::as_bool).unwrap_or(false);
             checkout(id, cwd, str_of(msg, "branch").unwrap_or(""), create).await
         }
-        "gitDiff" => vec![diff(id, cwd).await],
+        "gitDiff" => {
+            let dirs: Vec<&str> = msg.get("dirs").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).take(16).collect();
+            let brief = msg.get("brief").and_then(Value::as_bool) == Some(true);
+            let mut frame = diff_of(id, cwd, &dirs, brief).await;
+            if brief { frame["brief"] = json!(true); }
+            vec![frame]
+        }
         _ => Vec::new(),
     }
 }
 
 /// `{type:"gitBranches", id, cwd, isRepo, current, branches}`: the local branches, newest commit
-/// first. A detached HEAD reports `current: "HEAD"` and a repository with no commits `isRepo:
-/// false`, as in Node.
+/// first. A detached HEAD reports `current: "HEAD"`, as in Node, and its commit as `head`.
 pub async fn branches(id: &str, cwd: &str) -> Value {
     branch_frame(id, &workdir(cwd), false).await
 }
@@ -76,34 +91,82 @@ pub async fn checkout(id: &str, cwd: &str, branch: &str, create: bool) -> Vec<Va
 /// remote yet, file by file, with untracked files as all-added hunks. Each file is
 /// `{path, status: "added"|"modified"|"deleted", binary, insertions, deletions, diff}`, where
 /// `diff` is the hunk text from the first `@@` on, with the whole file as context.
+#[cfg(test)]
 pub async fn diff(id: &str, cwd: &str) -> Value {
-    diff_capped(id, cwd, MAX_OUTPUT).await
+    diff_capped(id, &workdir(cwd), MAX_OUTPUT, false).await
+}
+
+/// diff() for the first repository of `dirs`, then `cwd`, that has changes; with none, for the
+/// first one there is. Adds `root`, the repository's folder, and `current` (and `head`).
+async fn diff_of(id: &str, cwd: &str, dirs: &[&str], brief: bool) -> Value {
+    let (mut tops, mut first): (Vec<String>, Option<Value>) = (Vec::new(), None);
+    let home = workdir(cwd);
+    for dir in dirs.iter().filter_map(|d| near(d)).chain([home.clone()]) {
+        if tops.len() >= MAX_REPOS { break; }
+        let Some(top) = top_of(&dir).await.filter(|t| !tops.contains(t)) else { continue };
+        let mut frame = diff_capped(id, &top, MAX_OUTPUT, brief).await;
+        frame["cwd"] = json!(home);
+        frame["root"] = json!(top);
+        name_head(&top, &mut frame).await;
+        tops.push(top);
+        if frame["files"].as_array().is_some_and(|f| !f.is_empty()) {
+            return frame;
+        }
+        first.get_or_insert(frame);
+    }
+    first.unwrap_or_else(|| json!({ "type": "gitDiff", "id": id, "cwd": home, "isRepo": false, "files": [], "insertions": 0, "deletions": 0 }))
+}
+
+/// The folder a path of the chat's is in: the nearest one that is there. None for claude's own
+/// scratch folder, whose repositories are experiments.
+fn near(path: &str) -> Option<String> {
+    let real = crate::cloud_files::real_path(path);
+    let dir = real.ancestors().find(|p| p.is_dir())?.to_string_lossy().into_owned();
+    (!dir.starts_with("/tmp/claude-") && dir != "/").then_some(dir)
+}
+
+/// The top folder of the repository `dir` is in.
+async fn top_of(dir: &str) -> Option<String> {
+    let top = read(dir, &["rev-parse", "--show-toplevel"], MAX_OUTPUT).await?;
+    Some(top.trim_end_matches(['\n', '\r']).to_owned()).filter(|t| !t.is_empty())
+}
+
+/// `current`: the branch, also in a repository with no commits yet. Off any branch it is "HEAD",
+/// and `head` names the commit.
+async fn name_head(dir: &str, frame: &mut Value) {
+    if let Some(branch) = read(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"], MAX_OUTPUT).await {
+        frame["current"] = json!(branch.trim());
+    } else if let Some(commit) = read(dir, &["rev-parse", "--short", "HEAD"], MAX_OUTPUT).await {
+        frame["current"] = json!("HEAD");
+        frame["head"] = json!(commit.trim());
+    }
 }
 
 async fn branch_frame(id: &str, dir: &str, checked_out: bool) -> Value {
-    let Some(current) = read(dir, &["rev-parse", "--abbrev-ref", "HEAD"], MAX_OUTPUT).await else {
+    if top_of(dir).await.is_none() {
         return json!({ "type": "gitBranches", "id": id, "cwd": dir, "isRepo": false, "current": null, "branches": [] });
-    };
+    }
     let list = read(dir, &["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads"], MAX_OUTPUT)
         .await
         .unwrap_or_default();
     let branches: Vec<&str> = list.lines().map(str::trim).filter(|b| !b.is_empty()).collect();
-    let mut frame = json!({ "type": "gitBranches", "id": id, "cwd": dir, "isRepo": true, "current": current.trim(), "branches": branches });
+    let mut frame = json!({ "type": "gitBranches", "id": id, "cwd": dir, "isRepo": true, "current": null, "branches": branches });
+    name_head(dir, &mut frame).await;
     if checked_out {
         frame["checkedOut"] = json!(true);
     }
     frame
 }
 
-async fn diff_capped(id: &str, cwd: &str, cap: usize) -> Value {
-    let dir = workdir(cwd);
+async fn diff_capped(id: &str, dir: &str, cap: usize, brief: bool) -> Value {
+    let dir = dir.to_owned();
     // Every untracked file, so a new file in a new folder gets its own entry; -z leaves names
     // unquoted, so names with spaces or accents can be opened.
     let Some(status) = read(&dir, &["status", "--porcelain=v1", "-z", "--untracked-files=all"], cap).await else {
         return json!({ "type": "gitDiff", "id": id, "cwd": dir, "isRepo": false, "files": [], "insertions": 0, "deletions": 0 });
     };
     let (untracked, has_tracked) = parse_status(&status);
-    let mut files = parse_unified_diff(&tracked_diff(&dir, has_tracked, cap).await);
+    let mut files = parse_unified_diff(&tracked_diff(&dir, has_tracked, cap, brief).await);
     // Status names files from the top of the repository, which may sit above the chat's folder
     // (Node joined them to the folder and lost them there).
     let top = read(&dir, &["rev-parse", "--show-toplevel"], cap)
@@ -119,25 +182,32 @@ async fn diff_capped(id: &str, cwd: &str, cap: usize) -> Value {
     files.extend(added);
     let insertions: u64 = files.iter().map(|f| f.insertions).sum();
     let deletions: u64 = files.iter().map(|f| f.deletions).sum();
-    let files: Vec<Value> = files.iter().map(FileDiff::to_json).collect();
+    let mut room = MAX_ALL_DIFFS;
+    let files: Vec<Value> = files.iter().map(|f| {
+        let mut file = f.to_json();
+        let long = f.diff.len() > MAX_FILE_DIFF || f.diff.len() > room;
+        if brief || long { file["diff"] = json!(""); } else { room -= f.diff.len(); }
+        if long && !brief { file["tooBig"] = json!(true); }
+        file
+    }).collect();
     json!({ "type": "gitDiff", "id": id, "cwd": dir, "isRepo": true, "files": files, "insertions": insertions, "deletions": deletions })
 }
 
 /// The tracked changes a pull request from here would show: the worktree against the merge-base
 /// with the remote's default branch, so unpushed commits count too. With no remote base, the
 /// uncommitted work against HEAD, or against the index in a repository with no commits yet.
-async fn tracked_diff(dir: &str, has_tracked: bool, cap: usize) -> String {
+async fn tracked_diff(dir: &str, has_tracked: bool, cap: usize, brief: bool) -> String {
     if let Some(base) = remote_base(dir, cap).await {
-        return diff_text(dir, Some(base.as_str()), cap).await;
+        return diff_text(dir, Some(base.as_str()), cap, brief).await;
     }
     if !has_tracked {
         return String::new();
     }
-    let out = diff_text(dir, Some("HEAD"), cap).await;
+    let out = diff_text(dir, Some("HEAD"), cap, brief).await;
     if !out.is_empty() {
         return out;
     }
-    diff_text(dir, None, cap).await
+    diff_text(dir, None, cap, brief).await
 }
 
 /// HEAD's merge-base with origin's default branch: origin/HEAD when set, else origin/main or
@@ -160,11 +230,12 @@ async fn remote_base(dir: &str, cap: usize) -> Option<String> {
     None
 }
 
-/// `git diff` with the whole file as one hunk, so the panel unfolds unchanged lines itself.
+/// `git diff` with the whole file as one hunk, so the panel unfolds unchanged lines itself; only
+/// the changed lines when they are just counted (`brief`).
 /// Empty when git fails or prints more than `cap`. The flags keep the output the same whatever
 /// the user's config says about color, prefixes, external diff tools and renames.
-async fn diff_text(dir: &str, against: Option<&str>, cap: usize) -> String {
-    let mut args = vec!["diff", "--unified=100000", "--no-color", "--no-ext-diff", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/"];
+async fn diff_text(dir: &str, against: Option<&str>, cap: usize, brief: bool) -> String {
+    let mut args = vec!["diff", if brief { "--unified=0" } else { "--unified=100000" }, "--no-color", "--no-ext-diff", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/"];
     args.extend(against);
     args.push("--");
     read(dir, &args, cap).await.unwrap_or_default()
@@ -605,6 +676,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn answers_about_the_repository_the_chat_changed() {
+        let place = Tmp::new(); // the chat's folder: no repository
+        let (clean, changed) = (two_branches(), two_branches());
+        changed.run(&["checkout", "-q", "feature"]);
+        changed.write("sub/new.txt", "1\n2\n");
+        let ask = |dirs: Value, brief: bool| json!({ "type": "gitDiff", "id": "c1", "cwd": place.path(), "dirs": dirs, "brief": brief });
+        // The latest folder is clean: the one with changes before it, by a file that is gone too.
+        let d = &reply("c1", &ask(json!([clean.path(), changed.0.join("sub/gone/x.txt"), "/no/such"]), false)).await[0];
+        assert_eq!((&d["root"], &d["current"], &d["insertions"]), (&json!(changed.path()), &json!("feature"), &json!(2)));
+        assert_eq!(d["cwd"], place.path());
+        assert!(file(d, "sub/new.txt")["diff"].as_str().unwrap().contains("+2"));
+        // Counts only.
+        let b = &reply("c1", &ask(json!([changed.path()]), true)).await[0];
+        assert_eq!((&b["insertions"], &file(b, "sub/new.txt")["diff"]), (&json!(2), &json!("")));
+        // No changes anywhere: the latest repository, by name.
+        let c = &reply("c1", &ask(json!([clean.path()]), true)).await[0];
+        assert_eq!((&c["root"], &c["current"], &c["files"]), (&json!(clean.path()), &json!("main"), &json!([])));
+        // None at all.
+        assert_eq!(reply("c1", &ask(json!([]), true)).await[0]["isRepo"], false);
+    }
+
+    #[tokio::test]
+    async fn names_a_new_repository_and_a_commit_off_any_branch() {
+        let tmp = Tmp::new();
+        tmp.init();
+        tmp.write("a.txt", "one\n");
+        assert_eq!(branches("c1", tmp.path()).await, json!({ "type": "gitBranches", "id": "c1", "cwd": tmp.path(), "isRepo": true, "current": "main", "branches": [] }));
+        assert_eq!(reply("c1", &json!({ "type": "gitDiff", "cwd": tmp.path() })).await[0]["current"], "main");
+        tmp.commit(DAY1);
+        tmp.run(&["checkout", "-q", "--detach"]);
+        let frame = branches("c1", tmp.path()).await;
+        assert_eq!((&frame["current"], &frame["head"]), (&json!("HEAD"), &json!(tmp.run(&["rev-parse", "--short", "HEAD"]).trim())));
+    }
+
+    #[tokio::test]
+    async fn a_huge_diff_goes_without_its_text() {
+        let tmp = Tmp::new();
+        tmp.init();
+        tmp.write("a.txt", "one\n");
+        tmp.commit(DAY1);
+        tmp.write("a.txt", "two\n");
+        tmp.write("huge.txt", "0123456789\n".repeat(MAX_FILE_DIFF / 11 + 1));
+        let d = diff("c1", tmp.path()).await;
+        assert_eq!((&file(&d, "huge.txt")["diff"], &file(&d, "huge.txt")["tooBig"]), (&json!(""), &json!(true)));
+        assert!(file(&d, "a.txt").get("tooBig").is_none());
+        assert!(d["insertions"].as_u64().unwrap() > 40_000);
+    }
+
+    #[tokio::test]
     async fn output_past_the_cap_counts_as_a_failure() {
         let tmp = Tmp::new();
         tmp.init();
@@ -613,7 +733,7 @@ mod tests {
         tmp.write("a.txt", "x".repeat(500));
         tmp.write("u.txt", "u\n");
         // As with Node's maxBuffer: a diff too large is left out; the untracked file stays.
-        let d = diff_capped("c1", tmp.path(), 200).await;
+        let d = diff_capped("c1", tmp.path(), 200, false).await;
         assert_eq!(d["isRepo"], true);
         assert_eq!(paths(&d), ["u.txt"]);
         // A hash and its newline are 41 bytes.

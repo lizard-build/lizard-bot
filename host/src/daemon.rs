@@ -71,6 +71,8 @@ enum Ev {
     /// The login could not start (no CLI, a failed install).
     AuthFailed(u64, String),
     ModelsDone(Result<Value, String>),
+    /// The user's own models changed (own_models.rs): for every app.
+    OwnModels(Value),
     /// A control request we sent claude (Remote Control) got no answer in time.
     CtrlTimeout { id: String, rid: String },
     /// A folder's slash commands, skills and plugins came back from a throwaway claude.
@@ -277,6 +279,7 @@ struct Auth {
 }
 
 struct Hub {
+    own_models: crate::own_models::OwnModels,
     opts: Options,
     tx: Tx,
     exe: PathBuf,
@@ -475,7 +478,15 @@ pub async fn serve(opts: Options) -> Result<()> {
             }
         });
     }
+    let (own_tx, mut own_rx) = mpsc::unbounded_channel();
+    let own_models = crate::own_models::OwnModels::open(opts.state.clone(), own_tx);
+    own_models.serve().await;
+    {
+        let tx = tx.clone();
+        tokio::spawn(async move { while let Some(frame) = own_rx.recv().await { let _ = tx.send(Ev::OwnModels(frame)); } });
+    }
     let hub = Hub {
+        own_models,
         exe,
         opts,
         tx: tx.clone(),
@@ -725,6 +736,7 @@ impl Hub {
                 Ev::AuthOutput(gen, text) => if self.auth.as_ref().map(|a| a.gen) == Some(gen) { self.auth_output(text) },
                 Ev::AuthExit(gen, code) => if self.auth.as_ref().map(|a| a.gen) == Some(gen) { self.auth_exit(code) },
                 Ev::AuthFailed(gen, message) => if self.auth.as_ref().map(|a| a.gen) == Some(gen) { self.auth_failed(message) },
+                Ev::OwnModels(frame) => self.send_all(frame),
                 Ev::ModelsDone(result) => {
                     self.models_running = false;
                     match result {
@@ -1254,6 +1266,10 @@ impl Hub {
                 }
             }
             "loadTranscript" => self.load_transcript(&id, &msg),
+            "ownModels" | "ownModelLook" | "ownModelSave" | "ownModelSetup" | "ownModelSleep" | "ownModelRemove" => {
+                let (tx, to) = (self.tx.clone(), self.origin);
+                self.own_models.handle(&msg, move |frame| { let _ = tx.send(Ev::Send(to, frame)); });
+            }
             "refreshModels" => self.refresh_models(string_of(&msg, "cwd")),
             "authLogin" => self.auth_login(&id, grok_login),
             "authCode" => {
@@ -1325,7 +1341,7 @@ impl Hub {
         let mut frames: Vec<Frame> = [Some(json!({ "type": "daemonSnapshot", "sessions": sessions })),
             Some(json!({ "type": "ready", "version": PROTOCOL, "build": BUILD, "home": home(), "claudePath": claude,
                 "ok": claude.is_some(), "user": std::env::var("USER").ok(), "acp": acp::AGENTS, "incognito": true, "tasks": true })),
-            self.models.clone()].into_iter().flatten().map(|m| Frame::text(m.to_string())).collect();
+            self.models.clone(), Some(self.own_models.frame())].into_iter().flatten().map(|m| Frame::text(m.to_string())).collect();
         frames.extend(self.codex_router.ready().into_iter().map(Frame::text));
         // A new client can open inactive conversations from disk. Keep the
         // live state and any outstanding permission cards on every device.
@@ -1883,7 +1899,7 @@ impl Hub {
         let Some(s) = self.sessions.get_mut(id) else { return };
         let mut args: Vec<String> = ["-p", "--input-format", "stream-json", "--output-format", "stream-json",
             "--include-partial-messages", "--verbose", "--permission-prompt-tool", "stdio"].iter().map(|a| a.to_string()).collect();
-        args.extend(["--permission-mode".into(), s.mode.clone()]);
+        args.extend(["--permission-mode".into(), crate::own_models::mode(s.model.as_deref(), &s.mode).to_owned()]);
         if let Some(m) = s.model.as_ref().filter(|m| m.as_str() != "default") { args.extend(["--model".into(), m.clone()]); }
         // "ultracode" is no --effort value: it is xhigh plus the dynamic-workflow setting.
         match s.effort.as_deref() {
@@ -1902,6 +1918,16 @@ impl Hub {
         let mut cmd = Command::new("claude");
         cmd.args(&args).current_dir(crate::cloud_files::real_path(&s.cwd));
         crate::briefing::apply_env(&mut cmd);
+        if crate::own_models::is(s.model.as_deref()) {
+            let Some(own) = self.own_models.env(s.model.as_deref().unwrap_or("")) else {
+                s.started = false;
+                self.send(json!({ "type": "error", "id": id, "message": "This model was removed. Pick another one." }));
+                return;
+            };
+            // Only this model's sign-in: Claude's must not go there.
+            for name in ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] { cmd.env_remove(name); }
+            cmd.envs(own);
+        }
         if self.incognito.has(id) {
             match self.incognito.claude_env(id, &home()) {
                 Ok(own) => { cmd.envs(own); }
@@ -2005,7 +2031,7 @@ impl Hub {
             crate::commands::Next::Send(frame) => self.send(frame),
             crate::commands::Next::Wait => {}
             crate::commands::Next::Probe => {
-                let mut probe = crate::commands::Probe::new(&crate::cloud_files::real_path(&cwd).to_string_lossy(), model);
+                let mut probe = crate::commands::Probe::new(&crate::cloud_files::real_path(&cwd).to_string_lossy(), model.filter(|m| !crate::own_models::is(Some(m))));
                 probe.env = crate::briefing::child_env();
                 probe.plugin_dir = self.skill_dir.clone();
                 let tx = self.tx.clone();

@@ -1818,3 +1818,23 @@ body { --inc-hat: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/s
   .lizard-desk .bot-inc-line .bot-inc-end:hover { background: rgba(255, 255, 255, 0.19); }
 }
 @media (prefers-reduced-motion: reduce) { .bot-incognito .bot-inc-line, .bot-inc-menu { animation: none; } }
+
+/* ---- Settings → Models: the user's own models (own-models.inc.js) ---- */
+.bot-own-row { align-items: flex-start; }
+.bot-own-about, .bot-own-status, .bot-own-note { font-size: 12px; line-height: 1.45; color: var(--text-secondary); }
+.bot-own-about { margin-top: 2px; overflow-wrap: anywhere; }
+.bot-own-status { display: flex; align-items: baseline; gap: 7px; margin-top: 4px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.bot-own-dot { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: var(--text-tertiary); }
+.bot-own-row[data-phase="awake"] .bot-own-dot { background: #22c55e; }
+.bot-own-row[data-phase="waking"] .bot-own-dot, .bot-own-row[data-phase="setup"] .bot-own-dot { background: #f59e0b; }
+.bot-own-row[data-phase="error"] .bot-own-dot { background: #f87171; }
+.bot-own-row .custom-model-row-acts { flex-wrap: wrap; justify-content: flex-end; }
+.bot-own-link { align-self: flex-start; padding-left: 0; }
+.bot-own-link:hover { background: transparent; }
+.bot-own-next { margin-top: 28px; }
+select.set-field-input { appearance: auto; text-overflow: ellipsis; }
+@media (max-width: 599px) {
+  .bot-own-form .set-field-pair { grid-template-columns: 1fr; }
+  .bot-own-row { flex-direction: column; }
+  .bot-own-row .custom-model-row-acts { margin-left: -8px; }
+}

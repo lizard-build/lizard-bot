@@ -52,6 +52,8 @@ impl Spec {
 /// - an effort can't be taken back to "none given".
 pub fn changes(from: &Spec, to: &Spec, allow: &[String]) -> Option<Vec<Value>> {
     let bypass = |s: &Spec| s.mode == "bypassPermissions";
+    // Another server, or back to Anthropic's: that is claude's environment.
+    if from.model() != to.model() && (crate::own_models::is(from.model()) || crate::own_models::is(to.model())) { return None; }
     let ultra = |s: &Spec| s.effort.as_deref() == Some("ultracode");
     if from.mode != to.mode && (bypass(from) || bypass(to)) { return None; }
     if from.effort != to.effort && (ultra(from) || ultra(to) || to.effort.is_none()) { return None; }
@@ -66,7 +68,7 @@ pub fn changes(from: &Spec, to: &Spec, allow: &[String]) -> Option<Vec<Value>> {
     if from.effort != to.effort { settings["effortLevel"] = json!(to.effort); }
     if from.mode != to.mode { settings["permissions"] = json!({ "allow": allow }); }
     if settings != json!({}) { out.push(json!({ "subtype": "apply_flag_settings", "settings": settings })); }
-    if from.mode != to.mode { out.push(json!({ "subtype": "set_permission_mode", "mode": to.mode })); }
+    if from.mode != to.mode { out.push(json!({ "subtype": "set_permission_mode", "mode": crate::own_models::mode(to.model(), &to.mode) })); }
     Some(out)
 }
 

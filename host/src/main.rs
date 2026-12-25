@@ -20,6 +20,7 @@ mod jobs;
 mod bash;
 mod shells;
 mod mcp;
+mod own_models;
 mod push;
 mod search;
 mod transcript;

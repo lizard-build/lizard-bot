@@ -9,6 +9,9 @@
 //
 //   startup   cached messages, draft, attachments and account boundaries
 //   harness    Grok and Gemini login, selection, permission, history and reload
+//   own    the user's own models: added in Settings, picked in the menu, removed. With --live, a
+//          real one on Modal (the account in ~/.config/modal.toml pays) and the real claude:
+//          --repo owner/model-GGUF, --keep leaves it there
 //   ranges   stream video and PDF previews over the connected host
 //   sync   empty and cached chat views while connecting, paging and live refresh
 //   kept   chats open with the page kept on this device: before the connection, then unchanged,
@@ -178,6 +181,11 @@ if (scenario === "ranges") {
 }
 writeFileSync(join(state, "key"), KEY);
 const agentEnv = {};
+const LIVE = scenario === "own" && argv.includes("--live");
+if (LIVE) {
+  mkdirSync(join(home, ".config"), { recursive: true });
+  writeFileSync(join(home, ".config/modal.toml"), readFileSync(join(process.env.HOME, ".config/modal.toml")), { mode: 0o600 });
+}
 if (scenario === "harness") {
   Object.assign(agentEnv, { XAI_API_KEY: "", GEMINI_API_KEY: "test-gemini" });
   mkdirSync(join(home, ".local/bin"), { recursive: true });
@@ -187,7 +195,7 @@ if (scenario === "harness") {
 let hostLog = "";
 const startHost = async () => {
 const host = spawn(HOST_BIN, ["serve", "--port", String(HOST_PORT), "--state", state], {
-  env: { ...process.env, ...agentEnv, HOME: home, LIZARD_BOT_ROOT: work, FAKE_CLAUDE_LOG: join(state, "claude.log"), PATH: join(ROOT, "Web/test/bin") + ":" + process.env.PATH },
+  env: { ...process.env, ...agentEnv, HOME: home, LIZARD_BOT_ROOT: work, FAKE_CLAUDE_LOG: join(state, "claude.log"), PATH: (LIVE ? "" : join(ROOT, "Web/test/bin") + ":") + process.env.PATH },
   stdio: ["ignore", "pipe", "pipe"],
 });
 host.stdout.on("data", (d) => { hostLog += d; });
@@ -427,7 +435,7 @@ await new Promise((r) => (ws.onopen = r));
 await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Log.enable");
 // An iPhone 15/16 Pro with the app's opaque status bar: the page starts under it (852 - 54 pt).
 // "desktop": a computer's browser window, with a mouse and no notch.
-const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat", "incognito", "bar"].includes(scenario) && Number(flag("--width", 1440)) >= 900);
+const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat", "incognito", "bar", "own"].includes(scenario) && Number(flag("--width", 1440)) >= 900);
 const W = Number(flag("--width", DESK ? 1440 : 390)), H = Number(flag("--height", DESK ? 900 : 844));
 if (DESK) {
   await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
@@ -501,7 +509,7 @@ const tap = async (selectorExpr) => {
 
 const results = [];
 let failed = false;
-async function step(name, fn, ms = 90000) {
+async function step(name, fn, ms = LIVE ? 1800000 : 90000) {
   try {
     const v = await Promise.race([fn(), new Promise((_, rej) => setTimeout(() => rej(new Error(`step took over ${ms / 1000} s`)), ms))]);
     results.push({ name, ok: true, v }); console.log("PASS", name, v ?? "");
@@ -1067,6 +1075,92 @@ const scenarios = {
       })()`)) throw Error("Toast outside the top safe area");
       await screenshot("folder-deleted");
       await waitFor('!document.querySelector(".phone-toast")', 5500);
+    });
+  },
+  async own() {
+    const field = (key, value) => evaluate(`(() => { const f = document.querySelector('.bot-own-form [data-key="${key}"]'); f.value = ${JSON.stringify(value)};
+      f.dispatchEvent(new Event(f.tagName === "SELECT" ? "change" : "input", { bubbles: true })); })()`);
+    const click = (text, inside = "body") => evaluate(`[...document.querySelectorAll(${JSON.stringify(inside + " button")})].find(b => b.textContent.trim() === ${JSON.stringify(text)} && b.offsetWidth).click()`);
+    const settings = async () => { await evaluate('document.getElementById("settings-btn").click()'); await waitFor('document.querySelector("#settings-tabs")?.offsetWidth'); await click("Models", "#settings-tabs"); };
+    const send = async (value) => { await evaluate('document.getElementById("composer-input").focus()'); await type(value); await key("Enter"); };
+    const about = () => evaluate('document.querySelector(".bot-own-row")?.innerText');
+    const menu = async (label) => {
+      await evaluate('document.getElementById("model-btn").click()');
+      await waitFor(`[...document.querySelectorAll("#model-menu .model-item-label")].some(e => e.textContent === ${JSON.stringify(label)})`);
+      await sleep(250);
+      await screenshot("own-menu");
+      await evaluate(`[...document.querySelectorAll("#model-menu .model-item")].find(e => e.querySelector(".model-item-label").textContent === ${JSON.stringify(label)}).click()`);
+      await waitFor(`document.querySelector("#model-btn .model-label").textContent === ${JSON.stringify(label)}`);
+    };
+    const name = LIVE ? "Muse Glimmer 1.5 30B Uncensored" : "GPU box";
+    await step("a model is added in Settings", async () => {
+      await waitFor(opened, 20000);
+      await waitFor("window.__botConnected()");
+      await settings();
+      await waitFor('document.querySelector(".settings-section-title")?.textContent === "Your models"');
+      await click("Add a model");
+      if (LIVE) {
+        await field("repo", "https://huggingface.co/" + flag("--repo", "AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF"));
+        await waitFor(`document.querySelector('.bot-own-form [data-key="file"]')`, 30000);
+        await field("idle", flag("--idle", "2"));
+      } else {
+        await field("provider", "url");
+        await field("label", name);
+        await field("baseUrl", "http://127.0.0.1:9/v1");
+        await field("name", "local");
+        await field("apiKey", "secret-key-1");
+      }
+      await sleep(200);
+      await screenshot("own-form");
+      await click("Add model");
+      await waitFor('document.querySelector(".bot-own-row") && !document.querySelector(".bot-own-form")', 30000);
+      if (await evaluate('document.body.innerHTML.includes("secret-key-1")')) throw Error("The key came back to the page");
+    });
+    if (LIVE) await step("Modal gets it and it answers once", async () => {
+      const began = Date.now();
+      for (let last = ""; ;) {
+        const [phase, text] = await evaluate('[document.querySelector(".bot-own-row").dataset.phase, document.querySelector(".bot-own-status").innerText]');
+        if (text !== last) { console.log("   ", Math.round((Date.now() - began) / 1000) + " s", phase, text); if (/%/.test(text) && !/%/.test(last)) await screenshot("own-download"); last = text; }
+        if (phase === "awake") break;
+        if (phase === "error") throw Error(text);
+        if (Date.now() - began > 30 * 60000) throw Error("too slow");
+        await sleep(1000);
+      }
+      await screenshot("own-awake");
+      await click("Sleep now");
+      await waitFor('document.querySelector(".bot-own-row").dataset.phase === "asleep"', 60000);
+    });
+    await step("it is in the model menu", async () => {
+      await screenshot("own-list");
+      console.log("   ", (await about()).replace(/\n+/g, " | "));
+      await key("Escape");
+      await sleep(300);
+      await menu(name);
+    });
+    if (LIVE) await step("a chat wakes it, and it uses a tool", async () => {
+      writeFileSync(join(work, "demo-app", "secret.txt"), "the word is PELICAN\n");
+      const began = Date.now();
+      await send("Read " + join(work, "demo-app", "secret.txt") + " with your Read tool and tell me the word in it.");
+      await waitFor('/Waking/.test(document.querySelector(".ts-word")?.textContent)', 30000);
+      await sleep(2000);
+      await screenshot("own-waking");
+      await waitFor('[...document.querySelectorAll("#messages, .messages, body")].some(e => /PELICAN/.test(e.innerText))', 300000);
+      console.log("    answered after", Math.round((Date.now() - began) / 1000), "s, from sleep");
+      await waitFor('!document.querySelector(".ts-meta") || !document.querySelector(".running .ts-meta")', 60000);
+      await screenshot("own-answer");
+      const again = Date.now();
+      await send("What is 17*23? Just the number.");
+      await waitFor('/391/.test(document.body.innerText)', 60000);
+      console.log("    awake, a reply took", ((Date.now() - again) / 1000).toFixed(1), "s");
+    });
+    if (!argv.includes("--keep")) await step("removing it asks once more and clears the menu", async () => {
+      await settings();
+      await click("Remove", ".bot-own-row");
+      await click("Confirm", ".bot-own-row");
+      await waitFor('!document.querySelector(".bot-own-row")', 120000);
+      await key("Escape");
+      await evaluate('document.getElementById("model-btn").click()');
+      await waitFor(`![...document.querySelectorAll("#model-menu .model-item-label")].some(e => e.textContent === ${JSON.stringify(name)})`);
     });
   },
   async harness() {

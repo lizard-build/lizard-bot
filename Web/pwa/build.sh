@@ -55,7 +55,7 @@ done
 # start. head and tail copy it as it is.
 at=$(grep -an '^  function chatMenuEntries() {$' "$PANEL_JS" | cut -d: -f1)
 [ "$(printf '%s\n' "$at" | wc -l | tr -d ' ')" = 1 ] || { echo "build.sh: chatMenuEntries() is not in chat.js exactly once" >&2; exit 1; }
-{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/incognito.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
+{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/incognito.inc.js" "$WEB/pwa/own-models.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
 sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => renderChatMenuList(); function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; } function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
 
 # Add the Bot host's ACP agents while leaving the pinned Studio source untouched.
@@ -63,6 +63,24 @@ sed -f "$WEB/pwa/harness.sed" "$PANEL_JS" > "$PANEL_JS.acp" && mv "$PANEL_JS.acp
 for hook in 'id: "grok", label: "Grok"' 'id: "gemini", label: "Gemini"' 'botAcpReady(msg.acp)' 'botAcpComposer(chat);' 'return botAcpLogin(chat' 'botAcp(obj?.agent)' 'botAcp(h.id) && !harnessReady[h.id]' 'botAcp(harness)) return "default"' 'botAcp(chat.harness) ? message || "Key saved."' 'it shows this code:' '"acpKey", "authLogin"'; do
   grep -qF "$hook" "$PANEL_JS" || { echo "Missing harness hook $hook" >&2; exit 1; }
 done
+# The user's own models (Web/pwa/own-models.inc.js): the host's frames, Settings → Models, a group of
+# their own in the model menu, and the working line while one wakes.
+sedi 's/^      case "models":$/      case "ownModels": case "ownModelFiles": case "ownModelSaved": botOwnFrame(msg); break;\
+      case "models":/
+  s/^    els.settingsBody.innerHTML = "";$/    botOwnKeepFocus();\
+    els.settingsBody.innerHTML = "";/
+  /^  function renderSettingsModels() {$/,/^  }$/s/^    const body = els.settingsBody;$/    const body = els.settingsBody;\
+    botOwnSection(body);/
+  s/^    if (agent !== "codex") return \[{ label: "", items }\];$/    if (agent !== "codex") return [{ label: "", items: items.filter((m) => !m.custom) }, { label: "Your models", items: items.filter((m) => m.custom) }].filter((g) => g.items.length);/
+  s/^    if (harness !== "codex") return MODELS;$/    if (harness !== "codex") return MODELS.concat(botOwnModels());/
+  s/^    return (chat.ctxWindowModel === chat.model/    return botOwnRow(chat.model)?.context || (chat.ctxWindowModel === chat.model/
+  s/^        word.textContent = cta;$/        word.textContent = botOwnWaking(chat) || cta;/' "$PANEL_JS"
+for hook in 'botOwnFrame(msg); break;' '    botOwnKeepFocus();' '    botOwnSection(body);' 'label: "Your models", items' 'MODELS.concat(botOwnModels())' 'return botOwnRow(chat.model)?.context ||' 'botOwnWaking(chat) || cta'; do
+  [ "$(grep -acF "$hook" "$PANEL_JS")" = 1 ] || { echo "Missing own-models hook $hook" >&2; exit 1; }
+done
+# A panel that opens later gets the last list too, as Claude's models.
+sedi 's/if (\["ready", "agentReady", "models", "planUsage"\]/if (["ready", "agentReady", "models", "ownModels", "planUsage"]/' "$OUT/src/session-runtime.js"
+grep -qF '"models", "ownModels", "planUsage"]' "$OUT/src/session-runtime.js" || { echo "Missing own-models hook in session-runtime.js" >&2; exit 1; }
 # Grok's and Gemini's marks: Lobe Icons 1.107.0 (lobehub/lobe-icons, MIT), mono, as Studio's Claude and ChatGPT.
 sedi 's/^  const HARNESS_MARKS = {$/  const HARNESS_MARKS = {\
     grok: `<path d="M9.27 15.29l7.978-5.897c.391-.29.95-.177 1.137.272.98 2.369.542 5.215-1.41 7.169-1.951 1.954-4.667 2.382-7.149 1.406l-2.711 1.257c3.889 2.661 8.611 2.003 11.562-.953 2.341-2.344 3.066-5.539 2.388-8.42l.006.007c-.983-4.232.242-5.924 2.75-9.383.06-.082.12-.164.179-.248l-3.301 3.305v-.01L9.267 15.292M7.623 16.723c-2.792-2.67-2.31-6.801.071-9.184 1.761-1.763 4.647-2.483 7.166-1.425l2.705-1.25a7.808 7.808 0 00-1.829-1A8.975 8.975 0 005.984 5.83c-2.533 2.536-3.33 6.436-1.962 9.764 1.022 2.487-.653 4.246-2.34 6.022-.599.63-1.199 1.259-1.682 1.925l7.62-6.815"\/>`,\

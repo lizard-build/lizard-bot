@@ -35,7 +35,7 @@
 import { spawn, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import net from "node:net";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync, existsSync, statSync } from "node:fs";
 import { join, extname, resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -248,6 +248,11 @@ const pageScript = `
   if (${scenario === "pages"}) {
     window.__botTestSeed.rkChatV2 = { activeId: "long", history: [], tabs: [{ id: "long", sessionId: "long-turn", where: "cloud",
       harness: "claude", title: "Long turn", cwd: ${JSON.stringify(join(work, "demo-app"))} }] };
+  }
+  // Someone who picked a folder while there was a menu for it: it is saved, and an empty chat is in it.
+  if (${scenario === "newchat"}) {
+    window.__botTestSeed.rkChatV2 = { activeId: "empty", history: [], lastWhere: "cloud", lastCloudCwd: "/workspace/demo-app",
+      tabs: [{ id: "empty", where: "cloud", harness: "claude", title: "New chat", cwd: "/workspace/demo-app" }] };
   }
   if (${scenario === "startup"}) {
     window.__botTestSeed.rkChatV2 = { activeId: "saved", tabs: [{ id: "saved", where: "cloud", harness: "claude",
@@ -630,7 +635,7 @@ const scenarios = {
   async incognito() {
     await step("opens signed in and connects", async () => {
       await waitFor(opened, 20000);
-      await waitFor(`document.body.innerText.includes("workspace")`, 15000);
+      await waitFor(`!!document.getElementById("harness-btn")?.getClientRects().length`, 15000);
       await sleep(1500);
     });
     const mac = await macPanel();
@@ -1149,13 +1154,13 @@ const scenarios = {
     const twice = (list) => list.filter((t, i) => list.indexOf(t) !== i);
     await step("opens signed in and connects", async () => {
       await waitFor(opened, 20000);
-      await waitFor(`document.body.innerText.includes("workspace")`, 15000);
+      await waitFor(`!!document.getElementById("harness-btn")?.getClientRects().length`, 15000);
       await sleep(1500);
     });
     const mac = await macPanel();
     await step("the Mac app's window opens on the same host", async () => {
       await mac.waitFor(`document.getElementById("panel-startup")?.hidden && !!document.querySelector("textarea")`, 20000);
-      await mac.waitFor(`document.body.innerText.includes("workspace")`, 15000);
+      await mac.waitFor(`!!document.getElementById("harness-btn")?.getClientRects().length`, 15000);
       await sleep(1500);
     });
     for (const round of [1, 2, 3]) {
@@ -1198,6 +1203,11 @@ const scenarios = {
         return here.length + " rows";
       }, 30000);
     }
+    await step("each chat started in /workspace, not in the folder saved before", async () => {
+      const at = readFileSync(join(state, "claude.log"), "utf8").trim().split("\n").map(JSON.parse).filter((n) => n.start).map((n) => n.cwd);
+      if (at.length < 3 || at.some((d) => d !== realpathSync(work))) throw new Error(JSON.stringify(at));
+      return at.length + " starts";
+    });
     await step("after a reload still one row per chat", async () => {
       await cdp("Page.reload", {});
       await sleep(1000);
@@ -1212,35 +1222,20 @@ const scenarios = {
   async desktop() {
     await step("opens signed in and connects", async () => {
       await waitFor(opened, 20000);
-      await waitFor(`document.body.innerText.includes("workspace")`, 15000);
+      await waitFor(`!!document.getElementById("harness-btn")?.getClientRects().length`, 15000);
       await sleep(1500);
       return await screenshot("desk-opened");
     });
-    await step("the menus of the folder and the agent open over their own chips; Escape closes both, and the next click opens again", async () => {
+    await step("the agent's menu opens over its chip, Escape closes it; there is no folder to pick", async () => {
       const click = async (sel) => { const p = await place(sel); for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", { type, x: (p.left + p.right) / 2, y: (p.top + p.bottom) / 2, button: "left", clickCount: 1 }); await sleep(500); };
-      const over = async (menu, chip) => {
-        const [m, c] = [await place(menu), await place(chip)];
-        if (!m || Math.abs(m.left - c.left) > 1 || Math.abs(c.top - m.bottom - 6) > 1) throw new Error(menu + ": " + JSON.stringify({ m, c }));
-      };
-      await click("#folder-btn");
-      await over(".cloud-menu", "#folder-btn");
+      if (await evaluate(`document.getElementById("folder-btn").getClientRects().length`)) throw new Error("the folder button shows");
       await click("#harness-btn");
-      if (await place(".cloud-menu")) throw new Error("both menus are open");
-      await over("#harness-menu", "#harness-btn");
+      const [m, c] = [await place("#harness-menu"), await place("#harness-btn")];
+      if (!m || Math.abs(m.left - c.left) > 1 || Math.abs(c.top - m.bottom - 6) > 1) throw new Error(JSON.stringify({ m, c }));
       await screenshot("desk-agents");
       await key("Escape");
       await sleep(300);
       if (await place("#harness-menu")) throw new Error("Escape left the agents open");
-      await click("#folder-btn");
-      await key("Escape");
-      if (await place(".cloud-menu")) throw new Error("Escape left the folders open");
-      await click("#folder-btn");
-      await waitFor(`document.querySelectorAll(".cloud-menu .cloud-menu-list button").length > 0`, 5000);
-      await evaluate(`document.querySelector(".cloud-menu .cloud-menu-list button").click()`); // workspace again
-      await sleep(300);
-      await click("#folder-btn");
-      await over(".cloud-menu", "#folder-btn");
-      await key("Escape");
     });
     await step("sends with Enter and shows the reply", async () => {
       await evaluate(`document.querySelector("textarea").focus()`);
@@ -1512,7 +1507,7 @@ const scenarios = {
   async phone() {
     await step("opens signed in and connects", async () => {
       await waitFor(opened, 20000);
-      await waitFor(`document.body.innerText.includes("workspace")`, 15000);
+      await waitFor(`!!document.getElementById("harness-btn")?.getClientRects().length`, 15000);
       await sleep(1500);
       return await screenshot("opened");
     });
@@ -2324,7 +2319,7 @@ const scenarios = {
       .filter((l) => l.includes('"type":"user"') && l.includes(text)).length;
     await step("opens signed in and connects", async () => {
       await waitFor(opened, 20000);
-      await waitFor(`document.body.innerText.includes("workspace") && window.__bridges?.at(-1)?.readyState === 1`, 15000);
+      await waitFor(`!!document.getElementById("harness-btn")?.getClientRects().length && window.__bridges?.at(-1)?.readyState === 1`, 15000);
       await evaluate(`new MutationObserver(() => { if (document.querySelector(".session-failure")) window.__cardSeen = true; })
         .observe(document.body, { subtree: true, childList: true })`);
       await evaluate(`document.querySelector("textarea").focus()`);
@@ -2442,7 +2437,7 @@ const scenarios = {
     });
     await step("takes the account's running sandbox instead of making one", async () => {
       await waitFor(opened, 30000);
-      await waitFor(`document.body.innerText.includes("workspace")`, 20000);
+      await waitFor(`!!document.getElementById("harness-btn")?.getClientRects().length`, 20000);
       const st = await evaluate(`new Promise((r) => chrome.storage.local.get("studioCloud", (d) => r(d.studioCloud)))`);
       const made = await evaluate(`window.__lizardCalls.filter((c) => c === "POST /api/sandboxes").length`);
       await sleep(800);
@@ -2516,7 +2511,7 @@ const scenarios = {
     const say = async (text) => { await evaluate(`document.querySelector("textarea").focus()`); await type(text); await key("Enter"); };
     const list = async (open) => { if (await evaluate(`!!document.querySelector(".pushed")`) !== open) { await tap(`document.getElementById("menu-btn")`); await sleep(400); } };
     const newChat = async () => { await evaluate(`document.getElementById("new-chat-btn")?.click() ?? window.__botNewChat?.()`); await sleep(600); };
-    await step("the phone and the Mac open", async () => { await waitFor(opened, 20000); await waitFor(`document.body.innerText.includes("workspace")`, 15000); });
+    await step("the phone and the Mac open", async () => { await waitFor(opened, 20000); await waitFor(`!!document.getElementById("harness-btn")?.getClientRects().length`, 15000); });
     const mac = await macPanel();
     await mac.waitFor(`document.getElementById("panel-startup")?.hidden && !!document.querySelector("textarea")`, 20000);
     await sleep(2500);
@@ -2576,12 +2571,12 @@ const scenarios = {
   async together() {
     await step("the phone opens and connects", async () => {
       await waitFor(opened, 20000);
-      await waitFor(`document.body.innerText.includes("workspace")`, 15000);
+      await waitFor(`!!document.getElementById("harness-btn")?.getClientRects().length`, 15000);
     });
     const mac = await macPanel();
     await step("the Mac app's panel opens too, and neither takes the host from the other", async () => {
       await mac.waitFor(`document.getElementById("panel-startup")?.hidden && !!document.querySelector("textarea")`, 20000);
-      await mac.waitFor(`document.body.innerText.includes("workspace")`, 15000);
+      await mac.waitFor(`!!document.getElementById("harness-btn")?.getClientRects().length`, 15000);
       await sleep(2500);
       const phoneStatus = await evaluate(`new Promise((r) => chrome.storage.session.get("studioCloudStatus", (d) => r(d.studioCloudStatus?.phase || "")))`);
       const macStatus = await mac.evaluate(`new Promise((r) => chrome.storage.session.get("studioCloudStatus", (d) => r(d.studioCloudStatus?.phase || "")))`);

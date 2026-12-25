@@ -280,6 +280,7 @@
     const keep = blank.find((c) => c.id === activeId) || blank.at(-1);
     for (const c of blank) if (c !== keep && c.id !== activeId) botDropTab(c);
     if (!keep) return createChat({ where: defaultWhere(), cwd: defaultCwd() });
+    if (!keep.started && keep.where === "cloud") keep.cwd = defaultCwd("cloud");
     if (keep.id !== activeId) setActive(keep.id);
     renderTabs();
     savePrefs();

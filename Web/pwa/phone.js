@@ -285,27 +285,14 @@
   });
   window.addEventListener("rk-chat-view", markDraft); // another chat, with its own draft
 
-  // The menus of the chips over the composer. The agent's and the branch's open over their own chip
-  // (phone.css reads --chip-x and --chip-up). The folder's is the cloud panel's own: Escape closes
-  // it as it does the others, and so does a click on another chip, whose click does not reach the
-  // page. A row picked in it leaves its listener for the next click behind, and that click closed
-  // the menu it had just opened: a click on the page before it takes the listener away.
-  const folders = () => document.querySelector(".cloud-menu");
-  const closeFolders = () => { if (!folders()) return false; document.body.click(); return true; };
+  // The menus of the chips over the composer, the agent's and the branch's, open over their own chip
+  // (phone.css reads --chip-x and --chip-up).
   document.addEventListener("click", (e) => {
     const chip = e.target.closest?.(".chat-setup > button");
     if (!chip) return;
-    if (chip.id === "folder-btn") { if (!folders()) document.body.click(); return; }
-    closeFolders();
     const row = chip.parentElement;
     row.style.setProperty("--chip-x", chip.offsetLeft + "px");
     row.style.setProperty("--chip-up", row.clientHeight - chip.offsetTop + "px");
-  }, true);
-  document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || !closeFolders()) return;
-    e.preventDefault();
-    e.stopPropagation();
-    document.getElementById("composer-input")?.focus();
   }, true);
 
   // How much of the chat's width its scrollbar takes (phone.css, --chat-bar). It can change while

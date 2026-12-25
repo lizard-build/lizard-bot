@@ -509,6 +509,14 @@ for line in '    if (botTaskEvent(chat, d)) return;' '    botTaskTool(chat, bloc
     'if (botTaskResult(chat, toolUseId, name, text, isError, shellId)) return;' 'function scanBgNotice(chat, text) { if (botTasksHost) return;' 'function scanAgentNotice(chat, text) { if (botTasksHost) return;' '    botTasksPage(chat);' '    botTasksReset(chat);' '|| botTasksHeard(msg)) return;' \
     'const hasChanges = (chat.isRepo ||' '!hasChanges && !botTasksShow(chat));' 'const showBranch = !!chat.botRepo' 'if (!chat.botRepo && (hasChanges' '    botBarName(chat, showBranch);' '      botBarStat(chat);' 'return botTasksDraw(chat);' 'if (botTaskStop(chat, item)) return;' \
     '!botTasksHost && [...chat.bgTasks' '!botTasksHost && hostVersion >= 22' '{ botTasksClear(chat);' '{ botTasksSeen(chat);' 'return botDiffsDraw(chat);' '.replace(/\n$/, "").split("\n").filter((l) => l[0] !== "\\")) {' 'if (holder._built || file.brief) return;' 'file.tooBig ? "Too long' '        if (chat) botDiffTold(chat, msg);' '    botDiffAsk(chat);'; do one "$line"; done
+# No folder to pick: a new chat starts in /workspace, and so does an empty one saved with another
+# folder (botNewChat in chat-sync.inc.js sees to those that are open). A chat that has begun keeps its own.
+for line in '        <button id="folder-btn" class="folder-btn" title="Choose project folder">' '    if (where === "cloud") return lastCloudCwd || "/workspace";' 'cwd: opts.cwd || (CLOUD_ONLY ? lastCloudCwd || "/workspace" : null),' ' title: t.title, cwd: t.cwd, harness: t.harness,'; do one "$line"; done
+sedi 's/^        <button id="folder-btn" class="folder-btn" title="Choose project folder">$/        <button id="folder-btn" class="folder-btn hidden">/
+  s/^    if (where === "cloud") return lastCloudCwd || "\/workspace";$/    if (where === "cloud") return "\/workspace";/
+  s/cwd: opts.cwd || (CLOUD_ONLY ? lastCloudCwd || "\/workspace" : null),$/cwd: opts.cwd || (CLOUD_ONLY ? "\/workspace" : null),/
+  s/ title: t.title, cwd: t.cwd, harness: t.harness,/ title: t.title, cwd: t.sessionId || t.queue?.length ? t.cwd : "\/workspace", harness: t.harness,/' "$PANEL_JS"
+for line in 'class="folder-btn hidden">' '    if (where === "cloud") return "/workspace";' '(CLOUD_ONLY ? "/workspace" : null),' 'cwd: t.sessionId || t.queue?.length ? t.cwd : "/workspace",'; do one "$line"; done
 # A queue the runtime saves by itself (the connection went) is words too.
 QUEUE_LINE='        if (index >= 0) tabs[index] = { ...tabs[index], sessionId: s.sessionId, queue: s.queue.map((entry) => entry.ui) };'
 [ "$(grep -cF -- "$QUEUE_LINE" "$RUNTIME")" = 1 ] || { echo "build.sh: remember()'s queue is not in session-runtime.js exactly once" >&2; exit 1; }

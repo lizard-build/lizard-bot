@@ -760,7 +760,6 @@ body.lizard-phone { font-size: var(--fs-body); }
 .lizard-phone .model-description,
 .lizard-phone .model-catalog-error,
 .lizard-phone .chat-setup > button,
-.lizard-phone .folder-btn,
 .lizard-phone .harness-btn,
 .lizard-phone .phone-sheet-label,
 .lizard-phone .phone-toast,
@@ -1295,7 +1294,7 @@ body.lizard-phone { font-size: var(--fs-body); }
 }
 
 /* ---- on both ------------------------------------------------------------------------------------
-   A chip's menu opens over its own chip, 6 px up as the folder's does; the panel hangs them all on
+   A chip's menu opens over its own chip, 6 px up; the panel hangs them all on
    the row's left end. --chip-x and --chip-up are the chip's place in the row (phone.js); near the
    right end the menu ends where the row does. */
 .chat-setup .branch-menu {

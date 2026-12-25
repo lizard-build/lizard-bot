@@ -1915,7 +1915,9 @@ impl Hub {
         let cloud = self.cloud_browser.is_some();
         args.extend(["--append-system-prompt".into(), crate::briefing::system_prompt(self.skill_dir.is_some(), cloud)]);
 
-        let mut cmd = Command::new("claude");
+        let on_pi = s.model.as_deref().is_some_and(|m| crate::own_models::is(Some(m)) && self.own_models.on_pi(m));
+        let mut cmd = if on_pi { Command::new(&self.exe) } else { Command::new("claude") };
+        if on_pi { cmd.arg("pi"); }
         cmd.args(&args).current_dir(crate::cloud_files::real_path(&s.cwd));
         crate::briefing::apply_env(&mut cmd);
         if crate::own_models::is(s.model.as_deref()) {
@@ -1944,7 +1946,7 @@ impl Hub {
             Ok(c) => c,
             Err(e) => {
                 s.started = false;
-                self.send(json!({ "type": "error", "id": id, "message": format!("Failed to start claude: {e}") }));
+                self.send(json!({ "type": "error", "id": id, "message": format!("Failed to start {}: {e}", if on_pi { "Pi" } else { "claude" }) }));
                 return;
             }
         };

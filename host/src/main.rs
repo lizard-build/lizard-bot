@@ -2,6 +2,7 @@
 //!
 //!   lizard-bot-host serve [--port 8790] [--state /workspace/.lizard-bot/state]
 //!   lizard-bot-host mcp --toolset mac|browser --session <chat id> --socket <path>
+//!   lizard-bot-host pi <claude's arguments>
 //!   lizard-bot-host version
 
 mod acp;
@@ -21,6 +22,7 @@ mod bash;
 mod shells;
 mod mcp;
 mod own_models;
+mod pi;
 mod push;
 mod search;
 mod transcript;
@@ -55,6 +57,7 @@ async fn main() -> anyhow::Result<()> {
             })
             .await
         }
+        Some("pi") => pi::run(args[1..].to_vec()).await,
         Some("version") | Some("--version") => {
             println!("{} (protocol {})", daemon::BUILD, daemon::PROTOCOL);
             Ok(())

@@ -96,6 +96,7 @@ impl OwnModels {
 
     /// The proxy for the chats' claudes. A fixed port, so one that outlives the host still finds it.
     pub async fn serve(&self) {
+        if self.0.data.lock().unwrap()["models"].as_array().is_some_and(|l| l.iter().any(|m| m["agent"] != "claude")) { self.fetch_pi(); }
         let app = axum::Router::new().route("/m/{id}/{*rest}", axum::routing::any(proxy))
             .layer(axum::extract::DefaultBodyLimit::max(256 << 20)).with_state(self.clone());
         let listener = match tokio::net::TcpListener::bind(("127.0.0.1", PORT)).await {
@@ -136,6 +137,15 @@ impl OwnModels {
         self.save();
     }
 
+    /// Which agent a chat with this model runs on: Pi, unless the user wants Claude Code.
+    pub fn on_pi(&self, id: &str) -> bool { self.get(id).is_none_or(|m| m["agent"] != "claude") }
+
+    /// Pi, ready before the first chat needs it.
+    fn fetch_pi(&self) {
+        let state = self.0.state.clone();
+        tokio::spawn(async move { if let Err(e) = crate::pi::install(&state).await { log!("own models: {e:#}"); } });
+    }
+
     /// What a chat's claude needs to talk to this model, or None when the model is gone.
     pub fn env(&self, id: &str) -> Option<Vec<(String, String)>> {
         let m = self.get(id)?;
@@ -153,6 +163,9 @@ impl OwnModels {
             ("CLAUDE_CODE_ATTRIBUTION_HEADER".into(), "0".into()),
             ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC".into(), "1".into()),
         ];
+        env.push(("LIZARD_BOT_STATE".into(), self.0.state.to_string_lossy().into_owned()));
+        env.push(("LIZARD_BOT_MODEL_NAME".into(), str_of(&m, "label").unwrap_or(id).to_owned()));
+        if m["provider"] != "modal" || m["mmproj"].is_string() || m["mmproj"].is_object() { env.push(("LIZARD_BOT_MODEL_IMAGES".into(), "1".into())); }
         // Agents and small jobs (titles, summaries) use the same model: there is no other.
         for name in ["ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL"] {
             env.push((name.into(), id.to_owned()));
@@ -250,7 +263,9 @@ impl OwnModels {
         let label = string_of(&row, "label").context("Give it a name.")?.chars().take(60).collect::<String>();
         let id = match &old { Some(m) => id_of(m), None => self.free_id(&label) };
         let kept = |key: &str| string_of(&row, key).or_else(|| old.as_ref().and_then(|m| string_of(m, key))).unwrap_or_default();
-        let mut m = json!({ "id": id, "label": label, "provider": str_of(&row, "provider").unwrap_or("modal") });
+        let mut m = json!({ "id": id, "label": label, "provider": str_of(&row, "provider").unwrap_or("modal"),
+            "agent": if row["agent"] == "claude" { "claude" } else { "pi" } });
+        if m["agent"] == "pi" { self.fetch_pi(); }
         if m["provider"] == "url" {
             let base = string_of(&row, "baseUrl").context("Enter the server's address.")?;
             if !base.starts_with("http://") && !base.starts_with("https://") { bail!("The address has to start with http:// or https://."); }
@@ -282,6 +297,13 @@ impl OwnModels {
             ("draft", found["draft"].clone()), ("draftType", found["draftType"].clone()), ("gpu", json!(gpu)), ("context", found["context"].clone()),
             ("hfToken", json!(token)), ("idle", json!(row["idle"].as_u64().unwrap_or(300).clamp(60, 3600))), ("ready", json!(false))] {
             m[key] = value;
+        }
+        // A new name or agent only: the server stays as it is.
+        if let Some(o) = old.filter(|o| o["ready"] == true && ["repo", "file", "files", "mmproj", "draft", "gpu", "context", "hfToken", "idle"].iter().all(|k| o[*k] == m[*k])) {
+            (m["ready"], m["baseUrl"]) = (json!(true), o["baseUrl"].clone());
+            self.put(m);
+            self.tell();
+            return Ok(());
         }
         self.put(m.clone());
         let own = self.clone();

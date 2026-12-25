@@ -1106,7 +1106,22 @@ const scenarios = {
       } else {
         await field("provider", "url");
         await field("label", name);
-        await field("baseUrl", "http://127.0.0.1:9/v1");
+        // A model that reads the file it is told of, then says what is in it.
+        const server = createServer(async (req, res) => {
+          let body = ""; for await (const c of req) body += c;
+          const last = [JSON.parse(body).messages.at(-1).content].flat(), result = last.find((b) => b.type === "tool_result");
+          const path = /Read (\S+)/.exec(last.map((b) => b.text || "").join(" "))?.[1];
+          const block = path ? { type: "tool_use", id: "toolu_1", name: "read", input: {} } : { type: "text", text: "" };
+          const delta = path ? { type: "input_json_delta", partial_json: JSON.stringify({ path }) } : { type: "text_delta", text: result ? "It says: " + JSON.stringify(result.content) : "Hello from the box" };
+          res.writeHead(200, { "content-type": "text/event-stream" });
+          for (const e of [{ type: "message_start", message: { id: "m", type: "message", role: "assistant", content: [], usage: { input_tokens: 9, output_tokens: 0 } } },
+            { type: "content_block_start", index: 0, content_block: block }, { type: "content_block_delta", index: 0, delta }, { type: "content_block_stop", index: 0 },
+            { type: "message_delta", delta: { stop_reason: path ? "tool_use" : "end_turn" }, usage: { output_tokens: 3 } }, { type: "message_stop" }]) res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);
+          res.end();
+        }).listen(0, "127.0.0.1");
+        await new Promise((r) => server.on("listening", r));
+        server.unref();
+        await field("baseUrl", `http://127.0.0.1:${server.address().port}/v1`);
         await field("name", "local");
         await field("apiKey", "secret-key-1");
       }
@@ -1152,6 +1167,27 @@ const scenarios = {
       await send("What is 17*23? Just the number.");
       await waitFor('/391/.test(document.body.innerText)', 60000);
       console.log("    awake, a reply took", ((Date.now() - again) / 1000).toFixed(1), "s");
+    });
+    if (!LIVE) await step("a chat runs on Pi, and goes on with Claude", async () => {
+      writeFileSync(join(work, "demo-app", "secret.txt"), "the word is PELICAN\n");
+      const text = () => evaluate('document.querySelector(".chat-messages:not(.hidden)").innerText');
+      await send("Read " + join(work, "demo-app", "secret.txt"));
+      await waitFor('/It says:.*PELICAN/.test(document.querySelector(".chat-messages:not(.hidden)").innerText)', 90000);
+      await sleep(1500);
+      if (!/read a file|worked/i.test(await text())) throw Error("No card for the read: " + await text());
+      await screenshot("own-pi");
+      await menu("Sonnet");
+      await send("and you?");
+      const dir = join(home, ".claude/projects");
+      for (let i = 0; ; i++) {
+        const files = readdirSync(dir).flatMap((d) => readdirSync(join(dir, d)).filter((f) => f.endsWith(".jsonl")).map((f) => readFileSync(join(dir, d, f), "utf8")));
+        const both = files.find((t) => t.includes("PELICAN"));
+        if (both?.trim().split("\n").at(-1).includes('"assistant"') && !both.trim().split("\n").at(-1).includes("own-")) break;
+        if (i > 100) throw Error("Claude did not go on in the same conversation: " + both?.slice(-600));
+        await sleep(200);
+      }
+      await sleep(800);
+      await screenshot("own-both");
     });
     if (!argv.includes("--keep")) await step("removing it asks once more and clears the menu", async () => {
       await settings();

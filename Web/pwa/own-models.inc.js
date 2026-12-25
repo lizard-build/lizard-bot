@@ -93,7 +93,7 @@
       if (m.phase === "error") acts.appendChild(botOwnButton("Set up again", () => post({ type: "ownModelSetup", model: m.id })));
       if (settled) {
         acts.appendChild(botOwnButton("Edit", () => {
-          botOwnDraft = { ...m, apiKey: "", hfToken: "", idle: Math.round((m.idle || 300) / 60) };
+          botOwnDraft = { ...m, agent: m.agent || "pi", apiKey: "", hfToken: "", idle: Math.round((m.idle || 300) / 60) };
           botOwnFound = null; botOwnError = ""; botOwnArmed = "";
           if (m.provider === "modal") botOwnLook();
           renderSettings();
@@ -201,6 +201,10 @@
       form.appendChild(pair);
     }
 
+    if (d.provider === "url" || botOwnFound) {
+      select(form, "agent", "Agent", [["pi", "Pi: short prompt, no telemetry"], ["claude", "Claude Code: hooks, subagents, your MCP servers"]]);
+    }
+
     const error = el("div", "set-error", botOwnError);
     error.setAttribute("role", "status");
     form.appendChild(error);
@@ -255,7 +259,7 @@
       icon.innerHTML = ICON("plus", 14);
       add.append(icon, el("span", null, "Add a model"));
       add.addEventListener("click", () => {
-        botOwnDraft = { provider: "modal", repo: "", label: "", file: "", gpu: "", idle: 5 };
+        botOwnDraft = { provider: "modal", agent: "pi", repo: "", label: "", file: "", gpu: "", idle: 5 };
         botOwnFound = null;
         botOwnError = botOwnBusy = botOwnArmed = "";
         renderSettings();

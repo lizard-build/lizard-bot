@@ -39,6 +39,9 @@ pub async fn install(state: &Path) -> Result<PathBuf> {
     let root = state.join("pi");
     let dir = root.join(VERSION);
     let main = dir.join("node_modules/@earendil-works/pi-coding-agent/dist/cli.js");
+    // One at a time: a second one in this process would clear the first one's folder.
+    static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _turn = TURN.lock().await;
     if main.exists() { return Ok(main); }
     std::fs::create_dir_all(&root)?;
     let part = root.join(format!("{VERSION}.{}", std::process::id()));

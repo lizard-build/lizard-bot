@@ -7,19 +7,30 @@
   let botOwn = null;
   try { botOwn = JSON.parse(localStorage.getItem(BOT_OWN_KEY)); } catch {}
   let botOwnDraft = null, botOwnFound = null, botOwnError = "", botOwnBusy = "", botOwnArmed = "";
-  let botOwnLookTimer = null;
+  let botOwnLookTimer = null, botOwnWas = {};
 
   const botOwnGb = (bytes) => (bytes / 1e9).toFixed(bytes < 1e10 ? 1 : 0) + " GB";
   const botOwnUsd = (n) => "$" + n.toFixed(2) + "/h";
-  const botOwnRow = (id) => botOwn?.models.find((m) => m.id === id);
-  const botOwnModels = () => (botOwn?.models || []).filter((m) => m.ready).map((m) => ({ id: m.id, label: m.label, custom: true,
-    description: botOwnStatus(m) }));
+  // On for both agents, a model's chats on Claude Code have its id with this at the end (the host
+  // tells them apart by it).
+  const BOT_IN_CLAUDE = "@claude";
+  const botOwnBare = (id) => String(id || "").replace(/@claude$/, "");
+  const botOwnRow = (id) => botOwn?.models.find((m) => m.id === botOwnBare(id));
+  const botOwnAgents = (m) => m.agents || [m.agent || "pi"];
+  // A host from before `agents` knows one agent for each model, and no such ending.
+  const botOwnId = (m, agent) => agent === "claude" && m.agents ? m.id + BOT_IN_CLAUDE : m.id;
+  const botOwnModels = () => (botOwn?.models || []).filter((m) => m.ready).flatMap((m) => botOwnAgents(m).map((agent) => ({
+    id: botOwnId(m, agent), label: m.label, custom: true, description: botOwnStatus(m) })));
   const BOT_OWN_BUSY = ["setup", "waking", "stopping", "removing"];
   const BOT_OWN_IDLE = [1, 2, 5, 10, 15, 30, 60];
 
   // Pi, an agent of its own in the harness menu. To the host its chats are Claude Code chats on one
   // of these models (host/src/pi), so chat.harness stays "claude"; botFace is what the user sees.
-  const botOnPi = (model) => /^own-/.test(model || "") && botOwnRow(model)?.agent !== "claude";
+  const botOnPi = (model) => {
+    if (!/^own-/.test(model || "") || model.endsWith(BOT_IN_CLAUDE)) return false;
+    const m = botOwnRow(model);
+    return !m || botOwnAgents(m).includes("pi");
+  };
   const botFace = (chat) => chat?.harness === "claude" && botOnPi(chat.model) ? "pi" : chat?.harness || DEFAULT_HARNESS;
   const botMenuHarnesses = () => botOwn ? [...HARNESSES, { id: "pi", label: "Pi" }] : HARNESSES;
   const botSideModels = (side) => modelsFor("claude").filter((m) => botOnPi(m.id) === (side === "pi"));
@@ -62,6 +73,10 @@
       const gone = (model) => /^own-/.test(model || "") && !botOwnRow(model);
       if (gone(lastBy.claude.model)) { lastBy.claude.model = defaultModelFor("claude"); savePrefs(); }
       for (const c of chats.values()) if (gone(c.model) && c.empty && !c.sessionId) c.model = lastBy.claude.model;
+      // One that is no longer on for the agent a chat ran on goes on with the other.
+      const kept = (model) => { const m = /^own-/.test(model || "") && botOwnRow(model); if (!m) return model;
+        const agent = botOnPi(model) ? "pi" : "claude"; return botOwnId(m, botOwnAgents(m).includes(agent) ? agent : botOwnAgents(m)[0]); };
+      for (const c of [lastBy.claude, ...chats.values()]) c.model = kept(c.model);
       syncComposer();
       if (menuIsOpen(els.modelMenu)) renderModelMenu();
       if (els.harnessMenu && menuIsOpen(els.harnessMenu)) renderHarnessMenu();
@@ -79,6 +94,8 @@
         const d = botOwnDraft;
         if (!d.label) d.label = botOwnFound.label;
         if (!botOwnFound.options.some((o) => o.name === d.file)) { d.file = botOwnFound.pick; d.gpu = ""; }
+        // Never set up: there is no other file to compare with.
+        if (d.id && !botOwnWas.file) { botOwnWas.file = d.file; d.gpu = d.gpu || botOwnWas.gpu; }
       }
     } else if (msg.type === "ownModelSaved") {
       botOwnBusy = "";
@@ -142,13 +159,14 @@
   }
 
   // Both kinds in one list: the host's (own-…) and the panel's own for ChatGPT chats.
-  const botAllModels = () => [...(botOwn?.models || []).map((m) => ({ ...m, agent: m.agent || "pi" })),
-    ...CUSTOM_MODELS.map((m) => ({ id: m.id, label: m.label, provider: "url", agent: "codex", phase: "asleep", baseUrl: m.baseUrl,
+  const botAllModels = () => [...(botOwn?.models || []).map((m) => ({ ...m, agents: botOwnAgents(m) })),
+    ...CUSTOM_MODELS.map((m) => ({ id: m.id, label: m.label, provider: "url", api: "openai", agents: ["codex"], phase: "asleep", baseUrl: m.baseUrl,
       name: m.model, apiKey: m.apiKey, context: m.contextWindow || "", wireApi: m.wireApi, ready: true }))];
 
   function botOwnEdit(m) {
-    botOwnDraft = m ? { ...m, apiKey: m.agent === "codex" ? m.apiKey : "", hfToken: "", idle: Math.round((m.idle || 300) / 60) }
-      : { provider: "modal", agent: "pi", repo: "", label: "", file: "", gpu: "", idle: 5, wireApi: "responses" };
+    botOwnDraft = m ? { ...m, apiKey: m.api === "openai" ? m.apiKey : "", hfToken: "", idle: Math.round((m.idle || 300) / 60) }
+      : { provider: "modal", api: "anthropic", agents: ["pi"], repo: "", label: "", file: "", gpu: "", idle: 5, wireApi: "responses" };
+    botOwnWas = { ...botOwnDraft };
     botOwnFound = null;
     botOwnError = botOwnBusy = botOwnArmed = "";
     botOwnMore = false;
@@ -156,6 +174,14 @@
     if (m?.provider === "modal") botOwnLook();
     renderSettings();
   }
+  const botOwnChanged = (...keys) => keys.some((k) => String(botOwnDraft[k] ?? "") !== String(botOwnWas[k] ?? ""));
+  // Escape leaves the form first, then the settings.
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !botOwnDraft || !botOwnShown()) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    botOwnBack();
+  }, true);
   function botOwnBack() {
     botOwnDraft = botOwnFound = null;
     botOwnError = botOwnBusy = botOwnArmed = "";
@@ -167,7 +193,10 @@
     const chat = chats.get(activeId);
     closeSettings();
     if (!chat) return;
-    if (m.agent !== "codex") return botChooseHarness(chat, m.agent, m.id);
+    if (m.api !== "openai") {
+      const agent = m.agents.includes(botFace(chat)) ? botFace(chat) : m.agents[0];
+      return botChooseHarness(chat, agent, botOwnId(botOwnRow(m.id), agent));
+    }
     lastBy.codex.model = m.id;
     if (chat.harness !== "codex") return botChooseHarness(chat, "codex");
     if ((!chat.empty && !chatHasEmptyView(chat)) || chat.turnRunning || chat.queue.length)
@@ -202,15 +231,19 @@
       open.type = "button";
       open.title = "Edit";
       open.disabled = ["setup", "removing", "stopping"].includes(m.phase);
-      const mark = el("span", "bot-own-mark");
-      mark.innerHTML = HARNESS_ICON(m.agent, 16);
-      mark.title = harnessLabel(m.agent);
       const main = el("span", "custom-model-main");
       const status = el("span", "bot-own-status");
       if (m.provider === "modal" || m.phase === "error") status.appendChild(el("span", BOT_OWN_BUSY.includes(m.phase) ? "bot-own-spin" : "bot-own-dot"));
       status.appendChild(el("span", "bot-own-text", botOwnStatus(m)));
-      main.append(el("span", "custom-model-label", m.label), status);
-      open.append(mark, main);
+      const name = el("span", "bot-own-name");
+      name.appendChild(el("span", "custom-model-label", m.label));
+      for (const agent of m.agents) {
+        const mark = name.appendChild(el("span", "bot-own-mark"));
+        mark.innerHTML = HARNESS_ICON(agent, 13);
+        mark.title = harnessLabel(agent);
+      }
+      main.append(name, status);
+      open.append(main);
       if (!open.disabled) { const pen = open.appendChild(el("span", "bot-own-pen")); pen.innerHTML = ICON("edit", 14); }
       open.addEventListener("click", () => botOwnEdit(m));
       const acts = el("div", "custom-model-row-acts");
@@ -242,8 +275,8 @@
   function botOwnSave() {
     const d = botOwnDraft;
     botOwnError = "";
-    if (d.agent !== "codex") {
-      const row = { ...d, context: parseInt(d.context, 10) || undefined, idle: Number(d.idle) * 60 };
+    if (d.api !== "openai") {
+      const row = { ...d, agent: d.agents[0], context: parseInt(d.context, 10) || undefined, idle: Number(d.idle) * 60 };
       botOwnBusy = post({ type: "ownModelSave", row }) ? "save" : "";
       if (!botOwnBusy) botOwnError = "Connect to the sandbox first.";
       return renderSettings();
@@ -266,7 +299,7 @@
   function botOwnRemove() {
     const d = botOwnDraft;
     if (botOwnArmed !== d.id) { botOwnArmed = d.id; return renderSettings(); }
-    if (d.agent === "codex" && customModel(d.id)) {
+    if (d.api === "openai") {
       CUSTOM_MODELS = CUSTOM_MODELS.filter((m) => m.id !== d.id);
       saveCustomModels();
       if (lastBy.codex.model === d.id) lastBy.codex.model = null;
@@ -334,12 +367,36 @@
     const more = el("details", "bot-own-more");
     more.open = botOwnMore;
     more.addEventListener("toggle", () => { botOwnMore = more.open; });
-    more.appendChild(el("summary", null, "Advanced"));
+    const summary = more.appendChild(el("summary"));
+    summary.innerHTML = ICON("caret-left", 12);
+    summary.append("Advanced");
     const extra = more.appendChild(el("div", "bot-own-extra"));
-    const agents = [["pi", "Pi"], ["claude", "Claude Code"]];
 
-    // ChatGPT takes a server only: Modal's is behind the host's proxy.
-    if (!d.id) choice(form, "provider", "", [["modal", "Modal GPU"], ["url", "My server"]], () => { if (d.agent === "codex") d.agent = "pi"; });
+    // The agents that offer the model: one or both.
+    const agents = () => {
+      const wrap = form.appendChild(el("div", "set-field"));
+      wrap.setAttribute("role", "group");
+      wrap.setAttribute("aria-label", "Use in");
+      wrap.appendChild(el("span", "set-field-label", "Use in"));
+      const list = wrap.appendChild(el("div", "bot-own-checks"));
+      for (const [id, about] of [["pi", "Light and private"], ["claude", "Hooks, subagents, MCP"]]) {
+        const row = list.appendChild(el("label", "bot-own-check"));
+        const box = row.appendChild(el("input"));
+        box.type = "checkbox";
+        box.dataset.key = "agents-" + id;
+        box.checked = d.agents.includes(id);
+        const mark = row.appendChild(el("span", "bot-own-mark"));
+        mark.innerHTML = HARNESS_ICON(id, 15);
+        row.append(el("span", "bot-own-check-name", harnessLabel(id)), el("span", "bot-own-check-about", about));
+        box.addEventListener("change", () => {
+          d.agents = ["pi", "claude"].filter((a) => a === id ? box.checked : d.agents.includes(a));
+          sync();
+        });
+      }
+    };
+
+    // A new one starts with where it is; one that is there starts with what people change.
+    if (!d.id) choice(form, "provider", "", [["modal", "Modal GPU"], ["url", "My server"]], () => { d.api = "anthropic"; if (d.agents[0] === "codex") d.agents = ["pi"]; });
     if (modal) {
       const look = () => {
         clearTimeout(botOwnLookTimer);
@@ -349,22 +406,29 @@
           renderSettings();
         }, 600);
       };
-      field(form, "repo", "Hugging Face link (GGUF)", "huggingface.co/owner/model-GGUF", { mono: true, change: look });
-      if (botOwnBusy === "look" && !d.id) form.appendChild(el("div", "bot-own-note", "Looking at the files…"));
-      if (/private model/.test(botOwnError) || d.hfToken) field(form, "hfToken", "Hugging Face token", "hf_…", { mono: true, secret: true, change: look });
+      const source = d.id ? extra : form;
+      field(source, "repo", "Hugging Face link (GGUF)", "huggingface.co/owner/model-GGUF", { mono: true, change: look });
+      if (botOwnBusy === "look" && !d.id) {
+        const note = form.appendChild(el("div", "bot-own-note"));
+        note.append(el("span", "bot-own-spin"), "Looking at the files…");
+      }
+      if (/private model/.test(botOwnError) || d.hfToken) field(source, "hfToken", "Hugging Face token", "hf_…", { mono: true, secret: true, change: look });
       if (botOwnFound || d.id) {
         field(form, "label", "Name", "My model");
         const file = botOwnFound?.options.find((o) => o.name === d.file);
         const least = botOwn.gpus.findIndex((g) => g.name === file?.gpu);
         if (!d.gpu) d.gpu = file?.gpu || "";
         const two = pair();
-        select(two, "gpu", "GPU", botOwn.gpus.filter((g, i) => i >= least || g.name === d.gpu).map((g) => [g.name, `${g.name} · ${botOwnUsd(g.price)}`]));
+        select(two, "gpu", "GPU", botOwn.gpus.filter((g, i) => i >= least || g.name === d.gpu).map((g) => [g.name, `${g.name} · ${Math.round(g.gb)} GB · ${botOwnUsd(g.price)}`]));
         select(two, "idle", "Sleep after", BOT_OWN_IDLE.map((n) => [n, n + " min idle"]));
         if (file && !file.gpu) form.appendChild(el("div", "set-error", "This file is too big for one GPU."));
+        agents();
+        // Only what sets the files apart: the link above says the rest.
+        const about = d.repo.split("/").pop().replace(/[-_.]?GGUF$/i, "");
+        const short = (name) => { const base = name.split("/").pop(); return base.startsWith(about) && base.slice(about.length).replace(/^[-_.]/, "") || base; };
         if (botOwnFound) select(extra, "file", "File", botOwnFound.options.map((o) => [o.name,
-          `${o.name.split("/").pop()} · ${botOwnGb(o.size)}${o.name === botOwnFound.pick ? " · recommended" : ""}${o.gpu ? "" : " · too big"}`, !o.gpu]),
+          `${short(o.name)} · ${botOwnGb(o.size)}${o.name === botOwnFound.pick ? " · recommended" : ""}${o.gpu ? "" : " · too big"}`, !o.gpu]),
           () => { d.gpu = ""; renderSettings(); });
-        choice(extra, "agent", "Runs in", agents);
       }
       if (!botOwn.modal) {
         const two = pair();
@@ -376,29 +440,45 @@
       }
       if (extra.childElementCount) form.appendChild(more);
     } else {
-      // One kept by the host and one kept by the panel do not turn into each other.
-      if (d.id ? d.agent !== "codex" : true) choice(form, "agent", "Runs in", d.id ? agents : [...agents, ["codex", "ChatGPT"]]);
+      const openai = d.api === "openai";
       field(form, "label", "Name", "GPU box");
-      field(form, "baseUrl", d.agent === "codex" ? "Address (OpenAI API)" : "Address (Anthropic API)", d.agent === "codex" ? "http://1.2.3.4:8080/v1" : "http://1.2.3.4:8080", { mono: true });
+      // The host keeps one kind and the panel the other: they do not turn into each other.
+      if (!d.id) choice(form, "api", "API", [["anthropic", "Anthropic"], ["openai", "OpenAI"]], () => { d.agents = d.api === "openai" ? ["codex"] : ["pi"]; });
+      field(form, "baseUrl", "Address", openai ? "http://1.2.3.4:8080/v1" : "http://1.2.3.4:8080", { mono: true });
       const two = pair();
       field(two, "name", "Model id", "local", { mono: true });
-      field(two, "apiKey", "API key", d.id && d.agent !== "codex" && botOwnRow(d.id)?.apiKey ? "saved" : "optional", { mono: true, secret: true });
-      field(extra, "context", "Context window, tokens", d.agent === "codex" ? "262144" : "131072", { mono: true });
-      if (d.agent === "codex") choice(extra, "wireApi", "API", [["responses", "Responses"], ["chat", "Chat completions"]]);
+      field(two, "apiKey", "API key", d.id && !openai && botOwnRow(d.id)?.apiKey ? "saved" : "optional", { mono: true, secret: true });
+      if (openai) form.appendChild(el("div", "bot-own-note", "Shows in ChatGPT's model menu."));
+      else agents();
+      field(extra, "context", "Context window, tokens", openai ? "262144" : "131072", { mono: true });
+      if (openai) choice(extra, "wireApi", "Requests", [["responses", "Responses"], ["chat", "Chat completions"]]);
       form.appendChild(more);
     }
 
+    const again = form.appendChild(el("div", "bot-own-note", "Modal sets it up again and wakes it once."));
     const error = el("div", "set-error", botOwnError);
     error.setAttribute("role", "status");
     form.appendChild(error);
     const acts = el("div", "custom-model-acts");
     const save = el("button", "settings-save-btn bot-own-save", botOwnBusy === "save" ? "Saving…" : d.id ? "Save" : "Add model");
     save.type = "button";
-    save.disabled = botOwnBusy === "save" || (modal && !d.id && !botOwnFound);
     save.addEventListener("click", botOwnSave);
     acts.appendChild(save);
     if (d.id) acts.appendChild(botOwnButton(botOwnArmed === d.id ? "Remove for good" : "Remove", botOwnRemove, " danger bot-own-remove" + (botOwnArmed === d.id ? " armed" : "")));
     form.appendChild(acts);
+    // Save is there when there is something to save.
+    const sync = () => {
+      const boxes = form.querySelectorAll(".bot-own-check input");
+      for (const box of boxes) box.disabled = box.checked && d.agents.length === 1;
+      const server = botOwnChanged("repo", "file", "gpu", "idle", "hfToken");
+      again.hidden = !(modal && d.id && server);
+      const can = modal ? d.id || botOwnFound : d.label && d.baseUrl && d.name;
+      save.disabled = botOwnBusy === "save" || !can || !d.label
+        || !!d.id && !server && !botOwnChanged("label", "agents", "baseUrl", "name", "apiKey", "context", "wireApi", "modalId", "modalSecret");
+    };
+    form.addEventListener("input", sync);
+    form.addEventListener("change", sync);
+    sync();
     return form;
   }
 
@@ -417,7 +497,7 @@
       const back = el("button", "bot-own-back");
       back.type = "button";
       back.innerHTML = ICON("caret-left", 14);
-      back.append(el("span", null, botOwnDraft.id ? botOwnDraft.label || "Model" : "New model"));
+      back.append(el("span", null, botOwnDraft.id ? botOwnWas.label : "New model"));
       back.setAttribute("aria-label", "Back to the models");
       back.addEventListener("click", botOwnBack);
       const [key, from] = botOwnFocus, form = botOwnForm();

@@ -1109,14 +1109,14 @@ const scenarios = {
       await agent("Pi");
     });
     await step("a model is added in Settings", async () => {
-      await waitFor('document.querySelector(".settings-section-title")?.textContent === "Your models"');
+      await waitFor('document.querySelector(".bot-own-empty")');
       await click("Add a model");
       if (LIVE) {
         await field("repo", "https://huggingface.co/" + flag("--repo", "AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF"));
         await waitFor(`document.querySelector('.bot-own-form [data-key="file"]')`, 30000);
         await field("idle", flag("--idle", "2"));
       } else {
-        await field("provider", "url");
+        await click("My server", ".bot-own-form");
         await field("label", name);
         // A model that reads the file it is told of, then says what is in it.
         const server = createServer(async (req, res) => {
@@ -1154,7 +1154,7 @@ const scenarios = {
         await sleep(1000);
       }
       await screenshot("own-awake");
-      await click("Sleep now");
+      await click("Sleep");
       await waitFor('document.querySelector(".bot-own-row").dataset.phase === "asleep"', 60000);
     });
     await step("Pi runs it: its own models and modes, and Claude keeps its own", async () => {
@@ -1174,6 +1174,31 @@ const scenarios = {
       await agent("Pi");
       await sleep(300);
       return before + " -> " + on;
+    });
+    if (!LIVE) await step("a server for ChatGPT is in the same list; Chat opens it; it goes again", async () => {
+      await settings();
+      await click("Add a model");
+      await click("My server", ".bot-own-form");
+      await click("ChatGPT", ".bot-own-form");
+      for (const [key, value] of [["label", "Router"], ["baseUrl", "http://127.0.0.1:9/v1"], ["name", "some-model"]]) await field(key, value);
+      await evaluate('document.querySelector(".bot-own-more summary").click()');
+      await sleep(200);
+      await screenshot("own-form-chatgpt");
+      await click("Add model");
+      await waitFor('document.querySelectorAll(".bot-own-row").length === 2');
+      await screenshot("own-list-both");
+      await click("Chat", ".bot-own-row:last-child");
+      await waitFor('document.querySelector("#harness-btn .harness-label").textContent === "ChatGPT" && document.querySelector("#model-btn .model-label").textContent === "Router"');
+      await settings();
+      await click("Chat", ".bot-own-row");
+      await waitFor('document.querySelector("#harness-btn .harness-label").textContent === "Pi"');
+      await settings();
+      await evaluate('document.querySelector(".bot-own-row:last-child .bot-own-open").click()');
+      await click("Remove", ".bot-own-form");
+      await click("Remove for good", ".bot-own-form");
+      await waitFor('document.querySelectorAll(".bot-own-row").length === 1');
+      await key("Escape");
+      await sleep(300);
     });
     if (LIVE) await step("a chat wakes it, and it uses a tool", async () => {
       writeFileSync(join(work, "demo-app", "secret.txt"), "the word is PELICAN\n");
@@ -1213,8 +1238,11 @@ const scenarios = {
       await agent("Pi");
       await waitFor('document.querySelector("#harness-btn .harness-label").textContent === "Pi"');
       await settings();
-      await click("Remove", ".bot-own-row");
-      await click("Confirm", ".bot-own-row");
+      await evaluate('document.querySelector(".bot-own-open").click()');
+      await waitFor('document.querySelector(".bot-own-form")');
+      await screenshot("own-edit");
+      await click("Remove", ".bot-own-form");
+      await click("Remove for good", ".bot-own-form");
       await waitFor('!document.querySelector(".bot-own-row")', 120000);
       await key("Escape");
       await waitFor('document.querySelector("#harness-btn .harness-label").textContent === "Claude Code"');

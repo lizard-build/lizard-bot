@@ -1,4 +1,4 @@
-  // Settings → Models, "Your models": an open model on the user's own GPU account, or their own
+  // Settings → Models: an open model on the user's own GPU account, or their own
   // server. The host keeps them (host/src/own_models.rs) and sends `ownModels` whenever one changes.
   // Pi in the harness menu runs them; one set to Claude Code is in that agent's model menu.
   const BOT_OWN_KEY = "lizardBot.ownModels";
@@ -30,7 +30,7 @@
   }
   // The model and mode each of the two was left on.
   const BOT_SIDES_KEY = "lizardBot.piOrClaude";
-  function botChooseHarness(chat, id) {
+  function botChooseHarness(chat, id, model) {
     let sides = {};
     try { sides = JSON.parse(localStorage.getItem(BOT_SIDES_KEY)) || {}; } catch {}
     const last = lastBy.claude, from = chat.harness === "claude" ? chat : last;
@@ -40,7 +40,7 @@
     if (botIncRefuses(chat, "claude")) return;
     const models = botSideModels(id), kept = sides[id];
     if (!models.length) { openSettings(); settingsTab = "models"; renderSettings(); return; }
-    last.model = models.find((m) => m.id === kept?.model)?.id || (id === "pi" ? models[0].id : defaultModelFor("claude"));
+    last.model = models.find((m) => m.id === (model || kept?.model))?.id || (id === "pi" ? models[0].id : defaultModelFor("claude"));
     if (kept?.mode) last.mode = kept.mode;
     if (chat.harness !== "claude") return chooseHarness(chat, "claude");
     // What was said to one is not handed to the other: a chat in use stays, a new one opens.
@@ -65,9 +65,7 @@
       if (els.harnessMenu && menuIsOpen(els.harnessMenu)) renderHarnessMenu();
       if (!botOwnShown()) return;
       // The form stays as it is while someone types in it.
-      const list = els.settingsBody.querySelector(".bot-own-list");
-      if (list && botOwnDraft) list.replaceWith(botOwnList());
-      else renderSettings();
+      if (!botOwnDraft) renderSettings();
       return;
     }
     if (msg.type === "ownModelFiles") {
@@ -95,16 +93,17 @@
     return m?.phase === "waking" ? "Waking " + m.label : "";
   }
 
+  // One line: is it up, and what it costs or where it is.
   function botOwnStatus(m) {
-    if (m.phase === "awake") return "Awake";
-    if (m.phase === "waking") return "Waking up";
-    if (m.phase === "removing") return m.detail + "…";
     if (m.phase === "error") return m.detail;
+    if (m.phase === "removing") return m.detail + "…";
     if (m.phase === "setup") {
       const p = m.progress;
       return m.detail + (p && p[1] ? ` · ${Math.floor(p[0] / p[1] * 100)}% of ${botOwnGb(p[1])}` : "…");
     }
-    return m.detail || (m.provider === "modal" ? "Asleep, costs nothing" : "Ready");
+    if (m.provider !== "modal") return m.baseUrl.replace(/^https?:\/\//, "");
+    const now = m.phase === "awake" ? "Awake" : m.phase === "waking" ? "Waking up" : m.detail || "Asleep";
+    return [now, m.gpu, m.price && botOwnUsd(m.price)].filter(Boolean).join(" · ");
   }
 
   function botOwnButton(text, act, cls) {
@@ -114,39 +113,65 @@
     return b;
   }
 
+  // Both kinds in one list: the host's (own-…) and the panel's own for ChatGPT chats.
+  const botAllModels = () => [...(botOwn?.models || []).map((m) => ({ ...m, agent: m.agent || "pi" })),
+    ...CUSTOM_MODELS.map((m) => ({ id: m.id, label: m.label, provider: "url", agent: "codex", phase: "asleep", baseUrl: m.baseUrl,
+      name: m.model, apiKey: m.apiKey, context: m.contextWindow || "", wireApi: m.wireApi, ready: true }))];
+
+  function botOwnEdit(m) {
+    botOwnDraft = m ? { ...m, apiKey: m.agent === "codex" ? m.apiKey : "", hfToken: "", idle: Math.round((m.idle || 300) / 60) }
+      : { provider: "modal", agent: "pi", repo: "", label: "", file: "", gpu: "", idle: 5, wireApi: "responses" };
+    botOwnFound = null;
+    botOwnError = botOwnBusy = botOwnArmed = "";
+    botOwnMore = false;
+    botOwnFocus = m || !matchMedia("(pointer: fine)").matches ? [] : ["repo"];
+    if (m?.provider === "modal") botOwnLook();
+    renderSettings();
+  }
+  function botOwnBack() {
+    botOwnDraft = botOwnFound = null;
+    botOwnError = botOwnBusy = botOwnArmed = "";
+    renderSettings();
+  }
+
+  // A chat with this model, from its row.
+  function botOwnChat(m) {
+    const chat = chats.get(activeId);
+    closeSettings();
+    if (!chat) return;
+    if (m.agent !== "codex") return botChooseHarness(chat, m.agent, m.id);
+    lastBy.codex.model = m.id;
+    if (chat.harness !== "codex") return botChooseHarness(chat, "codex");
+    if ((!chat.empty && !chatHasEmptyView(chat)) || chat.turnRunning || chat.queue.length)
+      createChat({ where: defaultWhere(), cwd: defaultCwd(), harness: "codex", model: m.id });
+    else applyModel(chat, m.id);
+  }
+
   function botOwnList() {
     const list = el("div", "custom-model-list bot-own-list");
-    for (const m of botOwn.models) {
+    for (const m of botAllModels()) {
       const row = el("div", "custom-model-row bot-own-row");
       row.dataset.phase = m.phase;
-      const main = el("div", "custom-model-main");
-      main.appendChild(el("div", "custom-model-label", m.label));
-      main.appendChild(el("div", "bot-own-about", m.provider === "modal"
-        ? `Modal · ${m.gpu}${m.price ? " · " + botOwnUsd(m.price) + " while awake" : ""} · sleeps after ${Math.round(m.idle / 60)} min`
-        : m.baseUrl));
-      const status = el("div", "bot-own-status");
-      status.append(el("span", "bot-own-dot"), el("span", null, botOwnStatus(m)));
-      main.appendChild(status);
-      row.appendChild(main);
+      const open = el("button", "bot-own-open");
+      open.type = "button";
+      open.title = "Edit";
+      open.disabled = m.phase === "setup" || m.phase === "removing";
+      const mark = el("span", "bot-own-mark");
+      mark.innerHTML = HARNESS_ICON(m.agent, 16);
+      mark.title = harnessLabel(m.agent);
+      const main = el("span", "custom-model-main");
+      const status = el("span", "bot-own-status");
+      if (m.provider === "modal" || m.phase === "error") status.appendChild(el("span", "bot-own-dot"));
+      status.appendChild(el("span", "bot-own-text", botOwnStatus(m)));
+      main.append(el("span", "custom-model-label", m.label), status);
+      open.append(mark, main);
+      if (!open.disabled) { const pen = open.appendChild(el("span", "bot-own-pen")); pen.innerHTML = ICON("edit", 14); }
+      open.addEventListener("click", () => botOwnEdit(m));
       const acts = el("div", "custom-model-row-acts");
-      const settled = m.phase !== "setup" && m.phase !== "removing";
-      if (m.phase === "awake" && m.provider === "modal") acts.appendChild(botOwnButton("Sleep now", () => post({ type: "ownModelSleep", model: m.id })));
-      if (m.phase === "error") acts.appendChild(botOwnButton("Set up again", () => post({ type: "ownModelSetup", model: m.id })));
-      if (settled) {
-        acts.appendChild(botOwnButton("Edit", () => {
-          botOwnDraft = { ...m, agent: m.agent || "pi", apiKey: "", hfToken: "", idle: Math.round((m.idle || 300) / 60) };
-          botOwnFound = null; botOwnError = ""; botOwnArmed = "";
-          if (m.provider === "modal") botOwnLook();
-          renderSettings();
-        }));
-        const armed = botOwnArmed === m.id;
-        acts.appendChild(botOwnButton(armed ? "Confirm" : "Remove", () => {
-          botOwnArmed = armed ? "" : m.id;
-          if (armed) post({ type: "ownModelRemove", model: m.id });
-          renderSettings();
-        }, " danger" + (armed ? " armed" : "")));
-      }
-      row.appendChild(acts);
+      if (m.phase === "awake" && m.provider === "modal") acts.appendChild(botOwnButton("Sleep", () => post({ type: "ownModelSleep", model: m.id })));
+      if (m.phase === "error") acts.appendChild(botOwnButton("Try again", () => post({ type: "ownModelSetup", model: m.id }), " bot-own-main"));
+      else if (m.ready && m.phase !== "removing") acts.appendChild(botOwnButton("Chat", () => botOwnChat(m), " bot-own-main"));
+      row.append(open, acts);
       list.appendChild(row);
     }
     return list;
@@ -160,10 +185,49 @@
     if (!botOwnBusy) botOwnError = "Connect to the sandbox first.";
   }
 
-  function botOwnForm() {
+  function botOwnSave() {
     const d = botOwnDraft;
+    botOwnError = "";
+    if (d.agent !== "codex") {
+      const row = { ...d, context: parseInt(d.context, 10) || undefined, idle: Number(d.idle) * 60 };
+      botOwnBusy = post({ type: "ownModelSave", row }) ? "save" : "";
+      if (!botOwnBusy) botOwnError = "Connect to the sandbox first.";
+      return renderSettings();
+    }
+    // ChatGPT's are kept by the panel (Studio's custom models), not by the host.
+    const id = d.id || providerId(d.label), context = parseInt(d.context, 10);
+    if (!d.label || !d.baseUrl || !d.name) botOwnError = "Fill in the name, the address and the model id.";
+    else if (!/^https?:\/\//i.test(d.baseUrl)) botOwnError = "The address has to start with http:// or https://.";
+    else if (!d.id && customModel(id)) botOwnError = "A model with that name already exists.";
+    if (botOwnError) return renderSettings();
+    const row = { id, label: d.label, model: d.name, baseUrl: d.baseUrl.replace(/\/+$/, ""), apiKey: d.apiKey || "", wireApi: d.wireApi || "responses",
+      contextWindow: context > 0 ? context : null };
+    const at = CUSTOM_MODELS.findIndex((m) => m.id === id);
+    if (at >= 0) CUSTOM_MODELS[at] = row; else CUSTOM_MODELS.push(row);
+    saveCustomModels();
+    botOwnBack();
+    syncComposer();
+  }
+
+  function botOwnRemove() {
+    const d = botOwnDraft;
+    if (botOwnArmed !== d.id) { botOwnArmed = d.id; return renderSettings(); }
+    if (d.agent === "codex" && customModel(d.id)) {
+      CUSTOM_MODELS = CUSTOM_MODELS.filter((m) => m.id !== d.id);
+      saveCustomModels();
+      if (lastBy.codex.model === d.id) lastBy.codex.model = null;
+      for (const c of chats.values()) if (c.model === d.id) c.model = defaultModelFor(c.harness);
+      syncComposer();
+    } else if (!post({ type: "ownModelRemove", model: d.id })) {
+      botOwnError = "Connect to the sandbox first.";
+      return renderSettings();
+    }
+    botOwnBack();
+  }
+
+  function botOwnForm() {
+    const d = botOwnDraft, modal = d.provider === "modal";
     const form = el("div", "custom-model-form bot-own-form");
-    form.appendChild(el("div", "custom-model-form-title", d.id ? "Edit model" : "New model"));
     const field = (parent, key, label, placeholder, opts = {}) => {
       const wrap = el("label", "set-field");
       wrap.appendChild(el("span", "set-field-label", label));
@@ -175,9 +239,9 @@
       input.value = d[key] || "";
       input.placeholder = placeholder || "";
       input.addEventListener("input", () => { d[key] = input.value.trim(); opts.change?.(); });
+      input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); form.querySelector(".bot-own-save:not(:disabled)")?.click(); } });
       wrap.appendChild(input);
       parent.appendChild(wrap);
-      return input;
     };
     const select = (parent, key, label, options, change) => {
       const wrap = el("label", "set-field");
@@ -195,9 +259,34 @@
       wrap.appendChild(node);
       parent.appendChild(wrap);
     };
+    const choice = (parent, key, label, options, change) => {
+      const wrap = el("div", "set-field");
+      if (label) wrap.appendChild(el("span", "set-field-label", label));
+      const seg = el("div", "settings-scope bot-own-choice");
+      seg.setAttribute("role", "group");
+      seg.setAttribute("aria-label", label || "Where it runs");
+      for (const [value, text] of options) {
+        const b = el("button", "settings-scope-btn" + (d[key] === value ? " active" : ""), text);
+        b.type = "button";
+        b.dataset.key = key + "-" + value;
+        b.setAttribute("aria-pressed", String(d[key] === value));
+        b.addEventListener("click", () => { d[key] = value; botOwnError = ""; change?.(); renderSettings(); });
+        seg.appendChild(b);
+      }
+      wrap.appendChild(seg);
+      parent.appendChild(wrap);
+    };
+    const pair = () => form.appendChild(el("div", "set-field-pair"));
+    const more = el("details", "bot-own-more");
+    more.open = botOwnMore;
+    more.addEventListener("toggle", () => { botOwnMore = more.open; });
+    more.appendChild(el("summary", null, "Advanced"));
+    const extra = more.appendChild(el("div", "bot-own-extra"));
+    const agents = [["pi", "Pi"], ["claude", "Claude Code"]];
 
-    if (!d.id) select(form, "provider", "Where it runs", [["modal", "Modal: a GPU that sleeps when idle"], ["url", "My own server"]], () => { botOwnError = ""; renderSettings(); });
-    if (d.provider === "modal") {
+    // ChatGPT takes a server only: Modal's is behind the host's proxy.
+    if (!d.id) choice(form, "provider", "", [["modal", "Modal GPU"], ["url", "My server"]], () => { if (d.agent === "codex") d.agent = "pi"; });
+    if (modal) {
       const look = () => {
         clearTimeout(botOwnLookTimer);
         botOwnLookTimer = setTimeout(() => {
@@ -206,107 +295,97 @@
           renderSettings();
         }, 600);
       };
-      field(form, "repo", "Model on Hugging Face (GGUF)", "huggingface.co/owner/model-GGUF", { mono: true, change: look });
-      if (botOwnBusy === "look") form.appendChild(el("div", "bot-own-note", "Looking at the files…"));
-      if (botOwnFound) {
+      field(form, "repo", "Hugging Face link (GGUF)", "huggingface.co/owner/model-GGUF", { mono: true, change: look });
+      if (botOwnBusy === "look" && !d.id) form.appendChild(el("div", "bot-own-note", "Looking at the files…"));
+      if (/private model/.test(botOwnError) || d.hfToken) field(form, "hfToken", "Hugging Face token", "hf_…", { mono: true, secret: true, change: look });
+      if (botOwnFound || d.id) {
         field(form, "label", "Name", "My model");
-        select(form, "file", "File", botOwnFound.options.map((o) => [o.name,
-          `${o.name.split("/").pop()} · ${botOwnGb(o.size)}${o.name === botOwnFound.pick ? " · recommended" : ""}${o.gpu ? "" : " · too big for one GPU"}`, !o.gpu]),
-          () => { d.gpu = ""; renderSettings(); });
-        const file = botOwnFound.options.find((o) => o.name === d.file);
+        const file = botOwnFound?.options.find((o) => o.name === d.file);
         const least = botOwn.gpus.findIndex((g) => g.name === file?.gpu);
         if (!d.gpu) d.gpu = file?.gpu || "";
-        const pair = el("div", "set-field-pair");
-        select(pair, "gpu", "GPU", botOwn.gpus.filter((g, i) => i >= least || g.name === d.gpu).map((g) => [g.name, `${g.name} · ${g.gb} GB · ${botOwnUsd(g.price)}`]));
-        select(pair, "idle", "Sleep after", BOT_OWN_IDLE.map((n) => [n, n + (n === 1 ? " minute idle" : " minutes idle")]));
-        form.appendChild(pair);
-        form.appendChild(el("div", "bot-own-note", "Modal bills you for the GPU while the model is awake, idle minutes included, plus a little for CPU and memory. Asleep, it costs nothing."));
+        const two = pair();
+        select(two, "gpu", "GPU", botOwn.gpus.filter((g, i) => i >= least || g.name === d.gpu).map((g) => [g.name, `${g.name} · ${botOwnUsd(g.price)}`]));
+        select(two, "idle", "Sleep after", BOT_OWN_IDLE.map((n) => [n, n + " min idle"]));
+        if (file && !file.gpu) form.appendChild(el("div", "set-error", "This file is too big for one GPU."));
+        if (botOwnFound) select(extra, "file", "File", botOwnFound.options.map((o) => [o.name,
+          `${o.name.split("/").pop()} · ${botOwnGb(o.size)}${o.name === botOwnFound.pick ? " · recommended" : ""}${o.gpu ? "" : " · too big"}`, !o.gpu]),
+          () => { d.gpu = ""; renderSettings(); });
+        choice(extra, "agent", "Runs in", agents);
       }
-      if (/private model/.test(botOwnError) || d.hfToken) field(form, "hfToken", "Hugging Face token", "hf_…", { mono: true, secret: true, change: look });
       if (!botOwn.modal) {
-        const pair = el("div", "set-field-pair");
-        field(pair, "modalId", "Modal token ID", "ak-…", { mono: true, secret: true });
-        field(pair, "modalSecret", "Modal token secret", "as-…", { mono: true, secret: true });
-        form.appendChild(pair);
-        const link = botOwnButton("Get a token on modal.com", () => openExternal("https://modal.com/settings/tokens"));
+        const two = pair();
+        field(two, "modalId", "Modal token ID", "ak-…", { mono: true, secret: true });
+        field(two, "modalSecret", "Modal token secret", "as-…", { mono: true, secret: true });
+        const link = botOwnButton("Get a token", () => openExternal("https://modal.com/settings/tokens"));
         link.classList.add("bot-own-link");
         form.appendChild(link);
       }
+      if (extra.childElementCount) form.appendChild(more);
     } else {
+      // One kept by the host and one kept by the panel do not turn into each other.
+      if (d.id ? d.agent !== "codex" : true) choice(form, "agent", "Runs in", d.id ? agents : [...agents, ["codex", "ChatGPT"]]);
       field(form, "label", "Name", "GPU box");
-      field(form, "baseUrl", "Address (speaks Anthropic's Messages API)", "http://1.2.3.4:8080", { mono: true });
-      field(form, "name", "Model id", "local", { mono: true });
-      const pair = el("div", "set-field-pair");
-      field(pair, "apiKey", "API key", d.id && botOwnRow(d.id)?.apiKey ? "saved" : "if it needs one", { mono: true, secret: true });
-      field(pair, "context", "Context window", "131072", { mono: true });
-      form.appendChild(pair);
-    }
-
-    if (d.provider === "url" || botOwnFound) {
-      select(form, "agent", "Agent", [["pi", "Pi: short prompt, no telemetry"], ["claude", "Claude Code: hooks, subagents, your MCP servers"]]);
+      field(form, "baseUrl", d.agent === "codex" ? "Address (OpenAI API)" : "Address (Anthropic API)", d.agent === "codex" ? "http://1.2.3.4:8080/v1" : "http://1.2.3.4:8080", { mono: true });
+      const two = pair();
+      field(two, "name", "Model id", "local", { mono: true });
+      field(two, "apiKey", "API key", d.id && d.agent !== "codex" && botOwnRow(d.id)?.apiKey ? "saved" : "optional", { mono: true, secret: true });
+      field(extra, "context", "Context window, tokens", d.agent === "codex" ? "262144" : "131072", { mono: true });
+      if (d.agent === "codex") choice(extra, "wireApi", "API", [["responses", "Responses"], ["chat", "Chat completions"]]);
+      form.appendChild(more);
     }
 
     const error = el("div", "set-error", botOwnError);
     error.setAttribute("role", "status");
     form.appendChild(error);
     const acts = el("div", "custom-model-acts");
-    const save = el("button", "settings-save-btn", botOwnBusy === "save" ? "Saving…" : d.id ? "Save" : "Add model");
+    const save = el("button", "settings-save-btn bot-own-save", botOwnBusy === "save" ? "Saving…" : d.id ? "Save" : "Add model");
     save.type = "button";
-    save.disabled = !!botOwnBusy || (d.provider === "modal" && !botOwnFound);
-    save.addEventListener("click", () => {
-      const row = { ...d, context: parseInt(d.context, 10) || undefined, idle: Number(d.idle) * 60 };
-      botOwnError = "";
-      botOwnBusy = post({ type: "ownModelSave", row }) ? "save" : "";
-      if (!botOwnBusy) botOwnError = "Connect to the sandbox first.";
-      renderSettings();
-    });
-    const cancel = el("button", "custom-model-cancel", "Cancel");
-    cancel.type = "button";
-    cancel.addEventListener("click", () => {
-      botOwnDraft = botOwnFound = null;
-      botOwnError = botOwnBusy = "";
-      renderSettings();
-    });
-    acts.append(save, cancel);
+    save.disabled = botOwnBusy === "save" || (modal && !d.id && !botOwnFound);
+    save.addEventListener("click", botOwnSave);
+    acts.appendChild(save);
+    if (d.id) acts.appendChild(botOwnButton(botOwnArmed === d.id ? "Remove for good" : "Remove", botOwnRemove, " danger bot-own-remove" + (botOwnArmed === d.id ? " armed" : "")));
     form.appendChild(acts);
     return form;
   }
 
   // The settings are drawn again after every answer: the field in use keeps the cursor.
-  let botOwnFocus = [];
+  let botOwnFocus = [], botOwnMore = false;
   function botOwnKeepFocus() {
     const at = document.activeElement?.closest?.(".bot-own-form") ? document.activeElement : null;
-    botOwnFocus = [at?.dataset.key, at?.selectionStart];
+    if (at) botOwnFocus = [at.dataset.key, at.selectionStart];
   }
 
-  function botOwnSection(body) {
-    if (!botOwn) return;
-    body.appendChild(el("div", "settings-section-title", "Your models"));
-    body.appendChild(el("div", "set-blurb", "Run an open model on your own GPU account. It wakes when you write to it and sleeps when you stop. To use it, pick Pi where you pick the agent."));
-    if (botOwn.models.length) body.appendChild(botOwnList());
+  // The whole tab: the list, or the one model being added or edited. false: a host from before
+  // them, which gets Studio's own tab.
+  function botModelsTab(body) {
+    if (!botOwn) return false;
     if (botOwnDraft) {
-      const [key, from] = botOwnFocus;
-      const form = botOwnForm();
-      body.appendChild(form);
+      const back = el("button", "bot-own-back");
+      back.type = "button";
+      back.innerHTML = ICON("caret-left", 14);
+      back.append(el("span", null, botOwnDraft.id ? botOwnDraft.label || "Model" : "New model"));
+      back.setAttribute("aria-label", "Back to the models");
+      back.addEventListener("click", botOwnBack);
+      const [key, from] = botOwnFocus, form = botOwnForm();
+      botOwnFocus = [];
+      body.append(back, form);
       if (key) requestAnimationFrame(() => {
         const input = form.querySelector(`[data-key="${key}"]`);
         input?.focus({ preventScroll: true });
         if (from != null) input?.setSelectionRange?.(from, from);
       });
-    } else {
-      const add = el("button", "custom-model-add" + (botOwn.models.length ? "" : " solo"));
-      add.type = "button";
-      const icon = el("span", "custom-model-add-ic");
-      icon.innerHTML = ICON("plus", 14);
-      add.append(icon, el("span", null, "Add a model"));
-      add.addEventListener("click", () => {
-        botOwnDraft = { provider: "modal", agent: "pi", repo: "", label: "", file: "", gpu: "", idle: 5 };
-        botOwnFound = null;
-        botOwnError = botOwnBusy = botOwnArmed = "";
-        renderSettings();
-      });
-      body.appendChild(add);
+      return true;
     }
-    body.appendChild(el("div", "settings-section-title bot-own-next", "Models for ChatGPT chats"));
+    const any = botAllModels().length;
+    if (any) body.appendChild(botOwnList());
+    else body.appendChild(el("div", "bot-own-empty", "Chat with an open model on your own GPU or server."));
+    const add = el("button", "custom-model-add");
+    add.type = "button";
+    const icon = el("span", "custom-model-add-ic");
+    icon.innerHTML = ICON("plus", 14);
+    add.append(icon, el("span", null, "Add a model"));
+    add.addEventListener("click", () => botOwnEdit(null));
+    body.appendChild(add);
+    return true;
   }
 

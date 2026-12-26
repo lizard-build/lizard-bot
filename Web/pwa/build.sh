@@ -70,12 +70,12 @@ sedi 's/^      case "models":$/      case "ownModels": case "ownModelFiles": cas
   s/^    els.settingsBody.innerHTML = "";$/    botOwnKeepFocus();\
     els.settingsBody.innerHTML = "";/
   /^  function renderSettingsModels() {$/,/^  }$/s/^    const body = els.settingsBody;$/    const body = els.settingsBody;\
-    botOwnSection(body);/
+    if (botModelsTab(body)) return;/
   s/^    if (agent !== "codex") return \[{ label: "", items }\];$/    if (agent !== "codex") return [{ label: "", items: items.filter((m) => !m.custom) }, { label: "Your models", items: items.filter((m) => m.custom) }].filter((g) => g.items.length);/
   s/^    if (harness !== "codex") return MODELS;$/    if (harness !== "codex") return MODELS.concat(botOwnModels());/
   s/^    return (chat.ctxWindowModel === chat.model/    return botOwnRow(chat.model)?.context || (chat.ctxWindowModel === chat.model/
   s/^        word.textContent = cta;$/        word.textContent = botOwnWaking(chat) || cta;/' "$PANEL_JS"
-for hook in 'botOwnFrame(msg); break;' '    botOwnKeepFocus();' '    botOwnSection(body);' 'label: "Your models", items' 'MODELS.concat(botOwnModels())' 'return botOwnRow(chat.model)?.context ||' 'botOwnWaking(chat) || cta'; do
+for hook in 'botOwnFrame(msg); break;' '    botOwnKeepFocus();' '    if (botModelsTab(body)) return;' 'label: "Your models", items' 'MODELS.concat(botOwnModels())' 'return botOwnRow(chat.model)?.context ||' 'botOwnWaking(chat) || cta'; do
   [ "$(grep -acF "$hook" "$PANEL_JS")" = 1 ] || { echo "Missing own-models hook $hook" >&2; exit 1; }
 done
 # Pi, which runs them, as an agent of its own: its row in the harness menu, its name and mark, and its

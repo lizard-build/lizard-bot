@@ -1820,21 +1820,44 @@ body { --inc-hat: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/s
 @media (prefers-reduced-motion: reduce) { .bot-incognito .bot-inc-line, .bot-inc-menu { animation: none; } }
 
 /* ---- Settings → Models: the user's own models (own-models.inc.js) ---- */
-.bot-own-row { align-items: flex-start; }
-.bot-own-about, .bot-own-status, .bot-own-note { font-size: 12px; line-height: 1.45; color: var(--text-secondary); }
-.bot-own-about { margin-top: 2px; overflow-wrap: anywhere; }
-.bot-own-status { display: flex; align-items: baseline; gap: 7px; margin-top: 4px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.custom-model-row.bot-own-row { padding: 0 12px 0 0; }
+.bot-own-open { display: flex; align-items: center; gap: 12px; flex: 1 1 auto; min-width: 0; padding: 12px 0 12px 14px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.bot-own-open:disabled { cursor: default; }
+.bot-own-open:focus-visible { outline: 2px solid var(--control-primary); outline-offset: -2px; border-radius: 9px; }
+.bot-own-mark { display: inline-flex; flex: 0 0 auto; color: var(--text-secondary); }
+.bot-own-row .custom-model-label { display: block; }
+.bot-own-pen { display: inline-flex; flex: 0 0 auto; color: var(--text-tertiary); }
+.bot-own-open:hover:not(:disabled) .bot-own-pen { color: var(--text-primary); }
+.bot-own-row[data-phase="error"] .bot-own-status { align-items: baseline; }
+.bot-own-status { display: flex; align-items: center; gap: 7px; margin-top: 3px; font-size: 12px; line-height: 1.45; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.bot-own-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-own-row[data-phase="error"] .bot-own-text { white-space: normal; overflow-wrap: anywhere; }
 .bot-own-dot { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: var(--text-tertiary); }
 .bot-own-row[data-phase="awake"] .bot-own-dot { background: #22c55e; }
 .bot-own-row[data-phase="waking"] .bot-own-dot, .bot-own-row[data-phase="setup"] .bot-own-dot { background: #f59e0b; }
 .bot-own-row[data-phase="error"] .bot-own-dot { background: #f87171; }
-.bot-own-row .custom-model-row-acts { flex-wrap: wrap; justify-content: flex-end; }
-.bot-own-link { align-self: flex-start; padding-left: 0; }
-.bot-own-link:hover { background: transparent; }
-.bot-own-next { margin-top: 28px; }
+.custom-model-act.bot-own-main { height: 28px; padding: 0 12px; background: var(--control-secondary); color: var(--text-primary); }
+.custom-model-act.bot-own-main:hover { background: var(--control-secondary-hover); }
+.bot-own-empty { margin-bottom: 12px; font-size: 13px; color: var(--text-secondary); }
+.bot-own-back { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; margin: -4px 0 12px -6px; padding: 4px 8px 4px 4px; border: 0; border-radius: 6px; background: transparent; color: var(--text-primary); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.bot-own-back:hover { background: var(--control-secondary); }
+.bot-own-back span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.custom-model-form.bot-own-form { margin: 0; padding: 0; gap: 14px; border: 0; background: none; }
+.bot-own-note { font-size: 12px; color: var(--text-secondary); }
+.settings-scope.bot-own-choice { display: flex; width: 100%; box-sizing: border-box; }
+.bot-own-choice .settings-scope-btn { flex: 1 1 0; height: 26px; padding: 0 8px; white-space: nowrap; }
+.bot-own-more summary { width: max-content; font-size: 12px; font-weight: 600; color: var(--text-secondary); cursor: pointer; }
+.bot-own-more summary:hover { color: var(--text-primary); }
+.bot-own-extra { display: flex; flex-direction: column; gap: 14px; margin-top: 12px; }
+.settings-save-btn.bot-own-save { background: rgba(16, 185, 129, 0.5); box-shadow: inset 0 0 0 1px var(--control-primary); }
+.settings-save-btn.bot-own-save:hover:not(:disabled) { background: var(--control-primary); }
+.custom-model-act.bot-own-remove { height: 30px; margin-left: auto; padding: 0 12px; }
+.custom-model-act.bot-own-link { align-self: flex-start; padding-left: 0; }
+.custom-model-act.bot-own-link:hover { background: transparent; }
 select.set-field-input { appearance: auto; text-overflow: ellipsis; }
 @media (max-width: 599px) {
   .bot-own-form .set-field-pair { grid-template-columns: 1fr; }
-  .bot-own-row { flex-direction: column; }
-  .bot-own-row .custom-model-row-acts { margin-left: -8px; }
+  .custom-model-act.bot-own-main { height: 36px; padding: 0 16px; }
+  .bot-own-choice .settings-scope-btn { height: 34px; }
+  .bot-own-form .set-field .settings-scope { height: 40px; }
 }

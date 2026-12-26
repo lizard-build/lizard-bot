@@ -471,7 +471,7 @@ await new Promise((r) => (ws.onopen = r));
 await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Log.enable");
 // An iPhone 15/16 Pro with the app's opaque status bar: the page starts under it (852 - 54 pt).
 // "desktop": a computer's browser window, with a mouse and no notch.
-const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat", "incognito", "bar", "own", "ownmodal", "usage", "settings"].includes(scenario) || scenario === "firstrun" && !!flag("--width")) && Number(flag("--width", 1440)) >= 900;
+const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat", "incognito", "bar", "own", "ownmodal", "usage", "settings", "asks"].includes(scenario) || scenario === "firstrun" && !!flag("--width")) && Number(flag("--width", 1440)) >= 900;
 const W = Number(flag("--width", DESK ? 1440 : 390)), H = Number(flag("--height", DESK ? 900 : 844));
 if (DESK) {
   await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
@@ -729,6 +729,11 @@ async function usageSteps() {
 }
 
 const scenarios = {
+  async asks() {
+    const reload = async () => { await cdp("Page.reload", {}); await sleep(1000); await waitFor(opened, 20000); };
+    await step("opens on the chat", async () => { await waitFor(opened, 20000); await waitFor("window.__botConnected()", 20000); await sleep(800); });
+    await (await import("./asks.mjs")).default({ step, evaluate, waitFor, screenshot, sleep, type, cdp, front, work, desk: DESK, reload });
+  },
   async bar() {
     const reload = async () => { await cdp("Page.reload", {}); await sleep(1000); await waitFor(opened, 20000); };
     await step("opens on the chat", async () => { await waitFor(opened, 20000); });
@@ -1591,7 +1596,7 @@ const scenarios = {
     });
     await step("tool permission applies only once", async () => {
       await send("ask me");
-      const yes = '[...document.querySelectorAll("button")].find(e => /Yes/.test(e.textContent) && e.offsetWidth)';
+      const yes = '[...document.querySelectorAll(".perm-card .perm-opt")].find(e => e.textContent === "Allow" && e.offsetWidth)';
       await waitFor(yes);
       await evaluate(yes + ".click()");
       await waitFor('document.body.innerText.includes("approved once")');
@@ -1639,7 +1644,7 @@ const scenarios = {
       await waitFor(`document.getElementById("mode-btn").textContent.trim() === "Accept"`);
       await send("edit inside");
       await waitFor('document.body.innerText.includes("edited without asking")');
-      if (await evaluate('[...document.querySelectorAll("button")].some(e => /^Yes/.test(e.textContent.trim()) && e.offsetWidth)')) throw Error("Asked for an edit");
+      if (await evaluate('!!document.querySelector(".perm-card")')) throw Error("Asked for an edit");
     });
     const mode = async (label, short) => {
       await evaluate('document.getElementById("mode-btn").click()');
@@ -1649,12 +1654,14 @@ const scenarios = {
     };
     const modeIs = (short) => waitFor(`document.getElementById("mode-btn").textContent.trim() === ${JSON.stringify(short)}`);
     const answers = '[...document.querySelectorAll(".perm-card .perm-opt-label")].map(e => e.textContent).join("/")';
-    const answer = (label) => evaluate(`[...document.querySelectorAll(".perm-card .perm-opt")].find(e => e.textContent.includes(${JSON.stringify(label)})).click()`);
+    const answer = (label) => evaluate(`[...document.querySelectorAll(".perm-card .perm-opt")].find(e => e.textContent.trim() === ${JSON.stringify(label)}).click()`);
     const planCard = async () => {
-      await waitFor('document.querySelector(".perm-card .bot-plan h1")?.textContent === "Add a page"');
+      await waitFor('document.querySelector(".perm-card .perm-title")?.textContent.trim() === "Add a page" && !!document.querySelector(".perm-card .bot-plan")');
       if (!await evaluate('document.querySelector(".perm-card .bot-plan").innerText.includes("Last line of the plan.")')) throw Error("The plan is cut");
       const got = await evaluate(answers);
-      if (got !== "Yes, and accept edits/Yes, and ask before edits/No, keep planning (esc)") throw Error("Plan answers: " + got);
+      if (got !== "Approve plan/Approve and allow edits/Change it") throw Error("Plan answers: " + got);
+      const lit = await evaluate('[...document.querySelectorAll(".perm-card .perm-opt.selected")].map(e => e.textContent.trim()).join("/")');
+      if (lit !== "Approve plan") throw Error("Enter would answer: " + lit);
       const seen = await evaluate('(() => { const c = document.querySelector(".perm-card").getBoundingClientRect(); return c.top >= 0 && c.bottom <= innerHeight; })()');
       if (!seen) throw Error("The plan pushes its answers off the screen");
     };
@@ -1664,14 +1671,15 @@ const scenarios = {
       await waitFor('document.body.innerText.includes("settings grok-fast/low/plan")');
       const questions = async () => {
         await send("make a plan");
-        await waitFor('document.querySelector(".ask-card")?.innerText.includes("Grok is asking") && document.querySelector(".ask-card .ask-question").textContent === "Which page?"');
+        await waitFor('document.querySelector(".ask-card .ask-question")?.textContent === "Which page?"');
         await waitFor('document.body.innerText.includes("Reading the project.")');
-        const order = await evaluate('(() => { const t = document.querySelector(".chat-messages").innerText; return [t.lastIndexOf("Reading the project."), t.lastIndexOf("Grok asked"), t.lastIndexOf("Grok is asking")]; })()');
-        if (!(order[0] < order[1] && order[1] < order[2])) throw Error("The question is above the words before it: " + order);
+        const order = await evaluate('(() => { const t = document.querySelector(".chat-messages").innerText; return [t.lastIndexOf("Reading the project."), t.indexOf("Which page?", t.lastIndexOf("Reading the project.")), t.lastIndexOf("Which page?")]; })()');
+        if (order[0] < 0 || order[1] < order[0]) throw Error("The question is above the words before it: " + order);
+        if (order[1] !== order[2]) throw Error("The question shows twice: " + order);
         await screenshot("grok-question");
         await evaluate('[...document.querySelectorAll(".ask-card .perm-opt")].find(e => e.textContent.includes("Prices, monthly")).click()');
+        await evaluate('document.querySelector(".ask-card .bot-ask-bar .main").click()');
         await waitFor('document.querySelector(".ask-card .ask-question").textContent === "What title?"');
-        await evaluate('[...document.querySelectorAll(".ask-card .perm-opt")].at(-1).click()');
         await waitFor('document.querySelector(".ask-card .ask-other-input")?.offsetWidth');
         await evaluate('document.querySelector(".ask-card .ask-other-input").focus()');
         await type("Our prices");
@@ -1685,11 +1693,11 @@ const scenarios = {
       await waitFor('document.querySelector(".ask-block .ask-dismissed") && document.body.innerText.includes("stopped by the user")');
       await questions();
       await screenshot("grok-plan");
-      await answer("No, keep planning");
+      await answer("Change it");
       await waitFor('document.body.innerText.split("stopped by the user").length === 3');
       await modeIs("Plan");
       await questions();
-      await answer("Yes, and accept edits");
+      await answer("Approve and allow edits");
       await waitFor('document.body.innerText.includes("plan carried out")');
       await modeIs("Accept");
       if (await evaluate('!!document.querySelector(".perm-card")')) throw Error("Asked for an edit after the plan");
@@ -1718,8 +1726,8 @@ const scenarios = {
       await send("edit inside");
       await waitFor('document.querySelector(".perm-card")');
       const got = await evaluate(answers);
-      if (got !== "Yes/Yes, and accept edits from now on/No, and tell Grok what to do differently (esc)") throw Error("Edit answers: " + got);
-      await answer("Yes, and accept edits from now on");
+      if (got !== "Allow/Allow all edits/Don't allow") throw Error("Edit answers: " + got);
+      await answer("Allow all edits");
       await modeIs("Accept");
     });
     await step("Gemini starts independently and survives reload", async () => {
@@ -1764,14 +1772,14 @@ const scenarios = {
       await send("make a plan");
       await planCard();
       await screenshot("gemini-plan");
-      await answer("No, keep planning");
+      await answer("Change it");
       await waitFor('document.body.innerText.includes("stopped by the user")');
       await send("make a plan");
       await planCard();
-      await answer("Yes, and ask before edits");
+      await answer("Approve plan");
       await waitFor('document.querySelector(".perm-card")?.innerText.includes("Write a.txt")');
       await modeIs("Ask");
-      await answer("Yes");
+      await answer("Allow");
       await waitFor('document.body.innerText.includes("plan carried out")');
       if (await evaluate('document.body.innerText.includes("MODE_UPDATE")')) throw Error("Gemini's mode line is in the reply");
       await screenshot("gemini-plan-done");
@@ -2186,7 +2194,7 @@ const scenarios = {
     await step("asks before a tool and runs it when allowed", async () => {
       await type("please run it");
       await key("Enter");
-      const yes = `[...document.querySelectorAll("*")].filter(e => /(^|[^0-9])1\\.\\s*Yes/.test(e.textContent.trim()) && e.children.length < 4).pop()`;
+      const yes = `document.querySelector(".perm-card .perm-opt")`;
       await waitFor(yes, 20000);
       await sleep(400);
       await screenshot("asked");
@@ -2672,7 +2680,7 @@ const scenarios = {
         order: rows.findIndex((r) => r.textContent.includes("run it please")) < rows.findIndex((r) => r.classList.contains("perm-card")) }; })()`);
       if (state.prompts !== 1 || state.answers !== 1 || state.cards !== 1 || !state.order) throw Error(JSON.stringify(state));
       await screenshot("asks");
-      await evaluate(`[...${box}.querySelectorAll(".perm-card *")].filter((e) => /(^|[^0-9])1\\.\\s*Yes\\s*$/.test(e.textContent.trim())).pop().click()`);
+      await evaluate(`${box}.querySelector(".perm-card .perm-opt").click()`);
       await waitFor(`${seen("The command printed hello.")} === 1`, 15000);
     });
     await step("a ChatGPT chat opens from its kept page, and its answer adds nothing twice", async () => {
@@ -3605,7 +3613,7 @@ const scenarios = {
       const shown = await mac.waitFor(`${open(".chat-messages")} > 0`, 15000).then(() => true, () => false);
       await mac.screenshot("mac-codex-question");
       // Answer on the phone: the first option.
-      await evaluate(`(() => { const c = [...document.querySelectorAll(".chat-messages:not(.hidden) .ask-card")].pop(); const t = [...c.querySelectorAll("*")].find((e) => e.children.length === 0 && e.textContent.trim() === "Test site"); (t.closest("button, [role=option], .perm-opt") || t).click(); })()`);
+      await evaluate(`(() => { const c = [...document.querySelectorAll(".chat-messages:not(.hidden) .ask-card")].pop(); const t = [...c.querySelectorAll("*")].find((e) => e.children.length === 0 && e.textContent.trim() === "Test site"); (t.closest("button, [role=option], .perm-opt") || t).click(); c.querySelector(".bot-ask-bar .main").click(); })()`);
       await waitFor(`${open(".chat-messages:not(.hidden)")} === 0`, 10000).catch(() => {});
       await screenshot("phone-codex-answered");
       const phoneOpen = await evaluate(open(".chat-messages:not(.hidden)"));

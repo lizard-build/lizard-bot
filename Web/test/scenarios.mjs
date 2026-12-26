@@ -213,7 +213,7 @@ export default {
     await step("ChatGPT asks before a command and runs it when allowed", async () => {
       await type("run something");
       await key("Enter");
-      const yes = `[...document.querySelectorAll("*")].filter(e => /(^|[^0-9])1\\.\\s*Yes/.test(e.textContent.trim()) && e.children.length < 4).pop()`;
+      const yes = `document.querySelector(".perm-card .perm-opt")`;
       await waitFor(yes, 30000);
       await screenshot("chatgpt-asked");
       await evaluate(`${yes}.click()`);
@@ -300,7 +300,7 @@ export default {
     await step("asks before a tool and runs it when allowed", async () => {
       await type("please run it");
       await key("Enter");
-      const yes = `[...document.querySelectorAll("*")].filter(e => /(^|[^0-9])1\\.\\s*Yes\\s*$/.test(e.textContent.trim())).pop()`;
+      const yes = `document.querySelector(".perm-card .perm-opt")`;
       await waitFor(yes, 30000);
       await screenshot("asked");
       await evaluate(`${yes}.click()`);

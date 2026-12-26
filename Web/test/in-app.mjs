@@ -72,7 +72,7 @@ const steps = `
     });
     await step("asks before a tool and runs it when allowed", async () => {
       send("please run it");
-      const yes = () => [...document.querySelectorAll("*")].filter((e) => /(^|[^0-9])1\\.\\s*Yes\\s*$/.test(e.textContent.trim())).pop();
+      const yes = () => document.querySelector(".perm-card .perm-opt");
       await waitFor(yes, 30000);
       await shot("asked");
       yes().click();

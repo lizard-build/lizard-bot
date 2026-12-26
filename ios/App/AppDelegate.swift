@@ -40,7 +40,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         if let item = options.shortcutItem { run(item) }
     }
 
-    func windowScene(_ scene: UIWindowScene, performActionFor item: UIApplicationShortcutItem) async -> Bool { run(item) }
+    func windowScene(_ scene: UIWindowScene, performActionFor item: UIApplicationShortcutItem, completionHandler: @escaping (Bool) -> Void) {
+        completionHandler(run(item))
+    }
 
     @discardableResult
     private func run(_ item: UIApplicationShortcutItem) -> Bool {

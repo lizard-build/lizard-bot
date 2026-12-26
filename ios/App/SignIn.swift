@@ -11,7 +11,7 @@ import UIKit
 @MainActor
 final class SignIn: NSObject, ASWebAuthenticationPresentationContextProviding {
     static let port: UInt16 = 47789
-    private static let scheme = "lizardbot"
+    private nonisolated static let scheme = "lizardbot"
     private var session: ASWebAuthenticationSession?
     private var listener: NWListener?
     private var foreground: NSObjectProtocol?

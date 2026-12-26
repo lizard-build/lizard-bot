@@ -264,6 +264,8 @@ for (const [name, test] of Object.entries(tests)) {
   const h = new Host(ENV[name]); let error;
   try { await h.start(); await test(h); } catch (e) { error = e; failed++; }
   console.log(error ? `✗ ${name}\n    ${error.message}\n    ${h.notes().slice(-14).map((n) => JSON.stringify(n).slice(0, 170)).join("\n    ")}` : `✓ ${name}`);
-  if (error && process.env.WARM_LOG) console.log(readFileSync(join(h.dir, "state/host.log"), "utf8").split("\n").filter((l) => !/ claude -p/.test(l)).join("\n")); await h.end("SIGKILL").catch(() => {}); for (const n of h.up()) try { process.kill(n.pid, "SIGKILL"); } catch {} rmSync(h.dir, { recursive: true, force: true, maxRetries: 5 });
+  if (error && process.env.WARM_LOG) console.log(readFileSync(join(h.dir, "state/host.log"), "utf8").split("\n").filter((l) => !/ claude -p/.test(l)).join("\n")); await h.end("SIGKILL").catch(() => {}); for (const n of h.up()) try { process.kill(n.pid, "SIGKILL"); } catch {}
+  // A claude that was just starting (the next spare) still writes here for a moment.
+  for (let i = 0; ; i++) try { rmSync(h.dir, { recursive: true, force: true }); break; } catch (e) { if (i === 40) throw e; await sleep(50); }
 }
 process.exit(failed ? 1 : 0);

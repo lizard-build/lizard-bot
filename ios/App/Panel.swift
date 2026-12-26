@@ -61,7 +61,7 @@ final class Panel: UIViewController {
         let title = UILabel(), text = UILabel()
         title.text = "No connection"
         title.font = .preferredFont(forTextStyle: .headline)
-        text.text = "Lizard Bot opens once you are online."
+        text.text = "Lizard Crew opens once you are online."
         text.font = .preferredFont(forTextStyle: .subheadline)
         text.textColor = .secondaryLabel
         let button = UIButton(configuration: .gray(), primaryAction: UIAction(title: "Try again") { [weak self] _ in self?.load() })
@@ -186,7 +186,7 @@ extension Panel: WKScriptMessageHandlerWithReply {
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
-        guard message.frameInfo.isMainFrame, Self.isSite(message.frameInfo.securityOrigin) else { return (nil, "Not Lizard Bot's page") }
+        guard message.frameInfo.isMainFrame, Self.isSite(message.frameInfo.securityOrigin) else { return (nil, "Not this app's page") }
         let body = message.body as? [String: Any] ?? [:]
         do { return (try await answer(body["op"] as? String ?? "", body["payload"] as? [String: Any] ?? [:]) ?? NSNull(), nil) }
         catch { return (nil, error.localizedDescription) }

@@ -66,7 +66,7 @@ export function relay(env, hosts = { production: "https://api.push.apple.com", d
     req.on("data", (d) => { text += d; });
     req.on("error", reject);
     req.on("close", () => (status ? resolve({ status, reason: /"reason":"(\w+)"/.exec(text)?.[1] || "" }) : reject(new Error("no answer"))));
-    req.end(JSON.stringify({ aps: { alert: { title: "Lizard Bot", body: "A chat needs you." }, sound: "default", "mutable-content": 1 }, wp: body.toString("base64") }));
+    req.end(JSON.stringify({ aps: { alert: { title: "Lizard Crew", body: "A chat needs you." }, sound: "default", "mutable-content": 1 }, wp: body.toString("base64") }));
   });
   // One phone: 60 pushes a minute.
   let counts = new Map(), minute = 0;

@@ -833,7 +833,8 @@
     const head = document.querySelector(".chat-menu-head");
     if (!head) return false;
     const title = head.querySelector(".chat-menu-title");
-    if (title && title.textContent !== "Lizard Bot") title.textContent = "Lizard Bot";
+    const name = window.__botName || "Lizard Bot";
+    if (title && title.textContent !== name) title.textContent = name;
     if (document.querySelector(".desk-nav")) return true;
     const nav = document.createElement("div");
     nav.className = "desk-nav";

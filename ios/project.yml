@@ -1,4 +1,4 @@
-# Lizard Bot for iPhone. XcodeGen makes LizardBot.xcodeproj from this file (scripts/ios.sh).
+# Lizard Crew: Lizard Bot for iPhone, under the name it has in the App Store. XcodeGen makes LizardBot.xcodeproj from this file (scripts/ios.sh).
 name: LizardBot
 options:
   deploymentTarget: { iOS: "17.0" }
@@ -32,7 +32,7 @@ targets:
     info:
       path: App/Info.plist
       properties:
-        CFBundleDisplayName: Lizard Bot
+        CFBundleDisplayName: Lizard Crew
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         KeychainGroup: "$(AppIdentifierPrefix)$(KEYCHAIN_GROUP)"
@@ -69,7 +69,7 @@ targets:
     info:
       path: NotificationService/Info.plist
       properties:
-        CFBundleDisplayName: Lizard Bot
+        CFBundleDisplayName: Lizard Crew
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         KeychainGroup: "$(AppIdentifierPrefix)$(KEYCHAIN_GROUP)"

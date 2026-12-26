@@ -3728,8 +3728,8 @@ const scenarios = {
     await step("opens signed in from the app's storage, in the phone's layout", async () => {
       await waitFor(opened, 20000);
       await waitFor(`window.__botPush?.state.key?.length > 80`, 15000);
-      const is = await evaluate(`({ phone: document.body.classList.contains("lizard-phone"), os: window.__botOS, hint: !!document.querySelector(".phone-install") })`);
-      if (!is.phone || is.os !== "ios" || is.hint) throw new Error(JSON.stringify(is));
+      const is = await evaluate(`({ phone: document.body.classList.contains("lizard-phone"), os: window.__botOS, hint: !!document.querySelector(".phone-install"), name: document.title })`);
+      if (!is.phone || is.os !== "ios" || is.hint || is.name !== "Lizard Crew") throw new Error(JSON.stringify(is));
       if (await evaluate(`navigator.serviceWorker.getRegistrations().then((r) => r.length)`)) throw new Error("a service worker in the app");
       return await screenshot("ios-opened");
     });

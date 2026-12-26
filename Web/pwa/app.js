@@ -53,6 +53,12 @@
     warn(...args);
   };
   const mac = window.__botMac || null, ios = mac ? null : window.__botIOS || null;
+  // The iPhone app has a name of its own in the App Store; elsewhere this is Lizard Bot.
+  const NAME = window.__botName = ios ? "Lizard Crew" : "Lizard Bot";
+  if (ios) {
+    document.title = NAME;
+    for (const el of document.querySelectorAll("strong")) if (el.textContent === "Lizard Bot") el.textContent = NAME;
+  }
   const app = mac || ios; // an app around the page: its storage, its sign-in, no service worker
   const PAGE = "/src/panel/panel.html";
   const REDIRECT = location.origin + "/callback";
@@ -598,7 +604,7 @@
       return true;
     },
     chromeTabs: async () => [],
-    browserOp: async () => ({ ok: false, error: "Lizard Bot is open on a phone: there is no Mac or Chrome to reach from here." }),
+    browserOp: async () => ({ ok: false, error: NAME + " is open on a phone: there is no Mac or Chrome to reach from here." }),
     macApproved: async () => true,
     setupScript: async ({ sandbox, api }) => globalThis.__botSetupScript(sandbox, api),
     async activity({ unread }) {

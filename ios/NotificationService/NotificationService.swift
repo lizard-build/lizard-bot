@@ -13,7 +13,10 @@ final class NotificationService: UNNotificationServiceExtension {
         if let text = content.userInfo["wp"] as? String, let message = Data(base64Encoded: text),
            let plain = try? WebPushKeys.load()?.decrypt(message),
            let note = try? JSONSerialization.jsonObject(with: plain) as? [String: Any] {
-            if let title = note["title"] as? String, !title.isEmpty { content.title = title }
+            if let title = note["title"] as? String, !title.isEmpty {
+                // The host says "Lizard Bot – Claude" to every device; here the app has another name.
+                content.title = title.replacingOccurrences(of: "Lizard Bot", with: "Lizard Crew")
+            }
             if let body = note["body"] as? String { content.body = body }
             if let chat = note["chat"] as? String, !chat.isEmpty {
                 content.threadIdentifier = chat

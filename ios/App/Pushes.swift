@@ -28,7 +28,7 @@ final class Pushes {
 
     func enable() async throws -> [String: Any] {
         guard try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) else {
-            throw Failure("Notifications are off for Lizard Bot. Turn them on in Settings → Notifications.")
+            throw Failure("Notifications are off for Lizard Crew. Turn them on in Settings → Notifications.")
         }
         UserDefaults.standard.set(false, forKey: off)
         return try await subscription()

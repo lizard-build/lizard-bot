@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lizard Bot for iPhone (ios/), on a Mac with Xcode.
+# Lizard Crew, Lizard Bot for iPhone (ios/), on a Mac with Xcode.
 #
 #   scripts/ios.sh project      make ios/LizardBot.xcodeproj (then open it in Xcode)
 #   scripts/ios.sh test         build and test in the simulator

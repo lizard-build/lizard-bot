@@ -54,6 +54,7 @@ mv "$B/bin/host-loop.sh.new" "$B/bin/host-loop.sh"
 #   install   no host yet: the newest one, waited for
 #   update    a newer host, when no turn runs, and a newer Codex
 #   idle      waits until no turn runs, then swaps the host
+#   now       swaps the host at once, whatever runs (Settings → General → Update)
 cat > "$B/bin/update.sh.new" <<'UPD'
 B=$1; P=$2
 export PATH="$HOME/.local/bin:$PATH"
@@ -73,7 +74,8 @@ fetch_host() {
 # The new host in place of the old one. The loop goes first: an older one waits 2 s before each start.
 swap() {
   [ -x "$B/bin/lizard-bot-host.next" ] || return 0
-  mv "$B/bin/lizard-bot-host.next" "$B/bin/lizard-bot-host"
+  # Two may come at once (the wait for idle and Settings' Update): the second finds nothing to do.
+  mv "$B/bin/lizard-bot-host.next" "$B/bin/lizard-bot-host" 2>/dev/null || return 0
   mv "$B/bin/.next-version" "$B/bin/.version"
   pkill -f "^lizard-bot-loop" || true
   pkill -f "[l]izard-bot-host serve" || true
@@ -82,6 +84,7 @@ swap() {
   # script, under its name, waiting for the loop for good.
   (cd /workspace; IS_SANDBOX=1 setsid nohup bash -c 'exec -a lizard-bot-loop bash "$0" "$1" "$2"' "$B/bin/host-loop.sh" "$B" "$P" >>"$B/state/loop.out" 2>&1 </dev/null &)
 }
+if [ "$3" = now ]; then swap; exit; fi
 if [ "$3" = idle ]; then
   # A host with turns running stays as it is: replacing it would stop them.
   for i in $(seq 1 5760); do
@@ -135,6 +138,29 @@ if ! pgrep -f "[u]pdate.sh $B ${PORT} update" >/dev/null 2>&1; then
 fi
 printf '@@HOST@@%s\\n' "$(cat "$B/bin/.version" 2>/dev/null || echo dev)"
 printf '@@KEY@@%s\\n' "$(cat "$B/state/key")"
+`;
+  };
+
+  // Settings → General → Update: the setup, then a wait for the release it fetches. Prints
+  // @@UPDATE@@ with "done" (the new host is in), "waits" (chats run; it goes in when they end, or
+  // at once with `now`) or "failed".
+  globalThis.__botUpdateScript = function updateScript(sandbox, api, want, now) {
+    if (!/^[0-9][0-9.]*$/.test(String(want || ""))) throw new Error("bad version");
+    return globalThis.__botSetupScript(sandbox, api) + `
+atleast() { [ -n "$1" ] && [ "$1" != dev ] && [ "$(printf '%s\\n%s\\n' "$1" '${want}' | sort -V | tail -1)" = "$1" ]; }
+said=failed
+for i in $(seq 1 480); do
+  if atleast "$(cat "$B/bin/.version" 2>/dev/null)"; then said=done; break; fi
+  if [ -x "$B/bin/lizard-bot-host.next" ] && atleast "$(cat "$B/bin/.next-version" 2>/dev/null)"; then
+    if [ '${now ? 1 : 0}' = 0 ] && curl -fsS -m 2 http://127.0.0.1:${PORT}/health 2>/dev/null | grep -q '"busy":[1-9]'; then said=waits; break; fi
+    bash "$B/bin/update.sh" "$B" ${PORT} now
+    said=done; break
+  fi
+  # The download ended and left nothing.
+  if [ "$i" -gt 6 ] && ! pgrep -f "[u]pdate.sh $B ${PORT} update" >/dev/null 2>&1; then break; fi
+  sleep 0.5
+done
+printf '@@UPDATE@@%s\\n' "$said"
 `;
   };
 })();

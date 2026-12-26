@@ -85,7 +85,7 @@ fn key(agent: &str, state: &Path, name: &str) -> Option<String> {
 
 /// Grok's profile on the mounted volume, when the setup made one. The agent and its
 /// sign-in use the same folder, so a sign-in reaches every Grok chat.
-fn grok_home(state: &Path) -> Option<PathBuf> {
+pub fn grok_home(state: &Path) -> Option<PathBuf> {
     state.parent().map(|p| p.join("home/.grok")).filter(|p| p.is_dir())
 }
 

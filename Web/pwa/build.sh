@@ -62,7 +62,7 @@ done
 # start. head and tail copy it as it is.
 at=$(grep -an '^  function chatMenuEntries() {$' "$PANEL_JS" | cut -d: -f1)
 [ "$(printf '%s\n' "$at" | wc -l | tr -d ' ')" = 1 ] || { echo "build.sh: chatMenuEntries() is not in chat.js exactly once" >&2; exit 1; }
-{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/incognito.inc.js" "$WEB/pwa/own-models.inc.js" "$WEB/pwa/first-run/welcome.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
+{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/incognito.inc.js" "$WEB/pwa/own-models.inc.js" "$WEB/pwa/first-run/welcome.inc.js" "$WEB/pwa/settings.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
 sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => renderChatMenuList(); function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; } function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
 
 # Add the Bot host's ACP agents while leaving the pinned Studio source untouched.
@@ -79,15 +79,13 @@ done
 # their own in the model menu, and the working line while one wakes.
 sedi 's/^      case "models":$/      case "ownModels": case "ownModelFiles": case "ownModelSaved": botOwnFrame(msg); break;\
       case "models":/
-  s/^    els.settingsBody.innerHTML = "";$/    botOwnKeepFocus();\
-    els.settingsBody.innerHTML = "";/
   /^  function renderSettingsModels() {$/,/^  }$/s/^    const body = els.settingsBody;$/    const body = els.settingsBody;\
     if (botModelsTab(body)) return;/
   s/^    if (agent !== "codex") return \[{ label: "", items }\];$/    if (agent !== "codex") return [{ label: "", items: items.filter((m) => !m.custom) }, { label: "Your models", items: items.filter((m) => m.custom) }].filter((g) => g.items.length);/
   s/^    if (harness !== "codex") return MODELS;$/    if (harness !== "codex") return MODELS.concat(botOwnModels());/
   s/^    return (chat.ctxWindowModel === chat.model/    return botOwnRow(chat.model)?.context || (chat.ctxWindowModel === chat.model/
   s/^        word.textContent = cta;$/        word.textContent = botOwnWaking(chat) || cta;/' "$PANEL_JS"
-for hook in 'botOwnFrame(msg); break;' '    botOwnKeepFocus();' '    if (botModelsTab(body)) return;' 'label: "Your models", items' 'MODELS.concat(botOwnModels())' 'return botOwnRow(chat.model)?.context ||' 'botOwnWaking(chat) || cta'; do
+for hook in 'botOwnFrame(msg); break;' '    if (botModelsTab(body)) return;' 'label: "Your models", items' 'MODELS.concat(botOwnModels())' 'return botOwnRow(chat.model)?.context ||' 'botOwnWaking(chat) || cta'; do
   [ "$(grep -acF "$hook" "$PANEL_JS")" = 1 ] || { echo "Missing own-models hook $hook" >&2; exit 1; }
 done
 # Pi, which runs them, as an agent of its own: its row in the harness menu, its name and mark, and its
@@ -117,6 +115,30 @@ for hook in 'botMenuHarnesses().find(' 'harnessLabel(botFace(chat));' 'const cur
   [ "$(grep -acF "$hook" "$PANEL_JS")" = 1 ] || { echo "Missing Pi hook $hook" >&2; exit 1; }
 done
 [ "$(grep -acF ' = botModes(chat);' "$PANEL_JS")" = 3 ] || { echo "Missing Pi modes" >&2; exit 1; }
+# The Settings window (Web/pwa/settings.inc.js): General, Computer, Agents and Models in place of
+# Studio's tabs. Studio's file editor stays, without its row of files (each is a screen of its own).
+sedi '/^  function renderSettings() {$/,/^  }$/c\
+  function renderSettings() { botRenderSettings(); }
+' "$PANEL_JS"
+sedi '/^  function renderSettingsConnection() {$/,/^  }$/d
+  /^  function openSettings() {$/,/^  }$/s/settingsTab = "connection";/settingsTab = botSettingsStart();/
+  /^  function renderSettingsConfig(agent) {$/,/^  }$/{
+    /^    \/\/ Each file keeps its own draft/,/^    sec.appendChild(files);$/d
+    s/"settings-blurb", meta.blurb/"settings-blurb", botFileAbout(agent, cfgKey)/
+    s/ + " in the cloud sandbox"//
+  }
+  s/^        hostVersion = msg.version || 0;$/        hostVersion = msg.version || 0; botHostReady(msg);/
+  s/^      case "ownModels": case/      case "agentAccounts": botTakeAccounts(msg); break;\
+      case "ownModels": case/' "$PANEL_JS"
+for hook in '  function renderSettings() { botRenderSettings(); }' 'settingsTab = botSettingsStart();' 'hostVersion = msg.version || 0; botHostReady(msg);' 'case "agentAccounts": botTakeAccounts(msg); break;'; do
+  [ "$(grep -acF "$hook" "$PANEL_JS")" = 1 ] || { echo "Missing settings hook $hook" >&2; exit 1; }
+done
+[ "$(grep -acF 'botFileAbout(agent, cfgKey)' "$PANEL_JS")" = 2 ] && ! grep -qaE 'settings-filepick"|renderSettingsConnection|in the cloud sandbox"' "$PANEL_JS" || { echo "build.sh: the settings patch did not apply" >&2; exit 1; }
+# What the page shows of the cloud, and what its buttons do.
+sedi 's/^  window.StudioCloudPanel = { ready,/  window.StudioCloudPanel = { bot: { get state() { return state; }, get status() { return status; }, get signedIn() { return signedIn; }, get error() { return lastError; },\
+    watch: (fn) => views.add(fn), refresh, run, sizeInfo, sizeSpec, price, blockedWhy, planLabel, dashboardURL, SIZE_ORDER }, ready,/' "$OUT/src/panel/cloud-panel.js"
+grep -qF 'StudioCloudPanel = { bot: {' "$OUT/src/panel/cloud-panel.js" || { echo "Missing settings hook in cloud-panel.js" >&2; exit 1; }
+for f in cloud.js session-runtime.js panel/chat.js panel/cloud-panel.js; do sedi 's/Settings → Cloud/Settings → Computer/g' "$OUT/src/$f"; done
 # A panel that opens later gets the last list too, as Claude's models.
 sedi 's/if (\["ready", "agentReady", "models", "planUsage"\]/if (["ready", "agentReady", "models", "ownModels", "planUsage"]/' "$OUT/src/session-runtime.js"
 grep -qF '"models", "ownModels", "planUsage"]' "$OUT/src/session-runtime.js" || { echo "Missing own-models hook in session-runtime.js" >&2; exit 1; }

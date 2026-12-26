@@ -286,10 +286,8 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   box-shadow: none;
 }
 .lizard-phone .settings-title { }
-/* All five tabs in one row on a 360 px screen. */
-.lizard-phone .settings-tabs { justify-content: space-between; gap: 0; }
-.lizard-phone .settings-tabs button { padding-inline: 7px; }
-.lizard-phone .settings-tabs button::after { left: 5px; right: 5px; }
+/* A phone opens with the list of screens (Web/pwa/settings.inc.js). */
+.lizard-phone .settings-tabs { display: none; }
 /* The machine's size with its price on one line, on a 360 px screen too. 16 px: iOS zooms into less. */
 .lizard-phone .settings-kv-val:has(> .cloud-select) { flex: 0 1 auto; min-width: 0; }
 .lizard-phone .settings-kv .cloud-select { max-width: 100%; padding-inline: 8px; font-size: 16px; }
@@ -1968,7 +1966,6 @@ body select.set-field-input { appearance: none; -webkit-appearance: none; paddin
    Text a step up and every control big enough for a thumb (44 px), as in iOS's own settings. */
 .lizard-phone .settings-head { padding: 10px 12px 8px 18px; }
 .lizard-phone #settings-close { width: 44px; height: 44px; border-radius: 50%; }
-.lizard-phone .settings-tabs button { padding-block: 11px 13px; }
 .lizard-phone .settings-body { padding: 20px 16px 32px; overscroll-behavior: contain; scrollbar-width: none; }
 .lizard-phone .settings-body::-webkit-scrollbar { width: 0; }
 .lizard-phone .settings-section { margin-bottom: 30px; }
@@ -2039,3 +2036,66 @@ body select.set-field-input { appearance: none; -webkit-appearance: none; paddin
   pointer-events: none;
   z-index: 2;
 }
+
+/* ---- settings: rows in cards (Web/pwa/settings.inc.js) ---------------------------------------- */
+.bot-set-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 46px; box-sizing: border-box; padding: 9px 12px; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.bot-set-list > * + *, .bot-proxy-slot:not(:first-child) { border-top: 1px solid var(--border-secondary); }
+.bot-set-open { cursor: pointer; }
+.bot-set-open:focus-visible { outline: 2px solid var(--control-primary); outline-offset: -2px; }
+.bot-set-icon { display: inline-flex; flex: 0 0 auto; width: 20px; justify-content: center; color: var(--text-secondary); }
+.bot-set-main { display: flex; flex: 1 1 auto; flex-direction: column; gap: 2px; min-width: 0; }
+.bot-set-name { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; font-weight: 600; line-height: 1.35; color: var(--text-primary); overflow-wrap: anywhere; }
+.bot-set-sub { font-size: 12px; line-height: 1.4; color: var(--text-secondary); overflow-wrap: anywhere; }
+.bot-set-sub.bad { color: #f87171; }
+.bot-set-value { flex: 0 0 auto; font-size: 12.5px; color: var(--text-secondary); }
+.bot-set-chevron { display: inline-flex; flex: 0 0 auto; color: var(--text-tertiary); transform: rotate(180deg); }
+.bot-set-row .cloud-select { flex: 0 1 auto; min-width: 0; max-width: 80%; }
+.bot-set-row select.cloud-select { padding-right: 28px; text-overflow: ellipsis; cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23858b94' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6.25 4 4 4-4'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 8px center; background-size: 14px; }
+.bot-set-row .bot-proxy-input { flex: 1 1 50%; }
+.bot-set-row .settings-kv-dot:not(.ok, .bad) { background: var(--text-tertiary); }
+.bot-set-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; flex: 0 0 auto; height: 30px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--control-secondary); color: var(--text-primary); font: inherit; font-size: 12.5px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: background-color 0.12s; }
+.bot-set-btn:hover:not(:disabled) { background: var(--control-secondary-hover); }
+.bot-set-btn.main { background: rgba(16, 185, 129, 0.5); box-shadow: inset 0 0 0 1px var(--control-primary); }
+.bot-set-btn.main:hover:not(:disabled) { background: var(--control-primary); }
+.bot-set-btn.danger { background: rgba(239, 68, 68, 0.12); box-shadow: inset 0 0 0 1px rgba(239, 68, 68, 0.35); color: #f87171; }
+.bot-set-btn.danger:hover:not(:disabled) { background: rgba(239, 68, 68, 0.22); }
+.bot-set-btn:disabled { opacity: 0.6; cursor: default; }
+.bot-set-btn:focus-visible { outline: 2px solid var(--control-primary); outline-offset: 2px; }
+.bot-set-link { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; font-size: 12.5px; font-weight: 600; color: var(--text-secondary); text-decoration: none; }
+.bot-set-link:hover { color: var(--text-primary); }
+.bot-set-ask { padding: 11px 12px 12px; background: rgba(255, 255, 255, 0.03); }
+.bot-set-ask-text { font-size: 12.5px; line-height: 1.45; color: var(--text-primary); }
+.bot-set-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.bot-set-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 18px; padding-top: 2px; }
+.bot-set-links a { padding: 4px 0; font-size: 12px; color: var(--text-tertiary); text-decoration: none; }
+.bot-set-links a:hover { color: var(--text-primary); }
+.bot-set-new { display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: var(--control-primary); vertical-align: 2px; }
+.settings-head .bot-set-back[hidden] { display: none; }
+@media (hover: hover) { .bot-set-open:hover { background: rgba(255, 255, 255, 0.03); } }
+
+.lizard-phone .settings-head { gap: 4px; padding-left: 18px; }
+.lizard-phone .settings-head:has(.bot-set-back:not([hidden])) { padding-left: 6px; }
+.lizard-phone .bot-set-back { width: 44px; height: 44px; flex: 0 0 auto; border-radius: 50%; }
+.lizard-phone .settings-title { flex: 1 1 auto; min-width: 0; overflow: hidden; font-size: var(--fs-title); text-overflow: ellipsis; white-space: nowrap; }
+.lizard-phone .settings-head:has(.bot-set-back:not([hidden])) .settings-title { font-size: var(--fs-body); }
+.lizard-phone .settings-body > .bot-own-back { display: none; }
+.lizard-phone .bot-set-list { border-radius: 14px; }
+.lizard-phone .bot-set-row { gap: 14px; min-height: 56px; padding: 11px 14px; }
+.lizard-phone .bot-set-icon { width: 24px; }
+.lizard-phone .bot-set-icon svg { width: 22px; height: 22px; }
+.lizard-phone .bot-set-name { font-size: var(--fs-body); font-weight: 500; }
+.lizard-phone :is(.bot-set-sub, .bot-set-value, .bot-set-ask-text, .bot-set-link) { font-size: var(--fs-sub); }
+.lizard-phone .bot-set-chevron svg { width: 15px; height: 15px; }
+.lizard-phone .bot-set-btn { height: 44px; padding: 0 16px; border-radius: 11px; font-size: var(--fs-sub); }
+.lizard-phone .bot-set-link { min-height: 44px; }
+.lizard-phone .bot-set-ask { padding: 14px; }
+.lizard-phone .bot-set-acts .bot-set-btn { flex: 1 1 0; }
+.lizard-phone .bot-set-row .cloud-select { min-height: 44px; padding-inline: 10px; font-size: 16px; }
+.lizard-phone .bot-set-row select.cloud-select { padding-right: 32px; background-position: right 10px center; background-size: 16px; }
+.lizard-phone .bot-set-row .settings-switch { margin-left: 8px; }
+/* A machine's size with its price has no room beside its name. */
+.lizard-phone .bot-set-pick:has(option:nth-child(4):last-child), .lizard-phone .bot-proxy-row { flex-wrap: wrap; }
+.lizard-phone .bot-set-pick:has(option:nth-child(4):last-child) .cloud-select { flex: 1 0 100%; max-width: 100%; }
+.lizard-phone .bot-set-row .bot-proxy-input { flex: 1 0 100%; max-width: 100%; box-sizing: border-box; }
+.lizard-phone .bot-set-links a { padding: 12px 0; font-size: var(--fs-sub); }

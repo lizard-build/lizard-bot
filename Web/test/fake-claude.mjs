@@ -15,6 +15,7 @@ const args = process.argv.slice(2);
 const note = (o) => { if (process.env.FAKE_CLAUDE_LOG) appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ pid: process.pid, at: Date.now(), ...o }) + "\n"); };
 const opt = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
 if (args.includes("--version")) { console.log("2.1.999 (Claude Code)"); process.exit(0); }
+if (args[0] === "auth" && args[1] === "status") { console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai", email: "me@example.com", subscriptionType: "max" })); process.exit(0); }
 let cwd = process.cwd();
 const sessionId = opt("--resume") || randomUUID();
 let model = opt("--model") || "claude-opus-5-5";

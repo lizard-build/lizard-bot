@@ -302,6 +302,23 @@
     } finally { setupRunning = false; }
   }
 
+  // Settings → General → Update (Web/pwa/settings.inc.js): "done", "waits" for running chats, or an error.
+  globalThis.__botUpdateHost = async (want, now) => {
+    const cloud = globalThis.StudioCloud?._test, id = cloud?.state?.sandboxId;
+    if (!cloud?.api || !id) throw new Error("Not connected to the sandbox yet.");
+    let r = await cloud.api("POST", `/api/sandboxes/${id}/exec`, { cmd: ["bash", "-c", globalThis.__botUpdateScript(id, "https://lizard.build", want, now)], timeoutMs: 300000 },
+      { timeoutMs: 320000 });
+    for (const until = Date.now() + 320000; r?.operationId && r.exitCode == null && Date.now() < until;) {
+      await new Promise((ok) => setTimeout(ok, 1500));
+      const p = await cloud.api("GET", `/api/sandboxes/${id}/exec-operations/${r.operationId}`);
+      const done = p?.result || p;
+      if (done?.exitCode != null || ["done", "failed"].includes(p?.status)) { r = done; break; }
+    }
+    const said = /@@UPDATE@@(\w+)/.exec(r?.stdout || "")?.[1];
+    if (said !== "done" && said !== "waits") throw new Error("The update didn't install. Try again.");
+    return said;
+  };
+
   // ---- the host's chat list (host/src/chat_book.rs, the chatList frame) ----------------------
   // One list for every app: the whole of it when this app connects, then each line that changes.
   // __botApplyChatBook (Web/pwa/chat-sync.inc.js) makes the panel's tabs and history match it.
@@ -415,7 +432,7 @@
     port.onDisconnect.addListener(() => panelPorts.delete(port));
   });
 
-  // Settings → Cloud and the setup screens ask the worker, which holds the Lizard sign-in.
+  // Settings → Computer and the setup screens ask the worker, which holds the Lizard sign-in.
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (!msg || msg.type !== "studioCloud") return;
     StudioCloud.handle(msg).then((result) => {

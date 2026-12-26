@@ -476,12 +476,34 @@ async fn start(agent: &str, state: &Path, cwd: &Path, listing: bool) -> Result<(
         // on the mounted volume even when that directory already exists.
         if let Some(path) = grok_home(state) { cmd.env("GROK_HOME", path); }
     }
+    end_with_host(&mut cmd);
     let mut child = cmd.current_dir(cwd).stdin(Stdio::piped()).stdout(Stdio::piped())
         .stderr(Stdio::null()).kill_on_drop(true).spawn().context("Could not start the agent")?;
     let rpc = Rpc {
         stdin: child.stdin.take().unwrap(), lines: BufReader::new(child.stdout.take().unwrap()).lines(), child, seq: 0,
     };
     Ok((rpc, credential.is_some()))
+}
+
+/// The kernel ends the agent when this host is gone, whichever way it went: an update, a crash.
+/// kill_on_drop doesn't run then, and a Gemini with MCP servers stays up after its input closes.
+/// The kernel watches the thread that starts the agent, not the process: only the runtime's own
+/// threads will do (tokio::spawn), as those of spawn_blocking end after ten idle seconds.
+/// Linux only, as the sandbox is; on a Mac the host runs for tests.
+fn end_with_host(#[allow(unused_variables)] cmd: &mut Command) {
+    #[cfg(target_os = "linux")]
+    {
+        let host = std::process::id() as libc::pid_t;
+        // SAFETY: prctl and getppid are async-signal-safe, and nothing here allocates.
+        unsafe {
+            cmd.pre_exec(move || {
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) != 0 { return Err(std::io::Error::last_os_error()); }
+                // The host went before the line above.
+                if libc::getppid() != host { return Err(std::io::ErrorKind::BrokenPipe.into()); }
+                Ok(())
+            });
+        }
+    }
 }
 
 fn tool_use(id: &str, name: &str, input: Value) -> Value {
@@ -748,6 +770,23 @@ mod tests {
         for id in ["grok-../test", "grok-", "gemini-a/b", "not-an-agent", "gemini-.."] {
             assert!(transcript(id).is_none());
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn an_agent_ends_with_its_host() {
+        use std::os::unix::process::ExitStatusExt;
+        // A thread's end is to the kernel what the host's end is.
+        let runtime = tokio::runtime::Handle::current();
+        let mut child = std::thread::spawn(move || {
+            let _in = runtime.enter();
+            let mut cmd = Command::new("sleep");
+            cmd.arg("30").kill_on_drop(true);
+            end_with_host(&mut cmd);
+            cmd.spawn().unwrap()
+        }).join().unwrap();
+        let status = timeout(Duration::from_secs(10), child.wait()).await.expect("still running").unwrap();
+        assert_eq!(status.signal(), Some(libc::SIGTERM));
     }
 
     #[test]

@@ -769,6 +769,12 @@
         if ((m?.type === "authUrl" || m?.type === "authDone") && this === bridge) {
           if (m.id === "bot-welcome") e.stopImmediatePropagation();
           window.__botHostSaid?.(m);
+          // Signed in from this app: the project's other sandboxes get the login too (Web/bot/worker.js).
+          if (m.type === "authDone") {
+            const agent = window.__botSigningIn;
+            window.__botSigningIn = "";
+            if (m.ok && agent) window.__botShareLogins?.(agent);
+          }
           return;
         }
         if (m?.type === "daemonRestoreDone" && this === bridge) window.__botWarmActive?.();
@@ -1049,10 +1055,13 @@
     // Signed in inside an app (__botSignIn started the page again) and about to be asked for a
     // computer: the account may have one, from another device. Take it, as the way back from the
     // sign-in page below does. cloud.js's own api, which renews an old sign-in.
-    if (app && src === "../cloud.js" && local.studioCloudAuth?.accessToken && !local.studioCloud?.size) {
+    // Also one that is saved and never connected (no key): it may be the wrong one, as when
+    // sandbox.js took any of the project's.
+    const saved = local.studioCloud;
+    if (src === "../cloud.js" && !back && local.studioCloudAuth?.accessToken && (app && !saved?.size || saved?.sandboxId && !saved.bridgeKey)) {
       const look = () => Promise.race([window.__botSandbox.find(StudioCloud._test.api), new Promise((_, no) => setTimeout(no, 10000, new Error("no answer")))]);
       const pick = await look().catch(look).catch((e) => { console.warn("[Lizard Bot] looking for the computer", e); });
-      if (pick) { await adopt(pick); return; }
+      if (pick && pick.sb.id !== saved?.sandboxId) { await adopt(pick); return; }
     }
     if (!mac && back && src === "../cloud.js") try {
       const flow = session.studioCloudSignIn;

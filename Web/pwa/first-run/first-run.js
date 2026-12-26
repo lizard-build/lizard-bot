@@ -23,21 +23,21 @@
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const PROVIDERS = { google: "Google", github: "GitHub", lizard: "Lizard" };
   const PACE = [[3, "A little"], [10, "Every day"], [24, "Non-stop"]];
-  const IDLE = [[15, "15 minutes"], [30, "30 minutes"], [60, "1 hour"], [120, "2 hours"], [0, "Never"]];
+  const IDLE = [[15, "15 min"], [30, "30 min"], [60, "1 hour"], [120, "2 hours"], [0, ""]];
   const AIS = [
-    { id: "claude", name: "Claude", sub: "Your Claude Pro or Max plan", paste: "code",
-      steps: ["Open Claude’s page and press Authorize.", "Copy the code it shows.", "Paste the code here."] },
-    { id: "codex", name: "ChatGPT", sub: "Your ChatGPT plan", paste: "address",
-      steps: ["Open ChatGPT’s page and sign in.", "The last page won’t load. That’s fine: copy its address.", "Paste the address here."] },
-    { id: "grok", name: "Grok", sub: "Your Grok account or an API key", key: "https://console.x.ai/",
-      steps: ["Open Grok’s page and sign in.", "Check that it shows the same code."] },
-    { id: "gemini", name: "Gemini", sub: "A Gemini API key", key: "https://aistudio.google.com/apikey", keyOnly: true },
+    { id: "claude", name: "Claude", sub: "Pro or Max plan", paste: "code",
+      steps: ["Press Authorize and copy the code", "Paste it here"] },
+    { id: "codex", name: "ChatGPT", sub: "Sign in with ChatGPT", paste: "address",
+      steps: ["Sign in. The last page won’t load", "Paste that page’s address here"] },
+    { id: "grok", name: "Grok", sub: "Account or API key", key: "https://console.x.ai/",
+      steps: ["Sign in", "Check the code matches"] },
+    { id: "gemini", name: "Gemini", sub: "API key", key: "https://aistudio.google.com/apikey", keyOnly: true },
   ];
   const TASKS = [
-    ["Build a page", "A small website, with a link you can share", "Build a one-page website and give me a link to it. First ask me what it is about."],
-    ["Look at my code", "It clones a GitHub repo and reads it", "Clone a GitHub repo of mine and tell me what you would fix first. Ask me for the link."],
-    ["Research a topic", "A short report with sources", "Research a topic for me and write a short report with links. First ask me what to look into."],
-    ["Work on a file", "A spreadsheet, a PDF, a pile of notes", "I will attach a file. Ask me what I need from it, then do it."],
+    ["Build a page", "With a link to share", "Build a one-page website and give me a link to it. First ask me what it is about."],
+    ["Look at my code", "From a GitHub repo", "Clone a GitHub repo of mine and tell me what you would fix first. Ask me for the link."],
+    ["Research a topic", "A report with sources", "Research a topic for me and write a short report with links. First ask me what to look into."],
+    ["Work on a file", "Spreadsheet or PDF", "I will attach a file. Ask me what I need from it, then do it."],
   ];
   // The setup's steps, as cloud.js names them, in plain words.
   const STEPS = { "Workspace and project": "Making your workspace", "Persistent volume": "Adding a disk for your files", Sandbox: "Creating the computer", "Lizard Bot host": "Putting Lizard Bot on it" };
@@ -84,27 +84,21 @@
           <span class="fr-mark">${M[id]}</span>${id === "lizard" ? "Sign in with Lizard" : "Continue with " + PROVIDERS[id]}${s.lastProvider === id ? '<small>Last used</small>' : ""}${s.busy === id ? '<i class="fr-spin"></i>' : ""}</button>`;
       const quick = [["google", "is-light"], ["github", "is-dark"]].filter(([id]) => ways.includes(id));
       return `<div class="fr-card is-narrow">
-        ${head(s.returning ? "Welcome back" : "Set up Lizard Bot", s.returning ? "Sign in to open your chats. Your computer and files are where you left them."
-          : "Your own AI agent on its own computer in the cloud. Three steps, about two minutes.")}
+        ${head(s.returning ? "Welcome back" : "Set up Lizard Bot", s.returning || quick.length ? "" : "New here? Signing in makes your Lizard account.")}
         ${problem(s.error)}
         ${quick.length ? `<div class="fr-stack">${quick.map(([id, cls]) => b(id, cls)).join("")}</div>
-        <p class="fr-or"><span>Already have a Lizard account?</span></p>` : ""}
+        <p class="fr-or"><span>${s.returning ? "or" : "Already have a Lizard account?"}</span></p>` : ""}
         <div class="fr-stack">${b("lizard", quick.length ? "is-line" : "is-light")}</div>
-        ${s.returning ? "" : `<ol class="fr-next" aria-label="What happens next">
-          <li><b>1</b><span>Sign in. New here? ${quick.length ? "Google or GitHub makes your Lizard account." : "Signing in makes your Lizard account."}</span></li>
-          <li><b>2</b><span>Pick a computer and see its price for a month.</span></li>
-          <li><b>3</b><span>Connect Claude, ChatGPT, Grok or Gemini.</span></li></ol>`}
-        <p class="fr-foot">Signing in costs nothing. We show the price before we ask for a card.</p>
       </div>`;
     }
 
-    const loading = (s) => `<div class="fr-card is-narrow">${head("One moment", s.arriving ? "Signing you in." : "Reading your Lizard account" + (s.user ? ", @" + esc(s.user) : "") + ".")}
+    const loading = (s) => `<div class="fr-card is-narrow">${head(s.arriving ? "Signing you in" : "Opening your account")}
       ${s.error ? problem(s.error) + '<div class="fr-stack"><button type="button" class="fr-btn is-go" data-act="retry">Try again</button></div>' : '<p class="fr-wait"><i class="fr-spin"></i></p>'}</div>`;
 
     function sizeRow(id, size, hours, acc) {
       const z = K.SIZES[id], why = acc.why(id);
       return `<label class="fr-size${why ? " is-shut" : ""}"><input type="radio" name="fr-size" value="${id}"${id === size ? " checked" : ""}${why ? " disabled" : ""}>
-        ${K.cubes(id)}<b>${z.label}${id === K.RECOMMENDED ? '<em class="bk-chip">Recommended</em>' : ""}</b><span>${z.cpus} vCPU, ${z.memoryGb} GB of memory</span>
+        ${K.cubes(id)}<b>${z.label}${id === K.RECOMMENDED ? '<em class="bk-chip">Recommended</em>' : ""}</b><span>${z.cpus} vCPU, ${z.memoryGb} GB</span>
         <span class="fr-price">${why ? M.lock + why : `${K.usd(K.month(id, hours).compute)}<small>a month</small>`}</span></label>`;
     }
 
@@ -115,18 +109,18 @@
       const list = ui.sizes ? K.ORDER : K.ORDER.filter((id) => main.includes(id));
       return `<div class="fr-card is-wide">
         <div class="fr-pick">
-          ${s.exists ? head("Your computer is paused", acc.kind === "unpaid" ? "Your files and chats are safe. It wakes when the invoice is paid." : "Your files and chats are safe. It wakes when Pro starts.")
-            : head("Your agent’s computer", "It runs in the cloud, so your agent keeps working when you close your laptop.")}
+          ${s.exists ? head("Your computer is paused", "Your files and chats are safe.")
+            : head("Choose a computer")}
           ${problem(s.error || (s.setup?.phase === "chooseSize" && !["ended", "noTrial", "unpaid"].includes(acc.kind) ? s.setup.message : ""))}
           <div class="bw-panel" role="radiogroup" aria-label="Size of the computer">${list.map((id) => sizeRow(id, size, hours, acc)).join("")}
             <button type="button" class="fr-more" data-act="sizes" aria-expanded="${ui.sizes}">${ui.sizes ? "Fewer sizes" : "Other sizes"}${M.down}</button></div>
-          ${acc.why(K.RECOMMENDED) ? `<p class="fr-note">The trial runs a Small computer${s.plan?.trialPause ? "" : " and starts it again every hour"}. When Pro starts, switch to Medium in Settings: your files and chats stay.</p>` : ""}
-          <fieldset class="bw-panel fr-pace"><legend>How much will it work?</legend>
-            <div class="fr-seg">${PACE.map(([h, name]) => `<label><input type="radio" name="fr-hours" value="${h}"${h === hours ? " checked" : ""}${idle === 0 && h !== 24 ? " disabled" : ""}><span><b>${name}</b>${h} h a day</span></label>`).join("")}</div>
+          ${acc.why(K.RECOMMENDED) && !s.plan?.trialPause ? '<p class="fr-note">In the trial it restarts every hour.</p>' : ""}
+          <fieldset class="bw-panel fr-pace"><legend>Daily use</legend>
+            <div class="fr-seg">${PACE.map(([h, name]) => `<label><input type="radio" name="fr-hours" value="${h}"${h === hours ? " checked" : ""}${idle === 0 && h !== 24 ? " disabled" : ""}><span><b>${name}</b>${h} hours</span></label>`).join("")}</div>
             ${K.dayStrip(hours)}
-            <p class="fr-key"><span><i class="on"></i>Awake, ${hours} h</span><span><i></i>Asleep, ${24 - hours} h. No charge for the computer</span></p></fieldset>
-          <div class="bw-panel fr-sleep">${M.moon}<p><b>Falls asleep after</b><span>${idle === 0 ? "It stays awake day and night." : "with nothing to do. Your next message wakes it in a few seconds."}</span></p>
-            <label class="fr-select"><span class="bk-sr">Falls asleep after</span><select data-act="idle">${IDLE.map(([m, name]) => `<option value="${m}"${m === idle ? " selected" : ""}>${name}</option>`).join("")}</select>${M.down}</label></div>
+            <p class="fr-key"><span><i class="on"></i>Awake ${hours} h</span>${hours < 24 ? `<span><i></i>Asleep ${24 - hours} h, computer not billed</span>` : ""}</p></fieldset>
+          <div class="bw-panel fr-sleep">${M.moon}<b>Sleeps when idle</b>
+            <label class="fr-select"><span class="bk-sr">Sleeps when idle</span><select data-act="idle">${IDLE.map(([m, name]) => `<option value="${m}"${m === idle ? " selected" : ""}>${m ? "After " + name : "Never"}</option>`).join("")}</select>${M.down}</label></div>
         </div>
         ${bill.html}
       </div>
@@ -134,56 +128,50 @@
     }
 
     function receipt(s, acc, size, hours) {
-      const z = K.SIZES[size], m = K.month(size, hours), most = K.month(size, 24);
+      const m = K.month(size, hours);
       const over = Math.max(0, m.total - acc.price);
       const fits = acc.kind === "metered" ? 0 : Math.min(100, m.total / acc.price * 100);
       const total = acc.kind === "metered" || acc.kind === "pro" ? m.total : acc.price + over;
       const perDay = m.total / K.DAYS, lasts = Math.floor(acc.credit / perDay), left = acc.kind === "trial" ? daysLeft(acc.endsAt) : acc.days;
-      const row = (name, value, sub = "", cls = "") => `<div class="fr-row ${cls}"><dt>${name}${sub ? `<small>${sub}</small>` : ""}</dt><dd>${value}</dd></div>`;
-      const usage = row(`${M.chip}The computer`, K.usd(m.compute), `${z.label}, awake ${m.hours} h a month`) + row(`${M.file}Your files`, K.usd(m.files), `About ${K.FILES_GB} GB, kept while it sleeps`);
+      const row = (name, value) => `<div class="fr-row"><dt>${name}</dt><dd>${value}</dd></div>`;
+      const usage = row(`${M.chip}Computer, ${m.hours} h`, K.usd(m.compute)) + row(`${M.file}Files, about ${K.FILES_GB} GB`, K.usd(m.files));
       const meter = acc.kind === "metered" ? "" : `<div class="fr-meter"><i style="width:${fits.toFixed(1)}%"></i></div>
-        <p class="fr-meter-say">${over ? `${K.usd(acc.price)} of it is included in ${esc(acc.label === "No plan" ? "Pro" : acc.label)}` : `All of it is included in ${acc.kind === "pro" ? "your plan’s" : "Pro’s"} ${K.dollars(acc.price * 100)} of usage`}</p>`;
-      const today = {
-        new: `<p class="fr-today"><b>Today: $0</b>The ${acc.days}-day trial needs a card. We charge ${K.dollars(acc.price * 100)} on ${day(Date.now() + acc.days * 86400000)}, unless you cancel before.</p>`,
-        ended: `<p class="fr-today"><b>Today: ${K.dollars(acc.price * 100)}</b>You have used up the ${K.dollars(acc.credit * 100)} in your trial, so Pro starts now. Cancel any time.</p>`,
-        noTrial: `<p class="fr-today"><b>Today: ${K.dollars(acc.price * 100)}</b>Your account has used its trial, so Pro starts now. Cancel any time.</p>`,
-        trial: `<p class="fr-today"><b>Today: $0</b>Your trial runs until ${day(acc.endsAt)}. Then Pro is ${K.dollars(acc.price * 100)} a month, unless you cancel.</p>`,
-        pro: `<p class="fr-today"><b>Today: $0</b>It draws on the ${K.dollars(acc.price * 100)} of usage in your ${esc(acc.label)} plan. Past that you pay as you go.</p>`,
-        metered: `<p class="fr-today"><b>Today: $0</b>It goes on your ${acc.label === "Enterprise" ? "Enterprise invoice" : "pay as you go bill"}.</p>`,
-        unpaid: `<p class="fr-today is-warn"><b>Your last payment didn’t go through</b>Pay the open invoice, and the computer can start.</p>`,
-      }[acc.kind];
-      const tight = (acc.kind === "new" || acc.kind === "trial") && lasts < left
-        ? `<p class="fr-note">The trial includes ${K.dollars(acc.credit * 100)} of usage: about ${lasts} day${lasts === 1 ? "" : "s"} at this pace. Then the computer pauses until Pro starts.</p>` : "";
+        <p class="fr-meter-say">${over ? `Uses all ${K.dollars(acc.price * 100)} included` : `Uses ${K.usd(m.total)} of the ${K.dollars(acc.price * 100)} included`}</p>`;
+      const full = K.dollars(acc.price * 100), starts = day(acc.kind === "new" ? Date.now() + acc.days * 86400000 : acc.endsAt);
+      const onTrial = acc.kind === "new" || acc.kind === "trial";
+      const today = acc.kind === "unpaid" ? '<p class="fr-today is-warn">Your last payment didn’t go through</p>'
+        : `<dl class="fr-today">${row("Today", ["ended", "noTrial"].includes(acc.kind) ? full : "$0")}${onTrial ? row(starts, full) : ""}</dl>`;
+      const tight = onTrial && lasts < left ? `<p class="fr-note">The ${K.dollars(acc.credit * 100)} trial lasts about ${lasts} day${lasts === 1 ? "" : "s"}, then pauses.</p>` : "";
       const go = {
-        new: ["pay", `Start ${acc.days}-day trial`], noTrial: ["pay", `Start Pro for ${K.dollars(acc.price * 100)} a month`],
-        ended: ["pay", `Start Pro for ${K.dollars(acc.price * 100)} a month`], unpaid: ["pay", "Pay the invoice"],
+        new: ["pay", `Start ${acc.days}-day trial`], noTrial: ["pay", "Start Pro"], ended: ["pay", "Start Pro"], unpaid: ["pay", "Pay the invoice"],
       }[acc.kind] || ["choose", s.exists ? "Wake my computer" : "Create my computer"];
-      const after = go[0] === "pay" ? `${M.out}${acc.kind === "unpaid" ? "The invoice" : "The card form"} opens in another tab. Then come back here.` : `${M.clock}Takes about a minute. You connect your AI meanwhile.`;
-      const button = `<button type="button" class="fr-btn is-go" data-act="${go[0]}"${s.busy ? " disabled" : ""}>${go[1]}${s.busy ? '<i class="fr-spin"></i>' : ""}</button>`;
+      const after = {
+        new: `Card required. $0 if you cancel before ${starts}.`, trial: `$0 if you cancel before ${starts}.`,
+        ended: "Your trial is used up. Cancel any time.", noTrial: "Your trial is used up. Cancel any time.",
+        metered: `Goes on your ${acc.label === "Enterprise" ? "Enterprise invoice" : "pay as you go bill"}.`,
+      }[acc.kind];
+      // The arrow: the card form opens in another tab.
+      const button = `<button type="button" class="fr-btn is-go" data-act="${go[0]}"${s.busy ? " disabled" : ""}>${go[1]}${s.busy ? '<i class="fr-spin"></i>' : go[0] === "pay" ? M.out : ""}</button>`;
       const now = { new: "Today: $0", trial: "Today: $0", pro: "Today: $0", metered: "Today: $0", unpaid: "One invoice is open" }[acc.kind] || `Today: ${K.dollars(acc.price * 100)}`;
       // The button and the sum are on screen on a phone too, where the rest is a page long (fr-dock).
       return { total, today: now, button, html: `<div class="fr-bill">
-        <h2>${acc.kind === "pro" ? "What it uses" : "What you pay"}</h2>
+        <h2 class="bk-sr">Price</h2>
         <p class="fr-sum" aria-live="polite"><strong>${K.usd(total)}</strong><span>a month</span></p>
-        <dl class="bw-panel">${acc.kind === "metered" || acc.kind === "pro" ? usage + row("Together", K.usd(m.total), "", "is-total") + meter
-          : row(`${M.card}Lizard Pro`, K.usd(acc.price), `Includes ${K.dollars(acc.price * 100)} of usage`) + `<div class="fr-in">${usage}</div>` + meter + (over ? row("Above the included usage", K.usd(over)) : "")}</dl>
+        <dl class="bw-panel">${acc.kind === "metered" || acc.kind === "pro" ? usage + meter + (over && acc.kind === "pro" ? row("Extra usage", K.usd(over)) : "")
+          : row(`${M.card}Lizard Pro`, K.usd(acc.price)) + `<div class="fr-in">${usage}</div>` + meter + (over ? row("Extra usage", K.usd(over)) : "")}</dl>
         ${today}${tight}
         ${button}
-        <p class="fr-after">${after}</p>
-        ${hours < 24 ? `<p class="fr-most">If it never slept, this computer and its files would cost ${K.usd(most.total)} a month. Pause it, resize it or delete it any time.</p>` : `<p class="fr-most">Pause it, resize it or delete it any time.</p>`}
+        ${after ? `<p class="fr-after">${after}</p>` : ""}
       </div>` };
     }
 
     function pay(s) {
       const acc = account(s.plan);
       const invoice = acc.kind === "unpaid";
-      return `<div class="fr-card is-narrow">${head(invoice ? "Pay the open invoice" : "Finish on lizard.build", invoice
-        ? "It opened in another tab. This page moves on by itself once the payment is in."
-        : "The card form opened in another tab. This page moves on by itself once you’re done there.")}
+      return `<div class="fr-card is-narrow">${head(invoice ? "Pay the invoice" : "Finish on lizard.build")}
         ${problem(s.error)}
-        <p class="fr-wait"><i class="fr-spin"></i>Waiting for Lizard to say it’s done</p>
-        <div class="fr-stack"><button type="button" class="fr-btn is-dark" data-act="pay">${M.out}Open the page again</button><button type="button" class="fr-link" data-act="back">Back to the price</button></div>
-        <p class="fr-foot">Stripe takes the card. Lizard Bot never sees its number.</p></div>`;
+        <p class="fr-wait is-left"><i class="fr-spin"></i>Waiting for ${invoice ? "the payment" : "your card"} in the other tab</p>
+        <div class="fr-stack"><button type="button" class="fr-btn is-dark" data-act="pay">Open it again${M.out}</button><button type="button" class="fr-link" data-act="back">Back</button></div></div>`;
     }
 
     // Where the setup stands, over the AI and the first task.
@@ -195,21 +183,20 @@
       const at = steps.find((x) => x.state === "run") || steps.find((x) => x.state !== "done");
       const doneN = ready ? 4 : steps.filter((x) => x.state === "done").length;
       return `<div class="fr-setup${ready ? " is-ready" : failed ? " is-failed" : ""}" role="status"><span class="fr-setup-ic">${ready ? M.check : failed ? "!" : '<i class="fr-spin"></i>'}</span>
-        <p><b>${ready ? "Your computer is ready" : failed ? "Your computer didn’t start" : "Your computer is starting"}</b><span>${ready ? `${K.SIZES[s.size]?.label || ""}. Sleeps after ${idleText(s.idle)} with nothing to do.`.replace(/^\. /, "").replace("Sleeps after never with nothing to do.", "Stays awake day and night.")
+        <p><b>${ready ? "Your computer is ready" : failed ? "Your computer didn’t start" : "Starting your computer"}</b><span>${ready ? [K.SIZES[s.size]?.label, s.idle === 0 ? "never sleeps" : `sleeps after ${idleText(s.idle)}`].filter(Boolean).join(", ").replace(/^./, (c) => c.toUpperCase())
           : failed ? esc(p.message || "Lizard didn’t answer.") : (at ? STEPS[at.name] : "About a minute") + "…"}</span></p>
         ${failed ? '<button type="button" class="fr-mini" data-act="retry">Try again</button>' : `<span class="fr-dots" aria-hidden="true">${[0, 1, 2, 3].map((i) => `<i class="${i < doneN ? "on" : i === doneN && !ready ? "run" : ""}"></i>`).join("")}</span>`}</div>`;
     }
-    const idleText = (m) => m === 0 ? "never" : (IDLE.find(([x]) => x === m) || [0, (m ?? 30) + " minutes"])[1];
+    const idleText = (m) => (IDLE.find(([x]) => x === m) || [0, (m ?? 30) + " min"])[1];
 
     function ai(s) {
       const logins = s.logins || {};
       const connected = AIS.filter((a) => logins[a.id]?.phase === "done");
       return `<div class="fr-card is-mid">
         ${setup(s)}
-        ${head("Connect your AI", "Use the plan you already pay for. What it costs stays between you and them: Lizard charges only for the computer.")}
+        ${head("Connect your AI", "Use the plan you already pay for.")}
         <div class="bw-panel fr-ais">${AIS.map((a) => aiRow(a, logins[a.id] || {}, s)).join("")}</div>
-        <div class="fr-stack"><button type="button" class="fr-btn ${connected.length ? "is-go" : "is-dark"}" data-act="toFirst">${connected.length ? "Continue" : "Do this later"}</button></div>
-        <p class="fr-foot">${connected.length ? "Add more later: pick another agent in a chat, and it asks you to sign in." : "Lizard Bot can’t answer until one of them is connected. Your first message will ask again."}</p>
+        <div class="fr-stack"><button type="button" class="fr-btn ${connected.length ? "is-go" : "is-dark"}" data-act="toFirst">${connected.length ? "Continue" : "Skip for now"}</button></div>
       </div>`;
     }
 
@@ -226,24 +213,22 @@
       const checking = l.phase === "check";
       const field = (kind, label, hint) => `<form class="fr-field" data-form="${kind}" data-ai="${a.id}"><input name="v" id="fr-${kind}-${a.id}" ${kind === "key" ? 'type="password"' : 'type="text"'} aria-label="${label}" placeholder="${label}" autocomplete="off" autocapitalize="off" spellcheck="false"${checking ? " disabled" : ""}>
         <button type="submit" class="fr-mini is-go"${checking ? " disabled" : ""}>${checking ? '<i class="fr-spin"></i>' : kind === "key" ? "Save" : "Connect"}</button></form>${hint || ""}`;
-      const keyPart = a.key ? `<p class="fr-say">${a.keyOnly ? "" : "Or use an API key. "}<a href="${a.key}" data-act="open" data-url="${a.key}">Get a key${M.out}</a></p>${field("key", a.name + " API key")}
-        <p class="fr-tiny">The key is kept on your computer in the cloud.</p>` : "";
+      const keyPart = a.key ? `<p class="fr-say">${a.keyOnly ? "" : "Or use an API key: "}<a href="${a.key}" data-act="open" data-url="${a.key}">${a.keyOnly ? "Get a key" : "get one"}${M.out}</a></p>${field("key", a.name + " API key")}` : "";
       // Only Claude's sign-in goes through Lizard; the others run on the computer itself.
-      if (a.id !== "claude" && !ready) return `<div class="fr-ai-body"><p class="fr-wait is-left"><i class="fr-spin"></i>${a.name} signs in on your computer. It opens here as soon as the computer is ready.</p>${close}</div>`;
+      if (a.id !== "claude" && !ready) return `<div class="fr-ai-body"><p class="fr-wait is-left"><i class="fr-spin"></i>Opens when your computer is ready</p>${close}</div>`;
       if (a.keyOnly) return `<div class="fr-ai-body">${err}${keyPart}${close}</div>`;
-      if (!l.url) return `<div class="fr-ai-body">${err}${l.phase === "error" ? `<div class="fr-inline"><button type="button" class="fr-mini is-go" data-act="ai" data-ai="${a.id}">Try again</button>${close}</div>` : `<p class="fr-wait is-left"><i class="fr-spin"></i>Getting your sign-in page</p>${close}`}${l.phase === "error" ? keyPart : ""}</div>`;
-      return `<div class="fr-ai-body">${err}<ol class="fr-steps">${a.steps.map((t, i) => `<li><b>${i + 1}</b><div><span>${t}</span>${i === 0 ? `<button type="button" class="fr-mini is-go" data-act="open" data-url="${esc(l.url)}">Open ${a.name}’s page${M.out}</button>` : ""}
-        ${i === 1 && l.code ? `<code class="fr-code">${esc(l.code)}</code>` : ""}${i === 2 ? field("code", a.paste === "address" ? "http://localhost:1455/…" : "Code from Claude") : ""}</div></li>`).join("")}</ol>
+      if (!l.url) return `<div class="fr-ai-body">${err}${l.phase === "error" ? `<div class="fr-inline"><button type="button" class="fr-mini is-go" data-act="ai" data-ai="${a.id}">Try again</button>${close}</div>` : `<p class="fr-wait is-left"><i class="fr-spin"></i>Opening ${a.name}</p>${close}`}${l.phase === "error" ? keyPart : ""}</div>`;
+      return `<div class="fr-ai-body">${err}<ol class="fr-steps">${a.steps.map((t, i) => `<li><b>${i + 1}</b><div><span>${t}</span>${i === 0 ? `<button type="button" class="fr-mini is-go" data-act="open" data-url="${esc(l.url)}">Open ${a.name}${M.out}</button>` : ""}
+        ${i === 1 && l.code ? `<code class="fr-code">${esc(l.code)}</code>` : ""}${i === 1 && a.paste ? field("code", a.paste === "address" ? "http://localhost:1455/…" : "Code from Claude") : ""}</div></li>`).join("")}</ol>
         ${a.id === "grok" ? `<p class="fr-wait is-left"><i class="fr-spin"></i>Waiting for Grok</p>${keyPart}` : ""}${close}</div>`;
     }
 
     function first(s) {
       const waits = ui.task != null && s.setup?.phase !== "connected";
       return `<div class="fr-card is-mid">${setup(s)}
-        ${head("What should it do first?", "Pick one to start with. You can change the words before you send them.")}
+        ${head("What should it do first?")}
         <div class="fr-tasks">${TASKS.map(([name, sub], i) => `<button type="button" data-act="task" data-task="${i}"${ui.task === i ? ' aria-pressed="true"' : ""}><b>${name}</b><span>${sub}</span></button>`).join("")}</div>
-        <div class="fr-stack"><button type="button" class="fr-btn is-dark" data-act="task" data-task="-1"${waits ? " disabled" : ""}>${waits ? '<i class="fr-spin"></i>Opens when your computer is ready' : "Start with an empty chat"}</button></div>
-        <p class="fr-foot">Close the page whenever you like. It keeps working, and wakes when you write.</p></div>`;
+        <div class="fr-stack"><button type="button" class="fr-btn is-dark" data-act="task" data-task="-1"${waits ? " disabled" : ""}>${waits ? '<i class="fr-spin"></i>Starting your computer' : "Empty chat"}</button></div></div>`;
     }
 
     // ---- drawing --------------------------------------------------------------------------------

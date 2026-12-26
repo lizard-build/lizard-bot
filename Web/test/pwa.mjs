@@ -1801,6 +1801,16 @@ const scenarios = {
       await waitFor('document.body.innerText.includes("gemini says resumed")');
       if (await evaluate('document.body.innerText.includes("duplicate replay")')) throw Error("Duplicate replay");
     });
+    await step("Grok and Gemini end with a host that dies", async () => {
+      // Its own children only: another run may be on this machine. An empty command line: ended.
+      const command = (pid) => { try { return readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " "); } catch { return ""; } };
+      const agents = execFileSync("pgrep", ["-P", String(host.pid)], { encoding: "utf8" }).trim().split("\n").filter((pid) => command(pid).includes("fake-acp.mjs"));
+      if (!agents.some((pid) => command(pid).includes(" gemini "))) throw Error("no Gemini to look at");
+      host.kill("SIGKILL");
+      for (let i = 0; i < 50 && agents.some(command); i++) await sleep(100);
+      const left = agents.map(command).filter(Boolean);
+      if (left.length) throw Error("still running: " + left);
+    });
   },
   async documents() { await step("preview and download documents", testDocuments); },
   // New chat on the computer, with the Mac app's window on the same host: the list gets no row

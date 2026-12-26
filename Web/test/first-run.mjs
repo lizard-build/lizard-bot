@@ -94,12 +94,12 @@ export default async function ({ step, evaluate, waitFor, screenshot, sleep, typ
     const [url] = await signIn("google");
     const u = new URL(url), next = new URL(u.searchParams.get("redirect"), u.origin);
     if (u.pathname !== "/api/auth/google" || next.pathname !== "/oauth/authorize" || next.searchParams.get("redirect_uri") !== ORIGIN + "/callback" || !next.searchParams.get("code_challenge")) throw new Error(url);
-    await waitFor(says("Your agent’s computer"), 15000);
+    await waitFor(says("Choose a computer"), 15000);
     await sleep(400);
     await screenshot("computer");
     if (await evaluate(`document.querySelector('[name="fr-size"]:checked').value`) !== "medium") throw new Error("Medium is not picked");
     const bill = await receipt();
-    if (!/Today: \$0/.test(bill) || !/a month/.test(bill)) throw new Error(bill);
+    if (!/Today\s+\$0/.test(bill) || !/a month/.test(bill)) throw new Error(bill);
     if ((await calls()).length) throw new Error("asked for a sandbox before the plan");
     return bill.replace(/\s+/g, " ").slice(0, 200);
   });
@@ -192,7 +192,7 @@ export default async function ({ step, evaluate, waitFor, screenshot, sleep, typ
     await visit({ plan: "trialing", old: true });
     const [url] = await signIn("github");
     if (new URL(url).pathname !== "/api/auth/github") throw new Error(url);
-    await waitFor(says("The trial runs a Small computer and starts it again every hour"));
+    await waitFor(says("In the trial it restarts every hour"));
     await screenshot("old-trial");
     await press('[data-act="choose"]');
     await waitFor(says("Your computer is ready"), 40000);
@@ -204,9 +204,9 @@ export default async function ({ step, evaluate, waitFor, screenshot, sleep, typ
     await visit({ plan: "pro" });
     const [url] = await signIn("lizard");
     if (new URL(url).pathname !== "/oauth/authorize") throw new Error(url);
-    await waitFor(says("Your agent’s computer"));
+    await waitFor(says("Choose a computer"));
     const bill = await receipt();
-    if (!/What it uses/.test(bill) || !/Today: \$0/.test(bill) || /Start/.test(bill)) throw new Error(bill);
+    if (!/Uses \$/.test(bill) || !/Today\s+\$0/.test(bill) || /Start/.test(bill)) throw new Error(bill);
     await sleep(400);
     await screenshot("pro");
     await evaluate(`document.querySelector('[data-act="sizes"]').click()`);

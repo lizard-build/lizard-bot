@@ -583,7 +583,7 @@
   });
 
   // The header's right side, as ChatGPT's: one glass pill with new chat and ⋯. ⋯ opens the chat's
-  // settings: the panel's own permission mode, model, effort and usage controls, moved there
+  // settings: the panel's own plan switch, model, effort and usage controls, moved there
   // from the composer (moving keeps chat.js's hold on them), each on a labelled row.
   const MORE = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>';
   function settingsSheet() {
@@ -617,7 +617,7 @@
       r.append(l, ...nodes);
       sheet.appendChild(r);
     };
-    row("Permissions", mode, document.getElementById("mode-menu") || "");
+    row("Plan first", mode);
     row("Model", model);
     row("Effort", effort);
     row("Usage", usage);

@@ -7,8 +7,19 @@
 s/^  const lastBy = {$/  const lastBy = {\
     grok: { model: null, effort: null, mode: "default" },\
     gemini: { model: null, effort: null, mode: "default" },/
-s/^  function modesFor(harness) {$/  function modesFor(harness) {\
-    if (botAcp(harness)) return botAcpModes(harness);/
+# A plan switch in place of the permission modes (harness.inc.js botModes): off in a new chat, never
+# taken from the last one, kept as the agent changes, and told by the host when a plan is approved.
+s/^    return harness === "codex" ? CODEX_MODES : MODES;$/    return botModes(harness);/
+s/^      mode: opts.mode || lastFor(opts.harness || lastHarness).mode,$/      mode: botMode(opts.harness || lastHarness, opts.mode),/
+s/^    chat.mode = last.mode || modesFor(id)\[0\].id;$/    chat.mode = botMode(id, chat.mode);/
+/^  function applyMode(chat, modeId) {$/,/^  }$/{
+  /^    lastFor(chat.harness).mode = m.id;$/d
+}
+/^    els.mode.addEventListener("click", (e) => {$/,/^    });$/s/^      toggleModeMenu();$/      cycleMode();/
+s/^    els.mode.title = mode.hint;$/&\
+    botModeButton(chat);/
+s/^          if (d.permissionMode) chat.mode = d.permissionMode;$/          \/\/ d.permissionMode: claude may be in a plan of its own, which the user did not ask for./
+s/^          if (msg.permissionMode) chat.mode = msg.permissionMode;$/          if (msg.permissionMode) chat.mode = botMode(chat.harness, msg.permissionMode);/
 s/^  function modelsFor(harness) {$/  function modelsFor(harness) {\
     if (botAcp(harness)) return botAcpModels(harness);/
 s/^  function defaultModelFor(harness) {$/  function defaultModelFor(harness) {\
@@ -30,19 +41,20 @@ s/^        if (!isCur \&\& chat) chooseHarness(chat, h.id);$/        if (botAcp(
 s/if (chat.harness !== "codex") wireEditableBubble/if (chat.harness === "claude") wireEditableBubble/
 s/if (state.agent === "codex" \&\& !state.submitted)/if (state.agent !== "claude" \&\& !state.submitted)/g
 s/^    const modeList = modesFor(chat.harness);$/    botAcpComposer(chat);\
+    chat.mode = botMode(chat.harness, chat.mode);\
     const modeList = modesFor(chat.harness);/
 s/^  function cycleMode() {$/  function cycleMode() {\
     if (botAcp(activeHarness()) \&\& !botAcpControls(activeHarness())) return;/
 s/^  function toggleModelMenu() {$/  function toggleModelMenu() {\
     if (botAcp(activeHarness()) \&\& !botAcpControls(activeHarness())) return;\
     if (botAcp(activeHarness()) \&\& !menuIsOpen(els.modelMenu) \&\& Date.now() - acpCatalog[activeHarness()].at > 300000) botAcpRefresh(activeHarness());/
-# The ACP agents' asks: their own answers, their name over a question, a mode they changed themselves.
-s/^    ] : permOptions(toolName, msg.suggestions);$/    ] : botAcpPermOptions(chat, msg) || permOptions(toolName, msg.suggestions);/
+# The answers to a plan; the ACP agents' name over a question.
+s/^    ] : permOptions(toolName, msg.suggestions);$/    ] : botPermOptions(chat, msg) || permOptions(toolName, msg.suggestions);/
 s/chat.harness === "codex" ? "ChatGPT is asking" : "Claude is asking"/botAcp(chat.harness) ? harnessLabel(chat.harness) + " is asking" : &/
 s/renderAskBlock(card, "Claude asked", /renderAskBlock(card, botAcp(chat.harness) ? harnessLabel(chat.harness) + " asked" : "Claude asked", /
 /^      case "system":$/{
   n
-  s/^        if (d.subtype === "init") {$/        botAcpMode(chat, d);\
+  s/^        if (d.subtype === "init") {$/        botModeHeard(chat, d);\
 &/
 }
 # Any agent's plan in full, in the ask and in its tool card.

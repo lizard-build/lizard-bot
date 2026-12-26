@@ -168,7 +168,9 @@ for await (const line of createInterface({ input: process.stdin })) {
     chunk(loaded ? "resumed" : "hello");
     send({ id, result: { stopReason: "end_turn" } });
   } else if (id === 98) {
-    assert.equal(result.outcome.optionId, "once");
+    // While the user waits for a plan the host leaves files as they are.
+    assert.equal(result.outcome.optionId, config.plan ? "deny" : "once");
+    if (config.plan) { update({ sessionUpdate: "tool_call_update", toolCallId: "tool-" + seq, status: "failed" }); finish("edit refused"); continue; }
     update({ sessionUpdate: "tool_call_update", toolCallId: "tool-" + seq, status: "completed" });
     finish(planned ? "plan carried out" : "edited without asking");
     planned = false;

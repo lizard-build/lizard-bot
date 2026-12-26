@@ -122,10 +122,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (/\bbackground\b/.test(text)) out({ type: "system", subtype: "background_tasks_changed", session_id: sessionId, tasks: [{ task_id: "b1", task_type: "local_bash" }] });
   save({ type: "user", uuid: randomUUID(), message: { role: "user", content: text } });
   if (tasks.prompt(text)) return; // agents and background commands (fake-tasks.mjs)
-  // "run": asks for Bash; "use the mac": asks for a Mac tool; "ask me": a question; "make a plan".
+  // "run": asks for Bash; "use the mac": asks for a Mac tool; a prompt that starts with "ask me": a question; with "make a plan": a plan.
   const asks = /\buse the mac\b/i.test(text) ? ["mcp__mac__apps", {}]
-    : /\bask me\b/i.test(text) ? ["AskUserQuestion", { questions: [{ question: "Which color?", header: "Color", multiSelect: false, options: [{ label: "Red", description: "Warm" }, { label: "Blue", description: "Cold" }] }] }]
-    : /\bmake a plan\b/i.test(text) ? ["ExitPlanMode", { plan: "# Add a page\n\n1. Write `page.html`\n2. Link it from the menu" }]
+    : /^ask me\b/i.test(text) ? ["AskUserQuestion", { questions: [{ question: "Which color?", header: "Color", multiSelect: false, options: [{ label: "Red", description: "Warm" }, { label: "Blue", description: "Cold" }] }] }]
+    : /^make a plan\b/i.test(text) ? ["ExitPlanMode", { plan: "# Add a page\n\n1. Write `page.html`\n2. Link it from the menu" }]
     : /\brun\b/i.test(text) ? ["Bash", { command: "echo hello", description: "Say hello" }] : null;
   if (asks) {
     const id = "toolu_" + (++n), req = "req_" + n, [name, input] = asks;

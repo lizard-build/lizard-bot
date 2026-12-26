@@ -84,13 +84,10 @@
     return previousVisit > 0 ? finished.filter((id) => hello?.chats?.[id]?.unread ?? !readSince(hello?.chats?.[id])) : [];
   };
 
-  // A Mac tool the user allowed in Claude's own permission card runs without a second ask from
-  // the app (DeviceGate.preApprove). The host port is watched here: its asks, and the answers,
-  // given here or on a phone on the same host (its permissionCancel then says what it allowed).
+  // The host port is watched here, both ways.
   const connectHost = StudioCloud.connectHost;
   StudioCloud.connectHost = function () {
     const port = connectHost.apply(this, arguments);
-    const asks = new Map();
     port.onMessage.addListener((msg) => {
       if (msg?.type === "cloudSessions") { nameTabs(msg.sessions); noteChatTimes(msg.sessions, msg.reqId === "live"); }
       if (msg?.type === "cloudHello") keepHostCurrent();
@@ -107,15 +104,6 @@
         for (const [id, c] of Object.entries(msg.chats || {})) {
           resultTimes.set(id, c.lastResultAt);
           if (readSince(c)) resultStatus(id, false, true);
-        }
-      }
-      if (msg?.type === "permission" && String(msg.toolName || "").startsWith("mcp__mac__")) {
-        asks.set(msg.requestId, { tool: msg.toolName, input: msg.input || {} });
-      } else if (msg?.type === "permissionCancel") {
-        const ask = asks.get(msg.requestId);
-        asks.delete(msg.requestId);
-        if (ask && msg.answered === "allow") {
-          native.call("macApproved", { tool: ask.tool, input: msg.updatedInput || ask.input, session: msg.id || "", always: !!msg.always }).catch(() => {});
         }
       }
     });
@@ -183,14 +171,6 @@
         logins.delete(msg.id);
         emit({ type: "authDone", id: msg.id, ok: false, message: "Sign-in cancelled" });
         return;
-      }
-      if (msg?.type === "permissionResult" && asks.has(msg.requestId)) {
-        const ask = asks.get(msg.requestId);
-        asks.delete(msg.requestId);
-        if (msg.behavior === "allow") {
-          native.call("macApproved", { tool: ask.tool, input: msg.updatedInput || ask.input, session: msg.id || "",
-            always: Array.isArray(msg.updatedPermissions) && msg.updatedPermissions.length > 0 }).catch(() => {});
-        }
       }
       return post(msg);
     };

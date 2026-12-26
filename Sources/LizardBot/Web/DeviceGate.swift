@@ -4,9 +4,8 @@ import StudioCore
 
 /// What Claude may do on this Mac and in its Chrome, and the asks for it.
 ///
-/// Claude's own permission card in the panel asks first (Mac tools are its MCP tools); a Mac
-/// action the user allowed there runs without a second ask (preApprove, from worker.js). In the
-/// modes where Claude does not ask (Auto, bypass), this asks before actions, as Settings → Mac says.
+/// Agents work without asks in the chat (host/src/warm.rs answers them), so this is the one place
+/// that asks before an action on this Mac, as Settings → Mac says.
 /// Risky actions (MacController.isRisky) always get an ask; the menu bar's pause stops all of
 /// it; every action goes to the activity log (ActionLog).
 @MainActor
@@ -15,8 +14,6 @@ final class DeviceGate {
     let access = MacAccess()
     let mac = MacController()
     let chrome: ChromeController
-    /// Mac actions the user already approved in Claude's own ask: op + args, for a minute.
-    private var preApproved: [(key: String, until: Date)] = []
     /// Chats where the user allowed every Mac action.
     private var trustedChats: Set<String> = []
     /// File copies already approved: later chunks of the same path go through.
@@ -28,16 +25,6 @@ final class DeviceGate {
         self.settings = settings
         // UserDefaults reads are safe from any thread; Chrome ops run off the main one.
         chrome = ChromeController(appName: { UserDefaults.standard.string(forKey: "browserApp") ?? "Google Chrome" })
-    }
-
-    /// The user said yes to a Mac tool in Claude's own ask (mcp__mac__<name>): its call runs
-    /// without a second ask; "don't ask again" trusts the chat.
-    func preApprove(tool: String, input: JSONValue, always: Bool, session: String) {
-        guard tool.hasPrefix("mcp__mac__") else { return }
-        let name = String(tool.dropFirst("mcp__mac__".count))
-        let ops = name == "file_get" ? ["mac_file_read"] : name == "file_put" ? ["mac_file_write"] : ["mac_" + name]
-        for op in ops { preApproved.append((Self.key(op, input), Date().addingTimeInterval(60))) }
-        if always { trustedChats.insert(session) }
     }
 
     /// A `browser` frame from the host: mac_* on this Mac, anything else in Chrome.
@@ -89,15 +76,8 @@ final class DeviceGate {
             return
         }
         let now = Date()
-        preApproved.removeAll { $0.until < now }
         approvedFiles = approvedFiles.filter { $0.value > now }
         let key = Self.key(op, args)
-        if let i = preApproved.firstIndex(where: { $0.key == key }) {
-            preApproved.remove(at: i)
-            if op == "mac_file_read" || op == "mac_file_write" { approvedFiles[key] = now.addingTimeInterval(600) }
-            _ = run("allowed in the chat")
-            return
-        }
         let risky = MacController.isRisky(op: op, args: args)
         if !risky {
             if policy == .allow { _ = run("allowed: Allow everything"); return }

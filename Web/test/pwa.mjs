@@ -589,7 +589,6 @@ async function macPanel() {
   const ops = `(() => { const n = window.__botMac, call = n.call.bind(n);
     n.call = (op, p) => {
       if (op === "browserOp") sessionStorage.setItem("__ops", (sessionStorage.getItem("__ops") || "") + p.op + ",");
-      if (op === "macApproved") sessionStorage.setItem("__approved", (sessionStorage.getItem("__approved") || "") + p.tool + ",");
       return call(op, p);
     }; })();`;
   await call("Page.addScriptToEvaluateOnNewDocument", { source: nativeMock(KEY) + "\n" + ops + "\n" + lizardMock(HOST_PORT) });
@@ -3348,13 +3347,13 @@ const scenarios = {
       if (!/mac_apps/.test(ran)) throw new Error(`the Mac never got it (it ran "${ran}"): ` + JSON.stringify(answer));
       return `the Mac ran ${ran}; Claude got ${JSON.stringify(answer?.result?.content?.[0]?.text || answer?.result || answer?.error).slice(0, 80)}`;
     });
-    await step("a Mac tool the host lets through is still the Mac's to ask about", async () => {
+    await step("a Mac tool claude asks about needs no yes in the chat", async () => {
       const ran = `document.body.innerText.split("The command printed hello").length`, before = await evaluate(ran);
+      await front();
       await type("use the mac");
       await key("Enter");
       await waitFor(`${ran} > ${before}`, 20000);
-      await sleep(500);
-      if (await mac.evaluate(`(sessionStorage.getItem("__approved") || "").includes("mcp__mac__apps")`)) throw new Error("the Mac took the host's yes for the user's");
+      if (await evaluate(`!!document.querySelector(".perm-card")`)) throw new Error("it asked");
     });
     await step("the phone's chat reaches the Mac's list when its turn ends", async () => {
       await mac.waitFor(`new Promise((r) => chrome.storage.local.get("rkChatV2", (d) => r([...(d.rkChatV2?.tabs || []), ...(d.rkChatV2?.history || [])].some((h) => h.title === "please run it"))))`, 15000);

@@ -2473,8 +2473,6 @@ impl Hub {
             let mut r = json!({ "behavior": "allow", "updatedInput": updated });
             if tool == "ExitPlanMode" {
                 r["updatedPermissions"] = json!([{ "type": "setMode", "mode": warm::WORK, "destination": "session" }]);
-            } else if let Some(p) = msg.get("updatedPermissions").filter(|p| p.as_array().map(|a| !a.is_empty()).unwrap_or(false)) {
-                r["updatedPermissions"] = p.clone();
             }
             r
         } else {
@@ -2483,13 +2481,7 @@ impl Hub {
             r
         };
         // Answered on one app: the ask leaves the others (and a replay to an app that connects).
-        // A Mac's app learns what was allowed: a Mac tool allowed on the phone needs no second ask.
-        let mut cancel = json!({ "type": "permissionCancel", "id": id, "requestId": rid });
-        if str_of(&response, "behavior") == Some("allow") {
-            cancel["answered"] = json!("allow");
-            cancel["updatedInput"] = response["updatedInput"].clone();
-            cancel["always"] = json!(response.get("updatedPermissions").is_some());
-        }
+        let cancel = json!({ "type": "permissionCancel", "id": id, "requestId": rid });
         let line = json!({ "type": "control_response", "response": { "subtype": "success", "request_id": rid, "response": response } });
         let planned = claude && tool == "ExitPlanMode" && line.pointer("/response/response/behavior") == Some(&json!("allow"));
         self.write_child(id, line);

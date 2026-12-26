@@ -49,7 +49,7 @@ s/^  function toggleModelMenu() {$/  function toggleModelMenu() {\
     if (botAcp(activeHarness()) \&\& !botAcpControls(activeHarness())) return;\
     if (botAcp(activeHarness()) \&\& !menuIsOpen(els.modelMenu) \&\& Date.now() - acpCatalog[activeHarness()].at > 300000) botAcpRefresh(activeHarness());/
 # The answers to a plan; the ACP agents' name over a question.
-s/^    ] : permOptions(toolName, msg.suggestions);$/    ] : botPermOptions(chat, msg) || permOptions(toolName, msg.suggestions);/
+s/^    ] : permOptions(toolName, msg.suggestions);$/    ] : botPermOptions(msg);/
 s/chat.harness === "codex" ? "ChatGPT is asking" : "Claude is asking"/botAcp(chat.harness) ? harnessLabel(chat.harness) + " is asking" : &/
 s/renderAskBlock(card, "Claude asked", /renderAskBlock(card, botAcp(chat.harness) ? harnessLabel(chat.harness) + " asked" : "Claude asked", /
 /^      case "system":$/{

@@ -54,11 +54,10 @@
     if (chat.id === activeId) syncComposer();
   }
 
-  // The answers to a plan. Other asks come only from an older host.
-  function botPermOptions(chat, msg) {
-    if (msg.toolName === "ExitPlanMode") return [{ label: "Yes", allow: true }, { label: "No, keep planning (esc)", allow: false }];
-    if (!botAcp(chat.harness)) return null;
-    return [{ label: "Yes", allow: true }, { label: "No, and tell " + harnessLabel(chat.harness) + " what to do differently (esc)", allow: false }];
+  // The answers to a plan. Other asks come only from a host that has not updated yet.
+  function botPermOptions(msg) {
+    const plan = msg.toolName === "ExitPlanMode";
+    return [{ label: plan ? "Approve plan" : "Allow", allow: true }, { label: plan ? "Change it" : "Don't allow", allow: false }];
   }
 
   // A plan where it is asked about, and in the chat after that. Studio opens it in a tab of the

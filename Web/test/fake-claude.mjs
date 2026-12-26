@@ -2,6 +2,7 @@
 // A stand-in for the `claude` CLI in stream-json mode, for testing the panel and host without
 // a Claude account: it answers each prompt with a short reply, asks for one tool when the
 // prompt says "run", and keeps a session file where the real CLI does.
+// "ask …", "limit …", "api error": fake-asks.mjs.
 //   FAKE_CLAUDE_START_MS   how long it takes to come up (hooks, plugins, MCP servers): it reads nothing before
 //   FAKE_CLAUDE_LOG        a file that gets a line per start, control request and prompt (warm.mjs)
 //   FAKE_CLAUDE_REFUSE     control requests it does not know, by subtype, with commas
@@ -10,6 +11,7 @@ import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { fakeTasks } from "./fake-tasks.mjs";
+import { fakeAsks } from "./fake-asks.mjs";
 
 const args = process.argv.slice(2);
 const note = (o) => { if (process.env.FAKE_CLAUDE_LOG) appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ pid: process.pid, at: Date.now(), ...o }) + "\n"); };
@@ -89,6 +91,7 @@ function promptText(msg) {
   return typeof c === "string" ? c : (c || []).filter((b) => b.type === "text").map((b) => b.text).join("\n");
 }
 await new Promise((r) => setTimeout(r, Number(process.env.FAKE_CLAUDE_START_MS || 0)));
+const asks = fakeAsks({ out, save, reply, sessionId, model, cwd: () => cwd, setMode: (to) => { mode = to; } });
 createInterface({ input: process.stdin }).on("line", (line) => {
   let msg; try { msg = JSON.parse(line); } catch { return; }
   if (msg.type === "control_request" && msg.request?.subtype === "initialize") {
@@ -100,6 +103,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     const said = msg.response.response || {}, allowed = said.behavior === "allow";
     const tool = pendingTool; pendingTool = null;
     note({ answer: said.behavior, tool: tool.name });
+    if (tool.done) { if (!tool.done(said)) stopped(); return; }
     // A plan: out of plan mode, into the mode the answer names, or claude's own.
     if (tool.name === "ExitPlanMode" && allowed) {
       const to = (said.updatedPermissions || []).find((p) => p.type === "setMode")?.mode;
@@ -122,13 +126,14 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (/\bbackground\b/.test(text)) out({ type: "system", subtype: "background_tasks_changed", session_id: sessionId, tasks: [{ task_id: "b1", task_type: "local_bash" }] });
   save({ type: "user", uuid: randomUUID(), message: { role: "user", content: text } });
   if (tasks.prompt(text)) return; // agents and background commands (fake-tasks.mjs)
+  if ((pendingTool = asks.ask(text)) || asks.trouble(text)) return; // fake-asks.mjs
   // "run": asks for Bash; "use the mac": asks for a Mac tool; a prompt that starts with "ask me": a question; with "make a plan": a plan.
-  const asks = /\buse the mac\b/i.test(text) ? ["mcp__mac__apps", {}]
+  const wants = /\buse the mac\b/i.test(text) ? ["mcp__mac__apps", {}]
     : /^ask me\b/i.test(text) ? ["AskUserQuestion", { questions: [{ question: "Which color?", header: "Color", multiSelect: false, options: [{ label: "Red", description: "Warm" }, { label: "Blue", description: "Cold" }] }] }]
     : /^make a plan\b/i.test(text) ? ["ExitPlanMode", { plan: "# Add a page\n\n1. Write `page.html`\n2. Link it from the menu" }]
     : /\brun\b/i.test(text) ? ["Bash", { command: "echo hello", description: "Say hello" }] : null;
-  if (asks) {
-    const id = "toolu_" + (++n), req = "req_" + n, [name, input] = asks;
+  if (wants) {
+    const id = "toolu_" + (++n), req = "req_" + n, [name, input] = wants;
     const message = { id: "msg_" + n, type: "message", role: "assistant", model, content: [{ type: "tool_use", id, name, input }] };
     out({ type: "assistant", session_id: sessionId, message }); save({ type: "assistant", uuid: randomUUID(), message });
     pendingTool = { id, req, name };

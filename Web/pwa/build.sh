@@ -35,7 +35,7 @@ for f in boot.js heal.js app.js phone.js desk-lists.js search.js pdf-viewer.js p
   printf '`;\n'
   cat "$WEB/pwa/files.js"
 } > "$OUT/pwa/files.js"
-cat "$WEB/pwa/files.css" >> "$OUT/pwa/phone.css"
+cat "$WEB/pwa/files.css" "$WEB/pwa/asks.css" >> "$OUT/pwa/phone.css"
 cp -R "$WEB/pwa/icons" "$OUT/pwa/icons"
 # Mozilla pdfjs-dist 5.7.284, legacy/build/*.min.mjs served as JS modules on older WebKit.
 cp -R "$WEB/pwa/pdfjs" "$OUT/pwa/pdfjs"
@@ -62,7 +62,7 @@ done
 # start. head and tail copy it as it is.
 at=$(grep -an '^  function chatMenuEntries() {$' "$PANEL_JS" | cut -d: -f1)
 [ "$(printf '%s\n' "$at" | wc -l | tr -d ' ')" = 1 ] || { echo "build.sh: chatMenuEntries() is not in chat.js exactly once" >&2; exit 1; }
-{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/incognito.inc.js" "$WEB/pwa/own-models.inc.js" "$WEB/pwa/first-run/welcome.inc.js" "$WEB/pwa/settings.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
+{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/incognito.inc.js" "$WEB/pwa/own-models.inc.js" "$WEB/pwa/first-run/welcome.inc.js" "$WEB/pwa/settings.inc.js" "$WEB/pwa/asks.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
 sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => renderChatMenuList(); function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; } function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
 
 # Add the Bot host's ACP agents while leaving the pinned Studio source untouched.
@@ -71,7 +71,7 @@ for hook in 'id: "grok", label: "Grok"' 'id: "gemini", label: "Gemini"' 'botAcpR
   'return botModes(harness);' 'mode: botMode(opts.harness || lastHarness, opts.mode),' 'chat.mode = botMode(id, chat.mode);' '      cycleMode();' '    botModeButton(chat);' 'claude may be in a plan of its own' 'botMode(chat.harness, msg.permissionMode)' 'return botAcpModels(harness)' 'return botAcpEfforts(chat)' 'return botAcpDefaultEffort(chat)' 'return botAcpEffortTip(chat, effortId)' \
   'if (botAcpCatalog(msg)) break;' 'botAcp(agent) ? acpCatalog[agent] : agent === "codex"' '() => refreshAgentModels(agent)' 'HARNESS_ICON(agent, 15)' \
   'botAcp(agent) ? acpCatalog[agent].defaultModel' 'harnessLabel(agent) + " models"' '"Connect to " + harnessLabel(agent)' 'id === "codex" || botAcp(id) ? null' 'botAcpRefresh(activeHarness())' \
-  '] : botPermOptions(chat, msg) || permOptions(' 'harnessLabel(chat.harness) + " is asking"' 'harnessLabel(chat.harness) + " asked"' '        botModeHeard(chat, d);' 'return botPlan(input.plan, ' 'return botPlan(String(input.plan), ' \
+  '] : botPermOptions(msg);' 'harnessLabel(chat.harness) + " is asking"' 'harnessLabel(chat.harness) + " asked"' '        botModeHeard(chat, d);' 'return botPlan(input.plan, ' 'return botPlan(String(input.plan), ' \
   'return botPlanTitle(input.plan);' 'return "ready-plan";' '`wrote ${n} plans`' '(blk.appended || !botAcp(chat.harness)) && '; do
   grep -qF "$hook" "$PANEL_JS" || { echo "Missing harness hook $hook" >&2; exit 1; }
 done
@@ -607,6 +607,55 @@ for line in '    if (botTaskEvent(chat, d)) return;' '    botTaskTool(chat, bloc
     'if (botTaskResult(chat, toolUseId, name, text, isError, shellId)) return;' 'function scanBgNotice(chat, text) { if (botTasksHost) return;' 'function scanAgentNotice(chat, text) { if (botTasksHost) return;' '    botTasksPage(chat);' '    botTasksReset(chat);' '|| botTasksHeard(msg)) return;' \
     'const hasChanges = (chat.isRepo ||' '!hasChanges && !botTasksShow(chat));' 'const showBranch = !!chat.botRepo' 'if (!chat.botRepo && (hasChanges' '    botBarName(chat, showBranch);' '      botBarStat(chat);' 'return botTasksDraw(chat);' 'if (botTaskStop(chat, item)) return;' \
     '!botTasksHost && [...chat.bgTasks' '!botTasksHost && hostVersion >= 22' '{ botTasksClear(chat);' '{ botTasksSeen(chat);' 'return botDiffsDraw(chat);' '.replace(/\n$/, "").split("\n").filter((l) => l[0] !== "\\")) {' 'if (holder._built || file.brief) return;' 'file.tooBig ? "Too long' '        if (chat) botDiffTold(chat, msg);' '    botDiffAsk(chat);'; do one "$line"; done
+# What an agent asks, what it does and what goes wrong, in plain words (Web/pwa/asks.inc.js): the
+# plan and question cards get buttons and wait alone, tool rows say what a call was about
+# instead of its JSON, an API error is a card, a limit says when it ends. Settings says its files in one line.
+for line in '    for (const n of g.names) {' '    g.summaryEl.textContent = s.charAt(0).toUpperCase() + s.slice(1);' '    noteToolResult(chat, toolUseId, entry.name, text, isError, entry.shellId, entry.stopServerId);' '      hint.textContent = entry.hintText;' '    chat.toolCards.set(block.id, { ask: true, card, slots, name: block.name });' '    botTaskTool(chat, block);' '  function toolDetail(name, input) {' \
+    '        const s = JSON.stringify(input);' '    const node = body.appendChild(R.markdown(text));' '          systemNote(chat, label, soft ? null : "warn", {' \
+    '    Task: { icon: "robot", label: "Agent" },' '    sec.appendChild(el("div", "settings-path", cfgEdit.scope === "project" ? meta.project' \
+    '    sec.appendChild(el("div", "settings-note", "Applies to new or restarted chats."));'; do one "$line"; done
+sedi '/^  function showPermission(chat, msg) {$/,/^  }$/s/^    append(chat, card);$/    botDressPerm(chat, msg, entry);\
+&/
+  s/^      hint.textContent = entry.hintText;$/&\
+      botDressQuestion(chat, msg, entry, { q, multi, textOnly, options, otherWrap, otherInput, chosen, confirmMulti, record, dismiss, last: qi + 1 >= questions.length });/
+  s/^    for (const n of g.names) {$/    for (const n of botRan(g)) {/
+  s/^    chat.toolCards.set(block.id, { ask: true, card, slots, name: block.name });$/&\
+    botDressAsked(chat, block.id, card);/
+  s/^    botTaskTool(chat, block);$/&\
+    botDressTool(chat, block, card);/
+  s/^    g.summaryEl.textContent = s.charAt(0).toUpperCase() + s.slice(1);$/    g.summaryEl.textContent = botSummary(g, s.charAt(0).toUpperCase() + s.slice(1));/
+  s/^    noteToolResult(chat, toolUseId, entry.name, text, isError, entry.shellId, entry.stopServerId);$/&\
+    botResult(chat, entry, text, isError);/
+  s/^  function toolDetail(name, input) {$/&\
+    const own = botToolDetail(name, input);\
+    if (own) return own;/
+  s/^        const s = JSON.stringify(input);$/        const s = botToolSays(name, input);/
+  s/{ icon: "server", label: block.name }/{ icon: "server", label: botToolLabel(block.name) }/
+  s/^    Task: { icon: "robot", label: "Agent" },$/&\
+    Agent: { icon: "robot", label: "Agent" },/
+  s/^    const node = body.appendChild(R.markdown(text));$/    const node = body.appendChild(botErrorText(chat, text) || R.markdown(text));/
+  s/^          systemNote(chat, label, soft ? null : "warn", {$/          if (!botLimit(chat, d.rate_limit_info)) systemNote(chat, label, soft ? null : "warn", {/
+  /^    sec.appendChild(el("div", "settings-path", cfgEdit.scope === "project" ? meta.project$/,/^    sec.appendChild(el("div", "settings-note", "Applies to new or restarted chats."));$/c\
+    botConfigWhere(sec, meta);
+' "$PANEL_JS"
+for line in '    botDressPerm(chat, msg, entry);' '    g.summaryEl.textContent = botSummary(g, ' '    botResult(chat, entry, text, isError);' '      botDressQuestion(chat, msg, entry, {' 'for (const n of botRan(g)) {' '    botDressAsked(chat, block.id, card);' '    botDressTool(chat, block, card);' '    const own = botToolDetail(name, input);' 'const s = botToolSays(name, input);' \
+    '    Agent: { icon: "robot", label: "Agent" },' 'botErrorText(chat, text) || R.markdown(text)' 'if (!botLimit(chat, d.rate_limit_info)) systemNote(' \
+    '    botConfigWhere(sec, meta);'; do one "$line"; done
+[ "$(grep -acF 'label: botToolLabel(block.name) }' "$PANEL_JS")" = 2 ] || { echo "build.sh: the tool names patch did not apply" >&2; exit 1; }
+# "- [x] done" is a list of tasks.
+[ "$(grep -c '^        item.append(...content.childNodes);$' "$RENDER_JS")" = 1 ] || { echo "build.sh: the list item is not in render.js exactly once" >&2; exit 1; }
+sedi 's/^        item.append(...content.childNodes);$/&\
+        const task = item.firstChild?.nodeType === 3 \&\& \/^\\[([ xX])\\]\\s+\/.exec(item.firstChild.data);\
+        if (task) {\
+          item.firstChild.data = item.firstChild.data.slice(task[0].length);\
+          item.className = "bot-task-item" + (task[1] === " " ? "" : " done");\
+          const mark = document.createElement("span");\
+          mark.className = "bot-task-mark";\
+          mark.setAttribute("role", "img");\
+          mark.setAttribute("aria-label", task[1] === " " ? "Not done" : "Done");\
+          item.prepend(mark);\
+        }/' "$RENDER_JS"
+grep -qF 'item.className = "bot-task-item"' "$RENDER_JS" || { echo "build.sh: the task list patch did not apply" >&2; exit 1; }
 # No folder to pick: a new chat starts in /workspace, and so does an empty one saved with another
 # folder (botNewChat in chat-sync.inc.js sees to those that are open). A chat that has begun keeps its own.
 for line in '        <button id="folder-btn" class="folder-btn" title="Choose project folder">' '    if (where === "cloud") return lastCloudCwd || "/workspace";' 'cwd: opts.cwd || (CLOUD_ONLY ? lastCloudCwd || "/workspace" : null),' ' title: t.title, cwd: t.cwd, harness: t.harness,'; do one "$line"; done

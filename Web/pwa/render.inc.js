@@ -27,6 +27,7 @@
   // AppleScript) and posted the prompt. In one task, as before: phone.js puts the message at the
   // top of the screen by what stands under it.
   function botDrawSent(chat, text, contexts, attachments, messageId, silent) {
+    botPastTrouble(chat);
     const isCommand = /^\//.test(text);
     const has = (kind) => contexts.some((c) => c.kind === kind);
     const hint = !contexts.length ? "" : has("page") ? "_(attached current tab)_" : has("file") ? "_(attached file)_"

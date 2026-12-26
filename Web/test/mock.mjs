@@ -70,6 +70,7 @@ export function nativeMock(key, { signedOut = false } = {}) {
   window.__botMac = {
     version: "dev",
     oauthPort: 47789,
+    providers: true,
     storage: JSON.parse(JSON.stringify(store)),
     calls,
     async call(op, payload) {

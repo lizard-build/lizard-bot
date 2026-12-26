@@ -139,10 +139,22 @@ export default {
       }
       return "ok";
     });
-    await step("Sign in with Lizard opens Lizard's sign-in page", async () => {
-      await evaluate(`[...document.querySelectorAll("button")].find((b) => b.textContent.includes("Sign in with Lizard")).click()`);
-      await waitFor(`(window.__botMac || window.__botNative).calls.some((c) => c[0] === "openURL" && String(c[1].url).startsWith("https://lizard.build/oauth/authorize"))`, 15000);
-      return await evaluate(`new URL((window.__botMac || window.__botNative).calls.find((c) => c[0] === "openURL")[1].url).searchParams.get("redirect_uri")`);
+    // The app waits for the sign-in on 127.0.0.1 (WebPanel.swift signInPort), Google's too.
+    const opens = async (label, start) => {
+      await evaluate(`[...document.querySelectorAll("#first-run button")].find((b) => b.textContent.includes(${JSON.stringify(label)})).click()`);
+      const url = `(window.__botMac || window.__botNative).calls.filter((c) => c[0] === "openURL").map((c) => c[1].url).find((u) => u.startsWith(${JSON.stringify(start)}))`;
+      await waitFor(url, 15000);
+      return new URL(await evaluate(url));
+    };
+    await step("Sign in with Lizard opens Lizard's sign-in page", async () =>
+      (await opens("Sign in with Lizard", "https://lizard.build/oauth/authorize")).searchParams.get("redirect_uri"));
+    await step("Continue with Google goes on to the same page", async () => {
+      await evaluate("location.reload()");
+      await sleep(500);
+      await waitFor(`document.getElementById("first-run")?.innerText.includes("Continue with Google")`, 15000);
+      const url = await opens("Continue with Google", "https://lizard.build/api/auth/google");
+      const next = new URL(url.searchParams.get("redirect"), url);
+      if (next.pathname !== "/oauth/authorize" || !next.searchParams.get("redirect_uri").startsWith("http://127.0.0.1:47789/")) throw new Error(url.href);
     });
   },
   // The real Lizard (run.mjs --live): sign-in, sandbox, host, a chat.

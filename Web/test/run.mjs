@@ -3,7 +3,7 @@
 // fake claude (Web/test/fake-claude.mjs). Lizard's API is answered here; the panel believes it
 // is signed in and its sandbox runs. Screenshots and the page's log go to OUT.
 //
-//   node Web/test/run.mjs [scenario] [--out dir] [--host path/to/lizard-bot-host] [--chrome 9333]
+//   node Web/test/run.mjs [scenario] [--out dir] [--host path/to/lizard-bot-host] [--chrome 9333] [--port 18800]
 //
 // Chrome: any Chrome with --remote-debugging-port (CI starts one; see Web/test/README.md).
 import { spawn, execFileSync } from "node:child_process";
@@ -20,7 +20,7 @@ const scenario = argv.find((a) => !a.startsWith("--") && !argv[argv.indexOf(a) -
 const OUT = resolve(flag("--out", join(tmpdir(), "lizard-bot-web")));
 const HOST_BIN = resolve(flag("--host", join(ROOT, "host/target/debug/lizard-bot-host")));
 const CHROME = Number(flag("--chrome", 9333));
-const WEB_PORT = 18800, HOST_PORT = 18790;
+const WEB_PORT = Number(flag("--port", 18800)), HOST_PORT = WEB_PORT - 10;
 mkdirSync(OUT, { recursive: true });
 
 // ---- the page's files ---------------------------------------------------------------------

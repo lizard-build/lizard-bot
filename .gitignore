@@ -4,3 +4,9 @@ dist/
 .DS_Store
 host/target/
 Web/pwa/site/
+# XcodeGen makes these from ios/project.yml
+ios/*.xcodeproj/
+ios/App/Info.plist
+ios/App/*.entitlements
+ios/NotificationService/Info.plist
+ios/NotificationService/*.entitlements

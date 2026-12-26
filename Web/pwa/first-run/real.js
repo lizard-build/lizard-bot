@@ -11,7 +11,7 @@
 (function () {
   const KEY = "lizardBotWelcome", ID = "bot-welcome";
   const BILLING = "https://lizard.build/profile/account-billing";
-  const native = window.__botNative, mac = window.__botMac || null;
+  const native = window.__botNative, mac = window.__botMac || window.__botIOS || null; // the app around the page
   const { local, session } = native.storage;
   const HERE = window.__botSignedInBack; // app.js: this page takes a sign-in that came back
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));

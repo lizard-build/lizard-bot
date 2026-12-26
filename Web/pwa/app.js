@@ -17,6 +17,10 @@
 // sign-in through the default browser, the Mac and Chrome tools (each asked, logged, pausable),
 // notifications and the Dock badge. Then the page keeps the computer layout and leaves the
 // phone's parts (push, the service worker) out.
+//
+// The iPhone app (ios/) shows this site too and gives it window.__botIOS: the same storage and
+// sign-in calls, and Apple's notifications in place of Web Push. It keeps the phone's layout.
+// What the app itself can do ships through TestFlight; everything on screen comes from here.
 (async function () {
   // Why the panel did not start: Studio's startup screen says only "Couldn't open chats" and puts
   // the reason in the console, which nobody sees. Keep the last errors (localStorage
@@ -48,7 +52,8 @@
     }
     warn(...args);
   };
-  const mac = window.__botMac || null;
+  const mac = window.__botMac || null, ios = mac ? null : window.__botIOS || null;
+  const app = mac || ios; // an app around the page: its storage, its sign-in, no service worker
   const PAGE = "/src/panel/panel.html";
   const REDIRECT = location.origin + "/callback";
   const params = new URLSearchParams(location.search);
@@ -89,7 +94,7 @@
   // ---- storage ------------------------------------------------------------------------------
   const STORE = "local";
   let db = null;
-  if (!mac) try {
+  if (!app) try {
     db = await new Promise((resolve, reject) => {
       const r = indexedDB.open("lizard-bot", 1);
       r.onupgradeneeded = () => r.result.createObjectStore(STORE);
@@ -105,9 +110,9 @@
     tx.oncomplete = () => resolve(Object.fromEntries(keys.result.map((key, i) => [key, values.result[i]])));
     tx.onabort = () => reject(tx.error);
   });
-  const local = mac ? mac.storage.local : await readLocal();
+  const local = app ? app.storage.local : await readLocal();
   // Web/test/pwa.mjs starts the page signed in, as mock.mjs does for the Mac app's tests.
-  if (!mac && window.__botTestSeed && !Object.keys(local).length) {
+  if (!app && window.__botTestSeed && !Object.keys(local).length) {
     Object.assign(local, JSON.parse(JSON.stringify(window.__botTestSeed)));
     if (db) await new Promise((r) => { const tx = db.transaction(STORE, "readwrite"); for (const [k, v] of Object.entries(local)) tx.objectStore(STORE).put(v, k); tx.oncomplete = r; tx.onerror = r; });
   }
@@ -519,7 +524,7 @@
   let localMirror = db ? null : local;
   function writeLocal(values, removed) {
     // The app answers a write after the ones before it: all are saved when the page starts again.
-    if (mac) return mac.call("storageSet", { area: "local", values, removed });
+    if (app) return app.call("storageSet", { area: "local", values, removed });
     if (!db) {
       for (const k of removed) delete localMirror[k];
       for (const [k, v] of Object.entries(values)) if (v === null) delete localMirror[k]; else localMirror[k] = v;
@@ -537,7 +542,7 @@
   }
   const SESSION = "lizardBot.session", RESCUE = "lizardBot.signIn";
   let session = {};
-  if (mac) session = mac.storage.session;
+  if (app) session = app.storage.session;
   else try { session = JSON.parse(sessionStorage.getItem(SESSION)) || {}; } catch (_) {}
   // Lizard's sign-in page and the way back keep this window, so sessionStorage holds the
   // sign-in's verifier; a copy in localStorage covers a browser that dropped it.
@@ -614,13 +619,15 @@
     testShot: async () => true,
     testDone: async () => true,
   };
-  if (mac) {
-    // Every op is the app's. The sign-in comes back to a one-shot listener on 127.0.0.1 there
+  if (app) {
+    // On a Mac every op is the app's. On an iPhone only what needs iOS: the rest is answered here,
+    // where it changes without a new app. The sign-in comes back to a one-shot listener on 127.0.0.1 there
     // (shim.js's redirect URL without __botRedirectURL), which hands it to cloud.js.
-    window.__botVersion = mac.version;
-    window.__botOS = "mac";
-    window.__botOAuthPort = mac.oauthPort;
-    window.__botNative = { storage: { local, session }, call: (op, payload) => mac.call(op, payload) };
+    window.__botVersion = app.version;
+    window.__botOS = mac ? "mac" : "ios";
+    window.__botOAuthPort = app.oauthPort;
+    window.__botNative = { storage: { local, session }, call: (op, payload) =>
+      (mac || ["storageSet", "openURL", "activity", "turnDone"].includes(op) ? app.call(op, payload) : ops[op](payload || {})) };
   } else {
     window.__botVersion = "web";
     window.__botOS = /Android/i.test(navigator.userAgent) ? "android" : /iPhone|iPad|iPod/i.test(navigator.userAgent) ? "ios" : "web";
@@ -792,13 +799,44 @@
     const reg = await registration();
     return reg?.pushManager ? reg.pushManager.getSubscription() : null;
   }
+  // The iPhone app's notifications come from Apple (APNs), which takes them only from the app's
+  // developer, not from each sandbox. So the host sends its Web Push, unchanged and encrypted for
+  // this phone, to the relay (ios/relay), which hands it to Apple unread; the app decrypts it.
+  // The address is here and not in the app, so it can change without a new app.
+  const PUSH_RELAY = window.__botPushRelay || "";
+  const iosSubscription = (p) => (PUSH_RELAY && p?.token
+    ? { endpoint: `${PUSH_RELAY}/apns/${p.env}/${p.token}`, keys: { p256dh: p.p256dh, auth: p.auth } } : null);
   async function resubscribe() {
+    if (ios) {
+      const sub = iosSubscription(await ios.call("pushState").catch(() => null));
+      if (sub) sendBridge({ type: "pushSubscribe", subscription: sub });
+      return;
+    }
     const sub = await currentSubscription().catch(() => null);
     if (!sub || !push.key) return;
     if (!sameKey(sub.options?.applicationServerKey, b64(push.key))) return; // another host's key: needs the user's tap
     sendBridge({ type: "pushSubscribe", subscription: sub.toJSON() });
   }
-  if (!mac) window.__botPush = {
+  if (ios) window.__botPush = {
+    state: push,
+    supported: () => !!PUSH_RELAY,
+    onChange: (fn) => { push.listeners.add(fn); return () => push.listeners.delete(fn); },
+    async enable() {
+      if (!push.key) throw new Error("Connect to your sandbox first.");
+      const sub = iosSubscription(await ios.call("pushEnable"));
+      if (!sub) throw new Error("Notifications are not available yet.");
+      push.endpoint = sub.endpoint;
+      sendBridge({ type: "pushSubscribe", subscription: sub });
+    },
+    async disable() {
+      if (push.endpoint) sendBridge({ type: "pushUnsubscribe", endpoint: push.endpoint });
+      await ios.call("pushDisable");
+      push.endpoint = null;
+      push.subscribed = false;
+      changed();
+    },
+  };
+  else if (!mac) window.__botPush = {
     state: push,
     supported: () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window,
     onChange: (fn) => { push.listeners.add(fn); return () => push.listeners.delete(fn); },
@@ -825,7 +863,7 @@
   };
   // Notification setup must not block the composer. If a socket won the
   // race, send the endpoint once discovered so its subscription is checked.
-  if (!mac) currentSubscription().then((sub) => {
+  if (!mac) (ios ? ios.call("pushState").then(iosSubscription) : currentSubscription()).then((sub) => {
     if (!sub || push.endpoint) return;
     push.endpoint = sub.endpoint;
     sendBridge({ type: "pushConfig", endpoint: push.endpoint });
@@ -916,7 +954,7 @@
       for (const k of keys) values[k] = saved[k] || {};
     }
     await chrome.storage.local.set(values);
-    if (mac && !same) { location.replace(PAGE); return new Promise(() => {}); }
+    if (app && !same) { location.replace(PAGE); return new Promise(() => {}); }
     return { state, me };
   };
 
@@ -1035,7 +1073,7 @@
   if (!mac) navigator.serviceWorker?.addEventListener("message", (e) => { if (e.data?.type === "openChat") window.__botPhone?.openChat(e.data.chat); });
 
   // ---- the service worker: the app's files offline, and the pushes --------------------------
-  const worker = !mac && window.isSecureContext && navigator.serviceWorker;
+  const worker = !app && window.isSecureContext && navigator.serviceWorker;
   const kept = !worker?.controller; // the browser's cache gave the page, not a service worker
   if (worker) {
     // The first time, it waits for the panel's own downloads to end.
@@ -1082,6 +1120,14 @@
     const quiet = () => !busy()
       && (hidden() || (Date.now() - lastInput > 10 * 60 * 1000 && !(globalThis.__botRunning > 0)));
     setTimeout(fetchBuild, 5000);
+    // iOS stops the page's timers once the app leaves the screen: look when it comes back, and
+    // load a build that is ready as the app goes (the app keeps running for some seconds).
+    if (ios) document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) { fetchBuild(); return; }
+      if (!ready || ready === running || busy(true)) return; // the cursor in an empty composer may go
+      history.replaceState(null, "", PAGE);
+      reloadQuietly();
+    });
     setInterval(async () => {
       await fetchBuild();
       if (!ready || ready === running || !quiet() || await buildNow() !== ready || !quiet()) return;

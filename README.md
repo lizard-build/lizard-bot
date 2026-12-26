@@ -85,6 +85,16 @@ node Web/test/pwa.mjs harness   # Grok and Gemini with a local ACP fixture
 node Web/test/pwa.mjs phone     # also: firstrun, sleep, signin, chat, together (the phone and the Mac on one host); site --origin https://lizard-bot-os711.onlizard.com
 ```
 
+## The iPhone app
+
+`ios/` is a native app around the same site. The screen comes from the site, so a push to main changes the app on every phone: it fetches the new build in the background and shows it the next time the app leaves the screen or starts. A new version through TestFlight is needed only when `ios/` itself changes.
+
+The app adds what a web app on the Home Screen lacks: the Lizard sign-in in the Keychain, the system's sign-in sheet, Apple's notifications that open the chat, the share sheet for files, a New chat action on the icon, and no bar over the keyboard. The page finds it at `window.__botIOS` (Web/pwa/app.js); `ios/App/Panel.swift` answers.
+
+Notifications: the host sends its usual Web Push to `ios/relay`, a small server with the Apple key. The message is encrypted for the phone; the relay and Apple cannot read it. The relay is not deployed yet: until `PUSH_RELAY` in Web/pwa/app.js has its address, Settings says that notifications are not in this version.
+
+On a Mac with Xcode 26 or later: `scripts/ios.sh test`, `scripts/ios.sh shot`, `scripts/ios.sh project` (then open `ios/LizardBot.xcodeproj`), `TEAM_ID=… scripts/ios.sh testflight`.
+
 ## Safety
 
 - Claude's own permission card in the chat asks before a Mac tool runs. In modes where Claude does not ask (Auto, bypass), the app asks instead, as Lizard Bot → Settings (⌘,) → Mac says: ask every time (default), ask only before actions, allow everything, or off.

@@ -1,0 +1,93 @@
+# Lizard Bot for iPhone. XcodeGen makes LizardBot.xcodeproj from this file (scripts/ios.sh).
+name: LizardBot
+options:
+  deploymentTarget: { iOS: "17.0" }
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    # What the app and its notification extension share in the Keychain: the key pushes are
+    # encrypted for.
+    KEYCHAIN_GROUP: build.lizard.bot.shared
+targets:
+  LizardBot:
+    type: application
+    platform: iOS
+    sources: [App, Shared]
+    dependencies:
+      - target: NotificationService
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: build.lizard.bot
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    entitlements:
+      path: App/LizardBot.entitlements
+      properties:
+        aps-environment: development # Xcode writes production into a TestFlight or App Store build
+        keychain-access-groups: ["$(AppIdentifierPrefix)$(KEYCHAIN_GROUP)"]
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Lizard Bot
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        KeychainGroup: "$(AppIdentifierPrefix)$(KEYCHAIN_GROUP)"
+        ITSAppUsesNonExemptEncryption: false
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: { UIColorName: LaunchBackground }
+        UIUserInterfaceStyle: Dark
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Main
+                UISceneDelegateClassName: "$(PRODUCT_MODULE_NAME).SceneDelegate"
+        UIApplicationShortcutItems:
+          - UIApplicationShortcutItemType: new-chat
+            UIApplicationShortcutItemTitle: New chat
+            UIApplicationShortcutItemIconSymbolName: square.and.pencil
+        NSCameraUsageDescription: Take a photo to attach to a chat.
+        NSMicrophoneUsageDescription: Record a video to attach to a chat.
+        NSPhotoLibraryAddUsageDescription: Save pictures from a chat to your photos.
+  NotificationService:
+    type: app-extension
+    platform: iOS
+    sources: [NotificationService, Shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: build.lizard.bot.notifications
+    entitlements:
+      path: NotificationService/NotificationService.entitlements
+      properties:
+        keychain-access-groups: ["$(AppIdentifierPrefix)$(KEYCHAIN_GROUP)"]
+    info:
+      path: NotificationService/Info.plist
+      properties:
+        CFBundleDisplayName: Lizard Bot
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        KeychainGroup: "$(AppIdentifierPrefix)$(KEYCHAIN_GROUP)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).NotificationService"
+  Tests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: LizardBot
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: build.lizard.bot.tests
+        GENERATE_INFOPLIST_FILE: true
+schemes:
+  LizardBot:
+    build:
+      targets: { LizardBot: all, Tests: [test] }
+    test:
+      targets: [Tests]

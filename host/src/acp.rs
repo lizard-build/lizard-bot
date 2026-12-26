@@ -11,7 +11,7 @@ use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
-use tokio::sync::{mpsc::UnboundedReceiver, Mutex};
+use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::time::timeout;
 
 pub const AGENTS: [&str; 2] = ["grok", "gemini"];
@@ -86,7 +86,7 @@ pub fn grok_home(state: &Path) -> Option<PathBuf> {
 /// `grok login --device-auth`, which prints a link and a code and waits for the user to
 /// confirm them in a browser. Installs the CLI first when the image lacks it.
 pub async fn grok_login(state: &Path) -> Result<Command> {
-    let bin = executable("grok", true).await?;
+    let bin = executable("grok", state, true).await?;
     let mut cmd = Command::new(bin);
     cmd.args(["login", "--device-auth"]).current_dir(home());
     if let Some(path) = grok_home(state) { cmd.env("GROK_HOME", path); }
@@ -102,35 +102,16 @@ pub fn device_link(out: &str) -> Option<(String, String)> {
     valid.then(|| (url.to_owned(), code.to_owned()))
 }
 
-// Older desktop images have Node but neither agent. Install only the chosen CLI,
-// once on the persistent volume. Concurrency is per host, including other tabs.
-static INSTALL: Mutex<()> = Mutex::const_new(());
-async fn executable(agent: &str, has_key: bool) -> Result<PathBuf> {
-    let pkg = match agent {
-        "grok" => "@xai-official/grok@1.0.112",
-        "gemini" => "@google/gemini-cli@0.74.1",
-        _ => bail!("Unsupported agent"),
-    };
-    let prefix = home().join(".local");
-    let bin = prefix.join("bin").join(agent);
-    let _lock = INSTALL.lock().await;
-    if bin.is_file() { return Ok(bin); }
-    if let Some(path) = std::env::var_os("PATH").and_then(|p| {
-        std::env::split_paths(&p).filter(|d| d.is_absolute()).map(|d| d.join(agent)).find(|p| p.is_file())
-    }) { return Ok(path); }
+/// The agent's program; the one a sandbox lacks is installed for its first chat (agents.rs).
+async fn executable(agent: &str, state: &Path, has_key: bool) -> Result<PathBuf> {
+    // By its real path: an update moves the link while this one runs.
+    let real = |path: PathBuf| std::fs::canonicalize(&path).unwrap_or(path);
+    if let Some(path) = crate::agents::find(agent) { return Ok(real(path)); }
     // A fresh image with no CLI has no CLI login either. Offer the key field
     // immediately instead of making the user wait through an install first.
     ensure!(has_key || home().join(format!(".{agent}")).read_dir().is_ok_and(|mut dir| dir.next().is_some()),
         "Run /login to connect this agent.");
-    let install = Command::new("npm").current_dir(home())
-        .args(["install", "--global", "--prefix"]).arg(prefix)
-        .args(["--no-audit", "--no-fund", pkg])
-        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true)
-        .spawn().context("Could not start npm")?;
-    let status = timeout(Duration::from_secs(180), install.wait_with_output()).await
-        .context("The agent download timed out. Try again.")??;
-    ensure!(status.status.success() && bin.is_file(), "Could not install {pkg}. Check npm access and try again.");
-    Ok(bin)
+    crate::agents::first(state, agent).await.map(real)
 }
 
 fn mcp_servers(servers: &Value) -> Vec<Value> {
@@ -478,7 +459,7 @@ async fn start(agent: &str, state: &Path, cwd: &Path, listing: bool) -> Result<(
     let gemini = agent == "gemini";
     let name = if gemini { "GEMINI_API_KEY" } else { "XAI_API_KEY" };
     let credential = key(agent, state, name);
-    let mut cmd = Command::new(executable(agent, credential.is_some()).await?);
+    let mut cmd = Command::new(executable(agent, state, credential.is_some()).await?);
     if let Some(v) = &credential { cmd.env(name, v); }
     if gemini {
         cmd.arg("--acp").env("GEMINI_CLI_NO_RELAUNCH", "true");

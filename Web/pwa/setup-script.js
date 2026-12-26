@@ -55,7 +55,7 @@ mv "$B/bin/host-loop.sh.new" "$B/bin/host-loop.sh"
 # Everything that asks the internet, in a script of its own: with a host installed it runs behind
 # the apps' connection (a sandbox that wakes answers with the host it slept with).
 #   install   no host yet: the newest one, waited for
-#   update    a newer host, when no turn runs, and a newer Codex
+#   update    a newer host, when no turn runs
 #   idle      waits until no turn runs, then swaps the host
 #   now       swaps the host at once, whatever runs (Settings → General → Update)
 cat > "$B/bin/update.sh.new" <<'UPD'
@@ -113,19 +113,18 @@ fi
 if [ -x "$B/bin/lizard-bot-host.next" ] && ! pgrep -f "^lizard-bot-swap" >/dev/null 2>&1; then
   setsid nohup bash -c 'exec -a lizard-bot-swap bash "$0" "$1" "$2" idle' "$B/bin/update.sh" "$B" "$P" >/dev/null 2>&1 </dev/null &
 fi
-# Codex (the ChatGPT chats): the image's falls behind, and its model list with it (no new
-# models). The newest from npm goes to ~/.local, which lives on the volume.
-cw=$(npm view @openai/codex version 2>/dev/null); ch=$(codex --version 2>/dev/null | sed -n "s/^codex-cli //p")
-[ -n "$cw" ] && [ "$cw" != "$ch" ] && [ "$(printf "%s\\n%s\\n" "$ch" "$cw" | sort -V | tail -1)" = "$cw" ] && npm install -g --prefix "$HOME/.local" "@openai/codex@$cw"
 UPD
 mv "$B/bin/update.sh.new" "$B/bin/update.sh"
 [ -x "$B/bin/lizard-bot-host" ] || bash "$B/bin/update.sh" "$B" ${PORT} install
 # Claude Code, where the image has none (desktop-camoufox): the native build in ~/.local, which
-# lives on the volume, so the next sandbox has it too. npm's when that installer can't run.
+# lives on the volume, so the next sandbox has it too. npm's when that installer can't run. The
+# version is the newest that passed our tests; the host keeps it and the other agents current from
+# then on (host/src/agents.rs).
 export PATH="$HOME/.local/bin:$PATH"
 if ! command -v claude >/dev/null 2>&1; then
-  curl -fsSL -m 120 https://claude.ai/install.sh 2>/dev/null | bash >>"$B/state/claude-install.log" 2>&1 \
-    || npm install -g @anthropic-ai/claude-code >>"$B/state/claude-install.log" 2>&1 || true
+  cv=$(curl -fsSL -m 20 '${RELEASES}/download/agents/agents.json' 2>/dev/null | sed -n 's/.*"claude":{"version":"\\([0-9.]*\\)".*/\\1/p')
+  curl -fsSL -m 120 https://claude.ai/install.sh 2>/dev/null | bash -s "\${cv:-latest}" >>"$B/state/claude-install.log" 2>&1 \
+    || npm install -g "@anthropic-ai/claude-code@\${cv:-latest}" >>"$B/state/claude-install.log" 2>&1 || true
 fi
 [ -s "$B/state/key" ] || (umask 077; head -c 24 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\\n' > "$B/state/key")
 node -e 'const fs=require("fs"),f=process.argv[1];let j={};try{j=JSON.parse(fs.readFileSync(f,"utf8"))}catch{}

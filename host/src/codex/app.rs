@@ -310,6 +310,8 @@ impl Inner {
             if st.replacing {
                 return;
             }
+            // An update may put the first one of our own before the image's (agents.rs).
+            st.codex = resolve_codex(st.configured.as_deref()).or(st.codex.take());
             match stale_reason(st) {
                 Some(why) if !busy(st) => {
                     st.replacing = true;

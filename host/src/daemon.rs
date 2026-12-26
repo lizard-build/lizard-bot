@@ -96,6 +96,8 @@ enum Ev {
     /// The conversations on disk (transcript::past_chats), for the chat list; with `reply`, also
     /// the answer to an app's cloudSessions.
     PastChats { to: Option<u64>, req: Value, list: Vec<Value>, reply: bool },
+    /// A newer version of an agent is in (agents.rs).
+    AgentCame(String),
     Tick,
 }
 
@@ -507,6 +509,7 @@ pub async fn serve(opts: Options) -> Result<()> {
         let tx = tx.clone();
         tokio::spawn(async move { while let Some(frame) = own_rx.recv().await { let _ = tx.send(Ev::OwnModels(frame)); } });
     }
+    let agents_state = opts.state.clone();
     let hub = Hub {
         own_models,
         exe,
@@ -565,6 +568,10 @@ pub async fn serve(opts: Options) -> Result<()> {
         ticked_at: now_ms(),
     };
     tokio::spawn(crate::cloud_files::keep_meter());
+    {
+        let (tx, state) = (tx.clone(), agents_state);
+        tokio::spawn(crate::agents::keep(state, move |agent| { let _ = tx.send(Ev::AgentCame(agent.to_owned())); }));
+    }
     tokio::spawn(hub.run(rx));
     let ticker = tx.clone();
     tokio::spawn(async move {
@@ -762,6 +769,14 @@ impl Hub {
                 Ev::AuthExit(gen, code) => if self.auth.as_ref().map(|a| a.gen) == Some(gen) { self.auth_exit(code) },
                 Ev::AuthFailed(gen, message) => if self.auth.as_ref().map(|a| a.gen) == Some(gen) { self.auth_failed(message) },
                 Ev::OwnModels(frame) => self.send_all(frame),
+                // The next new chat starts on it, and it may know new models. The others hold no
+                // spare and say their models when the menu opens.
+                Ev::AgentCame(agent) => if agent == "claude" {
+                    self.kill(SPARE);
+                    self.sessions.remove(SPARE);
+                    self.upkeep();
+                    self.refresh_models(None);
+                },
                 Ev::ModelsDone(result) => {
                     self.models_running = false;
                     match result {

@@ -188,7 +188,7 @@ export default async function ({ step, evaluate, waitFor, screenshot, sleep, typ
     await cdp("Page.navigate", { url: ORIGIN + "/" });
     await waitFor(`document.querySelector(".lp-btn.is-go")?.textContent.includes("Open Lizard Bot")`);
   });
-  await step("today's server: the trial gets Small, for an hour at a time", async () => {
+  await step("a server without the host's trial rule: Small, for an hour at a time", async () => {
     await visit({ plan: "trialing", old: true });
     const [url] = await signIn("github");
     if (new URL(url).pathname !== "/api/auth/github") throw new Error(url);

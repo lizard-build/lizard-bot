@@ -8,7 +8,6 @@
   const none = { account: "none", label: "No plan", priceCents: 1900, blocked: {}, trialDays: 7, trialCreditCents: 500 };
   const WHO = {
     new: { name: "New to Lizard", user: "sam-ellis", plan: { ...none, trialEligible: true, trialSizes: ["small", "medium"] } },
-    today: { name: "New, Small trial", user: "sam-ellis", plan: { ...none, trialEligible: true, trialSizes: ["small"] } },
     used: { name: "Trial used up", user: "ana-roth", plan: none },
     pro: { name: "Pays for Pro", user: "leo-park", plan: pro },
     enterprise: { name: "Enterprise", user: "mia-chen", plan: { account: "enterprise", label: "Enterprise", blocked: {} } },
@@ -53,7 +52,7 @@
         const name = { google: "Google", github: "GitHub", lizard: "Lizard" }[provider];
         st.busy = provider; draw();
         const first = await visit({ google: "accounts.google.com", github: "github.com/login/oauth", lizard: "lizard.build/login" }[provider], `Sign in with ${name}`,
-          provider === "lizard" ? "The person signs in to the Lizard account they have." : who === "new" || who === "today" ? "Lizard makes an account from it." : "Lizard finds their account by it.", ["Sign in", "Cancel"]);
+          provider === "lizard" ? "The person signs in to the Lizard account they have." : who === "new" ? "Lizard makes an account from it." : "Lizard finds their account by it.", ["Sign in", "Cancel"]);
         const ok = first === 0 && await visit("lizard.build/oauth/authorize", "Lizard Bot wants to use your Lizard account", "It makes one computer for you and starts and stops it.", ["Allow", "Cancel"]) === 0;
         st.busy = "";
         if (!ok) { draw(); return; }

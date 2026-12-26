@@ -85,6 +85,7 @@ final class WebPanel: NSObject, ObservableObject {
           Object.defineProperty(window, "__botMac", { value: Object.freeze({
             version: \(Self.js(version)),
             oauthPort: \(oauthPort),
+            settings: true, // the ops macControl and openSettings (Web/pwa/settings.inc.js)
             providers: true, // openURL knows Google's and GitHub's sign-in (Web/pwa/first-run/real.js)
             storage: { local: \(local), session: \(session) },
             call(op, payload) { return window.webkit.messageHandlers.bot.postMessage({ op, payload: payload === undefined ? null : payload }); },
@@ -148,6 +149,11 @@ final class WebPanel: NSObject, ObservableObject {
             device.run(op: op, args: Self.value(payload["args"]), session: payload["session"] as? String ?? "") { r in
                 reply(["ok": r.ok, "data": r.data.map(Self.object) ?? NSNull(), "error": r.error ?? NSNull()] as [String: Any], nil)
             }
+        case "macControl": // read only: the page can't change what agents may do here
+            reply(settings.macControl.label, nil)
+        case "openSettings":
+            MainWindow.showSettings()
+            reply(true, nil)
         case "setupScript":
             let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
             reply(CloudSetup.setupScript(sandbox: payload["sandbox"] as? String ?? "", version: test?.hostVersion ?? version,

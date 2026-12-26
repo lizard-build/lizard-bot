@@ -68,13 +68,15 @@ enum Storage {
 
 /// Settings kept in UserDefaults.
 enum MacControl: String, CaseIterable, Identifiable {
-    case ask, askActions, allow, off
+    /// allow: named before 2026-12-26, when it was "Allow everything" and asked about risky actions anyway.
+    case ask, askActions, allow, never, off
     var id: String { rawValue }
     var label: String {
         switch self {
         case .ask: return "Ask every time"
         case .askActions: return "Ask before actions; allow looking"
-        case .allow: return "Allow everything"
+        case .allow: return "Ask only before what can't be undone"
+        case .never: return "Never ask"
         case .off: return "Off"
         }
     }

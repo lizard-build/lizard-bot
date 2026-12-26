@@ -1,6 +1,7 @@
 // The fake claude's asks and troubles (asks.mjs): "ask bash|edit|fetch|mcp|plan|question" asks for
 // that and says what it heard back, "limit warn|hit" and "api error" are what the real CLI sends
-// when a plan's limit nears or the API fails, "todo list" keeps a plan of its own.
+// when a plan's limit nears or the API fails, "todo list" keeps a plan of its own, "one by one" is
+// a turn of tools that take a second each.
 import { randomUUID } from "node:crypto";
 
 export function fakeAsks({ out, save, reply, sessionId, model, cwd, setMode }) {
@@ -39,8 +40,36 @@ export function fakeAsks({ out, save, reply, sessionId, model, cwd, setMode }) {
     } };
   }
 
+  const STEPS = [
+    ["Read", { file_path: cwd() + "/src/auth/session.ts" }],
+    ["Bash", { command: `cd ${cwd()} && npm test`, description: "Run the tests" }],
+    ["Bash", { command: "for f in $(git diff --name-only main); do npx prettier --check \"$f\" || exit 1; done", description: "Check the format of the changed files and show the ones that fail" }],
+    ["mcp__browser__browser_open_page", { url: "https://lizard.build/docs" }],
+    ["Write", { file_path: cwd() + "/notes.md", content: "Notes" }],
+  ];
+  async function oneByOne() {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const event = (e) => out({ type: "stream_event", session_id: sessionId, parent_tool_use_id: null, uuid: randomUUID(), event: e });
+    for (const [name, input] of STEPS) {
+      const id = "toolu_step_" + (++n) + "_" + Date.now(), message = said([{ type: "tool_use", id, name, input }]);
+      event({ type: "message_start", message: { ...message, content: [], usage: { input_tokens: 10, output_tokens: 0 } } });
+      await wait(700);
+      event({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id, name, input: {} } });
+      if (name === "Write") await wait(700);
+      told(message);
+      event({ type: "content_block_stop", index: 0 });
+      event({ type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 1240 } });
+      event({ type: "message_stop" });
+      await wait(900);
+      const result = { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "Done." }] };
+      out({ type: "user", session_id: sessionId, message: result }); save({ type: "user", uuid: randomUUID(), message: result });
+    }
+    reply("All of it is done, " + "and here is what I found, ".repeat(8) + "one by one.", 60);
+  }
+
   // True when the turn is over with this.
   function trouble(text) {
+    if (/\bone by one\b/.test(text)) { oneByOne(); return true; }
     const limit = /\blimit (warn|hit)\b/.exec(text)?.[1];
     if (limit) out({ type: "rate_limit_event", session_id: sessionId, rate_limit_info: { status: limit === "hit" ? "rejected" : "allowed_warning", rateLimitType: "five_hour", utilization: limit === "hit" ? 1 : 0.87, resetsAt: Math.floor(Date.now() / 1000) + 5400 } });
     if (/\btodo list\b/.test(text)) {

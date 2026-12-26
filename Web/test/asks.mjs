@@ -46,6 +46,23 @@ export default async function asks({ step, evaluate, waitFor, screenshot, sleep,
   const wantPlan = async () => { if (!await evaluate(plans)) await evaluate(`document.getElementById("mode-btn").click()`); await waitFor(plans, 3000); };
   const lines = `[...${chat}.querySelectorAll(".tool-group-summary")].filter((e) => e.getClientRects().length).map((e) => e.textContent.trim()).join(" | ")`;
 
+  await step("asks: the line under a reply says what the agent does now", async () => {
+    await fresh();
+    // Every word the line had, in order.
+    await evaluate(`(() => { window.steps = []; clearInterval(window.stepsTimer); window.stepsTimer = setInterval(() => { const w = ${chat}?.querySelector(".turn-status.running .ts-word")?.textContent; if (w && w !== steps.at(-1)) steps.push(w); }, 40); })()`);
+    await send("do it one by one");
+    await waitFor(`window.steps.at(-1)?.startsWith("Checking the format")`, 20000);
+    const box = await evaluate(`(() => { const line = ${chat}.querySelector(".turn-status.running"), [word, meta] = [line.querySelector(".ts-word"), line.querySelector(".ts-meta")].map((e) => e.getBoundingClientRect());
+      return { fits: line.scrollWidth <= line.clientWidth && meta.right <= innerWidth, oneLine: word.height < 30 && Math.abs(word.top - meta.top) < 4, link: !!line.querySelector("a"), tokens: /tokens/.test(line.textContent) }; })()`);
+    is(JSON.stringify(box), JSON.stringify({ fits: true, oneLine: true, link: false, tokens: !!desk }), "The line");
+    await screenshot("step");
+    await waitFor(`window.steps.includes("Writing") && ${idle}`, 30000);
+    await evaluate("clearInterval(window.stepsTimer)");
+    const all = await evaluate("window.steps"), tools = all.filter((s) => s !== "Thinking" && !s.startsWith("Starting"));
+    is(tools.join(" | "), ["Reading session.ts", "Running npm test", "Checking the format of the changed files and showing the ones that fail", "Using browser: open page", "Writing a file", "Writing notes.md", "Writing"].join(" | "), "The steps");
+    is(all[all.indexOf("Reading session.ts") - 1] + " | " + all[all.indexOf("Running npm test") - 1], "Thinking | Thinking", "Between the steps");
+  });
+
   await step("asks: a tool claude asks about needs no yes; its row says what it did", async () => {
     await fresh();
     for (const what of ["bash", "edit", "mcp"]) {

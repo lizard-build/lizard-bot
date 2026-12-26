@@ -357,13 +357,15 @@ const pageScript = `
     if (sessionStorage.twoHomes) {
       if (p === "/api/workspaces") return json(["w1", "w2"].map(id => ({ id, name: "Lizard Bot", role: "owner" })));
       if (p === "/api/projects") return json([1, 2].map(i => ({ id: "p" + i, name: "Lizard Bot", workspaceId: "w" + i })));
-      if (p.endsWith("/volumes")) return json([{ name: "bot-data", lastUsedBytes: p.includes(sessionStorage.twoHomes === "moved" ? "/p2/" : "/p1/") ? 4000 : 1 }]);
+      if (p.endsWith("/volumes")) return json([{ name: "bot-data", lastUsedBytes: p.includes(sessionStorage.twoHomes === "moved" ? "/p2/" : "/p1/") ? 4000 : 1, attachedTo: "test-box" }]);
     }
     if (p === "/api/workspaces" && ${scenario === "newaccount"}) return json([]);
     if (p === "/api/workspaces") return json([{ id: "w1", name: "Lizard Bot", slug: "lizard-bot-w1" }, { id: "w2", name: "Other" }]);
     if (p === "/api/projects") return json([{ id: "p1", name: "Lizard Bot", slug: "lizard-bot-p1", workspaceId: "w1" }]);
     if (p === "/api/projects/p1/sandboxes") return json([{ id: "old-box", status: "paused", size: "small", createdAt: "2026-12-01" },
-      { id: "test-box", status: "running", size: "big", createdAt: "2026-12-09" }]);
+      { id: "test-box", status: "running", size: "big", createdAt: "2026-12-09" },
+      { id: "helper-box", status: "running", size: "small", createdAt: "2026-12-25" }]); // an agent's own, newer
+    if (p === "/api/projects/p1/volumes" && (opts?.method || "GET") === "GET") return json([{ name: "bot-data", lastUsedBytes: 4000, attachedTo: "test-box" }]);
     if (p === "/api/sandboxes/test-box") return json({ id: "test-box", status: "running", exposedPorts: [{ port: 8790 }], accessToken: "t", ...JSON.parse(sessionStorage.box || "{}") });
     if (p === "/api/sandboxes/test-box/resume") { delete sessionStorage.box; return json({}); }
     if (p === "/api/sandboxes/test-box/exec" && sessionStorage.holdSetup && opts?.body?.includes("lizard-bot-host")) await new Promise(r => { window.releaseSetup = r; });
@@ -3829,6 +3831,16 @@ const scenarios = {
       const is = await evaluate(`({ size: StudioCloud._test.state.size, asked: document.body.innerText.includes("Choose a computer"), made: __lizardCalls.includes("POST /api/sandboxes") })`);
       if (is.size !== "big" || is.asked || is.made) throw new Error(JSON.stringify(is));
       return await screenshot("ios-signed-in");
+    });
+    await step("an app that saved another sandbox of the project goes to the computer by itself", async () => {
+      await evaluate(`(async () => { const { studioCloud: s } = await chrome.storage.local.get("studioCloud");
+        await chrome.storage.local.set({ studioCloud: { ...s, sandboxId: "helper-box", size: "small", bridgeKey: undefined, host: undefined, hostVersion: undefined, error: { message: "bash: line 114: node: command not found" } } }); window.beforeReload = true; })()`);
+      await sleep(500);
+      await cdp("Page.reload", {});
+      await waitFor(`!window.beforeReload && window.StudioCloud?._test.state.sandboxId === "test-box" && !!window.StudioCloud._test.state.bridgeKey`, 20000);
+      await waitFor(opened, 20000);
+      const touched = await evaluate(`__lizardCalls.filter((c) => c.includes("helper-box"))`);
+      if (touched.length) throw new Error("asked something of the other sandbox: " + touched);
     });
     await step("a new build loads as the app leaves the screen", async () => {
       const page = join(SITE, "src/panel/panel.html"), name = join(SITE, "pwa/build.txt");

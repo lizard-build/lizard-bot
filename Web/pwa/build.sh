@@ -660,6 +660,18 @@ sedi '/^  function showPermission(chat, msg) {$/,/^  }$/s/^    append(chat, card
 for line in '    botDressPerm(chat, msg, entry);' '    g.summaryEl.textContent = botSummary(g, ' '    botResult(chat, entry, text, isError);' '      botDressQuestion(chat, msg, entry, {' 'for (const n of botRan(g)) {' '    botDressAsked(chat, block.id, card);' '    botDressTool(chat, block, card);' '    const own = botToolDetail(name, input);' 'const s = botToolSays(name, input);' \
     '    Agent: { icon: "robot", label: "Agent" },' 'botErrorText(chat, text) || R.markdown(text)' 'if (!botLimit(chat, d.rate_limit_info)) systemNote(' \
     '    botConfigWhere(sec, meta);'; do one "$line"; done
+# The line under a reply says what the agent does now, where Studio has a link to lizard.build. On
+# a phone it has the time after it, no tokens: they took half the line.
+for line in '      const wantTag = compacting ? "SPAN" : "A";' '            : `<a class="ts-word" href="https://lizard.build" target="_blank" rel="noopener"></a>`) +' '        if (!compacting) word.addEventListener("click", (e) => { e.preventDefault(); openExternal("https://lizard.build"); });' \
+    '        const cta = chat.statusWord && chat.statusWord !== "Compacting" ? chat.statusWord : "Deploy on Lizard";' '  function handleStreamEvent(chat, ev) {' '      if (tokens > 0) meta.push('; do one "$line"; done
+sedi 's/^      if (tokens > 0) meta.push(/      if (tokens > 0 \&\& !document.body.classList.contains("lizard-phone")) meta.push(/
+  s/^      const wantTag = compacting ? "SPAN" : "A";$/      const wantTag = "SPAN";/
+  s/^            : `<a class="ts-word" href="https:.*<\/a>`) +$/            : `<span class="ts-word"><\/span>`) +/
+  /^        if (!compacting) word.addEventListener("click", (e) => { e.preventDefault(); openExternal("https:\/\/lizard.build"); });$/d
+  s/^        const cta = chat.statusWord \&\& .*$/        const cta = botStep(chat);/
+  s/^  function handleStreamEvent(chat, ev) {$/&\
+    botStepHeard(chat, ev);/' "$PANEL_JS"
+for line in '      const wantTag = "SPAN";' '            : `<span class="ts-word"></span>`) +' '        const cta = botStep(chat);' '    botStepHeard(chat, ev);' '&& !document.body.classList.contains("lizard-phone")) meta.push('; do one "$line"; done
 [ "$(grep -acF 'label: botToolLabel(block.name) }' "$PANEL_JS")" = 2 ] || { echo "build.sh: the tool names patch did not apply" >&2; exit 1; }
 # "- [x] done" is a list of tasks.
 [ "$(grep -c '^        item.append(...content.childNodes);$' "$RENDER_JS")" = 1 ] || { echo "build.sh: the list item is not in render.js exactly once" >&2; exit 1; }

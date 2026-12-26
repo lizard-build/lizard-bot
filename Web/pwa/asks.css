@@ -92,6 +92,10 @@ body .tool-card:is([data-tool="TodoWrite"], [data-tool="ExitPlanMode"], [data-to
 .bot-todo.now .bot-todo-mark { border-color: var(--control-primary); }
 .bot-todo.done .bot-todo-mark { border-color: var(--control-primary); background: var(--control-primary); }
 
+/* The line under a reply: what the agent does now, on one line. */
+body .turn-status.running .ts-word { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: default; }
+body .turn-status.running :is(.ts-spark, .ts-meta) { flex: none; white-space: nowrap; }
+
 /* A tool's input, a line for each value. */
 .bot-input { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 10px 14px; border-radius: 10px; background: rgba(255, 255, 255, 0.045); font-size: 13px; line-height: 20px; }
 .bot-input-row { display: flex; gap: 12px; }

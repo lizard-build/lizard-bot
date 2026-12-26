@@ -11,6 +11,7 @@
 use crate::util::str_of;
 use base64::Engine;
 use serde_json::{json, Value};
+use std::collections::VecDeque;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -538,6 +539,8 @@ fn chat_id(msg: &Value) -> Value {
 /// `cloudStats {reqId}` → `cloudStats {reqId, cores, cpu, load, mem: {used, total, pct},
 /// disk: {path, used, total, pct}}` for the panel's usage popover. The sandbox is its own VM,
 /// so /proc speaks for it alone. `cpu` is the busy share over the meter's last two seconds.
+/// `history: {every, cpu, mem}` has the last minute's shares for the panel's graph, oldest first,
+/// `every` ms apart.
 pub async fn stats(msg: &Value) -> Value {
     stats_in(&root(), msg).await
 }
@@ -550,16 +553,20 @@ async fn stats_in(root: &Path, msg: &Value) -> Value {
     let load = std::fs::read_to_string("/proc/loadavg").ok().and_then(|s| s.split_whitespace().next()?.parse::<f64>().ok()).unwrap_or(0.0);
     let mem = memory(&std::fs::read_to_string("/proc/meminfo").unwrap_or_default());
     let cpu = cpu_busy().await;
-    reply("cloudStats", msg.get("reqId"), json!({ "cores": cores, "cpu": cpu, "load": load, "mem": mem, "disk": disk(root) }))
+    let (past_cpu, past_mem): (Vec<u64>, Vec<u64>) = CPU.lock().unwrap_or_else(|e| e.into_inner()).past.iter().copied().unzip();
+    let history = json!({ "every": METER_EVERY.as_millis() as u64, "cpu": past_cpu, "mem": past_mem });
+    reply("cloudStats", msg.get("reqId"), json!({ "cores": cores, "cpu": cpu, "load": load, "mem": mem, "disk": disk(root), "history": history }))
 }
 
 struct CpuMeter {
     /// (idle, total, when) at the last reading.
     last: Option<(u64, u64, Instant)>,
     pct: Option<u64>,
+    /// The last minute, oldest first: (CPU, memory) in percent.
+    past: VecDeque<(u64, u64)>,
 }
 
-static CPU: Mutex<CpuMeter> = Mutex::new(CpuMeter { last: None, pct: None });
+static CPU: Mutex<CpuMeter> = Mutex::new(CpuMeter { last: None, pct: None, past: VecDeque::new() });
 
 /// (idle, total) from /proc/stat's first line: user nice system idle iowait irq softirq steal.
 fn cpu_times(stat: &str) -> Option<(u64, u64)> {
@@ -592,16 +599,29 @@ fn busy_pct(before: (u64, u64), now: (u64, u64)) -> Option<u64> {
 /// How often `keep_cpu_meter` reads, and how old its number may be when a client asks.
 const METER_EVERY: Duration = Duration::from_secs(2);
 const METER_FRESH: Duration = Duration::from_secs(5);
+/// A minute of readings, both ends counted.
+const METER_KEEPS: usize = 31;
 
-/// Reads the CPU for as long as the host runs, so `cloudStats` has a number to answer with at
-/// once: one short file every two seconds. Without it the first answer took half a second.
-pub async fn keep_cpu_meter() {
+/// Reads the CPU and the memory for as long as the host runs, so `cloudStats` has its numbers and
+/// the minute before them at once: two short files every two seconds. Without it the first answer
+/// took half a second.
+pub async fn keep_meter() {
     let mut wait = Duration::from_millis(500); // a number soon after the start
     while let Some(now) = read_cpu() {
-        note_cpu(now);
+        if let Some(cpu) = note_cpu(now) {
+            let mem = memory(&std::fs::read_to_string("/proc/meminfo").unwrap_or_default());
+            keep_past(&mut CPU.lock().unwrap_or_else(|e| e.into_inner()).past, (cpu, mem["pct"].as_u64().unwrap_or(0)));
+        }
         tokio::time::sleep(wait).await;
         wait = METER_EVERY;
     }
+}
+
+fn keep_past(past: &mut VecDeque<(u64, u64)>, reading: (u64, u64)) {
+    while past.len() >= METER_KEEPS {
+        past.pop_front();
+    }
+    past.push_back(reading);
 }
 
 /// Takes a reading into the meter and gives the busy share since the one before.
@@ -884,6 +904,16 @@ mod tests {
         assert_eq!(memory(""), json!({ "used": 0, "total": 0, "pct": 0 }));
     }
 
+    #[test]
+    fn the_meter_keeps_one_minute() {
+        let mut past = VecDeque::new();
+        for i in 0..100 {
+            keep_past(&mut past, (i, 100 - i));
+        }
+        assert_eq!((past.len(), past.front(), past.back()), (METER_KEEPS, Some(&(69, 31)), Some(&(99, 1))));
+        assert_eq!(METER_EVERY * (METER_KEEPS as u32 - 1), Duration::from_secs(60));
+    }
+
     #[tokio::test]
     async fn stats_report_the_root_disk_as_workspace() {
         let root = test_dir("stats");
@@ -896,6 +926,8 @@ mod tests {
         assert_eq!(out["disk"]["path"], "/workspace");
         assert!(out["disk"]["total"].as_u64().unwrap() > 0);
         assert!(out["disk"]["pct"].as_u64().unwrap() <= 100);
+        assert_eq!(out["history"]["every"], 2000);
+        assert_eq!(out["history"]["cpu"].as_array().unwrap().len(), out["history"]["mem"].as_array().unwrap().len());
         if Path::new("/proc/stat").exists() {
             assert!(out["cpu"].as_u64().unwrap() <= 100);
         } else {

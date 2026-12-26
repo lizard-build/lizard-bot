@@ -617,15 +617,30 @@ sedi 's/mode: "local", user: undefined/mode: "local", lastUserId: state.user?.id
 CLOUD_PANEL="$OUT/src/panel/cloud-panel.js"
 sedi 's/d.parts.map((b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)))/d.parts.map(globalThis.__botSearch.bytes)/' "$CLOUD_PANEL"
 grep -qF 'd.parts.map(globalThis.__botSearch.bytes)' "$CLOUD_PANEL"
-# The usage panel opens with numbers: the sandbox is asked when the pointer or the focus reaches the
-# ring, and the last reading stays until the answer replaces it (it was thrown away after 15 s).
-for line in "$CLOUD_PANEL:    if (load && Date.now() - loadAt < LOAD_FRESH_MS) return { load };" "$PANEL_JS:    els.usageBtn.addEventListener(\"click\", (e) => {"; do
+# ---- the usage panel (Web/pwa/usage.inc.js), in place of Studio's rows of bars ----------------
+from=$(grep -an '^  // One popover row, laid out like the desktop app' "$PANEL_JS" | cut -d: -f1)
+to=$(grep -an '^  // Open the popover on demand ' "$PANEL_JS" | cut -d: -f1)
+[ "$(printf '%s\n' "$from" "$to" | grep -c '^[0-9][0-9]*$')" = 2 ] && [ "$from" -lt "$to" ] || { echo "build.sh: the usage popover is not in chat.js exactly once" >&2; exit 1; }
+for f in usageMenuRow usageSkeletonRow sandboxLoadSection renderUsageMenu; do
+  [ "$(sed -n "${from},$((to - 1))p" "$PANEL_JS" | grep -ac "^  function $f(")" = 1 ] || { echo "build.sh: $f() is not in chat.js's usage popover" >&2; exit 1; }
+done
+{ head -n $((from - 1)) "$PANEL_JS"; cat "$WEB/pwa/usage.inc.js"; tail -n +"$to" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
+if grep -aqE 'usageMenuRow|usageSkeletonRow|sandboxLoadSection' "$PANEL_JS"; then echo "build.sh: chat.js still uses Studio's usage rows" >&2; exit 1; fi
+# It opens with numbers: the sandbox is asked when the pointer or the focus reaches the ring, and
+# the last reading stays until the answer replaces it (it was thrown away after 15 s). Open, it asks
+# as often as the host reads. The ring takes the panel's colours.
+for line in "$CLOUD_PANEL:    if (load && Date.now() - loadAt < LOAD_FRESH_MS) return { load };" "$PANEL_JS:    els.usageBtn.addEventListener(\"click\", (e) => {" \
+    "$PANEL_JS:  const SANDBOX_LOAD_MS = 3000;" "$PANEL_JS:    els.usageBtn.classList.toggle(\"high\", pct >= 90);"; do
   [ "$(grep -acxF -- "${line#*:}" "${line%%:*}")" = 1 ] || { echo "build.sh: '${line#*:}' is not in ${line%%:*} exactly once" >&2; exit 1; }
 done
 sedi 's/^    if (load \&\& Date.now() - loadAt < LOAD_FRESH_MS) return { load };$/    if (load \&\& (!loadError || Date.now() - loadAt < LOAD_FRESH_MS)) return { load };/' "$CLOUD_PANEL"
 sedi 's/^    els.usageBtn.addEventListener("click", (e) => {$/    for (const on of ["pointerenter", "focus"]) els.usageBtn.addEventListener(on, () => { if (chats.get(activeId)?.where === "cloud") globalThis.StudioCloudPanel?.askSandboxLoad?.(() => { if (menuIsOpen(els.usageMenu)) renderUsageMenu(); }); });\
 &/' "$PANEL_JS"
-grep -qF 'if (load && (!loadError || Date.now()' "$CLOUD_PANEL" && grep -aqF 'for (const on of ["pointerenter", "focus"]) els.usageBtn' "$PANEL_JS" || { echo "build.sh: the usage patch did not apply" >&2; exit 1; }
+sedi 's/^  const SANDBOX_LOAD_MS = 3000;$/  const SANDBOX_LOAD_MS = 2000;/' "$PANEL_JS"
+sedi 's/^    els.usageBtn.classList.toggle("high", pct >= 90);$/&\
+    els.usageBtn.classList.toggle("near", pct >= 75 \&\& pct < 90);/' "$PANEL_JS"
+grep -qF 'if (load && (!loadError || Date.now()' "$CLOUD_PANEL" && grep -aqF 'for (const on of ["pointerenter", "focus"]) els.usageBtn' "$PANEL_JS" \
+  && grep -aqF 'SANDBOX_LOAD_MS = 2000' "$PANEL_JS" && grep -aqF 'classList.toggle("near"' "$PANEL_JS" || { echo "build.sh: the usage patch did not apply" >&2; exit 1; }
 # ---- drawing (Web/pwa/render.inc.js): what the page does again and again, done once -----------
 drawn() { grep -qF -- "$2" "$1" || { echo "build.sh: the drawing patch '$2' did not apply" >&2; exit 1; }; }
 at=$(grep -an '^  function chatMenuIsOpen() {$' "$PANEL_JS" | cut -d: -f1)

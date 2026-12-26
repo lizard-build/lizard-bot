@@ -30,6 +30,8 @@
 //           the background; a phone with --width 390
 //   drop    the connection to the host drops: in the middle of a turn, with a prompt lost on the
 //           way, and with a prompt the host got before its ack came back
+//   usage     the usage panel: its numbers, the last minute, and that it is drawn once; a phone with
+//             --width 390 (also at the end of chat)
 //   dots      a chat's dot is the same on the phone and the Mac: running, asking, unread, read,
 //             for a chat only the other one made, a turn claude starts itself, and after a reload
 //   together  the phone and the Mac app's panel on one host at once: neither takes it from the
@@ -438,7 +440,7 @@ await new Promise((r) => (ws.onopen = r));
 await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Log.enable");
 // An iPhone 15/16 Pro with the app's opaque status bar: the page starts under it (852 - 54 pt).
 // "desktop": a computer's browser window, with a mouse and no notch.
-const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat", "incognito", "bar", "own", "ownmodal"].includes(scenario) && Number(flag("--width", 1440)) >= 900);
+const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat", "incognito", "bar", "own", "ownmodal", "usage"].includes(scenario) && Number(flag("--width", 1440)) >= 900);
 const W = Number(flag("--width", DESK ? 1440 : 390)), H = Number(flag("--height", DESK ? 900 : 844));
 if (DESK) {
   await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
@@ -635,6 +637,51 @@ async function testIncognito(mac) {
   const reload = async () => { await cdp("Page.reload", {}); await sleep(1000); await waitFor(opened, 20000); };
   if (!mac) await reload(); // the scenario before it leaves settings open, say
   await (await import("./incognito.mjs")).default({ step, evaluate, waitFor, screenshot, sleep, type, cdp, front, state, home, desk: DESK, mac, reload });
+}
+
+// The usage panel (Web/pwa/usage.inc.js) of the chat on screen.
+async function usageSteps() {
+  const menu = `document.getElementById("usage-menu")`;
+  const click = (sel) => evaluate(`document.querySelector(${JSON.stringify(sel)}).click()`);
+  await step("the usage panel opens with its numbers, and nothing in it is cut off", async () => {
+    await evaluate(`document.querySelector("textarea").focus()`);
+    await type("usage 182k 78 94");
+    if (DESK) await key("Enter"); else await click("#send-btn");
+    await waitFor(`document.getElementById("usage-btn").title.includes("91%")`, 20000);
+    if (!DESK) await click(".phone-more");
+    await click("#usage-btn");
+    await waitFor(`/^\\d+%$/.test(${menu}.querySelector(".bot-use-name.cpu b")?.textContent)`, 5000);
+    await sleep(2600); // two readings make a line
+    await screenshot("usage");
+    const got = await evaluate(`${menu}.innerText.split(/\\n+/).map((t) => t.trim()).filter(Boolean)`);
+    const want = [/^Context$/, /^91%$/, /^182k of 200k$/, /^5 hours$/, /^78%$/, /^resets \d/, /^Week$/, /^94%$/, /^resets in 3 days$/, /^CPU$/, /^\d+%$/, /^\d+ vCPU$/, /^Memory$/, /^\d+%$/, /^[\d.]+ GB$/,
+      /^1 min ago$/, /^now$/, /^Disk$/, /^[\d.]+ of [\d.]+ GB$/, /^\d+%$/];
+    if (got.length !== want.length || want.some((w, i) => !w.test(got[i]))) throw new Error(got.join(" | "));
+    const bars = await evaluate(`[...${menu}.querySelectorAll(".bot-use-cells .bot-use-bar i")].map((i) => i.className + " " + i.style.width).join()`);
+    if (bars !== "high 91%,near 78%,high 94%") throw new Error(bars);
+    if (!await evaluate(`document.getElementById("usage-btn").classList.contains("high")`)) throw new Error("the ring is not red");
+    const cut = await evaluate(`[...${menu}.querySelectorAll("*")].filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX === "hidden").map((e) => e.textContent)`);
+    if (cut.length) throw new Error("cut off: " + cut.join(", "));
+    return got.join(" | ");
+  });
+  await step("the graph moves on by itself, and the panel stays the one that was drawn", async () => {
+    await evaluate(`${menu}.querySelectorAll("*").forEach((e) => (e.kept = true))`);
+    const d = `${menu}.querySelector("path.cpu").getAttribute("d")`, was = await evaluate(d);
+    await waitFor(`${d} !== ${JSON.stringify(was)}`, 6000);
+    const fresh = await evaluate(`[...${menu}.querySelectorAll("*")].filter((e) => !e.kept).length`);
+    if (fresh) throw new Error(fresh + " new elements");
+  });
+  await step("a point in the past shows its own numbers", async () => {
+    const axis = `${menu}.querySelector(".bot-use-live > .bot-use-note").innerText`;
+    await evaluate(`(() => { const p = ${menu}.querySelector(".bot-use-plot"), r = p.getBoundingClientRect();
+      p.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: r.left + 1, clientY: r.top + 9 })); })()`);
+    const at = await evaluate(axis);
+    await screenshot("usage-past");
+    if (!/[1-9]\d* s ago/.test(at)) throw new Error(at);
+    await evaluate(`${menu}.querySelector(".bot-use-plot").dispatchEvent(new PointerEvent("pointerleave"))`);
+    if (!/now/.test(await evaluate(axis))) throw new Error("it stayed in the past");
+    return at.replace(/\s*\n\s*/g, " | ");
+  });
 }
 
 const scenarios = {
@@ -1672,6 +1719,14 @@ const scenarios = {
       return here.length + " rows";
     });
     await mac.close();
+  },
+  async usage() {
+    await step("opens signed in and connects", async () => {
+      await waitFor(opened, 20000);
+      await waitFor(`!!document.getElementById("${DESK ? "harness-btn" : "composer-input"}")?.getClientRects().length`, 15000);
+      await sleep(1500);
+    });
+    await usageSteps();
   },
   async desktop() {
     await step("opens signed in and connects", async () => {
@@ -3435,6 +3490,7 @@ const scenarios = {
       if (/sandbox:|!\[/.test(state.text) || !state.zip) throw new Error(JSON.stringify(state));
       return "a picture and a download link";
     });
+    await usageSteps();
   },
 };
 

@@ -1315,6 +1315,44 @@ body .model-menu button.model-item.current .model-item-logo { color: var(--text-
 @media (hover: hover) {
   body :is(.harness-menu, .mode-menu, .model-menu) button.current:is(.branch-item, .mode-item, .model-item):hover { background: rgba(255, 255, 255, 0.11); }
 }
+/* The usage panel (Web/pwa/usage.inc.js): the context and the plan side by side, the sandbox's last
+   minute, its disk. A bar is green, amber from 75 % and red from 90 %, as the ring is. */
+body .usage-menu { width: 342px; gap: 14px; padding: 16px; font-size: 12px; font-weight: 500; line-height: 15px; font-variant-numeric: tabular-nums; }
+.usage-menu b { font-weight: 600; }
+.bot-use-cells { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 14px 18px; }
+.bot-use-cell { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.bot-use-cell.wide { grid-column: 1 / -1; }
+.bot-use-head { display: flex; justify-content: space-between; gap: 8px; min-height: 15px; }
+.bot-use-head > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-use-dim, .bot-use-note { color: var(--text-secondary); }
+.bot-use-note { min-height: 15px; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-use-bar { height: 4px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
+.bot-use-bar > i { display: block; height: 100%; border-radius: 999px; background: var(--control-primary); transition: width 0.4s cubic-bezier(0.23, 1, 0.32, 1), background 0.2s; }
+.bot-use-bar > i.near { background: var(--other-yellow); }
+.bot-use-bar > i.high { background: var(--other-red); }
+.usage-btn.near .usage-ring-fill { stroke: var(--other-yellow); }
+body .usage-btn.high .usage-ring-fill { stroke: var(--other-red); }
+.bot-use-part { padding-top: 14px; border-top: 1px solid rgba(255, 255, 255, 0.07); }
+.bot-use-live { display: flex; flex-direction: column; gap: 10px; }
+.bot-use-name { display: flex; align-items: center; gap: 6px; }
+.bot-use-key { flex: none; width: 8px; height: 8px; border-radius: 999px; background: var(--control-primary); }
+.mem > .bot-use-key { background: var(--other-blue); }
+.bot-use-name > b.near { color: var(--other-yellow); }
+.bot-use-name > b.high { color: #f87171; }
+.bot-use-plot { position: relative; height: 64px; touch-action: pan-y; }
+.bot-use-plot > svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.bot-use-plot path { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.bot-use-plot .grid { stroke: rgba(255, 255, 255, 0.07); stroke-width: 1; }
+.bot-use-plot path.cpu { stroke: var(--control-primary); }
+.bot-use-plot path.mem { stroke: var(--other-blue); }
+.bot-use-plot .area { fill: var(--control-primary); fill-opacity: 0.12; stroke: none; }
+.bot-use-dot { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 999px; background: var(--control-primary); box-shadow: 0 0 0 2px var(--bg-secondary); pointer-events: none; }
+.bot-use-dot.mem { background: var(--other-blue); }
+.bot-use-hair { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(255, 255, 255, 0.35); pointer-events: none; }
+.bot-use-dot[hidden], .bot-use-hair[hidden] { display: none; }
+.bot-use-disk { display: grid; grid-template-columns: auto 1fr 96px 34px; align-items: center; column-gap: 8px; }
+.bot-use-disk > b { text-align: right; }
+@media (prefers-reduced-motion: reduce) { .bot-use-bar > i { transition: none; } }
 /* The keyboard's ring is for the keyboard (phone.js: bot-keys). */
 body.bot-keys :is(.branch-item, .mode-item, .model-item):focus-visible { outline: 1.5px solid rgba(255, 255, 255, 0.55); outline-offset: -1.5px; }
 body:not(.bot-keys) :is(.branch-item, .mode-item, .model-item):focus-visible { outline: none; }

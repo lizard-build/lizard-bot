@@ -6,8 +6,8 @@
 #   scripts/ios.sh shot [file]  open the app in the simulator and take a picture of it
 #   scripts/ios.sh testflight   build, sign and upload to TestFlight
 #
-# testflight needs TEAM_ID (developer.apple.com → Membership), an app record in App Store Connect
-# with the bundle id build.lizard.bot, and one of:
+# testflight signs for Dragon Labs, LLC (TEAM_ID overrides it). It needs an app record in App
+# Store Connect with the bundle id build.lizard.bot, and one of:
 #   - an Apple account signed in to Xcode (Settings → Accounts), or
 #   - an App Store Connect API key (Users and Access → Integrations, role Admin):
 #     ASC_KEY_FILE (the .p8), ASC_KEY_ID, ASC_ISSUER_ID
@@ -51,7 +51,7 @@ case "${1:-}" in
     xcrun simctl io "$id" screenshot "${2:-$OUT/app.png}"
     ;;
   testflight)
-    : "${TEAM_ID:?TEAM_ID is not set: developer.apple.com → Membership}"
+    TEAM_ID=${TEAM_ID:-2XC7VA9J2W}
     auth=(-allowProvisioningUpdates)
     if [ -n "${ASC_KEY_FILE:-}" ]; then
       auth+=(-authenticationKeyPath "$ASC_KEY_FILE" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")

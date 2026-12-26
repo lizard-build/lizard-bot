@@ -93,7 +93,7 @@ The app adds what a web app on the Home Screen lacks: the Lizard sign-in in the 
 
 Notifications: the host sends its usual Web Push to `ios/relay`, a small server with the Apple key. The message is encrypted for the phone; the relay and Apple cannot read it. The relay is not deployed yet: until `PUSH_RELAY` in Web/pwa/app.js has its address, Settings says that notifications are not in this version.
 
-On a Mac with Xcode 26 or later: `scripts/ios.sh test`, `scripts/ios.sh shot`, `scripts/ios.sh project` (then open `ios/LizardBot.xcodeproj`), `TEAM_ID=… scripts/ios.sh testflight`.
+On a Mac with Xcode 26 or later: `scripts/ios.sh test`, `scripts/ios.sh shot`, `scripts/ios.sh project` (then open `ios/LizardBot.xcodeproj`), `scripts/ios.sh testflight`.
 
 ## Safety
 

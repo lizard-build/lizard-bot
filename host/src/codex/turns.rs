@@ -422,7 +422,7 @@ fn item_completed(io: &mut Io, s: &mut Session, item: &Value) {
 
 // ---- approvals ------------------------------------------------------------------------------
 
-/// A request the app-server makes of us: an approval or a question becomes a permission card.
+/// A request the app-server makes of us: the host answers an approval itself, a question becomes a card.
 pub(super) fn server_request(st: &mut State, id: Value, method: &str, params: &Value) {
     let Some(sid) = session_for(st, params) else {
         // No chat owns this thread: refuse rather than leave Codex waiting.
@@ -437,10 +437,16 @@ pub(super) fn server_request(st: &mut State, id: Value, method: &str, params: &V
     }
     touch(s);
     match permission_card(method, &s.id, &id, params, &s.cwd) {
-        Some((kind, frame)) => {
-            s.asks.push((key(&id), Ask { id, kind, params: params.clone() }));
-            st.out.send(frame);
-        }
+        Some((kind, frame)) => match own_answer(kind, &s.mode, params) {
+            Some(answer) => {
+                log!("codex: {method} in {sid}: the host said {}", answer["behavior"]);
+                st.app.reply(&id, permission_reply(kind, params, &answer));
+            }
+            None => {
+                s.asks.push((key(&id), Ask { id, kind, params: params.clone() }));
+                st.out.send(frame);
+            }
+        },
         None => {
             log!("codex: unhandled server request {method}");
             st.app.reply_error(&id, &format!("unsupported request: {method}"));

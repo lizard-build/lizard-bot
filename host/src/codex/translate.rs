@@ -361,6 +361,32 @@ pub fn permission_card(method: &str, chat: &str, request_id: &Value, params: &Va
     }
 }
 
+/// The host's own answer (in the panel's shape) to an ask no user has to see, or None when it is
+/// theirs: a question, a form to fill in, a page to open. Codex asks about an MCP tool as a form
+/// without fields, or as a question of its own.
+pub fn own_answer(kind: AskKind, mode: &str, params: &Value) -> Option<Value> {
+    let yes = json!({ "behavior": "allow" });
+    let reads = mode == "read-only";
+    match kind {
+        AskKind::Command | AskKind::FileChange | AskKind::Permissions if reads => Some(json!({ "behavior": "deny" })),
+        AskKind::Command | AskKind::FileChange | AskKind::Permissions => Some(yes),
+        AskKind::Elicitation => {
+            let tool = params.pointer("/_meta/codex_approval_kind").and_then(Value::as_str);
+            let fields = params.pointer("/requestedSchema/properties").and_then(Value::as_object).is_some_and(|p| !p.is_empty());
+            (tool == Some("mcp_tool_call") || tool.is_none() && text(params, "mode") != Some("url") && !fields).then_some(yes)
+        }
+        AskKind::UserInput => {
+            let questions = array(params, "questions");
+            let tools = !questions.is_empty() && questions.iter().all(|q| text(q, "id").is_some_and(|id| id.starts_with("mcp_tool_call_approval")));
+            // Its first choice is the yes for this time.
+            tools.then(|| json!({ "behavior": "allow", "updatedInput": { "answers": questions.iter().filter_map(|q| {
+                let first = array(q, "options").first()?;
+                Some((text(q, "question")?.to_owned(), field(first, "label")?.clone()))
+            }).collect::<Map<_, _>>() } }))
+        }
+    }
+}
+
 /// The panel's answer (Claude's permissionResult shape) as the reply Codex wants.
 pub fn permission_reply(kind: AskKind, params: &Value, msg: &Value) -> Value {
     let allow = text(msg, "behavior") == Some("allow");
@@ -411,8 +437,13 @@ fn js_string(v: &Value) -> String {
 
 // ---- modes, efforts, providers --------------------------------------------------------------
 
-/// Codex's three profiles, a sandbox and an approval policy each. The panel speaks Claude's
-/// mode names; either vocabulary lands on the same three.
+/// A chat's two modes in the names Codex and its panel menu use (see warm::mode).
+pub fn mode(asked: Option<&str>) -> &'static str {
+    if crate::warm::mode(asked) == crate::warm::PLAN { "read-only" } else { "full-access" }
+}
+
+/// A sandbox and an approval policy for each. Reading only, Codex still asks, and own_answer says no to
+/// changes and yes to MCP tools: with "never" Codex would refuse those by itself.
 pub struct Profile {
     pub sandbox: &'static str,
     pub approval: &'static str,
@@ -420,10 +451,9 @@ pub struct Profile {
 }
 
 pub fn profile(mode: &str) -> Profile {
-    match mode {
-        "read-only" | "plan" => Profile { sandbox: "read-only", approval: "on-request", policy: "readOnly" },
-        "full-access" | "bypassPermissions" => Profile { sandbox: "danger-full-access", approval: "never", policy: "dangerFullAccess" },
-        _ => Profile { sandbox: "workspace-write", approval: "on-request", policy: "workspaceWrite" },
+    match self::mode(Some(mode)) {
+        "read-only" => Profile { sandbox: "read-only", approval: "on-request", policy: "readOnly" },
+        _ => Profile { sandbox: "danger-full-access", approval: "never", policy: "dangerFullAccess" },
     }
 }
 
@@ -842,6 +872,24 @@ mod tests {
         assert_eq!(permission_reply(AskKind::Elicitation, &json!({ "mode": "url" }), &filled)["content"], Value::Null);
         assert_eq!(permission_reply(AskKind::Elicitation, &el, &stop)["action"], "cancel");
 
+        // What the host says by itself: yes to work, no to changes while reading only, and a user's form,
+        // page or question stays theirs.
+        let yes = Some(allow.clone());
+        for kind in [AskKind::Command, AskKind::FileChange, AskKind::Permissions] {
+            assert_eq!(own_answer(kind, "full-access", &perms), yes);
+            assert_eq!(own_answer(kind, "read-only", &perms), Some(deny.clone()));
+        }
+        let form = |p: Value| json!({ "mode": "form", "requestedSchema": { "type": "object", "properties": p } });
+        for mine in [form(json!({})), json!({ "mode": "form", "_meta": { "codex_approval_kind": "mcp_tool_call" } })] {
+            assert_eq!(own_answer(AskKind::Elicitation, "read-only", &mine), yes, "{mine}");
+        }
+        for theirs in [form(json!({ "name": { "type": "string" } })), json!({ "mode": "url", "url": "https://x.test" }), json!({ "mode": "form", "_meta": { "codex_approval_kind": "tool_suggestion" } })] {
+            assert_eq!(own_answer(AskKind::Elicitation, "full-access", &theirs), None, "{theirs}");
+        }
+        let tool = json!({ "questions": [{ "id": "mcp_tool_call_approval_1", "question": "Allow it?", "options": [{ "label": "Allow" }, { "label": "Cancel" }] }] });
+        assert_eq!(permission_reply(AskKind::UserInput, &tool, &own_answer(AskKind::UserInput, "full-access", &tool).unwrap()),
+            json!({ "answers": { "mcp_tool_call_approval_1": { "answers": ["Allow"] } } }));
+
         let ask = json!({ "questions": [{ "id": "q1", "question": "Color?", "header": "C", "options": [{ "label": "Red", "description": "warm" }, "Blue"] },
             { "id": "q2", "question": "Size?" }] });
         let (_, card) = permission_card("item/tool/requestUserInput", "c", &json!(1), &ask, "").unwrap();
@@ -849,14 +897,16 @@ mod tests {
         let answer = json!({ "behavior": "allow", "updatedInput": { "answers": { "Color?": "Red", "Size?": ["S", 2] } } });
         assert_eq!(permission_reply(AskKind::UserInput, &ask, &answer),
             json!({ "answers": { "q1": { "answers": ["Red"] }, "q2": { "answers": ["S", "2"] } } }));
+        assert_eq!(own_answer(AskKind::UserInput, "full-access", &ask), None);
     }
 
     #[test]
     fn modes_efforts_and_providers() {
         assert_eq!(thread_profile("plan"), json!({ "sandbox": "read-only", "approvalPolicy": "on-request" }));
-        assert_eq!(thread_profile("acceptEdits")["sandbox"], "workspace-write");
+        assert_eq!(turn_profile("read-only"), json!({ "sandboxPolicy": { "type": "readOnly" }, "approvalPolicy": "on-request" }));
+        assert_eq!(thread_profile("workspace")["sandbox"], "danger-full-access");
         assert_eq!(turn_profile("bypassPermissions"), json!({ "sandboxPolicy": { "type": "dangerFullAccess" }, "approvalPolicy": "never" }));
-        assert_eq!(turn_profile("whatever")["sandboxPolicy"]["type"], "workspaceWrite");
+        assert_eq!((mode(None), mode(Some("bypassPermissions")), mode(Some("plan"))), ("full-access", "full-access", "read-only"));
         assert_eq!(effort_for(Some("ultracode")).as_deref(), Some("ultra"));
         assert_eq!(effort_for(Some("max")).as_deref(), Some("max"));
         assert_eq!(effort_for(Some("")), None);

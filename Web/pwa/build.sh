@@ -62,16 +62,16 @@ done
 # start. head and tail copy it as it is.
 at=$(grep -an '^  function chatMenuEntries() {$' "$PANEL_JS" | cut -d: -f1)
 [ "$(printf '%s\n' "$at" | wc -l | tr -d ' ')" = 1 ] || { echo "build.sh: chatMenuEntries() is not in chat.js exactly once" >&2; exit 1; }
-{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/incognito.inc.js" "$WEB/pwa/own-models.inc.js" "$WEB/pwa/first-run/welcome.inc.js" "$WEB/pwa/settings.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
+{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/incognito.inc.js" "$WEB/pwa/own-models.inc.js" "$WEB/pwa/levels.inc.js" "$WEB/pwa/first-run/welcome.inc.js" "$WEB/pwa/settings.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
 sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => renderChatMenuList(); function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; } function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
 
 # Add the Bot host's ACP agents while leaving the pinned Studio source untouched.
 sed -f "$WEB/pwa/harness.sed" "$PANEL_JS" > "$PANEL_JS.acp" && mv "$PANEL_JS.acp" "$PANEL_JS"
 for hook in 'id: "grok", label: "Grok"' 'id: "gemini", label: "Gemini"' 'botAcpReady(msg.acp, msg.acpControls, msg.acpModes)' 'botAcpComposer(chat);' 'return botAcpLogin(chat' 'botAcp(obj?.agent)' 'botAcp(h.id) && !harnessReady[h.id]' 'return botAcpDefaultModel(harness)' 'botAcp(chat.harness) ? message || "Key saved."' 'it shows this code:' '"acpKey", "authLogin"' \
-  'return botAcpModes(harness)' 'return botAcpModels(harness)' 'return botAcpEfforts(chat)' 'return botAcpDefaultEffort(chat)' 'return botAcpEffortTip(chat, effortId)' \
+  'return botModes(harness);' 'mode: botMode(opts.harness || lastHarness, opts.mode),' 'chat.mode = botMode(id, chat.mode);' '      cycleMode();' '    botModeButton(chat);' 'claude may be in a plan of its own' 'botMode(chat.harness, msg.permissionMode)' 'return botAcpModels(harness)' 'return botAcpEfforts(chat)' 'return botAcpDefaultEffort(chat)' 'return botAcpEffortTip(chat, effortId)' \
   'if (botAcpCatalog(msg)) break;' 'botAcp(agent) ? acpCatalog[agent] : agent === "codex"' '() => refreshAgentModels(agent)' 'HARNESS_ICON(agent, 15)' \
   'botAcp(agent) ? acpCatalog[agent].defaultModel' 'harnessLabel(agent) + " models"' '"Connect to " + harnessLabel(agent)' 'id === "codex" || botAcp(id) ? null' 'botAcpRefresh(activeHarness())' \
-  '] : botAcpPermOptions(chat, msg) || permOptions(' 'harnessLabel(chat.harness) + " is asking"' 'harnessLabel(chat.harness) + " asked"' '        botAcpMode(chat, d);' 'return botPlan(input.plan, ' 'return botPlan(String(input.plan), ' \
+  '] : botPermOptions(chat, msg) || permOptions(' 'harnessLabel(chat.harness) + " is asking"' 'harnessLabel(chat.harness) + " asked"' '        botModeHeard(chat, d);' 'return botPlan(input.plan, ' 'return botPlan(String(input.plan), ' \
   'return botPlanTitle(input.plan);' 'return "ready-plan";' '`wrote ${n} plans`' '(blk.appended || !botAcp(chat.harness)) && '; do
   grep -qF "$hook" "$PANEL_JS" || { echo "Missing harness hook $hook" >&2; exit 1; }
 done
@@ -89,7 +89,7 @@ for hook in 'botOwnFrame(msg); break;' '    if (botModelsTab(body)) return;' 'la
   [ "$(grep -acF "$hook" "$PANEL_JS")" = 1 ] || { echo "Missing own-models hook $hook" >&2; exit 1; }
 done
 # Pi, which runs them, as an agent of its own: its row in the harness menu, its name and mark, and its
-# own models and modes.
+# own models.
 sedi 's/^    const h = HARNESSES.find((x) => x.id === id);$/    const h = botMenuHarnesses().find((x) => x.id === id);/
   s/^    const label = harnessLabel(chat.harness || DEFAULT_HARNESS);$/    const label = harnessLabel(botFace(chat));/
   /^  function renderHarnessMenu() {$/,/^  }$/{
@@ -107,14 +107,10 @@ sedi 's/^    const h = HARNESSES.find((x) => x.id === id);$/    const h = botMen
   /^  function renderModelMenu() {$/,/^  }$/s/modelsFor(agent), chat \&\& chat.model, applyModel, agent);/botMenuModels(chat, agent), chat \&\& chat.model, applyModel, agent);\
     botDressModels(chat);/
   s/^    if (chat?.harness === "claude") refreshClaudeModels();$/    if (botFace(chat) === "claude") refreshClaudeModels();/
-  s/modesFor(chat.harness)/botModes(chat)/
-  s/modesFor((chats.get(activeId) || {}).harness)/botModes(chats.get(activeId))/
-  s/^    botAcpComposer(chat);$/    botAcpComposer(chat);\
-    botPiComposer(chat);/' "$PANEL_JS"
-for hook in 'botMenuHarnesses().find(' 'harnessLabel(botFace(chat));' 'const current = chat ? botFace(chat)' 'of botMenuHarnesses())' 'if (h.id === "pi") {' 'else if (!harnessReady[h.id]) row' 'botChooseHarness(chat, h.id)' 'const face = botFace(chat), id' 'harnessLabel(face);' 'HARNESS_ICON(face, 13)' 'botMenuModels(chat, agent), chat' '    botDressModels(chat);' 'if (botFace(chat) === "claude") refresh' 'botModes(chats.get(activeId))' '    botPiComposer(chat);'; do
+' "$PANEL_JS"
+for hook in 'botMenuHarnesses().find(' 'harnessLabel(botFace(chat));' 'const current = chat ? botFace(chat)' 'of botMenuHarnesses())' 'if (h.id === "pi") {' 'else if (!harnessReady[h.id]) row' 'botChooseHarness(chat, h.id)' 'const face = botFace(chat), id' 'harnessLabel(face);' 'HARNESS_ICON(face, 13)' 'botMenuModels(chat, agent), chat' '    botDressModels(chat);' 'if (botFace(chat) === "claude") refresh'; do
   [ "$(grep -acF "$hook" "$PANEL_JS")" = 1 ] || { echo "Missing Pi hook $hook" >&2; exit 1; }
 done
-[ "$(grep -acF ' = botModes(chat);' "$PANEL_JS")" = 3 ] || { echo "Missing Pi modes" >&2; exit 1; }
 # The Settings window (Web/pwa/settings.inc.js): General, Computer, Agents and Models in place of
 # Studio's tabs. Studio's file editor stays, without its row of files (each is a screen of its own).
 sedi '/^  function renderSettings() {$/,/^  }$/c\
@@ -139,6 +135,25 @@ sedi 's/^  window.StudioCloudPanel = { ready,/  window.StudioCloudPanel = { bot:
     watch: (fn) => views.add(fn), refresh, run, sizeInfo, sizeSpec, price, blockedWhy, planLabel, dashboardURL, SIZE_ORDER }, ready,/' "$OUT/src/panel/cloud-panel.js"
 grep -qF 'StudioCloudPanel = { bot: {' "$OUT/src/panel/cloud-panel.js" || { echo "Missing settings hook in cloud-panel.js" >&2; exit 1; }
 for f in cloud.js session-runtime.js panel/chat.js panel/cloud-panel.js; do sedi 's/Settings → Cloud/Settings → Computer/g' "$OUT/src/$f"; done
+# Each model's own effort levels, and Grok's and Gemini's context (Web/pwa/levels.inc.js).
+sedi 's/^    if (!chat || chat.harness !== "codex") return EFFORTS;$/    if (!chat || chat.harness !== "codex") return botEfforts(chat);/
+  s/^    if (!chat || chat.harness !== "codex") return CLAUDE_EFFORT_TIP;$/    if (!chat || chat.harness !== "codex") return botEffortTip(chat);/
+  /^  function clampEffort(chat) {$/,/^  }$/s/^    if (!chat) return;$/    if (!chat) return;\
+    botFitEffort(chat);/
+  s/^    const efforts = effortsFor(chat);$/    botFitEffort(chat);\
+    const efforts = effortsFor(chat);/
+  s/^      models.push({ id, label, resolvedModel, /      models.push({ id, label, resolvedModel, efforts: Array.isArray(m.efforts) ? m.efforts : null, /
+  s/^    max: "Max", ultra: "Ultra", ultracode: "Ultracode",$/    max: "Max", ultra: "Ultra", ultracode: "Ultracode", persistent: "Persistent",/
+  s/^        botAcpReady(msg.acp, msg.acpControls, msg.acpModes);$/&\
+        botAcpCounts(msg.acpUsage);/
+  s/^      prewarmHarnesses(); finishAgentCheck();$/& botAskModelsAgain();/
+  s/^    if (chat.harness === "codex") return (chat.codexContextModel/    if (botAcp(chat.harness)) return botAcpWindow(chat);\
+    if (chat.harness === "codex") return (chat.codexContextModel/
+  s/(chat.harness !== "codex" || chat.codexContextKnown);$/botCtxKnown(chat);/' "$PANEL_JS"
+for hook in 'return botEfforts(chat);' 'return botEffortTip(chat);' 'efforts: Array.isArray(m.efforts) ? m.efforts : null, ' 'persistent: "Persistent",' 'return botAcpWindow(chat);' '&& botCtxKnown(chat);' 'botAcpCounts(msg.acpUsage);' 'finishAgentCheck(); botAskModelsAgain();'; do
+  [ "$(grep -acF "$hook" "$PANEL_JS")" = 1 ] || { echo "Missing levels hook $hook" >&2; exit 1; }
+done
+[ "$(grep -acE '^    botFitEffort\(chat\);$' "$PANEL_JS")" = 2 ] || { echo "Missing botFitEffort" >&2; exit 1; }
 # A panel that opens later gets the last list too, as Claude's models.
 sedi 's/if (\["ready", "agentReady", "models", "planUsage"\]/if (["ready", "agentReady", "models", "ownModels", "planUsage"]/' "$OUT/src/session-runtime.js"
 grep -qF '"models", "ownModels", "planUsage"]' "$OUT/src/session-runtime.js" || { echo "Missing own-models hook in session-runtime.js" >&2; exit 1; }

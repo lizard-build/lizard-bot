@@ -621,8 +621,7 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
 .phone-sheet .usage-picker { display: contents; }
 .phone-sheet .model-menu,
 .phone-sheet .effort-menu,
-.phone-sheet .usage-menu,
-.phone-sheet .mode-menu {
+.phone-sheet .usage-menu {
   position: static;
   flex: 0 0 100%;
   width: auto;
@@ -727,7 +726,6 @@ body.lizard-phone { font-size: var(--fs-body); }
 .lizard-phone .ask-other-input,
 .lizard-phone .session-failure-title,
 .lizard-phone .model-item-label,
-.lizard-phone .mode-item-label,
 .lizard-phone .custom-model-label { font-size: var(--fs-body); }
 .lizard-phone .md { line-height: 1.55; }
 .lizard-phone .md-h { font-weight: 650; }
@@ -781,7 +779,6 @@ body.lizard-phone { font-size: var(--fs-body); }
 .lizard-phone .chat-menu-group,
 .lizard-phone .msg-time,
 .lizard-phone .model-head,
-.lizard-phone .mode-head,
 .lizard-phone .model-group,
 .lizard-phone .ask-step,
 .lizard-phone .ask-tag,
@@ -1302,16 +1299,28 @@ body.lizard-phone { font-size: var(--fs-body); }
   max-width: 260px;
 }
 .chat-setup .harness-menu { width: 260px; }
+/* The plan switch (harness.inc.js botModeButton): a quiet word until it is on. In a phone's settings
+   its row names it, so there it is a switch. */
+body .mode-btn { background: none; color: var(--text-secondary); font-weight: 500; }
+body .mode-btn[aria-pressed="true"] { background: rgba(255, 255, 255, 0.14); color: var(--text-primary); }
+@media (hover: hover) {
+  body .mode-btn:hover { filter: none; background: rgba(255, 255, 255, 0.06); color: var(--text-primary); }
+  body .mode-btn[aria-pressed="true"]:hover { background: rgba(255, 255, 255, 0.19); }
+}
+.lizard-phone .phone-sheet .mode-btn { position: relative; width: 48px; min-height: 28px; margin-right: 8px; padding: 0; border-radius: 14px; background: rgba(255, 255, 255, 0.16); font-size: 0; }
+.lizard-phone .phone-sheet .mode-btn::after { content: ""; position: absolute; top: 2px; left: 2px; width: 24px; height: 24px; border-radius: 50%; background: #fff; transition: transform 0.18s ease-out; }
+.lizard-phone .phone-sheet .mode-btn[aria-pressed="true"] { background: var(--control-primary); }
+.lizard-phone .phone-sheet .mode-btn[aria-pressed="true"]::after { transform: translateX(20px); }
 /* The composer's menus: one shape, and one look for the chosen row in all of them, grey with a
    white check. `body` puts these over panel.css, which loads later. */
-body :is(.harness-menu, .mode-menu, .model-menu) { padding: 6px; border-radius: 14px; }
+body :is(.harness-menu, .model-menu) { padding: 6px; border-radius: 14px; }
 body :is(.effort-menu, .usage-menu) { border-radius: 14px; }
-body :is(.harness-menu, .mode-menu, .model-menu) :is(.branch-item, .mode-item, .model-item) { border-radius: 8px; }
-body :is(.mode-menu, .model-menu) button.current:is(.mode-item, .model-item) { background: rgba(255, 255, 255, 0.08); }
+body :is(.harness-menu, .model-menu) :is(.branch-item, .model-item) { border-radius: 8px; }
+body .model-menu button.current.model-item { background: rgba(255, 255, 255, 0.08); }
 body .model-menu .model-item-ic { align-self: center; margin-top: 0; color: var(--text-primary); }
 body .model-menu button.model-item.current .model-item-logo { color: var(--text-primary); }
 @media (hover: hover) {
-  body :is(.harness-menu, .mode-menu, .model-menu) button.current:is(.branch-item, .mode-item, .model-item):hover { background: rgba(255, 255, 255, 0.11); }
+  body :is(.harness-menu, .model-menu) button.current:is(.branch-item, .model-item):hover { background: rgba(255, 255, 255, 0.11); }
 }
 /* The usage panel (Web/pwa/usage.inc.js): the context and the plan side by side, the sandbox's last
    minute, its disk. A bar is green, amber from 75 % and red from 90 %, as the ring is. */
@@ -1333,6 +1342,7 @@ body .usage-btn.high .usage-ring-fill { stroke: var(--other-red); }
 .bot-use-part { padding-top: 14px; border-top: 1px solid rgba(255, 255, 255, 0.07); }
 .bot-use-live { display: flex; flex-direction: column; gap: 10px; }
 .bot-use-name { display: flex; align-items: center; gap: 6px; }
+.bot-use-name > .bot-use-dim { font-size: 11px; } /* "100%" twice still fits a phone's row */
 .bot-use-key { flex: none; width: 8px; height: 8px; border-radius: 999px; background: var(--control-primary); }
 .mem > .bot-use-key { background: var(--other-blue); }
 .bot-use-name > b.near { color: var(--other-yellow); }
@@ -1352,9 +1362,9 @@ body .usage-btn.high .usage-ring-fill { stroke: var(--other-red); }
 .bot-use-disk > b { text-align: right; }
 @media (prefers-reduced-motion: reduce) { .bot-use-bar > i { transition: none; } }
 /* The keyboard's ring is for the keyboard (phone.js: bot-keys). */
-body.bot-keys :is(.branch-item, .mode-item, .model-item):focus-visible { outline: 1.5px solid rgba(255, 255, 255, 0.55); outline-offset: -1.5px; }
-body:not(.bot-keys) :is(.branch-item, .mode-item, .model-item):focus-visible { outline: none; }
-body:not(.bot-keys) :is(.branch-item, .mode-item, .model-item):focus-visible:not(.current, :hover) { background: none; }
+body.bot-keys :is(.branch-item, .model-item):focus-visible { outline: 1.5px solid rgba(255, 255, 255, 0.55); outline-offset: -1.5px; }
+body:not(.bot-keys) :is(.branch-item, .model-item):focus-visible { outline: none; }
+body:not(.bot-keys) :is(.branch-item, .model-item):focus-visible:not(.current, :hover) { background: none; }
 body .model-menu.bot-still:not(.is-closing) { animation: none; }
 /* One of the user's own models: a dot for its state where the others have a logo. */
 body .model-item[data-phase] .model-item-logo { width: 15px; height: 15px; margin-top: 0; align-items: center; justify-content: center; }
@@ -1396,12 +1406,6 @@ body.lizard-desk.chat-menu-docked .view { --chat-menu-w: 280px; }
 .lizard-desk .git-diff-drawer {
   left: max(24px, calc((100% - var(--desk-col)) / 2));
   right: max(24px, calc((100% - var(--desk-col)) / 2));
-}
-/* The permission modes open over their button, from the toolbar's left edge, 8 px up as the
-   model's and the effort's menus do. */
-.lizard-desk .mode-menu {
-  left: calc(max(24px, calc((100% - var(--desk-col)) / 2)) + 12px);
-  bottom: 64px;
 }
 .lizard-desk .composer-box { border-radius: 24px; }
 /* There is room for a model's whole name here. The button of an open menu is lit, so the menu
@@ -1681,10 +1685,10 @@ body.lizard-desk.chat-menu-docked .chat-subbar { gap: 4px; padding-left: 10px; }
 .lizard-desk .chat-messages > .msg-assistant.bot-joined { margin-top: -16px; }
 .bot-saved-view > .msg { flex-shrink: 0; }
 
-/* An ACP session has no plan usage here, and Gemini's models have no effort levels. Without the
-   host's controls (a host older than ready.acpControls) the CLI also owns the model and
+/* A host older than ready.acpUsage has no numbers for an ACP session's usage panel, and Gemini's
+   models have no effort levels. Without the host's controls (a host older than ready.acpControls) the CLI also owns the model and
    permissions. On a phone the same controls live in labelled rows in the settings sheet. */
-.bot-acp .usage-picker, .bot-acp .phone-sheet-row:has(.usage-picker),
+.bot-acp:not(.bot-acp-counts) .usage-picker, .bot-acp:not(.bot-acp-counts) .phone-sheet-row:has(.usage-picker),
 .bot-acp .effort-picker:has(#effort-btn:disabled), .bot-acp .phone-sheet-row:has(#effort-btn:disabled),
 .bot-acp-fixed #mode-btn, .bot-acp-fixed #effort-picker,
 .bot-acp-fixed .phone-sheet-row:not(:has(#model-btn)) { display: none !important; }
@@ -1954,10 +1958,10 @@ body select.set-field-input { appearance: none; -webkit-appearance: none; paddin
    A menu opens in place as plain rows. The panel sizes the model list by the room above its
    button, which here is next to nothing; the sheet itself scrolls. */
 .lizard-phone .phone-sheet { width: min(360px, calc(100vw - 24px)); overscroll-behavior: contain; }
-.lizard-phone .phone-sheet :is(.model-menu, .mode-menu) { margin: 2px 0 8px -6px; padding: 0; border: 0; border-radius: 0; background: none; animation: none; }
+.lizard-phone .phone-sheet .model-menu { margin: 2px 0 8px -6px; padding: 0; border: 0; border-radius: 0; background: none; animation: none; }
 .lizard-phone .phone-sheet .model-menu .model-list { max-height: none; overflow: visible; }
-.lizard-phone .phone-sheet :is(.model-head, .mode-head) { display: none; }
-.lizard-phone .phone-sheet :is(.model-item, .mode-item) { min-height: 46px; padding: 11px 12px; border-radius: 12px; }
+.lizard-phone .phone-sheet .model-head { display: none; }
+.lizard-phone .phone-sheet .model-item { min-height: 46px; padding: 11px 12px; border-radius: 12px; }
 .lizard-phone .phone-sheet .model-group { padding-left: 12px; }
 .lizard-phone .phone-sheet #model-btn { max-width: calc(100% - 70px); }
 .lizard-phone .phone-sheet .model-item[data-phase] .model-item-logo { margin-top: 2px; }

@@ -23,7 +23,7 @@
     codex: [
       ["agents", "Instructions", "What ChatGPT reads before every chat", "AGENTS.md"],
       ["skills", "Skills", "Tasks ChatGPT knows how to do"],
-      ["config", "Configuration", "Default model, permissions and MCP servers", "config.toml"],
+      ["config", "Configuration", "Default model and MCP servers", "config.toml"],
       ["hooks", "Hooks", "Commands that run before or after ChatGPT's steps"],
     ],
   };

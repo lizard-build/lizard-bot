@@ -20,6 +20,7 @@ let cwd = process.cwd();
 const sessionId = opt("--resume") || randomUUID();
 let model = opt("--model") || "claude-opus-5-5";
 let mode = opt("--permission-mode") || "default";
+const mayBypass = mode === "bypassPermissions" || args.includes("--allow-dangerously-skip-permissions");
 const home = process.env.HOME || "/root";
 const dir = join(process.env.CLAUDE_CONFIG_DIR || join(home, ".claude"), "projects", cwd.replace(/[^A-Za-z0-9]/g, "-"));
 mkdirSync(dir, { recursive: true });
@@ -31,10 +32,12 @@ note({ start: true, cwd, model, mode, effort: opt("--effort"), resume: opt("--re
   config: process.env.CLAUDE_CONFIG_DIR, memory: process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY !== "1" });
 if (args.includes("--resume") && process.env.FAKE_CLAUDE_LOG && !existsSync(file)) { console.error("No conversation found with session ID: " + sessionId); process.exit(1); }
 
+const LEVELS = ["low", "medium", "high", "xhigh", "max"], levels = (list) => ({ supportsEffort: true, supportedEffortLevels: list });
 const MODELS = [
-  { value: "default", displayName: "Default (recommended)", description: "Opus 5.5 · Most capable" },
-  { value: "sonnet", displayName: "Sonnet", description: "Sonnet 5.5 · Fast" },
-  { value: "haiku", displayName: "Haiku", description: "Haiku 4.5 · Fastest" },
+  { value: "default", displayName: "Default (recommended)", description: "Opus 5.5 · Most capable", ...levels(LEVELS) },
+  { value: "sonnet", displayName: "Sonnet", description: "Sonnet 5.5 · Fast", ...levels(LEVELS) },
+  { value: "claude-opus-4-6", displayName: "Opus 4.6", description: "Opus 4.6 · Older", ...levels(LEVELS.filter((l) => l !== "xhigh")) },
+  { value: "claude-haiku-4-5-20251001", displayName: "Haiku 4.5", description: "Haiku 4.5 · Fastest" },
 ];
 // As the real one: at the start of every turn.
 function init() {
@@ -75,7 +78,7 @@ function control(id, req) {
     return out({ type: "control_response", response: { subtype: ok ? "success" : "error", request_id: id, ...(ok ? { response: {} } : { error: `No task found with ID: ${req.task_id}` }) } });
   }
   if (req.subtype === "interrupt") tasks.interrupt();
-  if ((process.env.FAKE_CLAUDE_REFUSE || "").split(",").includes(req.subtype) || req.subtype === "set_permission_mode" && req.mode === "bypassPermissions")
+  if ((process.env.FAKE_CLAUDE_REFUSE || "").split(",").includes(req.subtype) || req.subtype === "set_permission_mode" && req.mode === "bypassPermissions" && !mayBypass)
     return out({ type: "control_response", response: { subtype: "error", request_id: id, error: "refused" } });
   if (req.subtype === "set_model") model = req.model || "claude-opus-5-5";
   if (req.subtype === "set_permission_mode") mode = req.mode;
@@ -96,11 +99,19 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   }
   if (msg.type === "control_request") { control(msg.request_id, msg.request || {}); return; }
   if (msg.type === "control_response" && pendingTool && msg.response?.request_id === pendingTool.req) {
-    const allowed = msg.response?.response?.behavior === "allow";
+    const said = msg.response.response || {}, allowed = said.behavior === "allow";
     const tool = pendingTool; pendingTool = null;
+    note({ answer: said.behavior, tool: tool.name });
+    // A plan: out of plan mode, into the mode the answer names, or claude's own.
+    if (tool.name === "ExitPlanMode" && allowed) {
+      const to = (said.updatedPermissions || []).find((p) => p.type === "setMode")?.mode;
+      mode = to === "bypassPermissions" && !mayBypass || !to ? "default" : to;
+      out({ type: "system", subtype: "status", status: null, permissionMode: mode, session_id: sessionId });
+    }
     const result = { type: "user", session_id: sessionId, message: { role: "user", content: [{ type: "tool_result", tool_use_id: tool.id, content: allowed ? "hello from the fake tool" : "The user denied this.", is_error: !allowed }] } };
     out(result); save({ type: "user", uuid: randomUUID(), message: result.message });
-    reply(allowed ? "The command printed hello." : "You said no, so I did not run it.");
+    reply(!allowed ? "You said no, so I did not run it." : tool.name === "AskUserQuestion" ? "You picked " + Object.values(said.updatedInput?.answers || {}).join() + "."
+      : tool.name === "ExitPlanMode" ? "The plan is carried out." : "The command printed hello.");
     return;
   }
   if (msg.type !== "user") return;
@@ -113,14 +124,16 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (/\bbackground\b/.test(text)) out({ type: "system", subtype: "background_tasks_changed", session_id: sessionId, tasks: [{ task_id: "b1", task_type: "local_bash" }] });
   save({ type: "user", uuid: randomUUID(), message: { role: "user", content: text } });
   if (tasks.prompt(text)) return; // agents and background commands (fake-tasks.mjs)
-  // "run": asks for Bash; "use the mac": asks for a Mac tool (the Mac app's own ask may follow).
-  const mac = /\buse the mac\b/i.test(text);
-  if (mac || /\brun\b/i.test(text)) {
-    const id = "toolu_" + (++n), req = "req_" + n;
-    const [name, input] = mac ? ["mcp__mac__apps", {}] : ["Bash", { command: "echo hello", description: "Say hello" }];
+  // "run": asks for Bash; "use the mac": asks for a Mac tool; a prompt that starts with "ask me": a question; with "make a plan": a plan.
+  const asks = /\buse the mac\b/i.test(text) ? ["mcp__mac__apps", {}]
+    : /^ask me\b/i.test(text) ? ["AskUserQuestion", { questions: [{ question: "Which color?", header: "Color", multiSelect: false, options: [{ label: "Red", description: "Warm" }, { label: "Blue", description: "Cold" }] }] }]
+    : /^make a plan\b/i.test(text) ? ["ExitPlanMode", { plan: "# Add a page\n\n1. Write `page.html`\n2. Link it from the menu" }]
+    : /\brun\b/i.test(text) ? ["Bash", { command: "echo hello", description: "Say hello" }] : null;
+  if (asks) {
+    const id = "toolu_" + (++n), req = "req_" + n, [name, input] = asks;
     const message = { id: "msg_" + n, type: "message", role: "assistant", model, content: [{ type: "tool_use", id, name, input }] };
     out({ type: "assistant", session_id: sessionId, message }); save({ type: "assistant", uuid: randomUUID(), message });
-    pendingTool = { id, req };
+    pendingTool = { id, req, name };
     out({ type: "control_request", request_id: req, request: { subtype: "can_use_tool", tool_name: name, input, tool_use_id: id } });
     return;
   }

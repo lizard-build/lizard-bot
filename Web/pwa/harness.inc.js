@@ -1,7 +1,7 @@
   // Only hosts that advertise the ACP bridge can receive Grok or Gemini messages.
   // Older ones interpret an unknown agent as Claude.
   function botAcp(id) { return id === "grok" || id === "gemini"; }
-  // Agents whose model, effort and permission mode this panel sets: the host lists them in
+  // Agents whose model, effort and mode this panel sets: the host lists them in
   // ready.acpControls and their modes in ready.acpModes. An older host only runs the CLI's
   // defaults, or has no plan mode.
   const acpControls = { grok: false, gemini: false };
@@ -20,41 +20,45 @@
     if (mounted) syncComposer();
   }
 
-  const ACP_MODES = (name) => [
-    { id: "default", label: "Ask permissions", short: "Ask", hint: name + " asks before edits and commands that change things.", cls: "mode-default" },
-    { id: "acceptEdits", label: "Accept edits", short: "Accept", hint: "Edits in the project folder run without asking; " + name + " still asks before commands.", cls: "mode-accept" },
-    { id: "plan", label: "Plan mode", short: "Plan", hint: name + " reads the project and writes a plan. It changes nothing until you approve it.", cls: "mode-plan" },
-    { id: "auto", label: "Auto mode", short: "Auto", hint: name + "'s safety check runs safe tool calls and asks about the rest.", cls: "mode-auto" },
-    { id: "bypassPermissions", label: "Always approve", short: "Always", hint: name + " runs every tool without asking. Use with care.", cls: "mode-bypass" },
-  ];
-  const ACP_DEFAULT_MODE = [{ id: "default", label: "Default", hint: "Agent defaults", cls: "mode-default" }];
-  function botAcpModes(harness) {
-    return botAcpControls(harness) ? ACP_MODES(harnessLabel(harness)).filter((m) => acpModes[harness].includes(m.id)) : ACP_DEFAULT_MODE;
+  // A chat works, and nothing it does waits for a yes (the host answers every ask, host/src/warm.rs), or
+  // it plans. So the composer has a switch where Studio has a menu of permission modes, and every new
+  // chat starts with it off. For ChatGPT the second one is reading only: it has no plan to approve.
+  const botPlans = (id) => id === "plan" || id === "read-only";
+  function botModes(harness) {
+    if (botAcp(harness) && !botAcpControls(harness)) return [{ id: "default", label: "Default", hint: "", cls: "bot-plan-off" }];
+    const [work, plan, label] = harness === "codex" ? ["full-access", "read-only", "Read only"] : ["bypassPermissions", "plan", "Plan"];
+    const modes = [{ id: work, label, hint: "", cls: "bot-plan-off" }, { id: plan, label, hint: "", cls: "bot-plan-on" }];
+    return botAcp(harness) ? modes.filter((m) => acpModes[harness].includes(m.id)) : modes;
   }
-  // The agent changed its mode itself: its plan was approved, or it began one. A switch the user made
-  // meanwhile (restartPending) stays.
-  function botAcpMode(chat, d) {
-    if (d.subtype !== "mode" || !botAcp(chat.harness) || chat.restartPending || !botAcpModes(chat.harness).some((m) => m.id === d.permissionMode)) return;
-    chat.mode = d.permissionMode;
+  // The harness's mode for one of any harness, or of an older version: a plan stays a plan.
+  function botMode(harness, id) {
+    if (botAcp(harness) && !harnessChecked[harness]) return botPlans(id) ? "plan" : "bypassPermissions";
+    const modes = botModes(harness);
+    return (modes.find((m) => botPlans(m.id) === botPlans(id)) || modes[0]).id;
+  }
+  function botModeButton(chat) {
+    const name = harnessLabel(botFace(chat)), on = botPlans(chat.mode), reads = chat.harness === "codex";
+    els.mode.setAttribute("aria-pressed", String(on));
+    els.mode.title = (reads ? on ? "On: ChatGPT only reads files" : "Off: ChatGPT works without asking. Turn on to let it only read files"
+      : on ? `On: ${name} writes a plan and changes no files until you approve it` : `Off: ${name} works without asking. Turn on to see a plan first`) + " (Shift+Tab)";
+    // On a phone the button is a switch in the chat's settings, named by its row.
+    const label = els.mode.closest(".phone-sheet-row")?.querySelector(".phone-sheet-label");
+    if (label) label.textContent = reads ? "Read only" : "Plan first";
+  }
+  // The user's plan was approved: the host says so, in every app. A switch the user made meanwhile
+  // (restartPending) stays.
+  function botModeHeard(chat, d) {
+    if (d.subtype !== "mode" || chat.restartPending) return;
+    chat.mode = botMode(chat.harness, d.permissionMode);
     savePrefs();
     if (chat.id === activeId) syncComposer();
   }
 
-  // What the user can answer an ACP agent's ask with. The host takes a yes for this time only, and
-  // offers (suggestions) to accept the edits from here on.
-  function botAcpPermOptions(chat, msg) {
+  // The answers to a plan. Other asks come only from an older host.
+  function botPermOptions(chat, msg) {
+    if (msg.toolName === "ExitPlanMode") return [{ label: "Yes", allow: true }, { label: "No, keep planning (esc)", allow: false }];
     if (!botAcp(chat.harness)) return null;
-    const edits = Array.isArray(msg.suggestions) && msg.suggestions.some((s) => s?.mode === "acceptEdits") ? msg.suggestions : null;
-    if (msg.toolName === "ExitPlanMode") return [
-      ...(edits ? [{ label: "Yes, and accept edits", allow: true, updatedPermissions: edits }] : []),
-      { label: edits ? "Yes, and ask before edits" : "Yes", allow: true },
-      { label: "No, keep planning (esc)", allow: false },
-    ];
-    return [
-      { label: "Yes", allow: true },
-      ...(edits ? [{ label: "Yes, and accept edits from now on", allow: true, updatedPermissions: edits }] : []),
-      { label: "No, and tell " + harnessLabel(chat.harness) + " what to do differently (esc)", allow: false },
-    ];
+    return [{ label: "Yes", allow: true }, { label: "No, and tell " + harnessLabel(chat.harness) + " what to do differently (esc)", allow: false }];
   }
 
   // A plan where it is asked about, and in the chat after that. Studio opens it in a tab of the
@@ -98,7 +102,7 @@
     const models = Array.isArray(msg.models) ? msg.models.filter((m) => m && typeof m.id === "string" && m.id).map((m) => ({
       id: m.id, label: m.label || m.id, description: m.description || "",
       efforts: Array.isArray(m.efforts) ? m.efforts.filter((e) => typeof e === "string") : [],
-      effortInfo: m.effortInfo || {}, defaultEffort: m.defaultEffort || null,
+      effortInfo: m.effortInfo || {}, defaultEffort: m.defaultEffort || null, contextWindow: m.contextWindow > 0 ? m.contextWindow : null,
     })) : [];
     if (!models.length) return false;
     cat.models = models;
@@ -150,18 +154,16 @@
     return botAcpEfforts(chat).find((e) => e.id === effortId)?.hint || CODEX_EFFORT_TIP;
   }
   // A chat holds only what its agent offers: a model the catalog lists (its default otherwise),
-  // a rung that model has, and a mode the agent takes.
+  // and a rung that model has.
   function botAcpSettle(chat) {
     if (!harnessChecked[chat.harness]) return; // the host has not said yet what it takes
     if (!botAcpControls(chat.harness)) {
       chat.model = "default";
-      chat.mode = "default";
       chat.effort = null;
       return;
     }
     const cat = acpCatalog[chat.harness];
     if (cat.models.length && !cat.models.some((m) => m.id === chat.model)) chat.model = cat.defaultModel;
-    if (!botAcpModes(chat.harness).some((m) => m.id === chat.mode)) chat.mode = "default";
     if (cat.models.length) clampEffort(chat);
   }
   function botAcpRefresh(harness) {

@@ -14,7 +14,7 @@
   const botUsePct = (n) => Math.max(0, Math.min(100, Math.round(n)));
   // "162.5k", "1M", "258.4k", "10": tokens, with no zero after the point.
   const botUseTokens = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M" : n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, "") + "k" : String(Math.round(n)));
-  const botUseGB = (n) => (n / 2 ** 30).toFixed(n >= 100 * 2 ** 30 ? 0 : 1);
+  const botUseGB = (n, whole = 100) => (n / 2 ** 30).toFixed(n >= whole * 2 ** 30 ? 0 : 1);
 
   // "5-hour limit" → { name: "5 hours" }, "Weekly · all models" → { name: "Week" }; a limit of one
   // model, "Weekly · Fable", is called by the model: { name: "Fable", span: "week" }.
@@ -38,12 +38,12 @@
   // What the panel says now: the cells on top and how many stand in a row, then the sandbox (null for a chat on this computer).
   function botUseView(chat) {
     const used = chat ? chat.ctxTokens || 0 : 0, limit = chat ? contextLimit(chat) : DEFAULT_CONTEXT_LIMIT;
-    const known = limit && (!chat || chat.harness !== "codex" || chat.codexContextKnown);
+    const known = limit && (!chat || botCtxKnown(chat));
     const cells = [{ label: "Context", pct: known ? botUsePct((used / limit) * 100) : null,
       note: known ? botUseTokens(used) + " of " + botUseTokens(limit) : "Awaiting usage" }];
     // The plan is the account's, and which account depends on the agent. A model of the user's own
-    // has no account and no limits.
-    if (!chat || !customModel(chat.model)) {
+    // has no account and no limits, and Grok and Gemini do not tell theirs.
+    if (!chat || (!customModel(chat.model) && !botAcp(chat.harness))) {
       const codex = !!chat && chat.harness === "codex";
       // A window past its reset no longer means anything.
       const rows = codex ? codexUsage.rows : usageState.rows.filter((row) => !row.resetsAt || row.resetsAt * 1000 > Date.now());
@@ -174,7 +174,7 @@
     const now = !last || at === last;
     const mem = !load?.mem ? null : now ? load.mem.pct : at.mem;
     say(parts.cpu, !load ? null : now ? load.cpu : at.cpu, load?.cores ? load.cores + " vCPU" : "");
-    say(parts.mem, mem, mem == null ? "" : botUseGB(now ? load.mem.used : (at.mem / 100) * load.mem.total) + " GB");
+    say(parts.mem, mem, mem == null ? "" : botUseGB(now ? load.mem.used : (at.mem / 100) * load.mem.total, 10) + " GB");
     botUseText(parts.when, now ? "now" : Math.round((last.t - at.t) / 1000) + " s ago");
     if (last) {
       const range = (key) => { const all = points.map((p) => p[key]); return Math.min(...all) + " to " + Math.max(...all) + "%"; };

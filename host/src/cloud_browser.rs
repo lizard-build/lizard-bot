@@ -72,5 +72,3 @@ pub async fn ready(most: Duration) {
     }).await;
 }
 
-/// The cloud browser's tools that only read, allowed without an ask where reads are.
-pub const READS: [&str; 2] = ["snapshot", "screenshot"];

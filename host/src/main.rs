@@ -7,6 +7,7 @@
 
 mod accounts;
 mod acp;
+mod agents;
 mod briefing;
 mod claude_config;
 mod cloud_browser;
@@ -43,6 +44,7 @@ async fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("serve") => {
+            agents::set_path();
             daemon::serve(daemon::Options {
                 port: flag(&args, "--port").and_then(|p| p.parse().ok()).unwrap_or(8790),
                 state: flag(&args, "--state").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/workspace/.lizard-bot/state")),

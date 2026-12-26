@@ -80,6 +80,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     assert.equal(params.cwd, process.cwd());
     // The host lists Gemini's models with a session of its own, without the chat's tools.
     const listing = agent === "gemini" && method === "session/new" && !params.mcpServers.length;
+    config.tools = agent === "gemini" && !listing;
     for (const name of listing ? [] : ["browser", "mac"]) assert.ok(params.mcpServers.some((s) => s.name === name && s.command && s.env.length));
     if (agent === "grok") {
       assert.equal(typeof params._meta?.yoloMode, "boolean");
@@ -201,3 +202,5 @@ for await (const line of createInterface({ input: process.stdin })) {
     send({ id: pending, result: { stopReason: "end_turn" } });
   } else assert.fail("Unexpected ACP message");
 }
+// With MCP servers the real Gemini CLI stays up after its input closes; only a signal ends it.
+if (config.tools) setTimeout(() => {}, 60_000);

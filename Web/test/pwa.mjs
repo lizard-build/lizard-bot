@@ -703,6 +703,8 @@ async function usageSteps() {
     const bars = await evaluate(`[...${menu}.querySelectorAll(".bot-use-cells .bot-use-bar i")].map((i) => i.className + " " + i.style.width).join()`);
     if (bars !== "high 91%,near 78%,high 94%") throw new Error(bars);
     if (!await evaluate(`document.getElementById("usage-btn").classList.contains("high")`)) throw new Error("the ring is not red");
+    // The row's widest numbers: a busy sandbox with a lot of memory.
+    await evaluate(`${menu}.querySelectorAll(".bot-use-live .bot-use-name").forEach((e, i) => { e.querySelector("b").textContent = "100%"; e.querySelector(".bot-use-dim").textContent = i ? "128 GB" : "64 vCPU"; })`);
     const cut = await evaluate(`[...${menu}.querySelectorAll("*")].filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX === "hidden").map((e) => e.textContent)`);
     if (cut.length) throw new Error("cut off: " + cut.join(", "));
     return got.join(" | ");
@@ -1560,6 +1562,18 @@ const scenarios = {
       await evaluate('[...document.querySelectorAll("#harness-menu .branch-item-name")].find(e => e.textContent === "' + name + '").click()');
       await waitFor('document.getElementById("harness-btn").textContent.trim() === "' + name + '"');
     };
+    // Grok and Gemini tell how full their context is and nothing of the plan: Claude's limits are not theirs.
+    const contextOnly = async (note, shot) => {
+      await waitFor('document.getElementById("usage-btn").title.includes("25%")');
+      if (!DESK) await evaluate('document.querySelector(".phone-more").click()');
+      await evaluate('document.getElementById("usage-btn").click()');
+      await waitFor('document.querySelector("#usage-menu .bot-use-cells")');
+      const cells = await evaluate('[...document.querySelectorAll("#usage-menu .bot-use-cells > *")].map((e) => e.innerText.replace(/\\s*\\n\\s*/g, " ")).join(" | ")');
+      await screenshot(shot + "-usage");
+      if (cells !== "Context 25% " + note) throw Error("Usage: " + cells);
+      await evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))');
+      await evaluate('document.body.click()');
+    };
     await step("Grok signs in with a Grok account and retries the first message", async () => {
       await waitFor(opened, 20000);
       await waitFor('window.__botConnected() && document.getElementById("harness-btn").offsetWidth');
@@ -1601,12 +1615,12 @@ const scenarios = {
       await waitFor(text("#model-btn .model-label") + ' === "Grok Main" && ' + text("#effort-btn .effort-label") + ' === "High"');
       if (await evaluate('getComputedStyle(document.getElementById("mode-btn")).display === "none" || document.getElementById("model-btn").disabled'))
         throw Error("Grok's controls are hidden");
-      if (await evaluate('getComputedStyle(document.querySelector(".usage-picker")).display !== "none"')) throw Error("Claude's usage shown for Grok");
+      await contextOnly("64k of 256k", "grok");
       if (!DESK) {
         await evaluate('document.querySelector(".phone-more").click()');
         await waitFor('!document.querySelector(".phone-sheet").hidden');
         const rows = await evaluate('[...document.querySelectorAll(".phone-sheet-row")].filter(r => getComputedStyle(r).display !== "none").map(r => r.querySelector(".phone-sheet-label").textContent).join("/")');
-        if (rows !== "Plan first/Model/Effort") throw Error("Phone sheet: " + rows);
+        if (rows !== "Plan first/Model/Effort/Usage") throw Error("Phone sheet: " + rows);
         await screenshot("grok-phone-sheet");
         await evaluate('document.querySelector(".phone-more").click()');
       }
@@ -1725,11 +1739,12 @@ const scenarios = {
       await waitFor('document.querySelector("#model-btn .model-label").textContent === "Gemini Auto"');
       if (await evaluate('getComputedStyle(document.getElementById("mode-btn")).display === "none" || document.getElementById("effort-btn").getClientRects().length'))
         throw Error("Gemini's controls");
+      await contextOnly("262.1k of 1M", "gemini");
       if (!DESK) {
         await evaluate('document.querySelector(".phone-more").click()');
         await waitFor('!document.querySelector(".phone-sheet").hidden');
         const rows = await evaluate('[...document.querySelectorAll(".phone-sheet-row")].filter(r => getComputedStyle(r).display !== "none").map(r => r.querySelector(".phone-sheet-label").textContent).join("/")');
-        if (rows !== "Plan first/Model") throw Error("Phone sheet: " + rows);
+        if (rows !== "Plan first/Model/Usage") throw Error("Phone sheet: " + rows);
         await screenshot("gemini-phone-sheet");
         await evaluate('document.querySelector(".phone-more").click()');
       }
@@ -1855,6 +1870,45 @@ const scenarios = {
       await sleep(1500);
     });
     await usageSteps();
+    if (!DESK) return;
+    // The chat starts on Default at Extra high. Opus 4.6 has no Extra, Haiku 4.5 has no levels at all.
+    await step("each Claude model offers the effort levels and the context it has", async () => {
+      const pick = async (model) => {
+        await evaluate('document.getElementById("model-btn").click()');
+        const row = `[...document.querySelectorAll("#model-menu .model-item")].find((e) => e.querySelector(".model-item-label").textContent.includes(${JSON.stringify(model)}))`;
+        await waitFor(`!!${row}`); // claude's own list comes a moment after the menu opens
+        await evaluate(row + ".click()");
+        await sleep(300);
+      };
+      const level = () => evaluate('document.querySelector("#effort-btn .effort-label").textContent + (document.getElementById("effort-btn").disabled ? " (off)" : "")');
+      const levels = async () => {
+        await evaluate('document.getElementById("effort-btn").click()');
+        await waitFor('!document.getElementById("effort-menu").classList.contains("hidden")');
+        const n = await evaluate('document.querySelectorAll("#effort-menu .effort-tick").length');
+        await evaluate('document.getElementById("effort-btn").click()');
+        return n;
+      };
+      const top = async () => {
+        await evaluate('document.getElementById("effort-btn").click()');
+        await evaluate('document.querySelector("#effort-menu .effort-range").dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }))');
+        await evaluate('document.getElementById("effort-btn").click()');
+      };
+      const window = () => evaluate('document.getElementById("usage-btn").title');
+      const got = [];
+      await pick("Opus 4.6"); // here first: once it is in the menu, so are the levels
+      await pick("Sonnet"); await top();
+      got.push(await levels(), await level(), /\b18%/.test(await window()));
+      await pick("Opus 4.6");
+      got.push(await levels(), await level(), /\b91%/.test(await window()));
+      await screenshot("levels-opus-4-6");
+      await pick("Haiku 4.5");
+      got.push(await level(), /\b91%/.test(await window()));
+      await screenshot("levels-haiku-4-5");
+      await pick("Sonnet");
+      got.push(await levels());
+      const want = [6, "Ultracode", true, 4, "High", true, "Default (off)", true, 6];
+      if (String(got) !== String(want)) throw new Error(got.join(" | "));
+    });
   },
   async desktop() {
     await step("opens signed in and connects", async () => {

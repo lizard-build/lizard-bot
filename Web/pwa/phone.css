@@ -1342,6 +1342,7 @@ body .usage-btn.high .usage-ring-fill { stroke: var(--other-red); }
 .bot-use-part { padding-top: 14px; border-top: 1px solid rgba(255, 255, 255, 0.07); }
 .bot-use-live { display: flex; flex-direction: column; gap: 10px; }
 .bot-use-name { display: flex; align-items: center; gap: 6px; }
+.bot-use-name > .bot-use-dim { font-size: 11px; } /* "100%" twice still fits a phone's row */
 .bot-use-key { flex: none; width: 8px; height: 8px; border-radius: 999px; background: var(--control-primary); }
 .mem > .bot-use-key { background: var(--other-blue); }
 .bot-use-name > b.near { color: var(--other-yellow); }
@@ -1684,10 +1685,10 @@ body.lizard-desk.chat-menu-docked .chat-subbar { gap: 4px; padding-left: 10px; }
 .lizard-desk .chat-messages > .msg-assistant.bot-joined { margin-top: -16px; }
 .bot-saved-view > .msg { flex-shrink: 0; }
 
-/* An ACP session has no plan usage here, and Gemini's models have no effort levels. Without the
-   host's controls (a host older than ready.acpControls) the CLI also owns the model and
+/* A host older than ready.acpUsage has no numbers for an ACP session's usage panel, and Gemini's
+   models have no effort levels. Without the host's controls (a host older than ready.acpControls) the CLI also owns the model and
    permissions. On a phone the same controls live in labelled rows in the settings sheet. */
-.bot-acp .usage-picker, .bot-acp .phone-sheet-row:has(.usage-picker),
+.bot-acp:not(.bot-acp-counts) .usage-picker, .bot-acp:not(.bot-acp-counts) .phone-sheet-row:has(.usage-picker),
 .bot-acp .effort-picker:has(#effort-btn:disabled), .bot-acp .phone-sheet-row:has(#effort-btn:disabled),
 .bot-acp-fixed #mode-btn, .bot-acp-fixed #effort-picker,
 .bot-acp-fixed .phone-sheet-row:not(:has(#model-btn)) { display: none !important; }

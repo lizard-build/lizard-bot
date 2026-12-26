@@ -32,10 +32,12 @@ note({ start: true, cwd, model, mode, effort: opt("--effort"), resume: opt("--re
   config: process.env.CLAUDE_CONFIG_DIR, memory: process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY !== "1" });
 if (args.includes("--resume") && process.env.FAKE_CLAUDE_LOG && !existsSync(file)) { console.error("No conversation found with session ID: " + sessionId); process.exit(1); }
 
+const LEVELS = ["low", "medium", "high", "xhigh", "max"], levels = (list) => ({ supportsEffort: true, supportedEffortLevels: list });
 const MODELS = [
-  { value: "default", displayName: "Default (recommended)", description: "Opus 5.5 · Most capable" },
-  { value: "sonnet", displayName: "Sonnet", description: "Sonnet 5.5 · Fast" },
-  { value: "haiku", displayName: "Haiku", description: "Haiku 4.5 · Fastest" },
+  { value: "default", displayName: "Default (recommended)", description: "Opus 5.5 · Most capable", ...levels(LEVELS) },
+  { value: "sonnet", displayName: "Sonnet", description: "Sonnet 5.5 · Fast", ...levels(LEVELS) },
+  { value: "claude-opus-4-6", displayName: "Opus 4.6", description: "Opus 4.6 · Older", ...levels(LEVELS.filter((l) => l !== "xhigh")) },
+  { value: "claude-haiku-4-5-20251001", displayName: "Haiku 4.5", description: "Haiku 4.5 · Fastest" },
 ];
 // As the real one: at the start of every turn.
 function init() {

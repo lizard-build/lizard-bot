@@ -89,7 +89,7 @@ fn use_of(frame: &Value) -> Use {
         Some("stream_event") if !data["parent_tool_use_id"].is_null() => Use::Unread,
         Some("stream_event") if data["event"]["type"] == "content_block_delta" && data["event"]["delta"]["type"] != "text_delta" => Use::Unread,
         Some("system") if data["subtype"] == "thinking_tokens" => Use::Unread,
-        Some("system") if data["subtype"] == "init" => Use::State,
+        Some("system") if data["subtype"] == "init" || data["subtype"] == "mode" => Use::State,
         Some("result") => Use::State,
         _ => Use::Content,
     }

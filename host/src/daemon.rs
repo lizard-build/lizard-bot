@@ -113,7 +113,8 @@ impl Ev {
             // A message may begin a turn of claude's own (claude_line).
             Some("stream_event") => line.pointer("/event/type").and_then(Value::as_str) != Some("message_start"),
             Some("assistant" | "user") => true,
-            Some("system") => str_of(line, "subtype") != Some("init"),
+            // "mode": the chat list has each chat's settings.
+            Some("system") => !matches!(str_of(line, "subtype"), Some("init" | "mode")),
             _ => false,
         }
     }
@@ -1067,7 +1068,7 @@ impl Hub {
         }
         // Grok signs in with its account (`grok login`); the other ACP agent only takes a key.
         let grok_login = agent == "grok" && matches!(kind.as_str(), "authLogin" | "authCancel");
-        // Grok lists its models (acp::grok_models); the other ACP agent keeps its own.
+        // The ACP agents list their models themselves (acp::models).
         let acp_models = acp::CONTROLS.contains(&agent) && kind == "refreshModels";
         if acp::AGENTS.contains(&agent) && !grok_login && !acp_models && matches!(kind.as_str(), "remoteControl" | "listSkills" | "authLogin" | "authCode" | "authCancel" | "refreshModels" | "rewind") {
             self.send(json!({ "type": "error", "id": id, "message": "This operation is unavailable for this agent." }));
@@ -1308,10 +1309,10 @@ impl Hub {
                 self.own_models.handle(&msg, move |frame| { let _ = tx.send(Ev::Send(to, frame)); });
             }
             "refreshModels" if acp_models => {
-                let (tx, to, state) = (self.tx.clone(), self.origin, self.opts.state.clone());
+                let (tx, to, state, agent) = (self.tx.clone(), self.origin, self.opts.state.clone(), agent.to_owned());
                 tokio::spawn(async move {
-                    let frame = acp::grok_models(&state).await.unwrap_or_else(|e| {
-                        json!({ "type": "modelsError", "agent": "grok", "error": format!("{e:#}") })
+                    let frame = acp::models(&agent, &state).await.unwrap_or_else(|e| {
+                        json!({ "type": "modelsError", "agent": agent, "error": format!("{e:#}") })
                     });
                     let _ = tx.send(Ev::Send(to, frame));
                 });
@@ -1386,7 +1387,8 @@ impl Hub {
         let claude = which("claude");
         let mut frames: Vec<Frame> = [Some(json!({ "type": "daemonSnapshot", "sessions": sessions })),
             Some(json!({ "type": "ready", "version": PROTOCOL, "build": BUILD, "home": home(), "claudePath": claude,
-                "ok": claude.is_some(), "user": std::env::var("USER").ok(), "acp": acp::AGENTS, "acpControls": acp::CONTROLS, "incognito": true, "tasks": true })),
+                "ok": claude.is_some(), "user": std::env::var("USER").ok(), "acp": acp::AGENTS, "acpControls": acp::CONTROLS,
+                "acpModes": acp::CONTROLS.iter().map(|a| ((*a).to_owned(), json!(acp::modes(a)))).collect::<serde_json::Map<_, _>>(), "incognito": true, "tasks": true })),
             self.models.clone(), Some(self.own_models.frame())].into_iter().flatten().map(|m| Frame::text(m.to_string())).collect();
         frames.extend(self.codex_router.ready().into_iter().map(Frame::text));
         // A new client can open inactive conversations from disk. Keep the
@@ -2332,6 +2334,13 @@ impl Hub {
                     // every app's list now, not when the reply is in.
                     if new_sid && prompted {
                         self.broadcast_chat(id);
+                    }
+                }
+                // An ACP agent changed its mode: a plan was approved, or it began one itself (acp.rs).
+                if let Some(mode) = string_of(&line, "permissionMode").filter(|_| kind == "system" && str_of(&line, "subtype") == Some("mode")) {
+                    if let Some(s) = self.sessions.get_mut(id).filter(|s| s.agent != "claude") {
+                        s.mode = mode;
+                        self.live_dirty = true;
                     }
                 }
                 if kind == "result" {
@@ -3299,14 +3308,18 @@ fn compact_message<T>(journal: &mut Vec<T>, frames: &mut Vec<usize>, stream: Opt
 fn ask_note(id: &str, req: &Value) -> crate::push::Note {
     let tool = str_of(req, "tool_name").unwrap_or("a tool");
     let input = req.get("input").cloned().unwrap_or(Value::Null);
+    let note = |body: String| crate::push::Note { title: NOTE_TITLE.into(), body: crate::util::clip(&body, 160), chat: id.to_owned() };
+    match tool {
+        "ExitPlanMode" => return note("The plan is ready. Open the chat to approve it or ask for changes.".into()),
+        "AskUserQuestion" => if let Some(q) = input.pointer("/questions/0/question").and_then(Value::as_str) {
+            return note(format!("Asks: {q}"));
+        },
+        _ => {}
+    }
     let what = str_of(&input, "command").or_else(|| str_of(&input, "file_path")).or_else(|| str_of(&input, "url"))
         .or_else(|| str_of(req, "description")).unwrap_or("");
     let tool = tool.strip_prefix("mcp__").map(|t| t.replace("__", " ")).unwrap_or_else(|| tool.to_owned());
-    crate::push::Note {
-        title: NOTE_TITLE.into(),
-        body: if what.is_empty() { format!("Asks to use {tool}. Open the chat to allow or deny.") } else { crate::util::clip(&format!("Asks to use {tool}: {what}"), 160) },
-        chat: id.to_owned(),
-    }
+    note(if what.is_empty() { format!("Asks to use {tool}. Open the chat to allow or deny.") } else { format!("Asks to use {tool}: {what}") })
 }
 
 pub fn random_hex(bytes: usize) -> String {

@@ -1,7 +1,7 @@
 // Both CLIs speak ACP on stdio. Exercise the real daemon without calling a model.
 import { createInterface } from "node:readline";
 import { strict as assert } from "node:assert";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const [agent, ...args] = process.argv.slice(2);
@@ -29,7 +29,30 @@ const MODELS = [
   { modelId: "grok-fast", name: "Grok Fast", description: "Fast variant", _meta: { supportsReasoningEffort: true, reasoningEfforts: [
     { id: "high", description: "Thorough" }, { id: "low", description: "Fast", default: true }] } },
 ];
-const config = { model: "grok-main", reasoning_effort: "high", mode: "ask" };
+// Gemini's, as gemini-cli 0.74.1 answers session/new.
+const GEMINI = { models: { currentModelId: "auto", availableModels: [{ modelId: "auto", name: "auto", description: "Picks the model for each task" },
+  { modelId: "gemini-2.5-pro", name: "gemini-2.5-pro" }, { modelId: "gemini-3.8-flash", name: "gemini-3.8-flash" }] },
+  modes: { currentModeId: "default", availableModes: ["default", "autoEdit", "yolo", "plan"].map((id) => ({ id, name: id })) } };
+// Grok keeps plan mode with the session: a process that loads it is still in it.
+const planFlag = join(process.env.HOME, "." + agent, "test-plan-mode");
+const PLAN = "# Add a page\n\n1. Write `page.html`\n2. Link it from the menu\n\n" + "Each step is small.\n\n".repeat(30) + "Last line of the plan.";
+const ONCE = [{ optionId: "once", kind: "allow_once" }, { optionId: "deny", kind: "reject_once" }];
+const config = { model: agent === "grok" ? "grok-main" : "auto", reasoning_effort: "high", mode: agent === "grok" ? "ask" : "default", plan: false };
+const setPlan = (on) => {
+  if (agent === "grok") { mkdirSync(join(planFlag, ".."), { recursive: true }); writeFileSync(planFlag, on ? "1" : ""); }
+  config.plan = on;
+};
+const finish = (text, stopReason = "end_turn") => { chunk(text); send({ id: pending, result: { stopReason } }); };
+const editInside = () => {
+  // Accept edits: the host answers an edit in the chat's folder itself.
+  const toolCall = { toolCallId: "tool-" + ++seq, kind: "edit", title: "Write a.txt", rawInput: { file_path: process.cwd() + "/a.txt" },
+    locations: [{ path: process.cwd() + "/a.txt" }], status: "pending" };
+  update({ sessionUpdate: "tool_call", ...toolCall });
+  send({ id: 98, method: "session/request_permission", params: { sessionId: sid, toolCall, options: ONCE } });
+};
+const grokTool = (name, status, more) => update({ sessionUpdate: status === "pending" ? "tool_call" : "tool_call_update", toolCallId: name + "-" + seq,
+  title: name, status, _meta: { "x.ai/tool": { name } }, ...more });
+let seq = 1, planned = false;
 const options = () => {
   const model = MODELS.find((m) => m.modelId === config.model);
   return [
@@ -55,17 +78,43 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (key) assert.equal(key, "test-" + agent);
     assert.ok(authenticated);
     assert.equal(params.cwd, process.cwd());
-    for (const name of ["browser", "mac"]) assert.ok(params.mcpServers.some((s) => s.name === name && s.command && s.env.length));
+    // The host lists Gemini's models with a session of its own, without the chat's tools.
+    const listing = agent === "gemini" && method === "session/new" && !params.mcpServers.length;
+    for (const name of listing ? [] : ["browser", "mac"]) assert.ok(params.mcpServers.some((s) => s.name === name && s.command && s.env.length));
     if (agent === "grok") {
       assert.equal(typeof params._meta?.yoloMode, "boolean");
       config.mode = params._meta.yoloMode ? "always" : params._meta.autoMode ? "auto" : "ask";
-    } else assert.equal(params._meta, undefined);
+    } else {
+      assert.equal(params._meta, undefined);
+      // Without it Gemini starts no MCP servers and refuses yolo.
+      assert.equal(process.env.GEMINI_CLI_TRUST_WORKSPACE, listing ? undefined : "true");
+      if (!listing) assert.equal(JSON.parse(readFileSync(process.env.GEMINI_CLI_SYSTEM_DEFAULTS_PATH, "utf8")).general.sessionRetention.enabled, false);
+    }
     if (method === "session/load") {
       assert.equal(params.sessionId, sid);
       loaded = true;
+      config.plan = agent === "grok" && existsSync(planFlag) && readFileSync(planFlag, "utf8") === "1";
       chunk("duplicate replay");
     }
-    send({ id, result: { sessionId: sid, configOptions: agent === "grok" ? options() : undefined } });
+    send({ id, result: { sessionId: sid, ...(agent === "grok" ? { configOptions: options() } : GEMINI) } });
+  } else if (method === "session/cancel") {
+    // A no in the chat ends the turn (the host sends it after the answer).
+    finish("stopped by the user", "cancelled");
+  } else if (method === "session/close") {
+    assert.equal(agent, "gemini");
+    send({ id, result: {} });
+  } else if (method === "session/set_model") {
+    assert.equal(agent, "gemini");
+    assert.ok(GEMINI.models.availableModels.some((m) => m.modelId === params.modelId));
+    config.model = params.modelId;
+    send({ id, result: {} });
+  } else if (method === "session/set_mode") {
+    assert.ok((agent === "grok" ? ["default", "plan"] : ["default", "autoEdit", "yolo", "plan"]).includes(params.modeId));
+    if (agent === "gemini") config.mode = params.modeId;
+    setPlan(params.modeId === "plan");
+    send({ id, result: {} });
+    if (agent === "grok") update({ sessionUpdate: "current_mode_update", currentModeId: params.modeId });
+    else chunk("[MODE_UPDATE] " + params.modeId);
   } else if (method === "session/set_config_option") {
     assert.equal(agent, "grok");
     assert.ok(options().find((o) => o.id === params.configId).options.some((o) => o.value === params.value));
@@ -78,17 +127,32 @@ for await (const line of createInterface({ input: process.stdin })) {
     const text = params.prompt.at(-1).text;
     if (text.endsWith("wait for stop")) { chunk("waiting to stop now."); continue; }
     if (text.endsWith("which settings")) {
-      chunk(`settings ${config.model}/${config.reasoning_effort}/${config.mode}`);
+      chunk(agent === "grok" ? `settings ${config.model}/${config.reasoning_effort}/${config.plan ? "plan" : config.mode}` : `settings ${config.model}/${config.mode}`);
       send({ id, result: { stopReason: "end_turn" } });
       continue;
     }
     if (text.endsWith("edit inside")) {
-      // Accept edits: the host answers an edit in the chat's folder itself.
       pending = id;
-      const toolCall = { toolCallId: "tool-2", kind: "edit", title: "Write a.txt", rawInput: { file_path: process.cwd() + "/a.txt" }, status: "pending" };
-      update({ sessionUpdate: "tool_call", ...toolCall });
-      send({ id: 98, method: "session/request_permission", params: { sessionId: sid, toolCall, options: [
-        { optionId: "once", kind: "allow_once" }, { optionId: "deny", kind: "reject_once" }] } });
+      editInside();
+      continue;
+    }
+    if (text.endsWith("make a plan")) {
+      assert.ok(config.plan, "not in plan mode");
+      pending = id;
+      ++seq;
+      chunk("Reading the project.");
+      if (agent === "grok") {
+        grokTool("ask_user_question", "pending");
+        send({ id: 97, method: "_x.ai/ask_user_question", params: { sessionId: sid, toolCallId: "ask_user_question-" + seq, mode: "plan", questions: [
+          { question: "Which page?", options: [{ label: "About", description: "Who we are" }, { label: "Prices, monthly" }], multiSelect: null },
+          { question: "What title?", options: [{ label: "Same as the page" }], multiSelect: null }] } });
+      } else {
+        const file = join(process.env.HOME, ".gemini", "plan one.md");
+        mkdirSync(join(file, ".."), { recursive: true });
+        writeFileSync(file, PLAN);
+        send({ id: 95, method: "session/request_permission", params: { sessionId: sid, options: ONCE,
+          toolCall: { toolCallId: "exit_plan_mode-" + seq, status: "pending", title: "Requesting plan approval for: " + file, content: [], locations: [], kind: "switch_mode" } } });
+      }
       continue;
     }
     if (text.endsWith("ask me")) {
@@ -105,9 +169,31 @@ for await (const line of createInterface({ input: process.stdin })) {
     send({ id, result: { stopReason: "end_turn" } });
   } else if (id === 98) {
     assert.equal(result.outcome.optionId, "once");
-    update({ sessionUpdate: "tool_call_update", toolCallId: "tool-2", status: "completed" });
-    chunk("edited without asking");
-    send({ id: pending, result: { stopReason: "end_turn" } });
+    update({ sessionUpdate: "tool_call_update", toolCallId: "tool-" + seq, status: "completed" });
+    finish(planned ? "plan carried out" : "edited without asking");
+    planned = false;
+  } else if (id === 97) {
+    if (result.outcome === "cancelled") { grokTool("ask_user_question", "completed"); continue; }
+    assert.deepEqual(result, { outcome: "accepted", answers: { "Which page?": ["Prices, monthly"], "What title?": ["Other"] }, annotations: { "What title?": { notes: "Our prices" } } });
+    grokTool("ask_user_question", "completed", { content: [{ type: "content", content: { type: "text", text: "raw answers" } }] });
+    ++seq;
+    grokTool("exit_plan_mode", "pending");
+    send({ id: 96, method: "_x.ai/exit_plan_mode", params: { sessionId: sid, toolCallId: "exit_plan_mode-" + seq, planContent: PLAN } });
+  } else if (id === 96 || id === 95) {
+    const yes = agent === "grok" ? result.outcome === "approved" : result.outcome.optionId === "once";
+    if (!yes) {
+      assert.equal(agent === "grok" ? result.outcome : result.outcome.optionId, agent === "grok" ? "cancelled" : "deny");
+      if (agent === "grok") grokTool("exit_plan_mode", "completed");
+      else update({ sessionUpdate: "tool_call_update", toolCallId: "exit_plan_mode-" + seq, status: "failed" });
+      continue;
+    }
+    setPlan(false);
+    if (agent === "grok") update({ sessionUpdate: "current_mode_update", currentModeId: "default" });
+    else { config.mode = "default"; chunk("[MODE_UPDATE] default"); }
+    if (agent === "grok") grokTool("exit_plan_mode", "completed");
+    else update({ sessionUpdate: "tool_call_update", toolCallId: "exit_plan_mode-" + seq, status: "completed" });
+    planned = true;
+    editInside();
   } else if (id === 99) {
     assert.equal(result.outcome.optionId, "once");
     update({ sessionUpdate: "tool_call_update", toolCallId: "tool-1", status: "completed" });

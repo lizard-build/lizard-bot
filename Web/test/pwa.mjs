@@ -1376,6 +1376,8 @@ const scenarios = {
   },
   async harness() {
     const send = async (value) => {
+      // The words of a reply can show a moment before its turn ends, and the button is Stop until then.
+      await waitFor('!document.getElementById("send-btn").classList.contains("busy")');
       await evaluate('document.getElementById("composer-input").focus()');
       await type(value);
       await key("Enter");
@@ -1455,7 +1457,7 @@ const scenarios = {
       await evaluate('document.querySelector("#effort-menu .effort-range").dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }))');
       await waitFor(text("#effort-btn .effort-label") + ' === "Low"');
       await evaluate('document.getElementById("mode-btn").click()');
-      await waitFor('[...document.querySelectorAll("#mode-menu .mode-item-label")].map(e => e.textContent).join("/") === "Ask permissions/Accept edits/Auto mode/Always approve"');
+      await waitFor('[...document.querySelectorAll("#mode-menu .mode-item-label")].map(e => e.textContent).join("/") === "Ask permissions/Accept edits/Plan mode/Auto mode/Always approve"');
       await screenshot("grok-modes");
       await choose("#mode-menu", ".mode-item", "Always approve");
       await waitFor(text("#mode-btn") + ' === "Always"');
@@ -1470,6 +1472,87 @@ const scenarios = {
       await send("edit inside");
       await waitFor('document.body.innerText.includes("edited without asking")');
       if (await evaluate('[...document.querySelectorAll("button")].some(e => /^Yes/.test(e.textContent.trim()) && e.offsetWidth)')) throw Error("Asked for an edit");
+    });
+    const mode = async (label, short) => {
+      await evaluate('document.getElementById("mode-btn").click()');
+      await waitFor('document.querySelector("#mode-menu .mode-item")');
+      await evaluate(`[...document.querySelectorAll("#mode-menu .mode-item")].find(e => e.textContent.includes(${JSON.stringify(label)})).click()`);
+      await modeIs(short);
+    };
+    const modeIs = (short) => waitFor(`document.getElementById("mode-btn").textContent.trim() === ${JSON.stringify(short)}`);
+    const answers = '[...document.querySelectorAll(".perm-card .perm-opt-label")].map(e => e.textContent).join("/")';
+    const answer = (label) => evaluate(`[...document.querySelectorAll(".perm-card .perm-opt")].find(e => e.textContent.includes(${JSON.stringify(label)})).click()`);
+    const planCard = async () => {
+      await waitFor('document.querySelector(".perm-card .bot-plan h1")?.textContent === "Add a page"');
+      if (!await evaluate('document.querySelector(".perm-card .bot-plan").innerText.includes("Last line of the plan.")')) throw Error("The plan is cut");
+      const got = await evaluate(answers);
+      if (got !== "Yes, and accept edits/Yes, and ask before edits/No, keep planning (esc)") throw Error("Plan answers: " + got);
+      const seen = await evaluate('(() => { const c = document.querySelector(".perm-card").getBoundingClientRect(); return c.top >= 0 && c.bottom <= innerHeight; })()');
+      if (!seen) throw Error("The plan pushes its answers off the screen");
+    };
+    await step("Grok asks questions, shows its plan and carries it out after a yes", async () => {
+      await mode("Plan mode", "Plan");
+      await send("which settings");
+      await waitFor('document.body.innerText.includes("settings grok-fast/low/plan")');
+      const questions = async () => {
+        await send("make a plan");
+        await waitFor('document.querySelector(".ask-card")?.innerText.includes("Grok is asking") && document.querySelector(".ask-card .ask-question").textContent === "Which page?"');
+        await waitFor('document.body.innerText.includes("Reading the project.")');
+        const order = await evaluate('(() => { const t = document.querySelector(".chat-messages").innerText; return [t.lastIndexOf("Reading the project."), t.lastIndexOf("Grok asked"), t.lastIndexOf("Grok is asking")]; })()');
+        if (!(order[0] < order[1] && order[1] < order[2])) throw Error("The question is above the words before it: " + order);
+        await screenshot("grok-question");
+        await evaluate('[...document.querySelectorAll(".ask-card .perm-opt")].find(e => e.textContent.includes("Prices, monthly")).click()');
+        await waitFor('document.querySelector(".ask-card .ask-question").textContent === "What title?"');
+        await evaluate('[...document.querySelectorAll(".ask-card .perm-opt")].at(-1).click()');
+        await waitFor('document.querySelector(".ask-card .ask-other-input")?.offsetWidth');
+        await evaluate('document.querySelector(".ask-card .ask-other-input").focus()');
+        await type("Our prices");
+        await key("Enter");
+        await planCard();
+      };
+      await send("make a plan");
+      await waitFor('document.querySelector(".ask-card")');
+      await evaluate('document.querySelector(".ask-card").focus()');
+      await key("Escape");
+      await waitFor('document.querySelector(".ask-block .ask-dismissed") && document.body.innerText.includes("stopped by the user")');
+      await questions();
+      await screenshot("grok-plan");
+      await answer("No, keep planning");
+      await waitFor('document.body.innerText.split("stopped by the user").length === 3');
+      await modeIs("Plan");
+      await questions();
+      await answer("Yes, and accept edits");
+      await waitFor('document.body.innerText.includes("plan carried out")');
+      await modeIs("Accept");
+      if (await evaluate('!!document.querySelector(".perm-card")')) throw Error("Asked for an edit after the plan");
+      if (await evaluate('document.body.innerText.includes("raw answers")')) throw Error("Answers shown twice");
+      await screenshot("grok-plan-done");
+      await sleep(500);
+      await cdp("Page.reload");
+      await sleep(450);
+      await waitFor(opened, 20000);
+      await waitFor('window.__botConnected() && document.body.innerText.includes("plan carried out")');
+      await modeIs("Accept");
+      const asked = await evaluate('[...document.querySelectorAll(".ask-block")].map(e => e.innerText.replace(/\\s+/g, " ").trim()).join("|")');
+      const one = "Grok asked Which page? Prices, monthly What title? Our prices";
+      if (asked !== ["Grok asked Which page? What title? Dismissed", one, one].join("|")) throw Error("Questions in the history: " + asked);
+      await evaluate('[...document.querySelectorAll(".tool-group-head")].find(e => e.textContent === "Wrote a plan").click()');
+      await evaluate('[...document.querySelectorAll(".tool-card")].find(e => e.innerText.startsWith("Plan")).firstElementChild.click()');
+      await waitFor('[...document.querySelectorAll(".tool-card .bot-plan")].some(e => e.offsetWidth && e.innerText.includes("Last line of the plan."))');
+      const head = await evaluate('[...document.querySelectorAll(".tool-card")].find(e => e.innerText.startsWith("Plan")).querySelector(".tool-summary").textContent');
+      if (head !== "Add a page") throw Error("The plan's line: " + head);
+      await screenshot("grok-plan-history");
+      // Grok keeps plan mode with the session; Ask has to turn it off.
+      await mode("Plan mode", "Plan");
+      await mode("Ask permissions", "Ask");
+      await send("which settings");
+      await waitFor('document.body.innerText.includes("settings grok-fast/low/ask")');
+      await send("edit inside");
+      await waitFor('document.querySelector(".perm-card")');
+      const got = await evaluate(answers);
+      if (got !== "Yes/Yes, and accept edits from now on/No, and tell Grok what to do differently (esc)") throw Error("Edit answers: " + got);
+      await answer("Yes, and accept edits from now on");
+      await modeIs("Accept");
     });
     await step("Gemini starts independently and survives reload", async () => {
       await evaluate(DESK ? 'document.querySelector(".desk-nav #first-new").click()' : 'document.getElementById("new-chat-btn").click()');
@@ -1486,9 +1569,49 @@ const scenarios = {
       if (await evaluate('document.body.innerText.includes("grok says hello") || document.body.innerText.includes("duplicate replay")')) throw Error("Mixed agent history");
       return screenshot("gemini-reload");
     });
+    await step("Gemini's models and permission modes come from Gemini and reach it", async () => {
+      await waitFor('document.querySelector("#model-btn .model-label").textContent === "Gemini Auto"');
+      if (await evaluate('getComputedStyle(document.getElementById("mode-btn")).display === "none" || document.getElementById("effort-btn").getClientRects().length'))
+        throw Error("Gemini's controls");
+      if (!DESK) {
+        await evaluate('document.querySelector(".phone-more").click()');
+        await waitFor('!document.querySelector(".phone-sheet").hidden');
+        const rows = await evaluate('[...document.querySelectorAll(".phone-sheet-row")].filter(r => getComputedStyle(r).display !== "none").map(r => r.querySelector(".phone-sheet-label").textContent).join("/")');
+        if (rows !== "Permissions/Model") throw Error("Phone sheet: " + rows);
+        await screenshot("gemini-phone-sheet");
+        await evaluate('document.querySelector(".phone-more").click()');
+      }
+      await evaluate('document.getElementById("model-btn").click()');
+      await waitFor('[...document.querySelectorAll("#model-menu .model-item-label")].map(e => e.textContent).join("/") === "Gemini Auto/Gemini 2.5 Pro/Gemini 3.8 Flash"');
+      await screenshot("gemini-models");
+      await evaluate('[...document.querySelectorAll("#model-menu .model-item")].find(e => e.textContent.includes("2.5 Pro")).click()');
+      await evaluate('document.getElementById("mode-btn").click()');
+      await waitFor('[...document.querySelectorAll("#mode-menu .mode-item-label")].map(e => e.textContent).join("/") === "Ask permissions/Accept edits/Plan mode/Always approve"');
+      await screenshot("gemini-modes");
+      await evaluate('document.getElementById("mode-btn").click()');
+      await mode("Always approve", "Always");
+      await send("which settings");
+      await waitFor('document.body.innerText.includes("settings gemini-2.5-pro/yolo")');
+      await mode("Plan mode", "Plan");
+      await send("make a plan");
+      await planCard();
+      await screenshot("gemini-plan");
+      await answer("No, keep planning");
+      await waitFor('document.body.innerText.includes("stopped by the user")');
+      await send("make a plan");
+      await planCard();
+      await answer("Yes, and ask before edits");
+      await waitFor('document.querySelector(".perm-card")?.innerText.includes("Write a.txt")');
+      await modeIs("Ask");
+      await answer("Yes");
+      await waitFor('document.body.innerText.includes("plan carried out")');
+      if (await evaluate('document.body.innerText.includes("MODE_UPDATE")')) throw Error("Gemini's mode line is in the reply");
+      await screenshot("gemini-plan-done");
+    });
     await step("Stop ends the CLI and the next message loads the same session", async () => {
       await send("wait for stop");
-      await waitFor('document.body.innerText.includes("waiting to stop")');
+      // The rest comes with the typewriter, whose frames a busy machine can hold back.
+      await waitFor('document.body.innerText.includes("waiting")');
       await evaluate('document.getElementById("send-btn").click()');
       await waitFor('!document.getElementById("send-btn").classList.contains("busy")');
       await send("continue conversation");

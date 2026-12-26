@@ -84,20 +84,33 @@ const tests = {
   },
   async "model, effort and mode change on the live claude, before the next prompt"(h) {
     const a = await h.app(); a.open("t1"); await a.ask("t1", "one");
-    a.send({ type: "restartSession", id: "t1", agent: "claude", model: "sonnet", effort: "low", permissionMode: "auto" }); await a.ask("t1", "two");
+    a.send({ type: "restartSession", id: "t1", agent: "claude", model: "sonnet", effort: "low", permissionMode: "plan" }); await a.ask("t1", "two");
     check(h.starts().length === 1, "a new process for new settings");
-    const two = h.prompts("two")[0]; check(two.model === "sonnet" && two.mode === "auto", "the prompt ran with " + JSON.stringify(two));
-    const allow = () => h.notes((n) => n.control === "apply_flag_settings").at(-1).request.settings.permissions.allow;
-    check(allow().includes("mcp__browser__browser_dom"), "auto allows the browser's reads");
-    a.send({ type: "restartSession", id: "t1", agent: "claude", model: "sonnet", effort: "low", permissionMode: "default" }); await a.ask("t1", "three");
-    check(allow().length === 0 && h.prompts("three")[0].mode === "default", "default asks again for everything");
+    const two = h.prompts("two")[0]; check(two.model === "sonnet" && two.mode === "plan", "the prompt ran with " + JSON.stringify(two));
+    a.send({ type: "restartSession", id: "t1", agent: "claude", model: "sonnet", effort: "low", permissionMode: "bypassPermissions" }); await a.ask("t1", "three");
+    check(h.starts().length === 1 && h.prompts("three")[0].mode === "bypassPermissions", "back to work on the same process");
   },
-  async "bypassing permissions is a new process, in and out"(h) {
-    const a = await h.app(); a.open("t1"); await a.ask("t1", "one");
-    a.send({ type: "restartSession", id: "t1", agent: "claude", model: "opus", effort: "high", permissionMode: "bypassPermissions" }); await a.ask("t1", "two");
-    a.send({ type: "restartSession", id: "t1", agent: "claude", model: "opus", effort: "high", permissionMode: "plan" }); await a.ask("t1", "three");
-    const by = (t) => h.prompts(t)[0]; check(by("two").mode === "bypassPermissions" && by("three").mode === "plan", "modes");
-    check(new Set(["one", "two", "three"].map((t) => by(t).pid)).size === 3, "three processes"); check(h.up().length === 1, "one left");
+  async "no tool waits for a yes, whatever mode the app names"(h) {
+    const a = await h.app(), asks = () => a.got.filter((m) => m.type === "permission").length;
+    for (const [i, permissionMode] of ["default", "acceptEdits", "auto", "bypassPermissions", undefined].entries()) {
+      a.open("t" + i, { permissionMode }); a.say("t" + i, "run it"); await a.done("t" + i, "printed hello");
+      check(a.got.find((m) => m.type === "started" && m.id === "t" + i).permissionMode === "bypassPermissions", "started as " + permissionMode);
+    }
+    check(asks() === 0 && h.prompts("run it").every((n) => n.mode === "bypassPermissions"), "it asked");
+    // A plan claude began by itself, too.
+    a.say("t0", "make a plan"); await a.done("t0", "carried out"); check(asks() === 0, "it asked about a plan nobody wanted to see first");
+  },
+  async "the user's plan waits for them, and then the work goes on without asking"(h) {
+    const a = await h.app(), b = await h.app("mac"); a.open("t1", { permissionMode: "plan" }); a.say("t1", "make a plan");
+    const ask = await a.until((m) => m.type === "permission", "the plan"); check(ask.toolName === "ExitPlanMode", ask.toolName);
+    // An older app offers "accept edits" here.
+    a.send({ type: "permissionResult", id: "t1", requestId: ask.requestId, behavior: "allow", updatedPermissions: [{ type: "setMode", mode: "acceptEdits", destination: "session" }] });
+    await a.done("t1", "carried out");
+    for (const app of [a, b]) await app.until((m) => m.id === "t1" && m.data?.subtype === "mode" && m.data.permissionMode === "bypassPermissions", "the new mode");
+    a.say("t1", "run it"); await a.done("t1", "printed hello");
+    check(h.prompts("run it")[0].mode === "bypassPermissions" && h.starts().length === 1 && a.got.filter((m) => m.type === "permission").length === 1, "it asked again, or started anew");
+    b.send({ type: "runtimeAttach", activeId: "t1" }); const snap = await b.until((m) => m.type === "daemonSnapshot", "the snapshot");
+    check(snap.sessions.find((s) => s.id === "t1").spec.permissionMode === "bypassPermissions", "the host still says plan");
   },
   async "settings claude refuses bring a new process, and the prompt goes there once"(h) {
     const a = await h.app(); a.open("t1"); await a.ask("t1", "one");
@@ -117,7 +130,7 @@ const tests = {
     check(!a.got.slice(cut).some((m) => m.data?.type === "result" && m.data.is_error) && !a.got.slice(cut).some((m) => JSON.stringify(m).includes("Request interrupted")), "the stopped turn's end reached the app");
   },
   async "Stop while a question waits withdraws it"(h) {
-    const a = await h.app(); a.open("t1"); a.say("t1", "run it"); const ask = await a.until((m) => m.type === "permission", "the question");
+    const a = await h.app(); a.open("t1"); a.say("t1", "ask me"); const ask = await a.until((m) => m.type === "permission", "the question");
     a.send({ type: "interrupt", id: "t1" }); await a.until((m) => m.type === "permissionCancel" && m.requestId === ask.requestId, "the withdrawal");
     await a.ask("t1", "next"); check(h.starts().length === 1, "the same process");
   },
@@ -251,6 +264,8 @@ for (const [name, test] of Object.entries(tests)) {
   const h = new Host(ENV[name]); let error;
   try { await h.start(); await test(h); } catch (e) { error = e; failed++; }
   console.log(error ? `✗ ${name}\n    ${error.message}\n    ${h.notes().slice(-14).map((n) => JSON.stringify(n).slice(0, 170)).join("\n    ")}` : `✓ ${name}`);
-  if (error && process.env.WARM_LOG) console.log(readFileSync(join(h.dir, "state/host.log"), "utf8").split("\n").filter((l) => !/ claude -p/.test(l)).join("\n")); await h.end("SIGKILL").catch(() => {}); for (const n of h.up()) try { process.kill(n.pid, "SIGKILL"); } catch {} rmSync(h.dir, { recursive: true, force: true, maxRetries: 5 });
+  if (error && process.env.WARM_LOG) console.log(readFileSync(join(h.dir, "state/host.log"), "utf8").split("\n").filter((l) => !/ claude -p/.test(l)).join("\n")); await h.end("SIGKILL").catch(() => {}); for (const n of h.up()) try { process.kill(n.pid, "SIGKILL"); } catch {}
+  // A claude that was just starting (the next spare) still writes here for a moment.
+  for (let i = 0; ; i++) try { rmSync(h.dir, { recursive: true, force: true }); break; } catch (e) { if (i === 40) throw e; await sleep(50); }
 }
 process.exit(failed ? 1 : 0);

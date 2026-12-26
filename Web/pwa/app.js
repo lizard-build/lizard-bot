@@ -594,7 +594,6 @@
     },
     chromeTabs: async () => [],
     browserOp: async () => ({ ok: false, error: "Lizard Bot is open on a phone: there is no Mac or Chrome to reach from here." }),
-    macApproved: async () => true,
     setupScript: async ({ sandbox, api }) => globalThis.__botSetupScript(sandbox, api),
     async activity({ unread }) {
       try {

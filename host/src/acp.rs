@@ -3,6 +3,7 @@
 //! opening a chat doesn't have to launch a CLI or wait for a full session/load replay.
 
 use crate::util::{home, now_ms, str_of, string_of, write_private};
+use crate::warm::{PLAN, WORK};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -14,25 +15,18 @@ use tokio::sync::{mpsc::UnboundedReceiver, Mutex};
 use tokio::time::timeout;
 
 pub const AGENTS: [&str; 2] = ["grok", "gemini"];
-/// Agents whose model, effort and permission mode the panel sets (`ready.acpControls`).
+/// Agents whose model, effort and mode the panel sets (`ready.acpControls`).
 pub const CONTROLS: [&str; 2] = ["grok", "gemini"];
 
-/// The permission modes each agent takes (`ready.acpModes`). For acceptEdits this host approves
-/// the edits inside the chat's folder itself: Grok's own needs its daemon.
-pub fn modes(agent: &str) -> &'static [&'static str] {
-    match agent {
-        "grok" => &["default", "acceptEdits", "plan", "auto", "bypassPermissions"],
-        "gemini" => &["default", "acceptEdits", "plan", "bypassPermissions"],
-        _ => &["default"],
-    }
-}
+/// The modes of a chat (`ready.acpModes`).
+pub const MODES: [&str; 2] = [WORK, PLAN];
 
-/// The agent's own session mode for one of ours. Grok's auto and always-approve are switches of
-/// the session (`_meta`), not modes.
+/// The agent's own session mode for one of ours. Grok's always-approve is a switch of the session
+/// (`_meta`), not a mode.
 fn session_mode(agent: &str, mode: &str) -> &'static str {
     match (agent, mode) {
-        (_, "plan") => "plan",
-        ("gemini", "bypassPermissions") => "yolo",
+        (_, PLAN) => "plan",
+        ("gemini", _) => "yolo",
         _ => "default",
     }
 }
@@ -158,16 +152,14 @@ struct Client {
     file: tokio::fs::File,
     /// The session's model once the chat's choice is applied, when the agent reports one.
     model: Option<String>,
-    /// The chat's permission mode now, and the one it takes when its plan is approved.
+    /// The chat's mode now: its plan may have been approved since it began.
     mode: String,
-    after_plan: String,
 }
 
-/// What the user said to an ask: yes, or no and to stop there; a mode to go on with; answers to questions.
+/// What the user said to an ask: yes, or no and to stop there; answers to questions.
 struct Answer {
     allow: bool,
     stop: bool,
-    mode: Option<String>,
     answers: Value,
 }
 
@@ -256,7 +248,7 @@ impl Client {
             if !gemini {
                 // Grok's per-session switches, sent both ways: a fresh process may load a
                 // session that last ran always-approve.
-                params["_meta"] = json!({"yoloMode": opts.mode == "bypassPermissions", "autoMode": opts.mode == "auto"});
+                params["_meta"] = json!({"yoloMode": opts.mode == WORK, "autoMode": false});
             }
             let (id, opened) = if let Some(sid) = &opts.resume {
                 ensure!(matches_agent(&opts.agent, sid), "This session belongs to another agent.");
@@ -285,7 +277,7 @@ impl Client {
         let path = transcript(&format!("{}-{id}", opts.agent)).context("Invalid session")?;
         tokio::fs::create_dir_all(path.parent().unwrap()).await?;
         let file = tokio::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(path).await?;
-        Ok(Self {rpc, id, file, model, mode: opts.mode.clone(), after_plan: "default".into()})
+        Ok(Self {rpc, id, file, model, mode: opts.mode.clone()})
     }
 
     async fn record(&mut self, opts: &Options, mut line: Value) -> Result<()> {
@@ -323,30 +315,22 @@ impl Client {
             return Ok(Answer {
                 allow: given["behavior"] == "allow",
                 stop: given["behavior"] != "allow" && given["interrupt"] == true,
-                mode: given["updatedPermissions"].as_array().into_iter().flatten()
-                    .find(|p| p["type"] == "setMode" && p["mode"] == "acceptEdits").map(|_| "acceptEdits".to_owned()),
                 answers: given["updatedInput"]["answers"].clone(),
             });
         }
     }
 
-    fn set_mode(&mut self, mode: &str, emit: &impl Fn(Value)) {
-        if self.mode == mode { return; }
-        self.mode = mode.to_owned();
-        emit(json!({"type":"system","subtype":"mode","permissionMode":mode}));
-    }
-
-    /// The agent says it is in plan mode (it may go there by itself) or out of it (the plan was approved).
+    /// The agent says which mode it is in. Out of plan mode: the user's plan was approved, and the chat
+    /// works from here on. One the agent began by itself changes nothing here.
     fn agent_mode(&mut self, now: &str, emit: &impl Fn(Value)) {
-        if now == "plan" {
-            if self.mode != "plan" { self.after_plan = self.mode.clone(); }
-            self.set_mode("plan", emit);
-        } else if self.mode == "plan" {
-            let mode = self.after_plan.clone();
-            self.set_mode(&mode, emit);
-        }
+        if now == "plan" || self.mode != PLAN { return; }
+        self.mode = WORK.to_owned();
+        emit(json!({"type":"system","subtype":"mode","permissionMode":WORK}));
     }
 
+    /// A tool the agent asks about. Nobody waits for it: it runs, or, while the user waits for a plan,
+    /// leaves the files as they are. Grok asks about some commands even in always-approve, and Gemini
+    /// leaves a plan in its ask mode.
     async fn permission(&mut self, opts: &Options, msg: &Value, reply: &mut Reply, input: &mut UnboundedReceiver<String>, emit: &impl Fn(Value)) -> Result<()> {
         let tool = &msg["params"]["toolCall"];
         let (allow, stop) = if let Some(path) = gemini_plan(tool) {
@@ -354,17 +338,7 @@ impl Client {
             let answer = self.plan(opts, msg, &tool["toolCallId"], &plan, reply, input, emit).await?;
             (answer.allow, answer.stop)
         } else {
-            let inside = edit_inside(tool, &crate::cloud_files::real_path(&opts.cwd));
-            // Gemini leaves a plan in its ask mode, whatever it was in before.
-            if (inside && self.mode == "acceptEdits") || (opts.agent == "gemini" && self.mode == "bypassPermissions") { (true, false) } else {
-                let name = str_of(tool, "title").unwrap_or("Tool");
-                let raw = tool.get("rawInput").cloned().unwrap_or_else(|| json!({}));
-                let more = if inside && self.mode == "default" { accept_edits() } else { Value::Null };
-                let answer = self.ask(msg, json!({"tool_name":name,"description":name,"tool_use_id":tool["toolCallId"],
-                    "input":raw,"permission_suggestions":more}), input, emit).await?;
-                if let Some(mode) = answer.mode.filter(|_| answer.allow) { self.set_mode(&mode, emit); }
-                (answer.allow, answer.stop)
-            }
+            (self.mode != PLAN || !matches!(tool["kind"].as_str(), Some("edit" | "delete" | "move")), false)
         };
         let outcome = permission_outcome(&msg["params"]["options"], allow);
         self.reply(msg, json!({"outcome":outcome}), stop, reply).await
@@ -375,12 +349,7 @@ impl Client {
         let plan = if plan.trim().is_empty() { "The agent has not written a plan yet." } else { plan };
         let shown = json!({"plan":plan});
         self.show_tool(opts, tool, "ExitPlanMode", &shown, reply, emit).await?;
-        // Always approve and Auto go on as they were.
-        let more = if matches!(self.after_plan.as_str(), "default" | "acceptEdits") { accept_edits() } else { Value::Null };
-        let choice = !more.is_null();
-        let answer = self.ask(msg, json!({"tool_name":"ExitPlanMode","tool_use_id":tool,"input":shown,"permission_suggestions":more}), input, emit).await?;
-        if answer.allow && choice { self.after_plan = answer.mode.clone().unwrap_or_else(|| "default".into()); }
-        Ok(answer)
+        self.ask(msg, json!({"tool_name":"ExitPlanMode","tool_use_id":tool,"input":shown}), input, emit).await
     }
 
     /// Grok's questions to the user, as Claude's AskUserQuestion.
@@ -537,11 +506,6 @@ fn end_with_host(#[allow(unused_variables)] cmd: &mut Command) {
     }
 }
 
-/// The panel's "accept edits" button for an ask, in Claude's words for it.
-fn accept_edits() -> Value {
-    json!([{"type":"setMode","mode":"acceptEdits","destination":"session"}])
-}
-
 fn tool_use(id: &str, name: &str, input: Value) -> Value {
     json!({"type":"assistant","message":{"id":id,"role":"assistant","content":[
         {"type":"tool_use","id":id,"name":name,"input":input}
@@ -627,20 +591,6 @@ async fn configure(rpc: &mut Rpc, sid: &str, options: &Value, model: Option<&str
         .and_then(|o| o["currentValue"].as_str()).map(str::to_owned))
 }
 
-/// An edit whose every path is inside the chat's folder. Paths with `..` never count.
-fn edit_inside(tool: &Value, cwd: &Path) -> bool {
-    if tool["kind"] != "edit" { return false; }
-    let mut paths: Vec<&str> = tool["locations"].as_array().into_iter().flatten().filter_map(|l| l["path"].as_str()).collect();
-    for key in ["file_path", "path"] {
-        if let Some(p) = tool["rawInput"][key].as_str() { paths.push(p); }
-    }
-    !paths.is_empty() && paths.iter().all(|p| {
-        let path = Path::new(p);
-        path.is_absolute() && path.starts_with(cwd)
-            && !path.components().any(|c| matches!(c, std::path::Component::ParentDir))
-    })
-}
-
 /// An agent's model list for the panel, in the shape of Codex's catalog. Grok's, with each model's
 /// reasoning levels, is in `initialize` (`_meta.modelState`), so listing opens no session. Gemini's comes
 /// only with a session, which is closed at once: it has a folder of its own, where Gemini's clean-up
@@ -712,14 +662,13 @@ fn blocks(content: &Value) -> Vec<Value> {
 }
 
 fn permission_outcome(options: &Value, allow: bool) -> Value {
-    // Never turn an approval in the panel into an "always allow" rule.
-    let kind = if allow { "allow_once" } else { "reject_once" };
-    for option in options.as_array().into_iter().flatten() {
-        if option["kind"] == kind && option["optionId"].is_string() {
-            return json!({"outcome":"selected","optionId":option["optionId"]});
-        }
+    // This time only; "always", which the agent may keep as a rule, when there is nothing else.
+    let kinds = if allow { ["allow_once", "allow_always"] } else { ["reject_once", "reject_always"] };
+    let pick = |kind| options.as_array().into_iter().flatten().find(|o| o["kind"] == kind && o["optionId"].is_string());
+    match pick(kinds[0]).or_else(|| pick(kinds[1])) {
+        Some(option) => json!({"outcome":"selected","optionId":option["optionId"]}),
+        None => json!({"outcome":"cancelled"}),
     }
-    json!({"outcome":"cancelled"})
 }
 
 #[derive(Default)]
@@ -851,11 +800,12 @@ mod tests {
     }
 
     #[test]
-    fn permission_can_only_be_granted_once() {
-        let options = json!([{"optionId":"yes","kind":"allow_always"}, {"optionId":"no","kind":"reject_once"}]);
-        assert_eq!(permission_outcome(&options, true)["outcome"], "cancelled");
+    fn a_permission_is_for_this_time_when_it_can_be() {
+        let options = json!([{"optionId":"always","kind":"allow_always"}, {"optionId":"ok","kind":"allow_once"}, {"optionId":"no","kind":"reject_once"}]);
+        assert_eq!(permission_outcome(&options, true)["optionId"], "ok");
         assert_eq!(permission_outcome(&options, false)["optionId"], "no");
-        assert_eq!(permission_outcome(&json!([{"optionId":"ok","kind":"allow_once"}]), true)["optionId"], "ok");
+        assert_eq!(permission_outcome(&json!([{"optionId":"always","kind":"allow_always"}]), true)["optionId"], "always");
+        assert_eq!(permission_outcome(&json!([]), true)["outcome"], "cancelled");
     }
 
     #[test]
@@ -881,27 +831,9 @@ mod tests {
     }
 
     #[test]
-    fn accept_edits_stays_in_the_folder() {
-        let cwd = Path::new("/work/app");
-        let edit = |path: &str| json!({"kind":"edit","rawInput":{"file_path":path},"locations":[{"path":path}]});
-        assert!(edit_inside(&edit("/work/app/src/a.rs"), cwd));
-        for outside in ["/work/other.rs", "/work/app/../x", "relative.rs", "/work/apple/a.rs"] {
-            assert!(!edit_inside(&edit(outside), cwd), "{outside}");
-        }
-        assert!(!edit_inside(&json!({"kind":"execute","rawInput":{"path":"/work/app/a"}}), cwd));
-        assert!(!edit_inside(&json!({"kind":"edit","rawInput":{}}), cwd));
-    }
-
-    #[test]
     fn modes_of_the_agents() {
-        assert_eq!(modes("claude"), ["default"]);
-        for agent in CONTROLS {
-            for mode in modes(agent) {
-                let native = session_mode(agent, mode);
-                assert_eq!(native == "plan", *mode == "plan", "{agent} {mode}");
-                assert_eq!(native == "yolo", agent == "gemini" && *mode == "bypassPermissions", "{agent} {mode}");
-            }
-        }
+        for agent in CONTROLS { assert_eq!(session_mode(agent, PLAN), "plan"); }
+        assert_eq!((session_mode("grok", WORK), session_mode("gemini", WORK)), ("default", "yolo"));
         assert_eq!(gemini_mode("[MODE_UPDATE] plan"), Some("plan"));
         for text in ["[MODE_UPDATE] is a line", "[MODE_UPDATE] ", "plan", "See [MODE_UPDATE] plan"] { assert!(gemini_mode(text).is_none(), "{text}"); }
     }

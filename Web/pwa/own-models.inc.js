@@ -35,32 +35,25 @@
   const botMenuHarnesses = () => botOwn ? [...HARNESSES, { id: "pi", label: "Pi" }] : HARNESSES;
   const botSideModels = (side) => modelsFor("claude").filter((m) => botOnPi(m.id) === (side === "pi"));
   const botMenuModels = (chat, agent) => agent === "claude" ? botSideModels(botFace(chat)) : modelsFor(agent);
-  // Auto asks Anthropic about each step, so a chat on Pi has no such mode.
-  const botModes = (chat) => modesFor(chat?.harness).filter((m) => m.id !== "auto" || botFace(chat) !== "pi");
-  function botPiComposer(chat) {
-    if (chat.mode === "auto" && botFace(chat) === "pi") chat.mode = "acceptEdits";
-  }
-  // The model and mode each of the two was left on.
+  // The model each of the two was left on.
   const BOT_SIDES_KEY = "lizardBot.piOrClaude";
   function botChooseHarness(chat, id, model) {
     let sides = {};
     try { sides = JSON.parse(localStorage.getItem(BOT_SIDES_KEY)) || {}; } catch {}
     const last = lastBy.claude, from = chat.harness === "claude" ? chat : last;
-    sides[botOnPi(from.model) ? "pi" : "claude"] = { model: from.model, mode: from.mode };
+    sides[botOnPi(from.model) ? "pi" : "claude"] = { model: from.model };
     try { localStorage.setItem(BOT_SIDES_KEY, JSON.stringify(sides)); } catch {}
     if (id !== "pi" && id !== "claude") return chooseHarness(chat, id);
     if (botIncRefuses(chat, "claude")) return;
     const models = botSideModels(id), kept = sides[id];
     if (!models.length) { openSettings(); settingsTab = "models"; renderSettings(); return; }
     last.model = models.find((m) => m.id === (model || kept?.model))?.id || (id === "pi" ? models[0].id : defaultModelFor("claude"));
-    if (kept?.mode) last.mode = kept.mode;
     if (chat.harness !== "claude") return chooseHarness(chat, "claude");
     // What was said to one is not handed to the other: a chat in use stays, a new one opens.
     if ((!chat.empty && !chatHasEmptyView(chat)) || chat.turnRunning || chat.queue.length) {
-      createChat({ where: defaultWhere(), cwd: defaultCwd(), harness: "claude", model: last.model, mode: last.mode });
+      createChat({ where: defaultWhere(), cwd: defaultCwd(), harness: "claude", model: last.model, mode: chat.mode });
       return;
     }
-    chat.mode = last.mode;
     applyModel(chat, last.model);
   }
 

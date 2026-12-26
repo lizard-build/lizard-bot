@@ -68,10 +68,10 @@ sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => r
 # Add the Bot host's ACP agents while leaving the pinned Studio source untouched.
 sed -f "$WEB/pwa/harness.sed" "$PANEL_JS" > "$PANEL_JS.acp" && mv "$PANEL_JS.acp" "$PANEL_JS"
 for hook in 'id: "grok", label: "Grok"' 'id: "gemini", label: "Gemini"' 'botAcpReady(msg.acp, msg.acpControls, msg.acpModes)' 'botAcpComposer(chat);' 'return botAcpLogin(chat' 'botAcp(obj?.agent)' 'botAcp(h.id) && !harnessReady[h.id]' 'return botAcpDefaultModel(harness)' 'botAcp(chat.harness) ? message || "Key saved."' 'it shows this code:' '"acpKey", "authLogin"' \
-  'return botAcpModes(harness)' 'return botAcpModels(harness)' 'return botAcpEfforts(chat)' 'return botAcpDefaultEffort(chat)' 'return botAcpEffortTip(chat, effortId)' \
+  'return botModes(harness);' 'mode: botMode(opts.harness || lastHarness, opts.mode),' 'chat.mode = botMode(id, chat.mode);' '      cycleMode();' '    botModeButton(chat);' 'claude may be in a plan of its own' 'botMode(chat.harness, msg.permissionMode)' 'return botAcpModels(harness)' 'return botAcpEfforts(chat)' 'return botAcpDefaultEffort(chat)' 'return botAcpEffortTip(chat, effortId)' \
   'if (botAcpCatalog(msg)) break;' 'botAcp(agent) ? acpCatalog[agent] : agent === "codex"' '() => refreshAgentModels(agent)' 'HARNESS_ICON(agent, 15)' \
   'botAcp(agent) ? acpCatalog[agent].defaultModel' 'harnessLabel(agent) + " models"' '"Connect to " + harnessLabel(agent)' 'id === "codex" || botAcp(id) ? null' 'botAcpRefresh(activeHarness())' \
-  '] : botAcpPermOptions(chat, msg) || permOptions(' 'harnessLabel(chat.harness) + " is asking"' 'harnessLabel(chat.harness) + " asked"' '        botAcpMode(chat, d);' 'return botPlan(input.plan, ' 'return botPlan(String(input.plan), ' \
+  '] : botPermOptions(chat, msg) || permOptions(' 'harnessLabel(chat.harness) + " is asking"' 'harnessLabel(chat.harness) + " asked"' '        botModeHeard(chat, d);' 'return botPlan(input.plan, ' 'return botPlan(String(input.plan), ' \
   'return botPlanTitle(input.plan);' 'return "ready-plan";' '`wrote ${n} plans`' '(blk.appended || !botAcp(chat.harness)) && '; do
   grep -qF "$hook" "$PANEL_JS" || { echo "Missing harness hook $hook" >&2; exit 1; }
 done
@@ -89,7 +89,7 @@ for hook in 'botOwnFrame(msg); break;' '    if (botModelsTab(body)) return;' 'la
   [ "$(grep -acF "$hook" "$PANEL_JS")" = 1 ] || { echo "Missing own-models hook $hook" >&2; exit 1; }
 done
 # Pi, which runs them, as an agent of its own: its row in the harness menu, its name and mark, and its
-# own models and modes.
+# own models.
 sedi 's/^    const h = HARNESSES.find((x) => x.id === id);$/    const h = botMenuHarnesses().find((x) => x.id === id);/
   s/^    const label = harnessLabel(chat.harness || DEFAULT_HARNESS);$/    const label = harnessLabel(botFace(chat));/
   /^  function renderHarnessMenu() {$/,/^  }$/{
@@ -107,14 +107,10 @@ sedi 's/^    const h = HARNESSES.find((x) => x.id === id);$/    const h = botMen
   /^  function renderModelMenu() {$/,/^  }$/s/modelsFor(agent), chat \&\& chat.model, applyModel, agent);/botMenuModels(chat, agent), chat \&\& chat.model, applyModel, agent);\
     botDressModels(chat);/
   s/^    if (chat?.harness === "claude") refreshClaudeModels();$/    if (botFace(chat) === "claude") refreshClaudeModels();/
-  s/modesFor(chat.harness)/botModes(chat)/
-  s/modesFor((chats.get(activeId) || {}).harness)/botModes(chats.get(activeId))/
-  s/^    botAcpComposer(chat);$/    botAcpComposer(chat);\
-    botPiComposer(chat);/' "$PANEL_JS"
-for hook in 'botMenuHarnesses().find(' 'harnessLabel(botFace(chat));' 'const current = chat ? botFace(chat)' 'of botMenuHarnesses())' 'if (h.id === "pi") {' 'else if (!harnessReady[h.id]) row' 'botChooseHarness(chat, h.id)' 'const face = botFace(chat), id' 'harnessLabel(face);' 'HARNESS_ICON(face, 13)' 'botMenuModels(chat, agent), chat' '    botDressModels(chat);' 'if (botFace(chat) === "claude") refresh' 'botModes(chats.get(activeId))' '    botPiComposer(chat);'; do
+' "$PANEL_JS"
+for hook in 'botMenuHarnesses().find(' 'harnessLabel(botFace(chat));' 'const current = chat ? botFace(chat)' 'of botMenuHarnesses())' 'if (h.id === "pi") {' 'else if (!harnessReady[h.id]) row' 'botChooseHarness(chat, h.id)' 'const face = botFace(chat), id' 'harnessLabel(face);' 'HARNESS_ICON(face, 13)' 'botMenuModels(chat, agent), chat' '    botDressModels(chat);' 'if (botFace(chat) === "claude") refresh'; do
   [ "$(grep -acF "$hook" "$PANEL_JS")" = 1 ] || { echo "Missing Pi hook $hook" >&2; exit 1; }
 done
-[ "$(grep -acF ' = botModes(chat);' "$PANEL_JS")" = 3 ] || { echo "Missing Pi modes" >&2; exit 1; }
 # The Settings window (Web/pwa/settings.inc.js): General, Computer, Agents and Models in place of
 # Studio's tabs. Studio's file editor stays, without its row of files (each is a screen of its own).
 sedi '/^  function renderSettings() {$/,/^  }$/c\

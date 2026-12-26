@@ -179,7 +179,8 @@ struct Session {
     file_len: Option<u64>,
     /// No app has asked for this chat yet: the spare, or one brought back after a restart.
     hidden: bool,
-    perm_pending: HashMap<String, Value>,
+    /// What waits for the user: the tool and its input.
+    perm_pending: HashMap<String, (String, Value)>,
     /// Control requests we sent claude, by request id: Remote Control on or off, and its name.
     ctrl_pending: HashMap<String, (bool, Option<String>)>,
     /// Remote Control was on: turned on again in the next process (a Stop or a model switch).
@@ -1393,7 +1394,7 @@ impl Hub {
         let mut frames: Vec<Frame> = [Some(json!({ "type": "daemonSnapshot", "sessions": sessions })),
             Some(json!({ "type": "ready", "version": PROTOCOL, "build": BUILD, "home": home(), "claudePath": claude,
                 "ok": claude.is_some(), "user": std::env::var("USER").ok(), "acp": acp::AGENTS, "acpControls": acp::CONTROLS,
-                "acpModes": acp::CONTROLS.iter().map(|a| ((*a).to_owned(), json!(acp::modes(a)))).collect::<serde_json::Map<_, _>>(), "incognito": true, "tasks": true, "accounts": true })),
+                "acpModes": acp::CONTROLS.iter().map(|a| ((*a).to_owned(), json!(acp::MODES))).collect::<serde_json::Map<_, _>>(), "incognito": true, "tasks": true, "accounts": true })),
             self.models.clone(), Some(self.own_models.frame())].into_iter().flatten().map(|m| Frame::text(m.to_string())).collect();
         frames.extend(self.codex_router.ready().into_iter().map(Frame::text));
         // A new client can open inactive conversations from disk. Keep the
@@ -1503,11 +1504,10 @@ impl Hub {
             return;
         }
         let want = Spec { model: string_of(msg, "model"), effort: string_of(msg, "effort"),
-            mode: string_of(msg, "permissionMode").unwrap_or_else(|| "default".into()) };
+            mode: warm::mode(str_of(msg, "permissionMode")) };
         let lazy = msg.get("lazy").and_then(Value::as_bool) == Some(true);
         let here = self.sessions.get(id).is_some_and(|s| s.agent == agent && (cwd.is_empty() || same_folder(&s.cwd, &cwd))
             && (resume.is_none() || s.session_id.is_none() || resume == s.session_id));
-        let known = ["default", "manual", "acceptEdits", "auto", "bypassPermissions", "dontAsk", "plan"].contains(&want.mode.as_str());
         if let Some(s) = self.sessions.get_mut(id).filter(|_| here) {
             let live = s.stdin.is_some();
             // An idle claude is kept: another app opening the chat (under the id chatList gave
@@ -1516,7 +1516,7 @@ impl Hub {
                 true
             } else if acp {
                 !restart && live && s.spec() == want
-            } else if !known || !s.started || s.running || s.in_turn {
+            } else if !s.started || s.running || s.in_turn {
                 false
             } else if !live {
                 s.set_spec(want.clone());
@@ -1538,14 +1538,6 @@ impl Hub {
                 if !lazy { self.wake(id); }
                 return;
             }
-        }
-        if acp && !acp::modes(agent).contains(&want.mode.as_str()) {
-            self.send(json!({ "type": "error", "id": id, "message": "This agent uses its own permission settings." }));
-            return;
-        }
-        if !known {
-            self.send(json!({ "type": "error", "id": id, "code": "INVALID_PERMISSION_MODE", "message": "This permission setting is not supported by Claude Code." }));
-            return;
         }
         if restart {
             self.send_all(json!({ "type": "interrupted", "id": id }));
@@ -1622,7 +1614,7 @@ impl Hub {
             _ if self.incognito.has(id) => None,
             Some(sid) => self.sessions.values().find(|o| o.id != id && o.stdin.is_some() && o.session_id.as_ref() == Some(&sid)),
             None => self.sessions.get(SPARE).filter(|o| o.stdin.is_some() && same_folder(&o.cwd, &cwd) && o.sign_in == warm::sign_in()
-                && warm::changes(&o.spec(), &want, &[]).is_some()),
+                && warm::changes(&o.spec(), &want).is_some()),
         };
         let Some((from, had, turning)) = from.map(|o| (o.id.clone(), o.spec(), o.running || o.in_turn || o.stopping.is_some())) else {
             self.spawn(id);
@@ -1668,8 +1660,7 @@ impl Hub {
     /// Gives a claude that is up new settings. False when it needs a new process (warm::changes).
     /// Prompts wait for its answer: none runs with the settings the user just left.
     fn change(&mut self, id: &str, from: &Spec, to: Spec) -> bool {
-        let allow = crate::briefing::allowed_tools(&to.mode, self.cloud_browser.is_some());
-        let Some(requests) = warm::changes(from, &to, &allow) else { return false };
+        let Some(requests) = warm::changes(from, &to) else { return false };
         let Some(s) = self.sessions.get_mut(id) else { return false };
         s.set_spec(to);
         self.live_dirty = true;
@@ -1805,7 +1796,7 @@ impl Hub {
             && !warm::memory_tight() && crate::cloud_files::real_path(cwd).is_dir());
         if let Some(s) = self.sessions.get(SPARE) {
             let fits = want.as_ref().is_some_and(|(cwd, spec)| same_folder(&s.cwd, cwd) && now.saturating_sub(s.spawned_at) < SPARE_MS
-                && warm::changes(&s.spec(), spec, &[]).is_some());
+                && warm::changes(&s.spec(), spec).is_some());
             if fits { return; }
             self.kill(SPARE);
             self.sessions.remove(SPARE);
@@ -1953,7 +1944,8 @@ impl Hub {
         let Some(s) = self.sessions.get_mut(id) else { return };
         let mut args: Vec<String> = ["-p", "--input-format", "stream-json", "--output-format", "stream-json",
             "--include-partial-messages", "--verbose", "--permission-prompt-tool", "stdio"].iter().map(|a| a.to_string()).collect();
-        args.extend(["--permission-mode".into(), crate::own_models::mode(s.model.as_deref(), &s.mode).to_owned()]);
+        // The second flag lets a claude that began with a plan go on to the work without a new process.
+        args.extend(["--permission-mode".into(), s.mode.clone(), "--allow-dangerously-skip-permissions".into()]);
         if let Some(m) = s.model.as_ref().filter(|m| m.as_str() != "default") { args.extend(["--model".into(), m.clone()]); }
         // "ultracode" is no --effort value: it is xhigh plus the dynamic-workflow setting.
         match s.effort.as_deref() {
@@ -2021,7 +2013,7 @@ impl Hub {
         let (kill_tx, kill_rx) = oneshot::channel::<()>();
         s.stdin = Some(stdin_tx);
         s.kill = Some(kill_tx);
-        let (started, mode) = (s.started_frame(), s.mode.clone());
+        let started = s.started_frame();
         log!("claude {} for {id} in {} (gen {gen})", args.join(" ").chars().take(300).collect::<String>(), s.cwd);
 
         let mut stdin = child.stdin.take().unwrap();
@@ -2069,11 +2061,6 @@ impl Hub {
         // seconds and lets the late ones join.
         if !self.mcp_by_flag {
             self.control(id, "mcp", json!({ "subtype": "mcp_set_servers", "servers": servers }));
-        }
-        // Not --allowedTools or --settings: those can't be taken back when the mode changes.
-        let allow = crate::briefing::allowed_tools(&mode, cloud);
-        if !allow.is_empty() {
-            self.control(id, "allow", json!({ "subtype": "apply_flag_settings", "settings": { "permissions": { "allow": allow } } }));
         }
         self.live_dirty = true;
         if !told { self.send_chat(id, started); }
@@ -2253,9 +2240,15 @@ impl Hub {
                 let req = line.get("request").cloned().unwrap_or(Value::Null);
                 if str_of(&req, "subtype") == Some("can_use_tool") {
                     let rid = req_id.as_str().unwrap_or("").to_owned();
-                    s.perm_pending.insert(rid.clone(), req.get("input").cloned().unwrap_or(json!({})));
+                    let (tool, input) = (string_of(&req, "tool_name").unwrap_or_default(), req.get("input").cloned().unwrap_or(json!({})));
+                    if let Some(response) = warm::answer(&s.mode, &tool, &input) {
+                        log!("{id}: {tool} asked, the host said {}: {}", response["behavior"], str_of(&req, "decision_reason").unwrap_or("-"));
+                        self.write_child(id, json!({ "type": "control_response", "response": { "subtype": "success", "request_id": rid, "response": response } }));
+                        return;
+                    }
+                    s.perm_pending.insert(rid.clone(), (tool, input.clone()));
                     let ask = json!({ "type": "permission", "id": id, "requestId": rid,
-                        "toolName": req.get("tool_name"), "input": req.get("input").cloned().unwrap_or(json!({})),
+                        "toolName": req.get("tool_name"), "input": input,
                         "suggestions": req.get("permission_suggestions"), "description": req.get("description"),
                         "toolUseId": req.get("tool_use_id") });
                     let note = ask_note(id, &req);
@@ -2470,15 +2463,16 @@ impl Hub {
         let Some(s) = self.sessions.get_mut(id) else { return };
         let rid = str_of(msg, "requestId").unwrap_or("").to_owned();
         // The input claude sent, not the app's copy: a big Write must go back whole.
-        let input = s.perm_pending.remove(&rid).unwrap_or(json!({}));
+        let (tool, input) = s.perm_pending.remove(&rid).unwrap_or_else(|| (String::new(), json!({})));
+        let claude = s.agent == "claude";
         let response = if str_of(msg, "behavior") == Some("allow") {
             let mut updated = input;
             if let (Some(base), Some(extra)) = (updated.as_object_mut(), msg.get("updatedInput").and_then(Value::as_object)) {
                 for (k, v) in extra { base.insert(k.clone(), v.clone()); }
             }
             let mut r = json!({ "behavior": "allow", "updatedInput": updated });
-            if let Some(p) = msg.get("updatedPermissions").filter(|p| p.as_array().map(|a| !a.is_empty()).unwrap_or(false)) {
-                r["updatedPermissions"] = p.clone();
+            if tool == "ExitPlanMode" {
+                r["updatedPermissions"] = json!([{ "type": "setMode", "mode": warm::WORK, "destination": "session" }]);
             }
             r
         } else {
@@ -2487,19 +2481,20 @@ impl Hub {
             r
         };
         // Answered on one app: the ask leaves the others (and a replay to an app that connects).
-        // A Mac's app learns what was allowed: a Mac tool allowed on the phone needs no second ask.
-        let mut cancel = json!({ "type": "permissionCancel", "id": id, "requestId": rid });
-        if str_of(&response, "behavior") == Some("allow") {
-            cancel["answered"] = json!("allow");
-            cancel["updatedInput"] = response["updatedInput"].clone();
-            cancel["always"] = json!(response.get("updatedPermissions").is_some());
-        }
+        let cancel = json!({ "type": "permissionCancel", "id": id, "requestId": rid });
         let line = json!({ "type": "control_response", "response": { "subtype": "success", "request_id": rid, "response": response } });
+        let planned = claude && tool == "ExitPlanMode" && line.pointer("/response/response/behavior") == Some(&json!("allow"));
         self.write_child(id, line);
         if let Some(s) = self.sessions.get_mut(id) {
             s.journal.push(Frame::text(cancel.to_string()));
         }
         self.broadcast(cancel, self.origin);
+        // The plan is approved: the chat works from here on, in every app (as acp.rs says it).
+        if planned {
+            if let Some(s) = self.sessions.get_mut(id) { s.mode = warm::WORK.into(); }
+            self.live_dirty = true;
+            self.send_chat(id, json!({ "type": "event", "id": id, "data": { "type": "system", "subtype": "mode", "permissionMode": warm::WORK } }));
+        }
     }
 
     /// Remote Control (claude.ai and the phone app join the chat): a control request to claude.

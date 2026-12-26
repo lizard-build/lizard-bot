@@ -4,6 +4,7 @@
 // It speaks the same JSON-RPC over stdio, keeps threads in memory, and plays a turn by the
 // prompt's text:
 //   "run ..."   a command that needs approval; waits for the answer
+//   "ask now"   a question; waits for the answer
 //   "hang ..."  starts streaming and waits for turn/interrupt
 //   "fail ..."  the turn fails
 //   "crash ..." the process exits with code 3
@@ -100,6 +101,11 @@ async function playTurn(t, turn, text) {
     note("item/completed", { threadId, turnId, item: q });
     turn.items.push(q);
     return done("completed");
+  }
+  if (text.startsWith("ask now")) {
+    const answer = await ask("item/tool/requestUserInput", { threadId, turnId, itemId: `u-${turnId}`,
+      questions: [{ id: "q1", header: "Color", question: "Which color?", options: [{ label: "Red", description: "" }, { label: "Blue", description: "" }] }] });
+    if (!answer) return done("interrupted");
   }
   if (text.startsWith("run")) {
     const cmd = { type: "commandExecution", id: `c-${turnId}`, command: "/bin/bash -lc 'ls -la'",

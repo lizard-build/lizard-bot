@@ -1177,7 +1177,7 @@ static PAST: std::sync::LazyLock<Mutex<ChatCache>> = std::sync::LazyLock::new(De
 static PAST_FILE: OnceLock<PathBuf> = OnceLock::new();
 const PAST_CACHE_MAX: usize = 2048;
 /// Changes with what a chat's line holds, or how it is found.
-const PAST_VERSION: u64 = 1;
+const PAST_VERSION: u64 = 2;
 
 fn load_past(cache: &mut ChatCache, file: &Path) {
     let mut saved = crate::util::read_json(file);
@@ -1292,6 +1292,7 @@ fn message_chats(root: &Path, agent: &str, out: &mut Vec<Value>) {
         for line in head_lines(file) {
             let Some(o) = parse(&line) else { continue };
             if truthy(o.get("isSidechain")) { return None; }
+            if o.get("entrypoint").and_then(Value::as_str) == Some(crate::briefing::TOOL_ENTRYPOINT) { return Some(own_run(agent, id)); }
             if cwd.is_empty() { if let Some(c) = o.get("cwd").and_then(Value::as_str) { cwd = c.to_owned(); } }
             if title.is_empty() && o.get("type").and_then(Value::as_str) == Some("user") && !truthy(o.get("isMeta")) {
                 title = prompt_title(&text_of(o.pointer("/message/content"), "text"));
@@ -1343,6 +1344,17 @@ pub fn codex_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// A conversation an agent started, not the user (`claude -p` or `codex exec` in a chat's
+/// shell, a Codex subagent). No list shows it. It is still named, so that an app that listed it
+/// before takes it out (chat_book.rs `own`).
+fn own_run(agent: &str, id: &str) -> Value {
+    json!({ "agent": agent, "sessionId": id, "own": true })
+}
+
+pub fn is_own_run(chat: &Value) -> bool {
+    chat["own"] == true
+}
+
 fn codex_chats(dir: &Path, out: &mut Vec<Value>) {
     let mut files = Vec::new();
     codex_files(dir, 0, &mut files);
@@ -1356,6 +1368,8 @@ fn codex_chats(dir: &Path, out: &mut Vec<Value>) {
             if kind == Some("session_meta") {
                 if let Some(v) = p.get("id").and_then(Value::as_str) { id = v.to_owned(); }
                 if let Some(v) = p.get("cwd").and_then(Value::as_str) { cwd = v.to_owned(); }
+                let source = p.get("source").unwrap_or(&Value::Null);
+                if !id.is_empty() && (source == "exec" || source.get("subagent").is_some()) { return Some(own_run("codex", &id)); }
             }
             if title.is_empty() && kind == Some("response_item") && p.get("type").and_then(Value::as_str) == Some("message")
                 && p.get("role").and_then(Value::as_str) == Some("user") {
@@ -1384,8 +1398,11 @@ pub fn past_chats() -> Vec<Value> {
     }
     let codex = std::env::var_os("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".codex"));
     codex_chats(&codex.join("sessions"), &mut out);
-    out.sort_by_key(|c| std::cmp::Reverse(c.get("updatedAt").and_then(Value::as_u64).unwrap_or(0)));
+    out.sort_by_key(|c| (is_own_run(c), std::cmp::Reverse(c.get("updatedAt").and_then(Value::as_u64).unwrap_or(0))));
+    // The agents' own runs sort last: they take no chat's place.
+    let own = out.split_off(out.partition_point(|c| !is_own_run(c)));
     out.truncate(PAST_MAX);
+    out.extend(own);
     out
 }
 
@@ -2168,8 +2185,11 @@ mod tests {
             r#"{"type":"user","cwd":"/workspace/app","message":{"content":[{"type":"text","text":"build the phone app"}]}}"#, "\n")).unwrap();
         std::fs::write(proj.join("side.jsonl"), r#"{"type":"user","isSidechain":true,"cwd":"/w","message":{"content":"x"}}"#).unwrap();
         std::fs::write(proj.join("empty.jsonl"), "").unwrap();
+        std::fs::write(proj.join("tool.jsonl"), r#"{"type":"user","entrypoint":"lizard-tool","cwd":"/w","message":{"content":"a run of its own"}}"#).unwrap();
         let mut out = Vec::new();
         message_chats(&dir.join("projects"), "claude", &mut out);
+        let own = out.iter().position(is_own_run).unwrap();
+        assert_eq!(out.remove(own), json!({ "agent": "claude", "sessionId": "tool", "own": true }));
         assert_eq!(out.len(), 1);
         assert_eq!(out[0]["sessionId"], "s1");
         assert_eq!(out[0]["title"], "build the phone app");
@@ -2182,8 +2202,16 @@ mod tests {
             + &format!("{{\"type\":\"response_item\",\"payload\":{{\"type\":\"message\",\"role\":\"developer\",\"content\":[{{\"type\":\"input_text\",\"text\":\"{}\"}}]}}}}\n", "x".repeat(200_000))
             + r##"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions\n\n<INSTRUCTIONS>be brief</INSTRUCTIONS>"}]}}"## + "\n"
             + r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hi codex"}]}}"# + "\n").unwrap();
+        for (id, source) in [("c2", json!("exec")), ("c3", json!({ "subagent": { "thread_spawn": {} } }))] {
+            std::fs::write(rollouts.join(format!("rollout-{id}.jsonl")),
+                json!({ "type": "session_meta", "payload": { "id": id, "cwd": "/w", "source": source } }).to_string() + "\n").unwrap();
+        }
         let mut out = Vec::new();
         codex_chats(&dir.join("sessions"), &mut out);
+        let mut own: Vec<String> = out.iter().filter(|c| is_own_run(c)).map(|c| c["sessionId"].as_str().unwrap().to_owned()).collect();
+        own.sort();
+        assert_eq!(own, ["c2", "c3"]);
+        out.retain(|c| !is_own_run(c));
         assert_eq!(out.len(), 1);
         assert_eq!((out[0]["agent"].as_str(), out[0]["sessionId"].as_str(), out[0]["title"].as_str()), (Some("codex"), Some("c1"), Some("hi codex")));
         std::fs::remove_dir_all(dir).unwrap();

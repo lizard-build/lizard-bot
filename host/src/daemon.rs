@@ -91,6 +91,8 @@ enum Ev {
     IncognitoGone(Box<crate::incognito::Chat>, bool),
     /// The push service forgot this subscription (the phone turned notifications off).
     PushGone(String),
+    /// Lizard did not pause the sandbox.
+    PauseFailed,
     /// The conversations on disk (transcript::past_chats), for the chat list; with `reply`, also
     /// the answer to an app's cloudSessions.
     PastChats { to: Option<u64>, req: Value, list: Vec<Value>, reply: bool },
@@ -213,6 +215,13 @@ const SPARE_MS: u64 = 20 * 60_000;
 const STOP_MS: u64 = 1500;
 /// Settings: longer, a claude still starting answers when it is up.
 const SETTINGS_MS: u64 = 30_000;
+/// How long after the last activity a chat's background work, or a time it waits for, keeps the
+/// computer up.
+const BACKGROUND_MS: u64 = 4 * 3_600_000;
+/// How long a pause may take.
+const PAUSE_MS: u64 = 120_000;
+/// What an app sends only because its user did something (Client::sleeps).
+const USER_FRAMES: &[&str] = &["clientActive", "prompt", "interrupt", "restartSession", "chatWake", "bashExec", "permissionResult", "authLogin", "authCode", "acpKey", "rewind"];
 
 impl Session {
     fn new(id: &str, agent: &str, cwd: String, spec: Spec, session_id: Option<String>) -> Session {
@@ -267,6 +276,11 @@ struct Client {
     endpoint: String,
     /// When it last sent anything: Mac tools go to the Mac used last.
     seen: u64,
+    /// It may stay open while the computer sleeps (cloudConfig `sleeps`): it says itself when its
+    /// user does something (clientActive), and connects again when they come back.
+    sleeps: bool,
+    /// When it connected, and the last activity before that.
+    since: (u64, u64),
 }
 
 /// `claude auth login` or `grok login` while it runs: the chat that asked, a way to stop it, its stdin.
@@ -358,7 +372,11 @@ struct Hub {
     last_activity: u64,
     client_gone_at: u64,
     lifetime_at: u64,
-    pausing: bool,
+    /// When it asked Lizard for the pause: not again for PAUSE_MS.
+    pause_at: u64,
+    /// Not to sleep before this: the last try failed.
+    awake_until: u64,
+    ticked_at: u64,
 }
 
 /// What a chat's dot shows in every app's list.
@@ -538,12 +556,14 @@ pub async fn serve(opts: Options) -> Result<()> {
         last_activity: now_ms(),
         client_gone_at: now_ms(),
         lifetime_at: 0,
-        pausing: false,
+        pause_at: 0,
+        awake_until: 0,
+        ticked_at: now_ms(),
     };
     tokio::spawn(hub.run(rx));
     let ticker = tx.clone();
     tokio::spawn(async move {
-        let mut every = tokio::time::interval(Duration::from_secs(30));
+        let mut every = tokio::time::interval(Duration::from_secs(if test_idle_ms().is_some() { 1 } else { 30 }));
         loop {
             every.tick().await;
             if ticker.send(Ev::Tick).is_err() {
@@ -654,10 +674,10 @@ impl Hub {
                     }
                 }
                 Ev::Closed { conn } => {
-                    if self.clients.remove(&conn).is_some() {
+                    if let Some(c) = self.clients.remove(&conn) {
                         self.codex_asks.retain(|_, c| *c != conn);
                         self.incognito.gone(conn);
-                        if self.clients.is_empty() {
+                        if self.clients.is_empty() && !c.sleeps {
                             self.client_gone_at = now_ms();
                         }
                         // Nobody can answer this app's calls in flight now.
@@ -763,6 +783,7 @@ impl Hub {
                 Ev::Resume(chat) => self.resume(chat),
                 Ev::Upkeep => self.upkeep(),
                 Ev::PushGone(endpoint) => self.push.unsubscribe(&endpoint),
+                Ev::PauseFailed => self.awake_until = now_ms() + 3_600_000,
                 Ev::PastChats { to, req, list, reply } => {
                     if reply && to.is_some_and(|c| self.clients.contains_key(&c)) {
                         self.origin = to;
@@ -870,8 +891,9 @@ impl Hub {
             }
         }
         log!("client {conn} connected ({kind}), {} in all", self.clients.len() + 1);
-        self.clients.insert(conn, Client { out, files, kind, hidden: false, endpoint: String::new(), seen: now_ms() });
-        self.last_activity = now_ms();
+        let now = now_ms();
+        self.clients.insert(conn, Client { out, files, kind, hidden: false, endpoint: String::new(), seen: now, sleeps: false, since: (now, self.last_activity) });
+        self.last_activity = now;
     }
 
     /// A chat's turn ended: when, and in which conversation, kept across restarts.
@@ -972,7 +994,10 @@ impl Hub {
     fn from_client(&mut self, msg: Value) {
         let kind = str_of(&msg, "type").unwrap_or("").to_owned();
         let id = string_of(&msg, "id").unwrap_or_else(|| "default".into());
-        if !matches!(kind.as_str(), "cloudPing" | "cloudStats") {
+        // An app that sleeps asks for much by itself (lists, histories, the usage): only what its
+        // user does counts.
+        let sleeps = self.origin.and_then(|o| self.clients.get(&o)).is_some_and(|c| c.sleeps);
+        if if sleeps { USER_FRAMES.contains(&kind.as_str()) } else { !matches!(kind.as_str(), "cloudPing" | "cloudStats") } {
             self.last_activity = now_ms();
         }
         // A device read a chat's result: every device drops its unread mark (Web/bot/worker.js).
@@ -1160,7 +1185,17 @@ impl Hub {
                     }
                 }
             }
+            "clientActive" => {}
             "cloudConfig" => {
+                let quiet = msg.get("quietMs").and_then(Value::as_u64).unwrap_or(0);
+                if let Some(c) = self.origin.and_then(|o| self.clients.get_mut(&o)).filter(|_| msg.get("sleeps") == Some(&json!(true))) {
+                    // An app that connected by itself (the line dropped, a laptop woke for a
+                    // minute) is not its user coming back.
+                    if !c.sleeps && self.last_activity.saturating_sub(c.since.0) < 5_000 {
+                        self.last_activity = c.since.1.max(now_ms().saturating_sub(quiet));
+                    }
+                    c.sleeps = true;
+                }
                 if let Some(m) = msg.get("idleMinutes").and_then(Value::as_u64).filter(|m| *m <= 24 * 60) {
                     let mut cfg = self.config();
                     cfg["idleMinutes"] = json!(m);
@@ -2972,10 +3007,16 @@ impl Hub {
         self.config().get("idleMinutes").and_then(Value::as_u64).unwrap_or(30)
     }
 
-    /// Pause after the idle time with no client and nothing running; keep a "pause, never
-    /// delete" lifetime two hours ahead so a stuck box still stops.
+    /// Pause after the idle time with nothing running, no user at an app that is open, and no app
+    /// that needs the host while it is open; keep a "pause, never delete" lifetime two hours ahead
+    /// so a stuck box still stops.
     fn tick(&mut self) {
         let now = now_ms();
+        // The computer slept and woke with this host still running: its idle time starts now.
+        if now.saturating_sub(self.ticked_at) > PAUSE_MS {
+            self.last_activity = now;
+        }
+        self.ticked_at = now;
         self.uploads.sweep();
         self.upkeep();
         self.end_incognito();
@@ -2989,14 +3030,25 @@ impl Hub {
             });
         }
         let idle = self.idle_minutes();
-        if idle == 0 || !self.clients.is_empty() || self.pausing {
+        if idle == 0 || !self.clients.values().all(|c| c.sleeps) || now.saturating_sub(self.pause_at) < PAUSE_MS || now < self.awake_until {
             return;
         }
         if self.bash.live() > 0 {
             return;
         }
         let since = self.last_activity.max(self.client_gone_at).max(self.bash.last_activity()).max(self.codex.last_busy_at());
-        if now.saturating_sub(since) < idle * 60_000 {
+        let quiet = now.saturating_sub(since);
+        if quiet < test_idle_ms().unwrap_or(idle * 60_000) {
+            return;
+        }
+        if let Err(e) = session_key() {
+            log!("cannot sleep: {e}");
+            self.awake_until = now + 3_600_000;
+            return;
+        }
+        // Work a chat left in the background, or a time it waits for: not for longer than this, a
+        // server nobody uses must not keep the computer up for good.
+        if quiet < BACKGROUND_MS && self.sessions.values().any(|s| s.tasks || s.timers) {
             return;
         }
         // A turn waiting for an answer nobody can give is stopped; its question stays in the chat.
@@ -3013,16 +3065,28 @@ impl Hub {
     }
 
     fn pause(&mut self, why: &str) {
-        if self.pausing {
+        if now_ms().saturating_sub(self.pause_at) < PAUSE_MS {
             return;
         }
-        self.pausing = true;
+        self.pause_at = now_ms();
         log!("pausing the sandbox: {why}");
         self.end_incognito();
         let cfg = self.config();
+        if let Err(e) = session_key() {
+            log!("pause failed: {e}");
+            let _ = self.tx.send(Ev::PauseFailed);
+            return;
+        }
+        // The apps hear it first: a line that only dies looks like a bad network, and they would
+        // wake the computer again.
+        for c in self.clients.values() {
+            c.out.close(4010, "Asleep");
+        }
+        let tx = self.tx.clone();
         tokio::spawn(async move {
             if let Err(e) = lizard_call(&cfg, "pause", json!({})).await {
                 log!("pause failed: {e}");
+                let _ = tx.send(Ev::PauseFailed);
             }
         });
     }
@@ -3138,13 +3202,22 @@ fn quiet_stderr(text: &str) -> String {
         .collect::<Vec<_>>().join("\n").trim().to_owned()
 }
 
+/// The tests' idle time (Web/test/pwa.mjs sleep), in place of the minutes in the settings.
+fn test_idle_ms() -> Option<u64> {
+    std::env::var("LIZARD_BOT_IDLE_MS").ok()?.parse().ok()
+}
+
 /// The sandbox's own Lizard key (created with withSessionKey): it may pause the sandbox and
 /// set its lifetime. Without one the app handles both.
+fn session_key() -> Result<String> {
+    Ok(read_json(&home().join(".lizard").join("config.json")).pointer("/credentials/accessToken")
+        .and_then(Value::as_str).filter(|k| !k.is_empty()).context("no sandbox session key")?.to_owned())
+}
+
 async fn lizard_call(cfg: &Value, action: &str, body: Value) -> Result<()> {
     let sandbox = str_of(cfg, "sandboxId").filter(|s| !s.is_empty()).context("no sandbox id")?.to_owned();
     let api = str_of(cfg, "api").filter(|a| a.starts_with("https://")).unwrap_or("https://lizard.build").trim_end_matches('/').to_owned();
-    let key = read_json(&home().join(".lizard").join("config.json")).pointer("/credentials/accessToken")
-        .and_then(Value::as_str).filter(|k| !k.is_empty()).context("no sandbox session key")?.to_owned();
+    let key = session_key()?;
     let out = Command::new("curl")
         .args(["-fsS", "-m", "30", "-X", "POST", "-H", "Content-Type: application/json", "-H", "@-",
                "--data", &body.to_string(), &format!("{api}/api/sandboxes/{sandbox}/{action}")])

@@ -22,6 +22,9 @@
     <!-- Paint the chat layout from the document alone, even on a cold visit. -->
     <style>
       html, body { margin: 0; width: 100%; height: 100%; overflow: clip; overscroll-behavior: none; }
+      /* The first run covers the page (first-run/real.js): dark until it draws. */
+      .fr-open { background: #070707; }
+      .fr-open > :not(#first-run), .fr-open > :not(#first-run) * { visibility: hidden !important; }
       #panel-startup {
         position: fixed; inset: 0 0 var(--kb, 0px); z-index: 100; display: flex;
         color: #e9edf4; background: #212121; font: 14px/1.5 system-ui, sans-serif;

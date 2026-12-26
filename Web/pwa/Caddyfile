@@ -1,4 +1,6 @@
-# Lizard Bot's web app (Web/pwa): the site build.sh puts together, and two redirects.
+# Lizard Bot's web app (Web/pwa): the site build.sh puts together, and the sign-in's redirect. The
+# product page is at /, the app at /src/panel/panel.html (Studio's panel at its own address: its
+# scripts load ../cloud.js and the like).
 {
 	admin off
 	auto_https off
@@ -8,9 +10,6 @@
 	root * {$SITE_ROOT:/srv}
 	encode zstd gzip
 
-	# The app's page is Studio's panel at its own address (its scripts load ../cloud.js and the like).
-	@root path /
-	redir @root /src/panel/panel.html 302
 	# Lizard's sign-in comes back here (the redirect URI in Studio's OAuth client); app.js takes it.
 	@callback path /callback
 	redir @callback /src/panel/panel.html?signin=1&{query} 302
@@ -42,6 +41,8 @@
 	header @signin Cache-Control "no-store"
 	@icons path /icons/* /pwa/icons/*
 	header @icons Cache-Control "public, max-age=604800, stale-while-revalidate=31536000"
+	@pictures path /pwa/landing/assets/* /pwa/fonts/* /pwa/first-run/*.webp
+	header @pictures Cache-Control "public, max-age=86400, stale-while-revalidate=604800"
 
 	# A page from before the last release can ask for a file that is gone. In place of the scripts
 	# it starts with it gets one that loads the new page; for the rest, the file as it is now.

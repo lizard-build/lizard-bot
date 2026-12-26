@@ -57,6 +57,8 @@
   // second. After BOT_SETUP_MS of nothing, the setup is asked to revive it, and the tries go on.
   const BOT_KNOCKS = [150, 200, 300, 450, 700, 1000], BOT_SETUP_MS = 3500;
   async function botConnect(open, closed, giveUp) {
+    await botSlumber();
+    if (closed()) return;
     if (status.phase !== "reconnecting") setStatus({ phase: "connecting" });
     if (navigator.onLine === false) await botPause(5000);
     let setup = false;
@@ -74,7 +76,14 @@
       }
     }
     if (closed()) return;
-    await ensure({ setup });
+    for (;;) {
+      try { await ensure({ setup }); break; }
+      catch (e) {
+        if (e.code !== "ASLEEP") throw e;
+        await botSlumber();
+        if (closed()) return;
+      }
+    }
     botDoubt = false;
     while (!closed()) {
       const running = botSettingUp;
@@ -93,6 +102,65 @@
 
   // app.js sent the first frames itself as soon as its socket opened: each goes once.
   const botSend = (socket, msg) => { if (!socket.botSent?.delete(msg.type)) socket.send(JSON.stringify(msg)); };
+
+  // ---- asleep
+  // The host pauses its sandbox when nothing has happened for a while, also with apps open
+  // (daemon.rs tick): it closes their lines with 4010. An app nobody is at must not wake it again:
+  // it keeps the chat on screen and connects when its user does something. The same goes for one
+  // that finds the sandbox asleep by itself, as a laptop does that woke for a minute in the night.
+  //   "idle"   it fell asleep: any key, press or a look at the window wakes it
+  //   "asked"  Pause now in Settings: the panel shows Wake, and writing in the composer wakes it
+  let botSleep = "", botActedAt = globalThis.__botQuietStart || document.hidden ? 0 : Date.now(), botToldAt = 0;
+  const botSleepers = new Set();
+  const botSlumber = () => {
+    if (!botSleep) return undefined;
+    setStatus(botSleep === "idle" ? { phase: "paused", slept: true } : { phase: "paused" });
+    return new Promise((resolve) => botSleepers.add(resolve));
+  };
+  function botFallAsleep(why) {
+    botSleep = why;
+    document.body.classList.toggle("bot-asleep", why === "idle");
+    setStatus(why === "idle" ? { phase: "paused", slept: true } : { phase: "paused" });
+  }
+  // Pause now. Asleep first: the line goes before Lizard answers, and must not wake it.
+  async function botPauseNow() {
+    botFallAsleep("asked");
+    try { if (state.sandboxId) await api("POST", `/api/sandboxes/${state.sandboxId}/pause`, {}); }
+    catch (e) { botWake(); throw e; }
+  }
+  function botWake() {
+    if (!botSleep) return;
+    botSleep = "";
+    botFails = 0;
+    botDownAt = Date.now();
+    document.body.classList.remove("bot-asleep");
+    setStatus(botOpen() ? { phase: "connected", size: state.size, sandboxId: state.sandboxId } : { phase: "connecting" });
+    for (const go of [...botSleepers]) go();
+    botSleepers.clear();
+    globalThis.__botConnectNow?.();
+  }
+  // The user is here. The host hears it once a minute, to stay awake.
+  function botActed() {
+    botActedAt = Date.now();
+    if (botSleep === "idle") botWake();
+    if (botActedAt - botToldAt < 60000) return;
+    botToldAt = botActedAt;
+    for (const p of [...ports]) if (p.botTest) p.postMessage({ type: "clientActive" });
+  }
+  const botAttended = () => Date.now() - botActedAt < 120000;
+  const botConfig = () => ({ type: "cloudConfig", idleMinutes: idleMinutes(), sleeps: true, quietMs: Date.now() - botActedAt });
+  // What the user asks the cloud for (handle): Pause now lets it sleep, the rest wakes it.
+  function botAsked(action) {
+    if (["state", "refreshPlan"].includes(action)) return;
+    botActed();
+    if (action !== "idle" && action !== "pause") botWake();
+  }
+  for (const kind of ["pointerdown", "keydown", "wheel"]) addEventListener(kind, botActed, { capture: true, passive: true });
+  addEventListener("focus", botActed);
+  addEventListener("pageshow", (e) => { if (e.persisted) botActed(); });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) botActed(); });
+  addEventListener("input", (e) => { if (e.target?.id === "composer-input") botWake(); }, true);
+  addEventListener("click", (e) => { if (e.target?.closest?.("#send-btn")) botWake(); }, true);
 
   // ---- coming back
   // The wait before the panel connects again (build.sh's patch of chat.js scheduleReconnect): none

@@ -111,6 +111,11 @@
     Object.assign(local, JSON.parse(JSON.stringify(window.__botTestSeed)));
     if (db) await new Promise((r) => { const tx = db.transaction(STORE, "readwrite"); for (const [k, v] of Object.entries(local)) tx.objectStore(STORE).put(v, k); tx.oncomplete = r; tx.onerror = r; });
   }
+  // The first run (first-run/real.js) covers the page while nobody is signed in or a step of the
+  // set-up is left. It draws once the scripts are here: until then the page is only dark, not a list
+  // of chats that are not there.
+  window.__botSignedInBack = !!back;
+  document.body.classList.toggle("fr-open", !!back || !local.studioCloudAuth?.accessToken || !local.studioCloud?.size || !!local.lizardBotWelcome?.stage);
   // Show recent conversations as soon as local storage is open. Use the
   // same scope and text-only renderer before and after the panel mounts.
   const LAST_VIEW = "lizardBotLastView";
@@ -553,6 +558,16 @@
     try { localStorage.setItem(RESCUE, JSON.stringify({ at: Date.now(), flow: session.studioCloudSignIn })); } catch (_) {}
     location.assign(url);
   }
+  // Lizard's sign-in on its way to this site: the authorize page, or Google's or GitHub's sign-in
+  // that goes on to it (first-run/real.js __botSignInURL).
+  function isSignIn(u) {
+    if (u.origin !== "https://lizard.build") return false;
+    if (/^\/api\/auth\/(google|github)$/.test(u.pathname)) {
+      const next = u.searchParams.get("redirect") || "";
+      return next.startsWith("/oauth/authorize?") && isSignIn(new URL(next, u.origin));
+    }
+    return u.pathname === "/oauth/authorize" && u.searchParams.get("redirect_uri") === REDIRECT;
+  }
   const ops = {
     async storageSet({ area, values, removed }) {
       if (area === "session") {
@@ -567,7 +582,7 @@
     },
     async openURL({ url }) {
       const u = new URL(url);
-      if (u.origin === "https://lizard.build" && u.pathname === "/oauth/authorize" && u.searchParams.get("redirect_uri") === REDIRECT) {
+      if (isSignIn(u)) {
         // cloud.js saves the flow right after this "tab" opens: leave once it is saved.
         pendingSignIn = url;
         setTimeout(openSignIn, 1500);
@@ -623,12 +638,19 @@
   // On a Mac the app says when its window is on screen (window.__botMacVisible): a page in a
   // closed window is not hidden to the browser, and a reply that lands then goes to the phone.
   let macHidden = false;
+  // A page that loads itself again (a new build) is not its user coming back: it leaves a sandbox
+  // that sleeps alone (connect.inc.js).
+  const QUIET = "lizardBot.quietStart";
+  let quietStart = document.hidden;
+  try { quietStart ||= !!sessionStorage.getItem(QUIET); sessionStorage.removeItem(QUIET); } catch (_) {}
+  window.__botQuietStart = quietStart;
+  function reloadQuietly() { try { sessionStorage.setItem(QUIET, "1"); } catch (_) {} location.reload(); }
   const hidden = () => (mac ? macHidden : document.hidden);
   window.__botMacVisible = (on) => {
     macHidden = !on;
     sendBridge({ type: "clientState", hidden: hidden() });
     if (on) window.dispatchEvent(new Event("rk-chat-view"));
-    if (on) globalThis.StudioCloud?.botReturn?.();
+    if (on) { globalThis.StudioCloud?.botActed?.(); globalThis.StudioCloud?.botReturn?.(); }
   };
   window.__botHidden = hidden;
   const push = { key: null, endpoint: null, subscribed: false, listeners: new Set() };
@@ -662,6 +684,7 @@
   window.__botSupports = key => !!features[key] && bridgeScope === readScope() && !!viewScope() && window.__botConnected();
   window.__botConnected = () => bridge?.readyState === RealWebSocket.OPEN;
   const sendBridge = (msg) => { try { if (bridge?.readyState === 1) bridge.send(JSON.stringify(msg)); } catch (_) {} };
+  window.__botHostSay = sendBridge;
   // The host packs what waits for this app into one message (host/src/wire.rs): a frame a line,
   // and a long one as gzip in a binary message. An older host does not know `pack` and sends a
   // message a frame, as before. Without DecompressionStream (Safari before 16.4), lines only.
@@ -669,7 +692,7 @@
   const unzip = (data) => new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
   // The frames this file reads. The panel parses every frame itself (cloud.js): a page of
   // history is worth parsing only once.
-  const OURS = /"bot-read-|"type":"(?:cloudHello|daemonRestoreDone|pushConfig|pushSubscribed)"/;
+  const OURS = /"bot-read-|"type":"(?:cloudHello|daemonRestoreDone|pushConfig|pushSubscribed|authUrl|authDone)"/;
   const RealWebSocket = window.WebSocket;
   window.WebSocket = class extends RealWebSocket {
     constructor(url, protocols) {
@@ -728,6 +751,12 @@
           // reader on click, which already handles multipart responses.
           const read = reads.get(id);
           if (read?.socket === this) read.finish(m.type === "transcriptPart" ? null : m);
+          return;
+        }
+        // The first run signs an AI in with no chat of its own (first-run/real.js).
+        if ((m?.type === "authUrl" || m?.type === "authDone") && this === bridge) {
+          if (m.id === "bot-welcome") e.stopImmediatePropagation();
+          window.__botHostSaid?.(m);
           return;
         }
         if (m?.type === "daemonRestoreDone" && this === bridge) window.__botWarmActive?.();
@@ -822,7 +851,7 @@
       const prefs = local.rkChatV2, picked = window.__botView.take?.()?.selected;
       const chat = picked?.chat || picked?.item || prefs?.tabs?.find((t) => t?.id === prefs.activeId);
       const first = [{ type: "runtimeAttach", windowId: 1, activeId: picked?.chat?.id || prefs?.activeId, ...window.__botIncognito.attach() }, { type: "cloudHello" },
-        { type: "cloudConfig", idleMinutes: Number.isFinite(st.idleMinutes) ? st.idleMinutes : 30 }];
+        { type: "cloudConfig", idleMinutes: Number.isFinite(st.idleMinutes) ? st.idleMinutes : 30, sleeps: true, quietMs: quietStart ? 1e9 : 0 }];
       socket.botSent = new Set(first.map((msg) => msg.type));
       for (const msg of first) socket.send(JSON.stringify(msg));
       // The same read as chat-sync.inc.js botWarmPage, which hands it to the panel.
@@ -895,7 +924,7 @@
   // Before cloud.js starts: an app that saved another "Lizard Bot" workspace moves to the
   // account's one, where the Mac app and the other apps keep the volume with the chats.
   // boot.js runs them. build.sh takes the files' names from this line and from "const scripts".
-  for (const src of ["/pwa/setup-script.js", "/bot/sandbox.js", "/bot/shim.js"]) await window.__botRun(src);
+  for (const src of ["/pwa/setup-script.js", "/bot/sandbox.js", "/bot/shim.js", "/pwa/first-run/kit.js", "/pwa/first-run/first-run.js", "/pwa/first-run/real.js"]) await window.__botRun(src);
 
   // Start rendering local tabs now. The saved sandbox is connected beside this
   // check, and dropped when it disagrees (connect.inc.js botCheck). Share a
@@ -974,10 +1003,10 @@
   const scripts = ["/bot/config.js", ...(mac ? [] : ["/pwa/config.js"]), "../cloud.js", "../prefs-sync.js", "../session-runtime.js", "/bot/worker.js", "/bot/cloud-browser.js", "/pwa/phone.js", "/pwa/desk-lists.js", "/pwa/search.js", "startup.js"];
   for (const src of scripts) {
     await window.__botRun(src);
-    if (!mac && back && src === "../cloud.js") {
+    if (!mac && back && src === "../cloud.js") try {
       const flow = session.studioCloudSignIn;
       if (!flow?.state || flow.state !== params.get("state") || flow.redirect !== REDIRECT) {
-        throw new Error("This sign-in link expired. Retry to sign in again.");
+        throw new Error("This sign-in link expired. Sign in again.");
       }
       try {
         document.getElementById("panel-startup-message").textContent = "Signing in…";
@@ -991,6 +1020,11 @@
       const pick = state.sandboxId ? null : await window.__botSandbox.find(bearer(signed.accessToken)).catch(() => null);
       if (pick) await adopt(pick);
       else { await writeLocal({}, []); location.replace(PAGE); }
+      return;
+    } catch (e) {
+      // The first run says why, over the buttons to sign in again.
+      sessionStorage.setItem("lizardBot.signInError", /cancelled/i.test(e?.message) ? "" : e?.message || String(e));
+      location.replace(PAGE);
       return;
     }
   }
@@ -1015,8 +1049,8 @@
     worker.addEventListener("controllerchange", () => {
       if (fresh) { fresh = false; return; }
       // Never under the user's eyes: the new build loads when the app goes to the background.
-      if (document.hidden && !busy()) { location.reload(); return; }
-      document.addEventListener("visibilitychange", () => { if (document.hidden && !busy()) location.reload(); });
+      if (document.hidden && !busy()) { reloadQuietly(); return; }
+      document.addEventListener("visibilitychange", () => { if (document.hidden && !busy()) reloadQuietly(); });
     });
   }
 
@@ -1053,11 +1087,12 @@
       if (!ready || ready === running || !quiet() || await buildNow() !== ready || !quiet()) return;
       // The address the app starts at, without this page's ?mode=tab.
       history.replaceState(null, "", PAGE);
-      location.reload();
+      reloadQuietly();
     }, 5 * 60 * 1000);
   }
 })().catch((e) => {
   console.error("[Lizard Bot]", e);
+  if (window.__botFirstRunFailed) window.__botFirstRunFailed(e); else document.body.classList.remove("fr-open");
   // Not the same page the next time, if the server has a better one.
   fetch("/src/panel/panel.html", { cache: "reload" }).catch(() => {});
   const msg = document.getElementById("panel-startup-message");

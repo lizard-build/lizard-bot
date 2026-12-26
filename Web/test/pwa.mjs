@@ -1,9 +1,9 @@
 // Lizard Bot's web app (Web/pwa) as an iPhone sees it: the site as build.sh puts it together,
-// served with the server's two redirects (Web/pwa/Caddyfile), in headless Chrome made to look
+// served with the server's redirect (Web/pwa/Caddyfile), in headless Chrome made to look
 // like an iPhone (393 x 798 under the status bar, touch, the home bar's safe area), with a local lizard-bot-host that
 // runs the fake claude. Lizard's API is answered in the page. Screenshots and logs go to OUT.
 //
-//   node Web/test/pwa.mjs [phone|signin|chat] [--out dir] [--host path] [--chrome 9333] [--origin url]
+//   node Web/test/pwa.mjs [phone|signin|chat] [--out dir] [--host path] [--chrome 9333] [--port 18801] [--origin url]
 //
 // --origin: the site from elsewhere (the Docker image, say) instead of this file's own server.
 //
@@ -19,6 +19,8 @@
 //   documents   Markdown, PDF, chat links and downloads
 //   phone   signed in: chats, the chat list, a tool ask, settings, push's frames
 //   signin  signed out: Lizard's sign-in and back, then the account's sandbox is taken over
+//   firstrun  the product page and the first run, for each kind of account (first-run.mjs); a
+//             computer with --width 1440
 //   chat    the Mac app's chat scenario (scenarios.mjs), on the phone
 //   site    a deployed site (--origin https://…): the service worker keeps the build, no CSP errors
 //   pages   a chat whose last turn is long opens on its newest steps, fills the screen from the
@@ -50,7 +52,7 @@ const scenario = argv.find((a) => !a.startsWith("--") && !argv[argv.indexOf(a) -
 const OUT = resolve(flag("--out", join(tmpdir(), "lizard-bot-pwa")));
 const HOST_BIN = resolve(flag("--host", join(ROOT, "host/target/debug/lizard-bot-host")));
 const CHROME = Number(flag("--chrome", 9333));
-const WEB_PORT = 18801, HOST_PORT = 18791;
+const WEB_PORT = Number(flag("--port", 18801)), HOST_PORT = WEB_PORT - 10; // --port: beside another run
 mkdirSync(OUT, { recursive: true });
 
 // ---- the site, as the server serves it -------------------------------------------------------
@@ -58,7 +60,7 @@ const tmp = mkdtempSync(join(tmpdir(), "lizard-bot-pwa-"));
 const SITE = join(tmp, "site");
 execFileSync(join(ROOT, "Web/pwa/build.sh"), [SITE], { stdio: "inherit" });
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml",
-  ".woff2": "font/woff2", ".json": "application/json", ".webmanifest": "application/manifest+json" };
+  ".woff2": "font/woff2", ".webp": "image/webp", ".mp4": "video/mp4", ".json": "application/json", ".webmanifest": "application/manifest+json" };
 // The site's own Content-Security-Policy (Caddyfile), so the test sees what it blocks (a video
 // from a blob, say). Only the local host's port is added for the bridge's WebSocket.
 const CSP = readFileSync(join(ROOT, "Web/pwa/Caddyfile"), "utf8").match(/Content-Security-Policy "([^"]+)"/)[1]
@@ -70,11 +72,10 @@ const appGate = new Promise((r) => { releaseApp = r; });
 const panelGate = new Promise((r) => { releasePanel = r; });
 const server = createServer(async (req, res) => {
   const u = new URL(req.url, "http://x");
-  if (u.pathname === "/") { res.writeHead(302, { Location: "/src/panel/panel.html" }); res.end(); return; }
   if (u.pathname === "/callback") { res.writeHead(302, { Location: "/src/panel/panel.html?signin=1&" + u.searchParams }); res.end(); return; }
   if (staged && u.pathname.endsWith("/app.js")) await appGate;
   if (staged && /\/(panel\.js|panel\.css)$/.test(u.pathname)) await panelGate;
-  const file = join(SITE, decodeURIComponent(u.pathname));
+  const file = join(SITE, decodeURIComponent(u.pathname), u.pathname.endsWith("/") ? "index.html" : "");
   if (!file.startsWith(SITE) || !existsSync(file) || statSync(file).isDirectory()) { res.writeHead(404); res.end(); return; }
   res.writeHead(200, { "Content-Type": TYPES[extname(file)] || "application/octet-stream", "Cache-Control": "no-cache",
     ...(extname(file) === ".html" ? { "Content-Security-Policy": CSP } : {}) });
@@ -186,16 +187,28 @@ if (LIVE) {
   mkdirSync(join(home, ".config"), { recursive: true });
   writeFileSync(join(home, ".config/modal.toml"), readFileSync(join(process.env.HOME, ".config/modal.toml")), { mode: 0o600 });
 }
-if (scenario === "harness") {
-  Object.assign(agentEnv, { XAI_API_KEY: "", GEMINI_API_KEY: "test-gemini" });
+if (["harness", "firstrun"].includes(scenario)) {
+  Object.assign(agentEnv, { XAI_API_KEY: "", GEMINI_API_KEY: scenario === "harness" ? "test-gemini" : "" });
   mkdirSync(join(home, ".local/bin"), { recursive: true });
   for (const agent of ["grok", "gemini"]) writeFileSync(join(home, ".local/bin", agent),
     '#!/bin/sh\nexec node "' + join(ROOT, "Web/test/fake-acp.mjs") + '" ' + agent + ' "$@"\n', { mode: 0o755 });
 }
+// The computer that falls asleep: Lizard's key for the pause, and a curl that writes down what the
+// host asks Lizard for (and fails while $HOME/no-pause is there).
+const curlLog = join(home, "curl.log");
+if (scenario === "sleep") {
+  agentEnv.LIZARD_BOT_IDLE_MS = "22000"; // an app used in the last 20 s connects again
+  mkdirSync(join(home, ".lizard"), { recursive: true });
+  writeFileSync(join(home, ".lizard/config.json"), JSON.stringify({ credentials: { accessToken: "session-key" } }));
+  writeFileSync(join(state, "config.json"), JSON.stringify({ sandboxId: "test-box", api: "https://lizard.build" }));
+  writeFileSync(curlLog, "");
+  mkdirSync(join(home, "bin"));
+  writeFileSync(join(home, "bin/curl"), '#!/bin/sh\nfor last; do :; done\ncat > /dev/null\necho "$last" >> "$HOME/curl.log"\ncase "$last" in */pause) [ ! -e "$HOME/no-pause" ] || exit 22;; esac\n', { mode: 0o755 });
+}
 let hostLog = "";
 const startHost = async () => {
 const host = spawn(HOST_BIN, ["serve", "--port", String(HOST_PORT), "--state", state], {
-  env: { ...process.env, ...agentEnv, HOME: home, LIZARD_BOT_ROOT: work, FAKE_CLAUDE_LOG: join(state, "claude.log"), PATH: (LIVE ? "" : join(ROOT, "Web/test/bin") + ":") + process.env.PATH },
+  env: { ...process.env, ...agentEnv, HOME: home, LIZARD_BOT_ROOT: work, FAKE_CLAUDE_LOG: join(state, "claude.log"), PATH: (scenario === "sleep" ? join(home, "bin") + ":" : "") + (LIVE ? "" : join(ROOT, "Web/test/bin") + ":") + process.env.PATH },
   stdio: ["ignore", "pipe", "pipe"],
 });
 host.stdout.on("data", (d) => { hostLog += d; });
@@ -207,7 +220,7 @@ let host = await startHost();
 
 // The way to the host: "open", "hold" (a handshake nobody answers yet) or "refuse". gate.dead():
 // the connections there are go quiet and stay open, as after a laptop slept.
-const GATE_PORT = 18793;
+const GATE_PORT = WEB_PORT - 8;
 const gate = { mode: ["sync"].includes(scenario) ? "hold" : "open", tries: 0, pipes: new Set(), held: [],
   set(mode) { gate.mode = mode; if (mode === "open") for (const go of gate.held.splice(0)) go(); },
   drop() { for (const p of gate.pipes) p.end(); },
@@ -228,7 +241,8 @@ net.createServer((c) => {
 
 // ---- Lizard's API, and the signed-in start ----------------------------------------------------
 const { seed } = await import("./mock.mjs");
-const signedIn = !["signin", "site", "newaccount"].includes(scenario);
+const { mock: firstRunMock } = await import("./first-run.mjs");
+const signedIn = !["signin", "site", "newaccount", "firstrun"].includes(scenario);
 const folderItems = [
   { name: "demo-app", dir: true },
   ...(scenario === "files" ? [
@@ -283,6 +297,7 @@ const pageScript = `
   const media = ${JSON.stringify(mediaFixtures)};
   window.ranges = [];
   const realFetch = window.fetch.bind(window);
+  ${scenario === "firstrun" ? firstRunMock() : ""}
   const folders = {
     "/workspace": ${JSON.stringify(folderItems)},
     "/workspace/demo-app": [{ name: "plan.md", size: ${plan.length} }, { name: "report.pdf", size: ${report.length} }],
@@ -294,6 +309,8 @@ const pageScript = `
     if (u.host !== "lizard.build") return realFetch(url, opts);
     const p = u.pathname, m = (opts?.method || "GET").toUpperCase();
     calls.push(m + " " + p);
+    const own = await window.__firstRunApi?.(p, m, JSON.parse(opts?.body && p !== "/oauth/token" ? opts.body : "{}"), json);
+    if (own) return own;
     if (window.holdList && p.endsWith("/exec") && opts?.body?.includes("exec python3")) {
       await new Promise(r => { window.releaseList = r; });
     }
@@ -409,7 +426,7 @@ const pageScript = `
 // ---- Chrome, as an iPhone -------------------------------------------------------------------
 // Tabs an earlier run left on these ports (it was stopped halfway) go first.
 for (const t of await (await fetch(`http://127.0.0.1:${CHROME}/json/list`)).json()) {
-  if (t.type === "page" && /^http:\/\/127\.0\.0\.1:1880[0-2]\//.test(t.url)) await fetch(`http://127.0.0.1:${CHROME}/json/close/${t.id}`).catch(() => {});
+  if (t.type === "page" && [WEB_PORT - 1, WEB_PORT, WEB_PORT + 1].some((n) => t.url.startsWith(`http://127.0.0.1:${n}/`))) await fetch(`http://127.0.0.1:${CHROME}/json/close/${t.id}`).catch(() => {});
 }
 const target = await (await fetch(`http://127.0.0.1:${CHROME}/json/new?about:blank`, { method: "PUT" })).json();
 const ws = new WebSocket(target.webSocketDebuggerUrl);
@@ -425,9 +442,11 @@ ws.onmessage = (e) => {
   if (m.method === "Fetch.requestPaused") {
     const u = new URL(m.params.request.url);
     paused.push(u.href);
-    const to = new URL(u.searchParams.get("redirect_uri") || ORIGIN + "/callback");
+    // Google's and GitHub's sign-in goes on to the same page.
+    const asked = u.searchParams.has("redirect") ? new URL(u.searchParams.get("redirect"), u) : u;
+    const to = new URL(asked.searchParams.get("redirect_uri") || ORIGIN + "/callback");
     to.searchParams.set("code", "test-code");
-    to.searchParams.set("state", u.searchParams.get("state") || "");
+    to.searchParams.set("state", asked.searchParams.get("state") || "");
     cdp("Fetch.fulfillRequest", { requestId: m.params.requestId, responseCode: 302, responseHeaders: [{ name: "Location", value: to.href }] }).catch(() => {});
   }
 };
@@ -435,7 +454,7 @@ await new Promise((r) => (ws.onopen = r));
 await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Log.enable");
 // An iPhone 15/16 Pro with the app's opaque status bar: the page starts under it (852 - 54 pt).
 // "desktop": a computer's browser window, with a mouse and no notch.
-const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat", "incognito", "bar", "own"].includes(scenario) && Number(flag("--width", 1440)) >= 900);
+const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat", "incognito", "bar", "own"].includes(scenario) || scenario === "firstrun" && !!flag("--width")) && Number(flag("--width", 1440)) >= 900;
 const W = Number(flag("--width", DESK ? 1440 : 390)), H = Number(flag("--height", DESK ? 900 : 844));
 if (DESK) {
   await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
@@ -445,7 +464,7 @@ if (DESK) {
   await cdp("Emulation.setUserAgentOverride", { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1", platform: "iPhone" });
   await cdp("Emulation.setSafeAreaInsetsOverride", { insets: { top: 47, bottom: 34, left: 0, right: 0 } }).catch(() => log.push("[note] no safe-area override in this Chrome"));
 }
-await cdp("Fetch.enable", { patterns: [{ urlPattern: "https://lizard.build/oauth/authorize*", requestStage: "Request" }] });
+await cdp("Fetch.enable", { patterns: ["oauth/authorize", "api/auth/google", "api/auth/github"].map((p) => ({ urlPattern: `https://lizard.build/${p}?*`, requestStage: "Request" })) });
 await cdp("Page.addScriptToEvaluateOnNewDocument", { source: pageScript });
 // A fresh origin each run: no storage left from the last one.
 await cdp("Storage.clearDataForOrigin", { origin: ORIGIN, storageTypes: "all" });
@@ -525,7 +544,7 @@ const opened = `document.getElementById("panel-startup")?.hidden && !!document.q
 // second tab, on the same host: for "together". Its own port: storage of its own, as in the app.
 async function macPanel() {
   const { nativeMock, lizardMock } = await import("./mock.mjs");
-  const MAC_PORT = 18802;
+  const MAC_PORT = WEB_PORT + 1;
   const macServer = createServer(server.listeners("request")[0]);
   await new Promise((r) => macServer.listen(MAC_PORT, "127.0.0.1", r));
   const t = await (await fetch(`http://127.0.0.1:${CHROME}/json/new?about:blank`, { method: "PUT" })).json();
@@ -2677,13 +2696,89 @@ const scenarios = {
       return JSON.stringify(state);
     });
   },
+  // The host puts the computer to sleep with apps open (daemon.rs tick, connect.inc.js "asleep").
+  async sleep() {
+    const chat = `document.querySelector(".chat-messages:not(.hidden)")`;
+    const pauses = () => readFileSync(curlLog, "utf8").split("\n").filter((l) => l.endsWith("/api/sandboxes/test-box/pause")).length;
+    const bridges = () => evaluate("window.__bridges.length");
+    const wakes = () => evaluate(`window.__lizardCalls.filter((c) => c === "POST /api/sandboxes/test-box/resume").length`);
+    const screens = `[...document.querySelectorAll(".cloud-gate, #chat-onboarding, .session-failure, #panel-startup, #first-run")].filter((g) => g.offsetParent).map((g) => g.id || g.className).join()`;
+    const send = async (text) => { await evaluate(`document.getElementById("composer-input").focus()`); await type(text); await key("Enter"); };
+    const once = async (text) => {
+      await waitFor(`${chat}?.textContent.includes("You said: " + ${JSON.stringify(text)})`, 20000);
+      await sleep(1000);
+      const n = await evaluate(`[...document.querySelectorAll(".chat-messages .msg-user")].filter((m) => m.textContent.includes(${JSON.stringify(text)})).length`);
+      if (n !== 1) throw Error(n + " bubbles");
+      await waitFor(`!document.getElementById("send-btn").classList.contains("busy")`, 10000);
+    };
+    // The app was used just now: its user is taken for gone after 20 s.
+    const leave = async () => { await evaluate(`sessionStorage.box = JSON.stringify({ status: "paused" })`); await waitFor(`document.body.classList.contains("bot-asleep")`, 45000); };
+    await step("nobody does anything: the computer sleeps, the chat stays on screen", async () => {
+      await waitFor(`${opened} && window.__botConnected()`, 20000);
+      await send("before the nap"); await once("before the nap");
+      await leave();
+      await sleep(800);
+      await screenshot("asleep");
+      const s = await evaluate(`({ screens: ${screens}, chat: ${chat}.textContent.includes("You said: before the nap"), on: window.__botConnected() })`);
+      if (s.screens || !s.chat || s.on || pauses() < 1) throw Error(JSON.stringify({ ...s, pauses: pauses() }));
+      return pauses() + " pause asked";
+    });
+    await step("the network and the clock do not wake it", async () => {
+      const n = await bridges(), w = await wakes(), p = pauses();
+      await evaluate(`dispatchEvent(new Event("online"))`);
+      await sleep(9000);
+      if (await bridges() !== n || await wakes() !== w || pauses() !== p) throw Error(JSON.stringify([n, await bridges(), w, await wakes(), p, pauses()]));
+    });
+    await step("a key wakes it, and what was written arrives once", async () => {
+      const w = await wakes();
+      await send("after the nap");
+      await once("after the nap");
+      if (await wakes() !== w + 1) throw Error((await wakes()) - w + " resumes");
+      if (await evaluate(`document.body.classList.contains("bot-asleep") || !window.__botConnected()`)) throw Error("still looks asleep");
+      await screenshot("awake");
+    });
+    await step("Pause now shows Wake and stays asleep until it is pressed", async () => {
+      host.kill(); await new Promise((r) => host.once("exit", r)); host = await startHost();
+      await waitFor(`window.__botConnected()`, 20000);
+      const n = await bridges(), w = await wakes();
+      await evaluate(`sessionStorage.box = JSON.stringify({ status: "paused" }); chrome.runtime.sendMessage({ type: "studioCloud", action: "pause" })`);
+      gate.drop();
+      await sleep(5000);
+      const s = await evaluate(`({ text: document.body.innerText.includes("Sandbox paused"), on: window.__botConnected() })`);
+      await screenshot("paused");
+      if (!s.text || s.on || await bridges() !== n || await wakes() !== w) throw Error(JSON.stringify({ ...s, bridges: await bridges() - n, wakes: await wakes() - w }));
+      await evaluate(`[...document.querySelectorAll("button")].find((b) => b.offsetParent && b.textContent.trim() === "Wake").click()`);
+      await waitFor(`window.__botConnected() && !document.body.innerText.includes("Sandbox paused")`, 15000);
+      if (await wakes() !== w + 1) throw Error("no resume");
+    });
+    await step("an app from before this keeps it awake", async () => {
+      const old = new WebSocket(`ws://127.0.0.1:${HOST_PORT}/bot?k=${KEY}`);
+      await new Promise((ok, no) => { old.onopen = ok; old.onerror = no; });
+      old.send(JSON.stringify({ type: "cloudConfig", idleMinutes: 30 }));
+      const p = pauses();
+      await sleep(30000);
+      const on = old.readyState === 1 && pauses() === p;
+      writeFileSync(join(home, "no-pause"), "");
+      old.close();
+      if (!on) throw Error(pauses() - p + " pauses");
+    });
+    await step("a pause Lizard refuses leaves the host as it was", async () => {
+      await waitFor(`document.body.classList.contains("bot-asleep")`, 45000);
+      await sleep(2000);
+      if (!readFileSync(join(state, "host.log"), "utf8").includes("pause failed")) throw Error("not refused");
+      await send("still there"); await once("still there");
+    });
+  },
+  async firstrun() {
+    await (await import("./first-run.mjs")).default({ step, evaluate, waitFor, screenshot, sleep, type, cdp, paused, ORIGIN, desk: DESK, opened });
+  },
   async newaccount() {
     await step("a new account starts without the last user's chats or sandbox", async () => {
       await waitFor('document.body.innerText.includes("Sign in with Lizard")');
       await evaluate(`chrome.storage.local.set({ studioCloud: { lastUserId: "older", sandboxId: "old-box", workspaceId: "w0" },
         rkChatV2: { history: [{ id: "old", title: "private title" }] } })`);
-      await tap(`[...document.querySelectorAll("button")].find((b) => b.textContent.includes("Sign in with Lizard"))`);
-      await waitFor('window.StudioCloud?._test.state.user?.id === "u1" && document.body.innerText.includes("Pick a sandbox size")', 25000);
+      await tap(`[...document.querySelectorAll("#first-run button")].find((b) => b.textContent.includes("Sign in with Lizard"))`);
+      await waitFor('window.StudioCloud?._test.state.user?.id === "u1" && !!document.querySelector("#first-run .fr-size")', 25000);
       const data = await evaluate('chrome.storage.local.get(["studioCloud","rkChatV2","botChats:older"])');
       if (data.studioCloud.sandboxId || data.studioCloud.workspaceId || JSON.stringify(data.rkChatV2).includes("private title")) throw new Error("inherited another account");
       if (!JSON.stringify(data["botChats:older"] || {}).includes("private title")) throw new Error("lost previous chat list");
@@ -2699,13 +2794,11 @@ const scenarios = {
     });
     await step("an expired callback lets the user retry without submitting a code", async () => {
       await cdp("Page.navigate", { url: ORIGIN + "/callback?code=expired&state=other" });
-      await waitFor('document.querySelector("#panel-startup-retry")?.hidden === false');
+      await waitFor('document.querySelector("#first-run")?.innerText.includes("This sign-in link expired. Sign in again.") && document.body.innerText.includes("Sign in with Lizard")');
       if (await evaluate('location.search.includes("code=") || window.__lizardCalls.includes("POST /oauth/token")')) throw new Error("stale callback");
-      await tap('document.querySelector("#panel-startup-retry")');
-      await waitFor('document.body.innerText.includes("Sign in with Lizard")');
     });
     await step("Sign in with Lizard goes to Lizard and comes back signed in", async () => {
-      await tap(`[...document.querySelectorAll("button")].find((b) => b.textContent.includes("Sign in with Lizard"))`);
+      await tap(`[...document.querySelectorAll("#first-run button")].find((b) => b.textContent.includes("Sign in with Lizard"))`);
       await waitFor(`location.search === "" && window.StudioCloud?._test.state.user?.id === "u1" && window.StudioCloud._test.state.sandboxId === "test-box"`, 20000);
       if (!paused.length) throw new Error("never went to Lizard's sign-in");
       const asked = new URL(paused[0]);
@@ -3262,13 +3355,13 @@ const scenarios = {
   },
 };
 
-await cdp("Page.navigate", { url: ORIGIN + "/" });
+await cdp("Page.navigate", { url: ORIGIN + "/src/panel/panel.html" });
 try {
   await (scenarios[scenario] || scenarios.phone)();
 } finally {
   writeFileSync(join(OUT, "page.log"), log.join("\n"));
   writeFileSync(join(OUT, "dom.html"), await evaluate("document.documentElement.outerHTML").catch(() => ""));
-  writeFileSync(join(OUT, "host.log"), hostLog);
+  writeFileSync(join(OUT, "host.log"), hostLog + readFileSync(join(state, "host.log"), "utf8"));
   writeFileSync(join(OUT, "results.json"), JSON.stringify(results, null, 2));
   await fetch(`http://127.0.0.1:${CHROME}/json/close/${target.id}`).catch(() => {});
   host.kill(); server.close();

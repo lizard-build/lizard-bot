@@ -85,6 +85,7 @@ final class WebPanel: NSObject, ObservableObject {
           Object.defineProperty(window, "__botMac", { value: Object.freeze({
             version: \(Self.js(version)),
             oauthPort: \(oauthPort),
+            providers: true, // openURL knows Google's and GitHub's sign-in (Web/pwa/first-run/real.js)
             storage: { local: \(local), session: \(session) },
             call(op, payload) { return window.webkit.messageHandlers.bot.postMessage({ op, payload: payload === undefined ? null : payload }); },
           }) });
@@ -180,18 +181,31 @@ final class WebPanel: NSObject, ObservableObject {
         }
     }
 
-    /// Links open in the default browser. The Lizard sign-in (cloud.js opens a "tab" on
-    /// lizard.build/oauth/authorize) comes back to a one-shot listener on 127.0.0.1, which
-    /// hands the redirect to the page as that tab's new address.
+    /// The port a Lizard sign-in comes back to: lizard.build/oauth/authorize, or Google's or
+    /// GitHub's sign-in there, which goes on to it (`redirect`).
+    private static func signInPort(_ url: URL) -> Int? {
+        func query(_ url: URL, _ name: String) -> String? {
+            URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == name }?.value
+        }
+        guard url.scheme == "https", url.host == "lizard.build" else { return nil }
+        if ["/api/auth/google", "/api/auth/github"].contains(url.path) {
+            guard let next = query(url, "redirect"), next.hasPrefix("/oauth/authorize?"), let page = URL(string: "https://lizard.build" + next) else { return nil }
+            return signInPort(page)
+        }
+        guard url.path == "/oauth/authorize", let back = query(url, "redirect_uri").flatMap(URL.init(string:)), back.host == "127.0.0.1" else { return nil }
+        return back.port
+    }
+
+    /// Links open in the default browser. The Lizard sign-in (cloud.js opens a "tab" on it) comes
+    /// back to a one-shot listener on 127.0.0.1, which hands the redirect to the page as that
+    /// tab's new address.
     private func openURL(_ payload: [String: Any], reply: @escaping (Any?, String?) -> Void) {
         guard let text = payload["url"] as? String, let url = URL(string: text), ["http", "https", "mailto"].contains(url.scheme ?? "") else {
             reply(nil, "Not a link")
             return
         }
         let tabId = payload["tabId"] as? Int ?? 0
-        let redirect = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "redirect_uri" }?.value
-        guard url.host == "lizard.build", url.path == "/oauth/authorize", let back = redirect.flatMap(URL.init(string:)),
-              back.host == "127.0.0.1", let port = back.port else {
+        guard let port = Self.signInPort(url) else {
             NSWorkspace.shared.open(url)
             reply(true, nil)
             return

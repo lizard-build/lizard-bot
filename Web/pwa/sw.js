@@ -138,10 +138,6 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   if (req.method !== "GET") return;
-  if (url.pathname === "/" && !url.search) {
-    event.respondWith(Response.redirect(new URL(PAGE, url).href, 302));
-    return;
-  }
   // OAuth, diagnostics, build checks and another build's files go to the server.
   const named = Object.hasOwn(NAMES, url.pathname), file = named ? NAMES[url.pathname] : url.pathname;
   if (!FIRST.includes(file) && !LATER.includes(file)) return;

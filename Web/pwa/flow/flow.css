@@ -1,0 +1,18 @@
+/* /flow/: the first run with made-up accounts (flow.js). */
+:root { --fr-top: 60px; color-scheme: dark; }
+body { margin: 0; background: #070707; color: #edf3f0; font: 400 14px/20px Geist, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+.fl-bar { position: fixed; inset: 0 0 auto; z-index: 500; display: flex; align-items: center; gap: 20px; height: 60px; padding: 0 20px; box-sizing: border-box; background: #17130e; border-bottom: 1px solid rgba(212,165,116,.35); }
+.fl-bar p { display: grid; margin: 0; font-size: 12.5px; line-height: 17px; color: #c5ab8c; white-space: nowrap; }
+.fl-bar p b { font-size: 14px; font-weight: 600; color: #f3dfc6; }
+.fl-who { display: flex; gap: 6px; margin: 0 auto; overflow-x: auto; scrollbar-width: none; }
+.fl-bar button { flex: none; height: 34px; padding: 0 13px; border: 0; border-radius: 7px; background: rgba(212,165,116,.12); color: #f3dfc6; font: 500 13px/34px Geist, system-ui, sans-serif; cursor: pointer; white-space: nowrap; }
+.fl-bar button:hover { background: rgba(212,165,116,.22); }
+.fl-bar button[aria-checked="true"] { background: #d4a574; color: #1d150c; font-weight: 600; }
+.fl-bar button:focus-visible { outline: 2px solid #34d399; outline-offset: 2px; }
+@media (max-width: 900px) {
+  :root { --fr-top: 104px; }
+  .fl-bar { flex-wrap: wrap; height: 104px; gap: 0 12px; padding: 8px 12px; }
+  .fl-bar p { flex: 1; min-width: 0; }
+  .fl-bar p span { overflow: hidden; text-overflow: ellipsis; }
+  .fl-who { order: 3; width: 100%; }
+}

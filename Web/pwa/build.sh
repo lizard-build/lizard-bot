@@ -4,6 +4,7 @@
 #   /src/panel/panel.html   the web app's page (Web/pwa/panel.html) in place of Studio's
 #   /icons/, /bot/, /pwa/   Studio's icons, Lizard Bot's shim and worker, the web app's own files
 #   /sw.js, /manifest.webmanifest
+#   /index.html             the product page (Web/pwa/landing); /flow/ is its try-out of the first run
 #   /b/<hash>/...           what the app loads, each file at an address of its own content: the
 #                           scripts in three files (app.js, panel.js, chat.js), one stylesheet, and
 #                           copies of the rest. The addresses above stay for pages of older builds.
@@ -39,6 +40,12 @@ cp -R "$WEB/pwa/icons" "$OUT/pwa/icons"
 # Mozilla pdfjs-dist 5.7.284, legacy/build/*.min.mjs served as JS modules on older WebKit.
 cp -R "$WEB/pwa/pdfjs" "$OUT/pwa/pdfjs"
 cp "$WEB/pwa/panel.html" "$OUT/src/panel/panel.html"
+# The first run (sign-in, the computer and its price, the AI): in the app, and as a try-out with
+# made-up accounts at /flow/ and on the product page.
+cp -R "$WEB/pwa/first-run" "$WEB/pwa/fonts" "$WEB/pwa/landing" "$OUT/pwa/"
+cp -R "$WEB/pwa/flow" "$OUT/flow"
+mv "$OUT/pwa/landing/index.html" "$OUT/index.html"
+rm "$OUT/pwa/first-run/welcome.inc.js" # goes into chat.js, below
 
 # The chat list on a phone is one list by last activity, newest first, as in the ChatGPT app; the
 # Mac app's lists open tabs first, in tab order. chat.js stays Lizard Studio's: one hook, which
@@ -55,7 +62,7 @@ done
 # start. head and tail copy it as it is.
 at=$(grep -an '^  function chatMenuEntries() {$' "$PANEL_JS" | cut -d: -f1)
 [ "$(printf '%s\n' "$at" | wc -l | tr -d ' ')" = 1 ] || { echo "build.sh: chatMenuEntries() is not in chat.js exactly once" >&2; exit 1; }
-{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/incognito.inc.js" "$WEB/pwa/own-models.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
+{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/incognito.inc.js" "$WEB/pwa/own-models.inc.js" "$WEB/pwa/first-run/welcome.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
 sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => renderChatMenuList(); function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; } function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
 
 # Add the Bot host's ACP agents while leaving the pinned Studio source untouched.
@@ -381,7 +388,7 @@ sedi 's/^    let ws = null, closed = false, ping = null;$/    let ws = null, clo
 sedi 's/^      const socket = new WebSocket(url);$/      const socket = trying = globalThis.__botSocket?.(url) || new WebSocket(url); triedAt = Date.now();/' "$CLOUD_JS"
 sedi 's/^        for (const msg of queue.splice(0)) socket.send(JSON.stringify(msg));$/        for (const msg of queue.splice(0)) botSend(socket, msg);/' "$CLOUD_JS"
 sedi 's/^        socket.send(JSON.stringify({ type: "cloudHello" }));$/        botSend(socket, { type: "cloudHello" });/' "$CLOUD_JS"
-sedi 's/^        socket.send(JSON.stringify({ type: "cloudConfig", idleMinutes: idleMinutes() }));$/        botSend(socket, { type: "cloudConfig", idleMinutes: idleMinutes() });/' "$CLOUD_JS"
+sedi 's/^        socket.send(JSON.stringify({ type: "cloudConfig", idleMinutes: idleMinutes() }));$/        botSend(socket, botConfig());/' "$CLOUD_JS"
 sedi 's/^        transientFails = 0;$/        transientFails = 0; botUpAt = Date.now();\
         port.botTest = botTester(() => pongs ? lastPong : Infinity, () => { try { socket.send('\''{"type":"cloudPing"}'\''); } catch (_) {} }, lost, () => socket.bufferedAmount, () => port.botBigAt || 0);/' "$CLOUD_JS"
 # A prompt into a line that died unseen: find out now, so it goes again soon (resend.inc.js).
@@ -409,14 +416,36 @@ sedi 's/^        if (transient \&\& ++transientFails < 4) {$/        if (transie
 sedi 's/^      if (closed || cloud || !isCloud()) return;$/      if (closed || cloud || !localGone || !isCloud()) return;/' "$CLOUD_JS"
 # Changes the user asks for wait for the workspace check; reading the state does not.
 sedi '/^  async function handle(msg) {$/,/^    try {$/s/^    await ready;$/    await ready; if (msg.action !== "state") await botHome();/' "$CLOUD_JS"
+# Asleep (connect.inc.js): the host's close, a sandbox found asleep with nobody here, Pause now, and
+# what the user asks for.
+for line in '        if (ev.code === 4009) {' '    if (sb.status === "paused" || sb.status === "pausing") {' '        else queue.push(msg);' '          if (state.sandboxId) await api("POST", `/api/sandboxes/${state.sandboxId}/pause`, {});' \
+    '        if (msg.type === "cloudConnect") { if (!cloud) startCloud(); return; }' '    await ready; if (msg.action !== "state") await botHome();'; do
+  [ "$(grep -cF -- "$line" "$CLOUD_JS")" = 1 ] || { echo "build.sh: '$line' is not in cloud.js exactly once (Web/pwa/connect.inc.js)" >&2; exit 1; }
+done
+sedi 's/^        if (ev.code === 4009) {$/        if (ev.code === 4010) {\
+          saveState({ lastSeenAt: Date.now() });\
+          if (Date.now() - botActedAt > 20000) botFallAsleep("idle"); else setStatus({ phase: "reconnecting" });\
+          fail("Asleep");\
+          return;\
+        }\
+&/
+  s/^    if (sb.status === "paused" || sb.status === "pausing") {$/&\
+      if (!botAttended()) { botFallAsleep("idle"); throw new CloudError("Asleep.", "ASLEEP"); }/
+  s/^        else queue.push(msg);$/        else { queue.push(msg); if (["prompt", "bashExec"].includes(msg?.type)) botWake(); }/
+  s/^          if (state.sandboxId) await api("POST", `\/api\/sandboxes\/${state.sandboxId}\/pause`, {});$/          await botPauseNow();/
+  s/^        if (msg.type === "cloudConnect") { if (!cloud) startCloud(); return; }$/        if (msg.type === "cloudConnect") { botWake(); if (!cloud) startCloud(); return; }/
+  s/^    await ready; if (msg.action !== "state") await botHome();$/    await ready; botAsked(msg.action); if (msg.action !== "state") await botHome();/' "$CLOUD_JS"
+for line in 'botFallAsleep("idle"); else setStatus' 'throw new CloudError("Asleep.", "ASLEEP"); }' '.includes(msg?.type)) botWake(); }' '          await botPauseNow();' '{ botWake(); if (!cloud) startCloud(); return; }' 'await ready; botAsked(msg.action);'; do
+  [ "$(grep -cF -- "$line" "$CLOUD_JS")" = 1 ] || { echo "build.sh: the sleep patch '$line' did not apply" >&2; exit 1; }
+done
 # No port because the panel waits for its next try: a retry, a size or a sign-in starts it now.
 sedi 's/^    if (!composites.size) return false;$/    if (!composites.size) { botReturned = 0; setTimeout(botReturn, 0); return false; }/' "$CLOUD_JS"
 sedi '/^    ready, isCloud, storeKey, syncsChats,/i\
-    botReturn, retryDelay,
+    botReturn, retryDelay, botActed,
 ' "$CLOUD_JS"
-for line in 'trying = null, triedAt = 0;' 'globalThis.__botSocket?.(url) || new WebSocket(url)' 'for (const msg of queue.splice(0)) botSend(socket, msg);' 'botSend(socket, { type: "cloudHello" });' 'botSend(socket, { type: "cloudConfig"' \
+for line in 'trying = null, triedAt = 0;' 'globalThis.__botSocket?.(url) || new WebSocket(url)' 'for (const msg of queue.splice(0)) botSend(socket, msg);' 'botSend(socket, { type: "cloudHello" });' 'botSend(socket, botConfig());' \
     'port.botTest = botTester(' 'port.botTest?.(4000)' 'const giveUp = (reason) => {' 'await botConnect(open, () => closed, giveUp);' 'await botSetup(sb.id);' 'botSettingUp ? "run" : "done"' 'if (auth?.accessToken) await botHome();' \
-    '&& botOpen()) return;' 'Date.now() - botDownAt < 15000' 'if (msg.action !== "state") await botHome();' 'cloud || !localGone || !isCloud()' 'setTimeout(botReturn, 0); return false;' '    botReturn, retryDelay,'; do
+    '&& botOpen()) return;' 'Date.now() - botDownAt < 15000' 'if (msg.action !== "state") await botHome();' 'cloud || !localGone || !isCloud()' 'setTimeout(botReturn, 0); return false;' '    botReturn, retryDelay, botActed,'; do
   [ "$(grep -cF -- "$line" "$CLOUD_JS")" = 1 ] || { echo "build.sh: the connect patch '$line' did not apply" >&2; exit 1; }
 done
 if grep -qF 'await open(url)' "$CLOUD_JS"; then echo "build.sh: Studio's connect sequence is still in cloud.js" >&2; exit 1; fi
@@ -611,10 +640,41 @@ for line in 'const nextAuth = await tokenRequest' 'globalThis.__botSignIn(nextAu
   [ "$(grep -cF "$line" "$CLOUD_JS")" = 1 ] || exit 1
 done
 sedi 's/mode: "local", user: undefined/mode: "local", lastUserId: state.user?.id, user: undefined/' "$CLOUD_JS"
+# The first run (Web/pwa/first-run/real.js): Google's or GitHub's sign-in on the way to Lizard's, the
+# size it recommends, what the trial runs (`studioHost` in the limits; an older server does not say),
+# and a refusal that means the plan ended, so the page offers Pro and not the error.
+for line in '  const DEFAULT_SIZE = "big";' '  async function signIn() {' '    const tab = await chrome.tabs.create({ url });' '          await signIn();' '      invoiceUrl: typeof sub?.openInvoiceUrl' \
+    '["none", "pastDue"].includes(plan.account));' '      catch (e) { if (e.status !== 409) throw e; }' '        if (e.code === "TRIAL_SANDBOX_SIZE" || e.code === "TRIAL_ON_TIMEOUT_PAUSE") {'; do
+  [ "$(grep -cF -- "$line" "$CLOUD_JS")" = 1 ] || { echo "build.sh: '$line' is not in cloud.js exactly once (Web/pwa/first-run)" >&2; exit 1; }
+done
+sedi 's/^  const DEFAULT_SIZE = "big";/  const DEFAULT_SIZE = "medium";/
+  s/^  async function signIn() {$/  async function signIn(provider) {/
+  s/^    const tab = await chrome.tabs.create({ url });$/    const tab = await chrome.tabs.create({ url: globalThis.__botSignInURL?.(url, provider) || url });/
+  s/^          await signIn();$/          await signIn(msg.provider);/
+  s/^      invoiceUrl: typeof sub?.openInvoiceUrl/      trialSizes: view?.studioHost?.trialSizes || ["small"], trialPause: !!view?.studioHost?.trialPause,\
+&/
+  s/\["none", "pastDue"\].includes(plan.account));$/["none", "pastDue", "trialing"].includes(plan.account));/
+  s/^      catch (e) { if (e.status !== 409) throw e; }$/      catch (e) { if (e.status === 402) { readPlan().catch(() => {}); throw new CloudError(e.message, "NEEDS_PLAN", 402); } if (e.status !== 409) throw e; }/
+  s/^        if (e.code === "TRIAL_SANDBOX_SIZE" || e.code === "TRIAL_ON_TIMEOUT_PAUSE") {$/        if (e.code === "TRIAL_ON_TIMEOUT_PAUSE" \&\& body.onTimeout === "pause") { body.onTimeout = "delete"; body.timeoutMs = 3600000; continue; }\
+&/' "$CLOUD_JS"
+for line in 'const DEFAULT_SIZE = "medium";' 'async function signIn(provider) {' '__botSignInURL?.(url, provider) || url' 'await signIn(msg.provider);' 'trialPause: !!view?.studioHost?.trialPause,' '["none", "pastDue", "trialing"].includes(plan.account));' \
+    'throw new CloudError(e.message, "NEEDS_PLAN", 402); }' 'body.onTimeout = "delete"; body.timeoutMs = 3600000; continue; }'; do
+  [ "$(grep -cF -- "$line" "$CLOUD_JS")" = 1 ] || { echo "build.sh: the first run's patch '$line' did not apply" >&2; exit 1; }
+done
 # Decode downloads the same way as file previews, without calling JS for each byte.
 CLOUD_PANEL="$OUT/src/panel/cloud-panel.js"
 sedi 's/d.parts.map((b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)))/d.parts.map(globalThis.__botSearch.bytes)/' "$CLOUD_PANEL"
 grep -qF 'd.parts.map(globalThis.__botSearch.bytes)' "$CLOUD_PANEL"
+# A chat whose sandbox fell asleep stays on screen (connect.inc.js): no screen over it.
+sedi 's/^      let show = !!chat \&\& chat.where === "cloud" \&\& (!signedIn || phase !== "connected");$/      let show = !!chat \&\& chat.where === "cloud" \&\& (!signedIn || phase !== "connected") \&\& !status.slept;/
+  s/^  function showOnboarding(root, {/  const slept = () => !!status.slept;\
+&/
+  s/^  function hideOnboarding() { views.delete(renderOnboarding); }$/&\
+  globalThis.__botSlept = slept;/' "$CLOUD_PANEL"
+grep -qF '&& !status.slept;' "$CLOUD_PANEL" && grep -qF 'const slept = () =>' "$CLOUD_PANEL" && grep -qF 'globalThis.__botSlept = slept;' "$CLOUD_PANEL" || { echo "build.sh: the sleep patch of cloud-panel.js did not apply" >&2; exit 1; }
+one '    // Cloud mode draws its own setup screens; on this computer it adds a cloud offer.'
+sedi 's/^    \/\/ Cloud mode draws its own setup screens; on this computer it adds a cloud offer.$/    if (globalThis.__botSlept?.()) return;\
+&/' "$PANEL_JS"
 # ---- drawing (Web/pwa/render.inc.js): what the page does again and again, done once -----------
 drawn() { grep -qF -- "$2" "$1" || { echo "build.sh: the drawing patch '$2' did not apply" >&2; exit 1; }; }
 at=$(grep -an '^  function chatMenuIsOpen() {$' "$PANEL_JS" | cut -d: -f1)
@@ -675,7 +735,7 @@ drawn "$PANEL_MAIN" 'if (faviconDrawn === count + ":" + unread) return;'
 drawn "$PANEL_MAIN" 'faviconDrawn = faviconCount + ":" + faviconUnread;'
 # A patch that breaks a script stops the page from starting ("Couldn't open chats"): fail here.
 if command -v node >/dev/null; then
-  for f in "$PANEL_JS" "$CLOUD_JS" "$CLOUD_PANEL" "$RUNTIME" "$STARTUP" "$PREFS" "$PANEL_MAIN" "$OUT"/bot/*.js "$OUT"/pwa/*.js "$WEB/pwa/sw.js"; do node --check "$f" || { echo "build.sh: $f no longer parses" >&2; exit 1; }; done
+  for f in "$PANEL_JS" "$CLOUD_JS" "$CLOUD_PANEL" "$RUNTIME" "$STARTUP" "$PREFS" "$PANEL_MAIN" "$OUT"/bot/*.js "$OUT"/pwa/*.js "$OUT"/pwa/first-run/*.js "$OUT"/flow/*.js "$WEB/pwa/sw.js"; do node --check "$f" || { echo "build.sh: $f no longer parses" >&2; exit 1; }; done
 fi
 cp "$WEB/pwa/manifest.webmanifest" "$OUT/manifest.webmanifest"
 
@@ -757,10 +817,15 @@ rm -f "${OUT:?}/min.js" "${OUT:?}/min.js.map"
 if grep -aqE 'import\("\.' "$OUT/panel.js" "$OUT/chat.js"; then fail "a script imports by a relative address: give it one with its hash, as files.js"; fi
 
 # One stylesheet, in the order the page had them.
-cat "$OUT/bot/bot.css" "$OUT/pwa/phone.css" "$OUT/src/panel/panel.css" > "$OUT/panel.css"
+cat "$OUT/bot/bot.css" "$OUT/pwa/phone.css" "$OUT/src/panel/panel.css" "$OUT/pwa/first-run/first-run.css" > "$OUT/panel.css"
 for f in InterVariable JetBrainsMono-Variable-latin JetBrainsMono-Variable-cyrillic; do
   at=$(hashed "/src/terminal/vendor/fonts/$f.woff2")
   point /panel.css "../terminal/vendor/fonts/$f.woff2" "$at"
+  LATER="$LATER $at"
+done
+for f in $(grep -o '(/pwa/[^)]*\.[a-z0-9]*)' "$OUT/pwa/first-run/first-run.css" | tr -d '()' | sort -u); do
+  at=$(hashed "$f")
+  point /panel.css "$f" "$at"
   LATER="$LATER $at"
 done
 if [ -n "$ESBUILD" ]; then "$ESBUILD" "$OUT/panel.css" --minify-whitespace --charset=utf8 --log-level=warning --outfile="$OUT/panel.css" --allow-overwrite; fi
@@ -796,5 +861,5 @@ json() { printf '%s\n' "$@" | sed 's/.*/"&"/' | paste -sd, - | sed 's/^/[/; s/$/
 # shellcheck disable=SC2086
 sed -e "s|__NAMES__|{\"$PAGE\":\"$at\"$NAMES}|" -e "s|__FIRST__|$(json $FIRST)|" -e "s|__LATER__|$(json $LATER)|" "$WEB/pwa/sw.js" > "$OUT/sw.js"
 echo "$BUILD" > "$OUT/pwa/build.txt"
-if [ -n "$BROTLI" ]; then find "$OUT/b" "$OUT$PAGE" -type f \( -name '*.js' -o -name '*.css' -o -name '*.html' \) -print0 | xargs -0 -P 8 -n 1 "$BROTLI" -q 11 -k; fi
+if [ -n "$BROTLI" ]; then find "$OUT/b" "$OUT/index.html" "$OUT/flow" "$OUT/pwa/landing" "$OUT/pwa/first-run" "$OUT$PAGE" -type f \( -name '*.js' -o -name '*.css' -o -name '*.html' \) -print0 | xargs -0 -P 8 -n 1 "$BROTLI" -q 11 -k; fi
 echo "site $OUT, build $BUILD"

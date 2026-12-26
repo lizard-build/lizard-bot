@@ -19,7 +19,7 @@ export const mock = () => `
     if (p === "/api/workspaces" && m === "POST") { window.__acct({ home: 1 }); return json({ id: "w1", name: "Lizard Bot", slug: "lizard-bot" }); }
     if (p === "/api/projects" && m === "GET") return json(a.project ? [{ id: "p1", name: "Lizard Bot", workspaceId: "w1" }] : []);
     if (p === "/api/projects" && m === "POST") { window.__acct({ project: 1 }); return json({ id: "p1", name: "Lizard Bot", slug: "lizard-bot" }); }
-    if (p === "/api/projects/p1/volumes") return json(m === "POST" ? { id: "v1", sizeGb: 50 } : [{ name: "bot-data", lastUsedBytes: 4000 }]);
+    if (p === "/api/projects/p1/volumes") return json(m === "POST" ? { id: "v1", sizeGb: 50 } : [{ name: "bot-data", lastUsedBytes: 4000, attachedTo: a.box ? "test-box" : null }]);
     if (p === "/api/projects/p1/sandboxes") return json(a.box ? [{ id: "test-box", status: a.box, size: a.size || "medium", createdAt: "2026-12-26" }] : []);
     if (p === "/api/billing/subscription") return json(a.plan === "none" ? { plan: "none", status: "none", priceCents: 1900, trial: { eligible: a.eligible !== false, days: 7, creditCents: 500 } }
       : a.plan === "pastDue" ? { plan: "pro", status: "past_due", tier: "pro", priceCents: 1900, openInvoiceUrl: "https://invoice.stripe.com/i/test" }

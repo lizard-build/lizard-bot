@@ -738,6 +738,8 @@ async function usageSteps() {
     if (!await evaluate(`document.getElementById("usage-btn").classList.contains("high")`)) throw new Error("the ring is not red");
     // The row's widest numbers: a busy sandbox with a lot of memory.
     await evaluate(`${menu}.querySelectorAll(".bot-use-live .bot-use-name").forEach((e, i) => { e.querySelector("b").textContent = "100%"; e.querySelector(".bot-use-dim").textContent = i ? "128 GB" : "64 vCPU"; })`);
+    // And the widest time, whatever the hour is now.
+    await evaluate(`${menu}.querySelectorAll(".bot-use-note").forEach((e) => { if (/^resets \\d/.test(e.textContent)) e.textContent = "resets 10:00 AM"; })`);
     const cut = await evaluate(`[...${menu}.querySelectorAll("*")].filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX === "hidden").map((e) => e.textContent)`);
     if (cut.length) throw new Error("cut off: " + cut.join(", "));
     return got.join(" | ");

@@ -31,7 +31,7 @@ public final class CloudSetup: @unchecked Sendable {
     public static let volume = "bot-data"
     public static let region = "us-east-1"
     public static let port = 8790
-    public static let releases = "https://github.com/lizard-build/lizard-bot/releases"
+    public static let releases = "https://github.com/lizard-build/lizard-crew/releases"
     /// The sandbox template (and snapshot name) with everything Lizard Crew needs baked in.
     public static let template = "lizard-bot"
 

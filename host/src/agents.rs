@@ -18,7 +18,7 @@ use std::time::Duration;
 use tokio::process::Command;
 use tokio::sync::Mutex;
 
-const LIST: &str = "https://github.com/lizard-build/lizard-bot/releases/download/agents/agents.json";
+const LIST: &str = "https://github.com/lizard-build/lizard-crew/releases/download/agents/agents.json";
 const EVERY: Duration = Duration::from_secs(3 * 3600);
 /// A version is up to 350 MB, and the disk is the user's.
 const ROOM: u64 = 1 << 30;

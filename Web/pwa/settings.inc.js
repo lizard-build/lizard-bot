@@ -149,7 +149,7 @@
     if (Date.now() - botNewestAt < 10 * 60000) return;
     botNewestAt = Date.now();
     try {
-      const r = await fetch("https://api.github.com/repos/lizard-build/lizard-bot/releases/latest", { credentials: "omit", referrerPolicy: "no-referrer" });
+      const r = await fetch("https://api.github.com/repos/lizard-build/lizard-crew/releases/latest", { credentials: "omit", referrerPolicy: "no-referrer" });
       const tag = String((await r.json()).tag_name || "").replace(/^v/, "");
       if (botIsRelease(tag)) botNewest = tag;
       else botNewestAt = 0;

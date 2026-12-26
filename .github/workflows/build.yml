@@ -1,7 +1,7 @@
 # Builds the two halves: lizard-bot-host (Rust, a static Linux binary for the sandbox) and the
 # universal "Lizard Crew.app" (Swift). A push to main publishes both as release v0.1.<run>, so
 # the newest app downloads from
-# https://github.com/lizard-build/lizard-bot/releases/latest/download/Lizard-Crew.zip
+# https://github.com/lizard-build/lizard-crew/releases/latest/download/Lizard-Crew.zip
 # and the app installs the host of its own version in the sandbox.
 name: Build
 

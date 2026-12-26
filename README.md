@@ -1,6 +1,6 @@
 # Lizard Crew
 
-**[Download for Mac →](https://github.com/lizard-build/lizard-bot/releases/latest/download/Lizard-Crew.zip)** (macOS 14 or later, Apple silicon and Intel) · **[In a browser or on a phone →](https://lizard-bot-os711.onlizard.com)** (a web app: iPhone with iOS 16.4 or later, Android)
+**[Download for Mac →](https://github.com/lizard-build/lizard-crew/releases/latest/download/Lizard-Crew.zip)** (macOS 14 or later, Apple silicon and Intel) · **[In a browser or on a phone →](https://lizard-bot-os711.onlizard.com)** (a web app: iPhone with iOS 16.4 or later, Android)
 
 Chat with Claude Code, ChatGPT, Grok or Gemini in your own sandbox on Lizard (lizard.build). Chats keep running while your laptop sleeps. With your permission, the app can run shell commands and AppleScript, see the screen, click and type, copy files both ways and drive Chrome.
 

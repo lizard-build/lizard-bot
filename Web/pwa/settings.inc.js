@@ -304,7 +304,7 @@
   globalThis.__botTakeProject = () => { if (settingsOpen() && settingsTab === "agents") renderSettings(); };
   // Whether an agent this computer starts in another sandbox is signed in there (Web/bot/worker.js
   // shareLogins). Null where there is nothing to say: not signed in here either, or an older Lizard.
-  const BOT_KINDS = { claude: ["claude", "anthropic_key"], codex: ["chatgpt", "openai_key"], gemini: ["gemini", "gemini_key"] };
+  const BOT_KINDS = { claude: ["claude", "anthropic_key"], codex: ["chatgpt", "openai_key"], gemini: ["gemini", "gemini_key"], grok: ["grok", "xai_key"] };
   function botSetSandboxes(id) {
     const p = globalThis.__botProjectLogins;
     if (!p || !botAccounts?.[id]?.signedIn) return null;

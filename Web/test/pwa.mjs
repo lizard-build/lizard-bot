@@ -1361,6 +1361,21 @@ const scenarios = {
       await row("agent:grok");
       if (/Other sandboxes/.test(await at())) throw Error("Grok is not signed in here");
       await back();
+      // Signed in here (Grok's own file): the project has it or not.
+      mkdirSync(join(home, ".grok"), { recursive: true });
+      writeFileSync(join(home, ".grok/auth.json"), JSON.stringify({ "https://auth.x.ai::1": { key: "test", email: "grok@example.com" } }));
+      await evaluate(`document.getElementById("settings-close").click()`);
+      await openSettingsAt("Agents");
+      await row("agent:grok");
+      await says("Not signed in there");
+      await back();
+      await evaluate(`document.getElementById("settings-close").click(); (window.projectHas ||= ["chatgpt"]).push("grok"); 0`);
+      await openSettingsAt("Agents");
+      await row("agent:grok");
+      await says("Signed in there too");
+      await screenshot("set-grok-sandboxes");
+      await back();
+      rmSync(join(home, ".grok/auth.json"));
     });
     await step("a sign-in made here goes to the project", async () => {
       await row("agent:gemini");
@@ -1705,6 +1720,7 @@ const scenarios = {
       await screenshot("grok-code");
       await waitFor('document.body.innerText.includes("grok says hello")');
       if (!existsSync(join(home, ".grok/auth.json"))) throw Error("Sign-in not saved");
+      await waitFor('window.sharedLogins?.includes("grok")');
       return screenshot("grok-reply");
     });
     await step("Grok also takes an API key, kept only in the sandbox", async () => {

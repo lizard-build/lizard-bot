@@ -540,6 +540,7 @@ pub async fn serve(opts: Options) -> Result<()> {
         lifetime_at: 0,
         pausing: false,
     };
+    tokio::spawn(crate::cloud_files::keep_cpu_meter());
     tokio::spawn(hub.run(rx));
     let ticker = tx.clone();
     tokio::spawn(async move {

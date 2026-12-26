@@ -537,8 +537,7 @@ fn chat_id(msg: &Value) -> Value {
 
 /// `cloudStats {reqId}` → `cloudStats {reqId, cores, cpu, load, mem: {used, total, pct},
 /// disk: {path, used, total, pct}}` for the panel's usage popover. The sandbox is its own VM,
-/// so /proc speaks for it alone. `cpu` is the busy share since the last call, or over a
-/// half-second wait when there was none in the last 30 s, so this can take that long.
+/// so /proc speaks for it alone. `cpu` is the busy share over the meter's last two seconds.
 pub async fn stats(msg: &Value) -> Value {
     stats_in(&root(), msg).await
 }
@@ -590,36 +589,42 @@ fn busy_pct(before: (u64, u64), now: (u64, u64)) -> Option<u64> {
     Some((100.0 * (1.0 - idle / total as f64).clamp(0.0, 1.0)).round() as u64)
 }
 
-async fn cpu_busy() -> Option<u64> {
-    let mut now = read_cpu()?;
-    let stale = {
-        let mut m = CPU.lock().unwrap_or_else(|e| e.into_inner());
-        let last = m.last;
-        match last {
-            Some(last) if now.2.duration_since(last.2) <= Duration::from_secs(30) => {
-                // Another window just asked.
-                if now.2.duration_since(last.2) < Duration::from_secs(1) && m.pct.is_some() {
-                    return m.pct;
-                }
-                false
-            }
-            _ => {
-                m.last = Some(now);
-                true
-            }
-        }
-    };
-    if stale {
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        now = read_cpu()?;
+/// How often `keep_cpu_meter` reads, and how old its number may be when a client asks.
+const METER_EVERY: Duration = Duration::from_secs(2);
+const METER_FRESH: Duration = Duration::from_secs(5);
+
+/// Reads the CPU for as long as the host runs, so `cloudStats` has a number to answer with at
+/// once: one short file every two seconds. Without it the first answer took half a second.
+pub async fn keep_cpu_meter() {
+    let mut wait = Duration::from_millis(500); // a number soon after the start
+    while let Some(now) = read_cpu() {
+        note_cpu(now);
+        tokio::time::sleep(wait).await;
+        wait = METER_EVERY;
     }
+}
+
+/// Takes a reading into the meter and gives the busy share since the one before.
+fn note_cpu(now: (u64, u64, Instant)) -> Option<u64> {
     let mut m = CPU.lock().unwrap_or_else(|e| e.into_inner());
-    let last = m.last.unwrap_or(now);
-    if let Some(p) = busy_pct((last.0, last.1), (now.0, now.1)) {
+    if let Some(p) = m.last.and_then(|last| busy_pct((last.0, last.1), (now.0, now.1))) {
         m.pct = Some(p);
     }
     m.last = Some(now);
     m.pct
+}
+
+async fn cpu_busy() -> Option<u64> {
+    {
+        let m = CPU.lock().unwrap_or_else(|e| e.into_inner());
+        if m.pct.is_some() && m.last.is_some_and(|last| last.2.elapsed() <= METER_FRESH) {
+            return m.pct;
+        }
+    }
+    // The meter has not run yet: two readings, half a second apart.
+    note_cpu(read_cpu()?);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    note_cpu(read_cpu()?)
 }
 
 /// In use: MemTotal − MemAvailable, so the page cache the kernel gives back counts as free.

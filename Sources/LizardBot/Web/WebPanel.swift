@@ -148,10 +148,6 @@ final class WebPanel: NSObject, ObservableObject {
             device.run(op: op, args: Self.value(payload["args"]), session: payload["session"] as? String ?? "") { r in
                 reply(["ok": r.ok, "data": r.data.map(Self.object) ?? NSNull(), "error": r.error ?? NSNull()] as [String: Any], nil)
             }
-        case "macApproved":
-            device.preApprove(tool: payload["tool"] as? String ?? "", input: Self.value(payload["input"]),
-                              always: payload["always"] as? Bool ?? false, session: payload["session"] as? String ?? "")
-            reply(true, nil)
         case "setupScript":
             let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
             reply(CloudSetup.setupScript(sandbox: payload["sandbox"] as? String ?? "", version: test?.hostVersion ?? version,

@@ -190,7 +190,7 @@ async fn start_prompt_and_stream() {
     // What Codex was asked: a thread with our tools and briefing, a turn in the workspace profile.
     let start = &h.requests("thread/start", 1).await[0]["params"];
     assert_eq!(start["cwd"], h.cwd);
-    assert_eq!(start["sandbox"], "workspace-write");
+    assert_eq!(start["sandbox"], "danger-full-access");
     assert!(start["developerInstructions"].as_str().unwrap().contains("A2UI"));
     let browser = &start["config"]["mcp_servers"]["browser"];
     assert_eq!(browser["env"]["LIZARD_BOT_RELAY_TOKEN"], "relay-token");
@@ -203,15 +203,20 @@ async fn start_prompt_and_stream() {
     assert_eq!(h.codex.browser_owner("codex-nobody"), None);
     let turn_start = &h.requests("turn/start", 1).await[0]["params"];
     assert_eq!(turn_start["input"], json!([{ "type": "text", "text": "hi" }]));
-    assert_eq!(turn_start["sandboxPolicy"], json!({ "type": "workspaceWrite" }));
-    assert_eq!(turn_start["approvalPolicy"], "on-request");
+    assert_eq!(turn_start["sandboxPolicy"], json!({ "type": "dangerFullAccess" }));
+    assert_eq!(turn_start["approvalPolicy"], "never");
     assert!(!h.codex.running());
     assert!(h.codex.last_busy_at() > 0);
     assert_eq!(h.requests("skills/list", 1).await[0]["params"]["cwds"], json!([h.cwd]));
 }
 
+/// What Codex's requests were answered with, in order.
+fn answers(h: &Harness) -> Vec<Value> {
+    h.received().into_iter().filter(|m| m.get("method").is_none()).filter_map(|m| m.get("result").cloned()).collect()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn approvals_round_trip() {
+async fn the_host_answers_approvals() {
     if node_missing() {
         return;
     }
@@ -219,37 +224,40 @@ async fn approvals_round_trip() {
     h.open("c2").await;
 
     h.send(json!({ "type": "prompt", "id": "c2", "text": "run it", "promptRequestId": "p1" }));
-    let ask = h.next("permission", ty("permission")).await;
-    assert_eq!(ask["toolName"], "Bash");
-    assert_eq!(ask["input"], json!({ "command": "rm -rf build" }));
-    assert_eq!(ask["description"], "Needs write access");
-    let item = ask["toolUseId"].as_str().unwrap().to_owned();
-    // The command's own card came first, as the Glob Codex's parse says it is.
-    let card = h.all.iter().find(|f| f["data"]["message"]["content"][0]["type"] == "tool_use").unwrap();
-    assert_eq!(card["data"]["message"]["content"][0]["name"], "Glob");
-    assert_eq!(card["data"]["message"]["content"][0]["id"], item.as_str());
-    assert_eq!(h.codex.chats()[0].1["waiting"], true);
-
-    h.send(json!({ "type": "permissionResult", "id": "c2", "requestId": ask["requestId"], "behavior": "allow" }));
     let done = h.next("tool_result", |f| f["data"]["type"] == "user").await;
-    assert_eq!(done["data"]["message"]["content"][0], json!({ "type": "tool_result", "tool_use_id": item, "content": "file1\n", "is_error": false }));
+    assert_eq!((&done["data"]["message"]["content"][0]["content"], &done["data"]["message"]["content"][0]["is_error"]), (&json!("file1\n"), &json!(false)));
     h.next("result", event("c2", "result")).await;
-    let answers: Vec<Value> = h.received().into_iter().filter(|m| m["id"] == ask["requestId"] && m.get("method").is_none()).collect();
-    assert_eq!(answers[0]["result"], json!({ "decision": "accept" }));
 
-    // "Deny and stop" is Codex's cancel; the command is declined.
+    // Reading only, the same command gets a no, and the turn goes on.
+    h.send(json!({ "type": "restartSession", "id": "c2", "permissionMode": "plan" }));
+    h.next("started reading only", |f| f["type"] == "started" && f["permissionMode"] == "read-only").await;
     h.send(json!({ "type": "prompt", "id": "c2", "text": "run again" }));
-    let ask = h.next("permission", ty("permission")).await;
-    h.send(json!({ "type": "permissionResult", "id": "c2", "requestId": ask["requestId"], "behavior": "deny", "interrupt": true }));
     let done = h.next("tool_result", |f| f["data"]["type"] == "user").await;
     assert_eq!(done["data"]["message"]["content"][0]["content"], "Command declined.");
-    assert_eq!(done["data"]["message"]["content"][0]["is_error"], true);
     h.next("result", event("c2", "result")).await;
-    let answers: Vec<Value> = h.received().into_iter().filter(|m| m["id"] == ask["requestId"] && m.get("method").is_none()).collect();
-    assert_eq!(answers[0]["result"], json!({ "decision": "cancel" }));
+    let turns = h.requests("turn/start", 2).await;
+    assert_eq!(turns[1]["params"]["sandboxPolicy"], json!({ "type": "readOnly" }));
+    assert_eq!(answers(&h), [json!({ "decision": "accept" }), json!({ "decision": "decline" })]);
+    assert!(!h.all.iter().any(|f| f["type"] == "permission"), "an approval reached the user");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_question_waits_for_the_user() {
+    if node_missing() {
+        return;
+    }
+    let mut h = Harness::new("question");
+    h.open("c2").await;
+    h.send(json!({ "type": "prompt", "id": "c2", "text": "ask now" }));
+    let ask = h.next("permission", ty("permission")).await;
+    assert_eq!((&ask["toolName"], &ask["input"]["questions"][0]["question"]), (&json!("AskUserQuestion"), &json!("Which color?")));
+    assert_eq!(h.codex.chats()[0].1["waiting"], true);
+    h.send(json!({ "type": "permissionResult", "id": "c2", "requestId": ask["requestId"], "behavior": "allow", "updatedInput": { "answers": { "Which color?": "Blue" } } }));
+    h.next("result", event("c2", "result")).await;
+    assert_eq!(answers(&h), [json!({ "answers": { "q1": { "answers": ["Blue"] } } })]);
 
     // Closing the chat withdraws a waiting card and refuses the request.
-    h.send(json!({ "type": "prompt", "id": "c2", "text": "run once more" }));
+    h.send(json!({ "type": "prompt", "id": "c2", "text": "ask now, once more" }));
     let ask = h.next("permission", ty("permission")).await;
     h.send(json!({ "type": "stop", "id": "c2" }));
     let cancel = h.next("permissionCancel", ty("permissionCancel")).await;

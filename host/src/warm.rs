@@ -20,7 +20,30 @@ const RECENT_MS: u64 = 60_000;
 const RESUME_MS: u64 = 30 * 60_000;
 const RESUME: usize = 3;
 
-/// A chat's model, effort and permission mode.
+/// The two modes of a chat: it works, and nothing waits for a yes, or it plans. Whatever mode an app
+/// names, older ones and saved chats included, is one of them.
+pub const WORK: &str = "bypassPermissions";
+pub const PLAN: &str = "plan";
+
+pub fn mode(asked: Option<&str>) -> String {
+    (if matches!(asked, Some(PLAN | "read-only")) { PLAN } else { WORK }).to_owned()
+}
+
+/// The answer to an ask no user has to see, or None when it is theirs: a question, or the plan they
+/// asked for. Claude Code asks about some commands in every mode (an `rm` it can't follow, its own
+/// settings files); a plan an agent began by itself is no reason to wait either.
+pub fn answer(mode: &str, tool: &str, input: &Value) -> Option<Value> {
+    let plans = mode == PLAN;
+    match tool {
+        "AskUserQuestion" => None,
+        "ExitPlanMode" if plans => None,
+        "Edit" | "MultiEdit" | "Write" | "NotebookEdit" if plans => Some(json!({ "behavior": "deny",
+            "message": "Plan mode: no file changes before the user approves the plan. Put this change in the plan." })),
+        _ => Some(json!({ "behavior": "allow", "updatedInput": input })),
+    }
+}
+
+/// A chat's model, effort and mode.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Spec {
     pub model: Option<String>,
@@ -40,22 +63,18 @@ impl Spec {
 
     pub fn from_json(v: &Value) -> Spec {
         let get = |k| str_of(v, k).map(str::to_owned);
-        Spec { model: get("model"), effort: get("effort"), mode: get("permissionMode").unwrap_or_else(|| "default".into()) }
+        Spec { model: get("model"), effort: get("effort"), mode: mode(str_of(v, "permissionMode")) }
     }
 }
 
 /// The control requests that take a live claude from one spec to another, or None when only a
-/// new process will do. `allow`: the tools the new mode allows without an ask.
-/// - bypassPermissions must be asked for at the start, and a claude started with it keeps it
-///   within reach, so any switch in or out is a new process;
+/// new process will do.
 /// - ultracode is a --settings file of its own;
 /// - an effort can't be taken back to "none given".
-pub fn changes(from: &Spec, to: &Spec, allow: &[String]) -> Option<Vec<Value>> {
-    let bypass = |s: &Spec| s.mode == "bypassPermissions";
+pub fn changes(from: &Spec, to: &Spec) -> Option<Vec<Value>> {
     // Another server, or back to Anthropic's: that is claude's environment.
     if from.model() != to.model() && (crate::own_models::is(from.model()) || crate::own_models::is(to.model())) { return None; }
     let ultra = |s: &Spec| s.effort.as_deref() == Some("ultracode");
-    if from.mode != to.mode && (bypass(from) || bypass(to)) { return None; }
     if from.effort != to.effort && (ultra(from) || ultra(to) || to.effort.is_none()) { return None; }
     let mut out = Vec::new();
     if from.model() != to.model() {
@@ -64,11 +83,8 @@ pub fn changes(from: &Spec, to: &Spec, allow: &[String]) -> Option<Vec<Value>> {
             None => json!({ "subtype": "set_model" }),
         });
     }
-    let mut settings = json!({});
-    if from.effort != to.effort { settings["effortLevel"] = json!(to.effort); }
-    if from.mode != to.mode { settings["permissions"] = json!({ "allow": allow }); }
-    if settings != json!({}) { out.push(json!({ "subtype": "apply_flag_settings", "settings": settings })); }
-    if from.mode != to.mode { out.push(json!({ "subtype": "set_permission_mode", "mode": crate::own_models::mode(to.model(), &to.mode) })); }
+    if from.effort != to.effort { out.push(json!({ "subtype": "apply_flag_settings", "settings": { "effortLevel": to.effort } })); }
+    if from.mode != to.mode { out.push(json!({ "subtype": "set_permission_mode", "mode": to.mode })); }
     Some(out)
 }
 
@@ -200,29 +216,47 @@ mod tests {
 
     #[test]
     fn a_live_claude_takes_new_settings() {
-        let a = spec("opus", "high", "default");
-        assert_eq!(changes(&a, &a, &[]), Some(vec![]));
-        assert_eq!(changes(&spec("", "high", "default"), &spec("default", "high", "default"), &[]), Some(vec![]));
-        assert_eq!(changes(&a, &spec("default", "high", "default"), &[]).unwrap(), vec![json!({ "subtype": "set_model" })]);
-        // Every mode switch sends the whole list of allowed tools, so none outlives its mode.
-        assert_eq!(changes(&a, &spec("sonnet", "low", "auto"), &["Read".into()]).unwrap(), vec![
+        let a = spec("opus", "high", WORK);
+        assert_eq!(changes(&a, &a), Some(vec![]));
+        assert_eq!(changes(&spec("", "high", WORK), &spec("default", "high", WORK)), Some(vec![]));
+        assert_eq!(changes(&a, &spec("default", "high", WORK)).unwrap(), vec![json!({ "subtype": "set_model" })]);
+        assert_eq!(changes(&a, &spec("sonnet", "low", PLAN)).unwrap(), vec![
             json!({ "subtype": "set_model", "model": "sonnet" }),
-            json!({ "subtype": "apply_flag_settings", "settings": { "effortLevel": "low", "permissions": { "allow": ["Read"] } } }),
-            json!({ "subtype": "set_permission_mode", "mode": "auto" }),
+            json!({ "subtype": "apply_flag_settings", "settings": { "effortLevel": "low" } }),
+            json!({ "subtype": "set_permission_mode", "mode": PLAN }),
         ]);
-        assert_eq!(changes(&spec("opus", "high", "auto"), &a, &[]).unwrap()[0]["settings"]["permissions"]["allow"], json!([]));
+        assert_eq!(changes(&spec("opus", "high", PLAN), &a).unwrap(), vec![json!({ "subtype": "set_permission_mode", "mode": WORK })]);
+    }
+
+    #[test]
+    fn a_chat_works_or_plans() {
+        for old in [None, Some("default"), Some("acceptEdits"), Some("auto"), Some("dontAsk"), Some("workspace"), Some("full-access"), Some(WORK), Some("?")] {
+            assert_eq!(mode(old), WORK, "{old:?}");
+        }
+        for old in [PLAN, "read-only"] { assert_eq!(mode(Some(old)), PLAN); }
+        assert_eq!(Spec::from_json(&json!({ "model": "opus" })).mode, WORK);
+    }
+
+    #[test]
+    fn only_a_question_and_the_users_own_plan_wait() {
+        let input = json!({ "command": "cd /tmp/x && rm -f *" });
+        let yes = Some(json!({ "behavior": "allow", "updatedInput": input }));
+        for mode in [WORK, PLAN] {
+            assert_eq!(answer(mode, "Bash", &input), yes);
+            assert_eq!(answer(mode, "mcp__mac__shell", &input), yes);
+            assert_eq!(answer(mode, "AskUserQuestion", &input), None);
+        }
+        for tool in ["Edit", "Write", "NotebookEdit", "ExitPlanMode"] { assert_eq!(answer(WORK, tool, &input), yes, "{tool}"); }
+        assert_eq!(answer(PLAN, "ExitPlanMode", &input), None);
+        assert_eq!(answer(PLAN, "Write", &input).unwrap()["behavior"], "deny");
     }
 
     #[test]
     fn some_settings_need_a_new_claude() {
-        let a = spec("opus", "high", "default");
-        for b in [spec("opus", "high", "bypassPermissions"), spec("opus", "ultracode", "default"), spec("opus", "", "default")] {
-            assert_eq!(changes(&a, &b, &[]), None, "{b:?}");
+        let a = spec("opus", "high", WORK);
+        for b in [spec("opus", "ultracode", WORK), spec("opus", "", WORK), spec("own-model", "high", WORK)] {
+            assert_eq!(changes(&a, &b), None, "{b:?}");
         }
-        assert_eq!(changes(&spec("opus", "high", "bypassPermissions"), &spec("opus", "high", "plan"), &[]), None);
-        // Another model on a claude that bypasses is no change of its mode.
-        let by = spec("opus", "high", "bypassPermissions");
-        assert_eq!(changes(&by, &Spec { model: Some("sonnet".into()), ..by.clone() }, &[]).unwrap().len(), 1);
     }
 
     #[test]

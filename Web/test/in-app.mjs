@@ -70,13 +70,10 @@ const steps = `
       await sleep(800);
       await shot("replied");
     });
-    await step("asks before a tool and runs it when allowed", async () => {
+    await step("a tool claude asks about runs without a card", async () => {
       send("please run it");
-      const yes = () => [...document.querySelectorAll("*")].filter((e) => /(^|[^0-9])1\\.\\s*Yes\\s*$/.test(e.textContent.trim())).pop();
-      await waitFor(yes, 30000);
-      await shot("asked");
-      yes().click();
       await waitFor(() => text().includes("The command printed hello"), 30000);
+      if (document.querySelector(".perm-card")) throw new Error("it asked");
       await sleep(800);
       await shot("tool-ran");
     });

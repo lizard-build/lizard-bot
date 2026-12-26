@@ -57,12 +57,6 @@ pub fn is(model: Option<&str>) -> bool {
     model.is_some_and(|m| m.starts_with("own-"))
 }
 
-/// Auto mode's safety check runs on Anthropic's servers, which these chats never reach: there
-/// edits go through and the rest asks.
-pub fn mode<'a>(model: Option<&str>, mode: &'a str) -> &'a str {
-    if is(model) && mode == "auto" { "acceptEdits" } else { mode }
-}
-
 #[derive(Clone, Default)]
 struct Live {
     /// "" (asleep or not known), setup, waking, awake, stopping, removing, error
@@ -862,8 +856,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_asks_and_the_page_gets_no_keys() {
-        assert_eq!((mode(Some("own-x"), "auto"), mode(Some("opus"), "auto"), mode(Some("own-x"), "plan")), ("acceptEdits", "auto", "plan"));
+    fn the_page_gets_no_keys() {
         let dir = std::env::temp_dir().join(format!("lb-own-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let own = OwnModels::open(dir.clone(), mpsc::unbounded_channel().0);

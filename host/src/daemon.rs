@@ -1393,7 +1393,7 @@ impl Hub {
         let mut frames: Vec<Frame> = [Some(json!({ "type": "daemonSnapshot", "sessions": sessions })),
             Some(json!({ "type": "ready", "version": PROTOCOL, "build": BUILD, "home": home(), "claudePath": claude,
                 "ok": claude.is_some(), "user": std::env::var("USER").ok(), "acp": acp::AGENTS, "acpControls": acp::CONTROLS,
-                "acpModes": acp::CONTROLS.iter().map(|a| ((*a).to_owned(), json!(acp::modes(a)))).collect::<serde_json::Map<_, _>>(), "incognito": true, "tasks": true, "accounts": true })),
+                "acpModes": acp::CONTROLS.iter().map(|a| ((*a).to_owned(), json!(acp::modes(a)))).collect::<serde_json::Map<_, _>>(), "acpUsage": true, "incognito": true, "tasks": true, "accounts": true })),
             self.models.clone(), Some(self.own_models.frame())].into_iter().flatten().map(|m| Frame::text(m.to_string())).collect();
         frames.extend(self.codex_router.ready().into_iter().map(Frame::text));
         // A new client can open inactive conversations from disk. Keep the
@@ -3178,18 +3178,42 @@ const NEWER_MODELS: &[(&str, &str, &str)] = &[
     ("claude-sonnet-5-6", "Sonnet 5.6", "sonnet"),
 ];
 
+/// "claude-haiku-4-5-20251001" → "claude-haiku-4-5": the id the panel keeps in its chats, and
+/// claude takes both.
+fn undated(id: &str) -> &str {
+    id.rsplit_once('-').filter(|(name, date)| name.starts_with("claude-") && date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit()))
+        .map_or(id, |(name, _)| name)
+}
+
+/// The models claude runs with a million tokens of context (get_context_usage, 2.1.346): all from
+/// Opus 4.7 on. For the ring until a reply brings the real number.
+fn million(model: &str) -> bool {
+    let model = model.to_lowercase();
+    if model.ends_with("[1m]") { return true; }
+    let mut parts = undated(&model).split('-');
+    if parts.next() != Some("claude") { return false; }
+    let (family, mut version) = (parts.next(), parts.map(|p| p.parse::<u32>().unwrap_or(0)));
+    match (version.next().unwrap_or(0), version.next().unwrap_or(0)) {
+        (4, minor) => family == Some("opus") && minor >= 7,
+        (major, _) => major >= 5,
+    }
+}
+
 /// claude's `initialize` answer as the panel's `models` frame (claude-host.mjs normalizeClaudeModels).
 fn models_frame(payload: &Value) -> Option<Value> {
     let mut seen = std::collections::HashSet::new();
     let mut models = Vec::new();
-    for r in payload.get("models").and_then(Value::as_array).cloned().unwrap_or_default() {
-        let (Some(id), Some(label)) = (str_of(&r, "value").map(str::trim), str_of(&r, "displayName").map(str::trim)) else { continue };
+    let rows = payload.get("models").and_then(Value::as_array).cloned().unwrap_or_default();
+    // A Claude Code from before these fields says nothing about any model's levels.
+    let levels = rows.iter().any(|r| r["supportsEffort"].is_boolean());
+    for r in rows {
+        let (Some(id), Some(label)) = (str_of(&r, "value").map(|v| undated(v.trim())), str_of(&r, "displayName").map(str::trim)) else { continue };
         if id.is_empty() || label.is_empty() || !seen.insert(id.to_owned()) { continue; }
         let resolved = str_of(&r, "resolvedModel").unwrap_or("");
         let mut m = json!({ "id": id, "label": label, "resolvedModel": resolved, "description": str_of(&r, "description").unwrap_or("") });
-        if id.to_lowercase().ends_with("[1m]") || resolved.to_lowercase().ends_with("[1m]") {
-            m["contextLimit"] = json!(1_000_000);
-        }
+        if million(id) || million(resolved) { m["contextLimit"] = json!(1_000_000); }
+        // The levels the model has. Asked for another, claude takes one below and does not say so.
+        if levels { m["efforts"] = if r["supportsEffort"] == true { r["supportedEffortLevels"].clone() } else { json!([]) }; }
         models.push(m);
     }
     if models.is_empty() {
@@ -3200,7 +3224,8 @@ fn models_frame(payload: &Value) -> Option<Value> {
         if models.iter().any(|m| bare(&m["id"]) == *id || bare(&m["resolvedModel"]) == *id) { continue; }
         let at = models.iter().position(|m| m["id"] == *alias);
         let description = at.and_then(|i| models[i]["description"].as_str()).unwrap_or("").to_owned();
-        let row = json!({ "id": id, "label": label, "resolvedModel": id, "description": description, "contextLimit": 1_000_000 });
+        let mut row = json!({ "id": id, "label": label, "resolvedModel": id, "description": description, "contextLimit": 1_000_000 });
+        if let Some(e) = at.and_then(|i| models[i].get("efforts")) { row["efforts"] = e.clone(); }
         match at { Some(i) => models.insert(i, row), None => models.push(row) }
     }
     let default = if models.iter().any(|m| m["id"] == "default") { json!("default") } else { models[0]["id"].clone() };
@@ -3370,6 +3395,30 @@ mod tests {
         ] })).unwrap();
         let ids: Vec<&str> = frame["models"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
         assert_eq!(ids, ["opus", "claude-sonnet-5-6"]);
+    }
+
+    #[test]
+    fn a_model_brings_its_levels_and_its_window() {
+        let all = json!(["low", "medium", "high", "xhigh", "max"]);
+        let with = |value: &str, resolved: &str, levels: serde_json::Value| {
+            let mut r = row(value, value, resolved);
+            if !levels.is_null() { (r["supportsEffort"], r["supportedEffortLevels"]) = (json!(true), levels); }
+            r
+        };
+        let frame = models_frame(&json!({ "models": [
+            with("opus", "claude-opus-5-5", all.clone()),
+            with("haiku", "claude-haiku-5-5", all.clone()),
+            with("claude-opus-4-7", "claude-opus-4-7", all.clone()),
+            with("claude-opus-4-6", "claude-opus-4-6", json!(["low", "medium", "high", "max"])),
+            with("claude-haiku-4-5-20251001", "claude-haiku-4-5-20251001", serde_json::Value::Null),
+        ] })).unwrap();
+        let got: Vec<(&str, usize, bool)> = frame["models"].as_array().unwrap().iter()
+            .map(|m| (m["id"].as_str().unwrap(), m["efforts"].as_array().map_or(0, Vec::len), m["contextLimit"] == 1_000_000)).collect();
+        assert_eq!(got, [("claude-opus-5-6", 5, true), ("opus", 5, true), ("haiku", 5, true), ("claude-opus-4-7", 5, true),
+            ("claude-opus-4-6", 4, false), ("claude-haiku-4-5", 0, false), ("claude-sonnet-5-6", 0, true)]);
+        // Sonnet 5.6 has no row to take its levels from here, and a CLI from before them names none.
+        assert!(frame["models"][6].get("efforts").is_none());
+        assert!(models_frame(&json!({ "models": [row("opus", "Opus", "claude-opus-5-5")] })).unwrap()["models"][1].get("efforts").is_none());
     }
 
     #[test]

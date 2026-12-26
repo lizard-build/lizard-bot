@@ -98,7 +98,7 @@
     const models = Array.isArray(msg.models) ? msg.models.filter((m) => m && typeof m.id === "string" && m.id).map((m) => ({
       id: m.id, label: m.label || m.id, description: m.description || "",
       efforts: Array.isArray(m.efforts) ? m.efforts.filter((e) => typeof e === "string") : [],
-      effortInfo: m.effortInfo || {}, defaultEffort: m.defaultEffort || null,
+      effortInfo: m.effortInfo || {}, defaultEffort: m.defaultEffort || null, contextWindow: m.contextWindow > 0 ? m.contextWindow : null,
     })) : [];
     if (!models.length) return false;
     cat.models = models;

@@ -62,7 +62,7 @@ done
 # start. head and tail copy it as it is.
 at=$(grep -an '^  function chatMenuEntries() {$' "$PANEL_JS" | cut -d: -f1)
 [ "$(printf '%s\n' "$at" | wc -l | tr -d ' ')" = 1 ] || { echo "build.sh: chatMenuEntries() is not in chat.js exactly once" >&2; exit 1; }
-{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/incognito.inc.js" "$WEB/pwa/own-models.inc.js" "$WEB/pwa/first-run/welcome.inc.js" "$WEB/pwa/settings.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
+{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/incognito.inc.js" "$WEB/pwa/own-models.inc.js" "$WEB/pwa/levels.inc.js" "$WEB/pwa/first-run/welcome.inc.js" "$WEB/pwa/settings.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
 sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => renderChatMenuList(); function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; } function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
 
 # Add the Bot host's ACP agents while leaving the pinned Studio source untouched.
@@ -139,6 +139,25 @@ sedi 's/^  window.StudioCloudPanel = { ready,/  window.StudioCloudPanel = { bot:
     watch: (fn) => views.add(fn), refresh, run, sizeInfo, sizeSpec, price, blockedWhy, planLabel, dashboardURL, SIZE_ORDER }, ready,/' "$OUT/src/panel/cloud-panel.js"
 grep -qF 'StudioCloudPanel = { bot: {' "$OUT/src/panel/cloud-panel.js" || { echo "Missing settings hook in cloud-panel.js" >&2; exit 1; }
 for f in cloud.js session-runtime.js panel/chat.js panel/cloud-panel.js; do sedi 's/Settings → Cloud/Settings → Computer/g' "$OUT/src/$f"; done
+# Each model's own effort levels, and Grok's and Gemini's context (Web/pwa/levels.inc.js).
+sedi 's/^    if (!chat || chat.harness !== "codex") return EFFORTS;$/    if (!chat || chat.harness !== "codex") return botEfforts(chat);/
+  s/^    if (!chat || chat.harness !== "codex") return CLAUDE_EFFORT_TIP;$/    if (!chat || chat.harness !== "codex") return botEffortTip(chat);/
+  /^  function clampEffort(chat) {$/,/^  }$/s/^    if (!chat) return;$/    if (!chat) return;\
+    botFitEffort(chat);/
+  s/^    const efforts = effortsFor(chat);$/    botFitEffort(chat);\
+    const efforts = effortsFor(chat);/
+  s/^      models.push({ id, label, resolvedModel, /      models.push({ id, label, resolvedModel, efforts: Array.isArray(m.efforts) ? m.efforts : null, /
+  s/^    max: "Max", ultra: "Ultra", ultracode: "Ultracode",$/    max: "Max", ultra: "Ultra", ultracode: "Ultracode", persistent: "Persistent",/
+  s/^        botAcpReady(msg.acp, msg.acpControls, msg.acpModes);$/&\
+        botAcpCounts(msg.acpUsage);/
+  s/^      prewarmHarnesses(); finishAgentCheck();$/& botAskModelsAgain();/
+  s/^    if (chat.harness === "codex") return (chat.codexContextModel/    if (botAcp(chat.harness)) return botAcpWindow(chat);\
+    if (chat.harness === "codex") return (chat.codexContextModel/
+  s/(chat.harness !== "codex" || chat.codexContextKnown);$/botCtxKnown(chat);/' "$PANEL_JS"
+for hook in 'return botEfforts(chat);' 'return botEffortTip(chat);' 'efforts: Array.isArray(m.efforts) ? m.efforts : null, ' 'persistent: "Persistent",' 'return botAcpWindow(chat);' '&& botCtxKnown(chat);' 'botAcpCounts(msg.acpUsage);' 'finishAgentCheck(); botAskModelsAgain();'; do
+  [ "$(grep -acF "$hook" "$PANEL_JS")" = 1 ] || { echo "Missing levels hook $hook" >&2; exit 1; }
+done
+[ "$(grep -acE '^    botFitEffort\(chat\);$' "$PANEL_JS")" = 2 ] || { echo "Missing botFitEffort" >&2; exit 1; }
 # A panel that opens later gets the last list too, as Claude's models.
 sedi 's/if (\["ready", "agentReady", "models", "planUsage"\]/if (["ready", "agentReady", "models", "ownModels", "planUsage"]/' "$OUT/src/session-runtime.js"
 grep -qF '"models", "ownModels", "planUsage"]' "$OUT/src/session-runtime.js" || { echo "Missing own-models hook in session-runtime.js" >&2; exit 1; }

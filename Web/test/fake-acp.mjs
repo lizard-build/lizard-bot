@@ -42,7 +42,11 @@ const setPlan = (on) => {
   if (agent === "grok") { mkdirSync(join(planFlag, ".."), { recursive: true }); writeFileSync(planFlag, on ? "1" : ""); }
   config.plan = on;
 };
-const finish = (text, stopReason = "end_turn") => { chunk(text); send({ id: pending, result: { stopReason } }); };
+// What the answer took of the context: each CLI has a message of its own for it.
+const measured = () => agent === "grok"
+  ? send({ method: "_x.ai/session_notification", params: { sessionId: sid, update: { sessionUpdate: "response_completed", usage: { input_tokens: 4000, cache_read_input_tokens: 60000, output_tokens: 20 } } } })
+  : update({ sessionUpdate: "usage_update", used: 262144, size: 1048576 });
+const finish = (text, stopReason = "end_turn") => { chunk(text); if (stopReason === "end_turn") measured(); send({ id: pending, result: { stopReason } }); };
 const editInside = () => {
   // Accept edits: the host answers an edit in the chat's folder itself.
   const toolCall = { toolCallId: "tool-" + ++seq, kind: "edit", title: "Write a.txt", rawInput: { file_path: process.cwd() + "/a.txt" },
@@ -166,6 +170,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     }
     chunk(agent + " says ");
     chunk(loaded ? "resumed" : "hello");
+    measured();
     send({ id, result: { stopReason: "end_turn" } });
   } else if (id === 98) {
     assert.equal(result.outcome.optionId, "once");

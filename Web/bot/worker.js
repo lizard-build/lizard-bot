@@ -131,13 +131,17 @@
     async function agentsLogin(msg) {
       const cloud = globalThis.StudioCloud?._test;
       const st = cloud?.state || {};
+      // Settings → Claude → Other sandboxes: this computer keeps the login it has.
+      const forSandboxes = Date.now() - (globalThis.__botForSandboxes || 0) < 5000;
+      globalThis.__botForSandboxes = 0;
       if (!cloud?.api || !st.projectId || (msg.agent || await agentOf(msg.id)) !== "claude") return post(msg);
       try {
         const r = await cloud.api("POST", `/api/projects/${st.projectId}/agents/credentials/claude/login`, {});
         if (!r?.loginId || !r?.url) throw new Error("Lizard gave no sign-in link");
-        logins.set(msg.id, { loginId: r.loginId, projectId: st.projectId });
+        logins.set(msg.id, { loginId: r.loginId, projectId: st.projectId, forSandboxes });
         emit({ type: "authUrl", id: msg.id, url: r.url, paste: true });
       } catch (e) {
+        if (forSandboxes) { emit({ type: "authDone", id: msg.id, ok: false, message: e?.message || String(e) }); return; }
         console.warn("[Lizard Bot] Agents sign-in refused, signing in in the sandbox", e?.message || e);
         post(msg);
       }
@@ -146,16 +150,15 @@
       const cloud = globalThis.StudioCloud._test;
       try {
         await cloud.api("POST", `/api/projects/${login.projectId}/agents/credentials/claude/login/${encodeURIComponent(login.loginId)}`,
-          { code: String(msg.code || "").trim() }, { timeoutMs: 120000 });
+          { code: String(msg.code || "").trim(), ...(login.forSandboxes ? { for: "sandboxes" } : {}) }, { timeoutMs: 120000 });
       } catch (e) {
         emit({ type: "authDone", id: msg.id, ok: false, message: e?.message || String(e) });
         return;
       }
       logins.delete(msg.id);
-      const sandboxId = cloud.state?.sandboxId;
       try {
-        if (!sandboxId) throw new Error("no sandbox");
-        await cloud.api("POST", "/api/studio/agent-env", { sandboxId }, { timeoutMs: 30000 });
+        if (!cloud.state?.sandboxId) throw new Error("no sandbox");
+        await shareLogins();
         emit({ type: "authDone", id: msg.id, ok: true });
       } catch (e) {
         emit({ type: "authDone", id: msg.id, ok: false,
@@ -165,6 +168,7 @@
     port.onDisconnect?.addListener?.(() => { if (hostPost === post) hostPost = null; });
     port.postMessage = (msg) => {
       if ((msg?.type === "start" || msg?.type === "prewarm") && msg.id) agents.set(msg.id, msg.agent || "claude");
+      if (msg?.type === "authLogin" || msg?.type === "acpKey") agentOf(msg.id).then((agent) => { agent = msg.agent || agent; if (agent !== "claude") globalThis.__botSigningIn = agent; });
       if (msg?.type === "authLogin" && msg.id) { agentsLogin(msg); return; }
       if (msg?.type === "authCode" && logins.has(msg.id)) { agentsCode(msg, logins.get(msg.id)); return; }
       if (msg?.type === "authCancel" && logins.has(msg.id)) {
@@ -176,6 +180,19 @@
     };
     return port;
   };
+
+  // The logins of this computer and the project's (platform routes/studio.ts): the ones made here,
+  // ChatGPT's and the keys, go to the project's other sandboxes, and the project's come here. The
+  // panel asks on each connect; here also right after a sign-in (signedIn: which agent's, app.js)
+  // and when Settings opens, which shows the answer: { connected: [kind], claudeOwn }.
+  async function shareLogins(signedIn) {
+    const cloud = globalThis.StudioCloud?._test, sandboxId = cloud?.state?.sandboxId;
+    if (!sandboxId) return;
+    const r = await cloud.api("POST", "/api/studio/agent-env", { sandboxId, ...(signedIn ? { signedIn } : {}) }, { timeoutMs: 30000 });
+    globalThis.__botProjectLogins = Array.isArray(r?.connected) ? r : null;
+    globalThis.__botTakeProject?.();
+  }
+  globalThis.__botShareLogins = (signedIn) => shareLogins(signedIn).catch((e) => console.warn("[Lizard Bot] sharing sign-ins", e?.message || e));
 
   // A turn that ended while the app was in the background: a notification with the chat's title.
   function notifyDone(id) {

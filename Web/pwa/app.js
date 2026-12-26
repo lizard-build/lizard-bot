@@ -769,6 +769,12 @@
         if ((m?.type === "authUrl" || m?.type === "authDone") && this === bridge) {
           if (m.id === "bot-welcome") e.stopImmediatePropagation();
           window.__botHostSaid?.(m);
+          // Signed in from this app: the project's other sandboxes get the login too (Web/bot/worker.js).
+          if (m.type === "authDone") {
+            const agent = window.__botSigningIn;
+            window.__botSigningIn = "";
+            if (m.ok && agent) window.__botShareLogins?.(agent);
+          }
           return;
         }
         if (m?.type === "daemonRestoreDone" && this === bridge) window.__botWarmActive?.();

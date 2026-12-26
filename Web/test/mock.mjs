@@ -71,6 +71,7 @@ export function nativeMock(key, { signedOut = false } = {}) {
     version: "dev",
     oauthPort: 47789,
     providers: true,
+    settings: true,
     storage: JSON.parse(JSON.stringify(store)),
     calls,
     async call(op, payload) {
@@ -84,6 +85,7 @@ export function nativeMock(key, { signedOut = false } = {}) {
       }
       if (op === "browserOp") return { ok: true, data: { echo: payload.op } };
       if (op === "chromeTabs") return [];
+      if (op === "macControl") return "Ask every time";
       return {};
     },
   };

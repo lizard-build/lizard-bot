@@ -79,6 +79,20 @@
     sw.addEventListener("click", () => change(!on, sw));
     return botSetRow(name, { sub, side: sw });
   }
+  // How often the Mac app asks before an agent acts on this Mac. Its own window changes it, not
+  // this page. Only in the app, from the version that has the two calls.
+  let botMacAsks = "";
+  function botSetMac() {
+    const mac = window.__botMac;
+    if (!mac?.settings) return null;
+    mac.call("macControl").then((label) => {
+      if (label === botMacAsks) return;
+      botMacAsks = label;
+      if (settingsOpen() && settingsTab === "cloud") renderSettings();
+    }).catch(() => {});
+    return botSetRow("Permission to act on this Mac", { sub: botMacAsks, side: botSetButton("Change…", () => mac.call("openSettings").catch(() => {})) });
+  }
+  if (window.__botMac?.settings) window.addEventListener("focus", () => { if (settingsOpen() && settingsTab === "cloud") botSetMac(); });
   function botSetSelect(name, options, value, change) {
     const s = el("select", "cloud-select");
     s.setAttribute("aria-label", name);
@@ -273,7 +287,7 @@
       proxy));
     globalThis.__botProxy?.mount(proxy);
 
-    body.appendChild(botSetGroup("Your Mac", botSetSwitch("Use Chrome on your Mac", "Chats can read pages, click and type in your tabs while the Mac app is open.", st.browserAccess !== false, (on, sw) => c.run("browserAccess", { on }, sw))));
+    body.appendChild(botSetGroup("Your Mac", botSetMac(), botSetSwitch("Use Chrome on your Mac", "Chats can read pages, click and type in your tabs while the Mac app is open.", st.browserAccess !== false, (on, sw) => c.run("browserAccess", { on }, sw))));
 
     body.appendChild(botSetGroup("", botSetRow("Delete everything", { sub: "The computer with all chats and files", side: botSetButton("Delete…", () => botAsk("delete"), "danger") }),
       botSetAsk === "delete" && botSetConfirm(`This deletes the computer, every chat and file on it, and its workspace on Lizard with everything in it. You can't undo it.`, "Delete everything", (b) => c.run("deleteAll", {}, b), true)));

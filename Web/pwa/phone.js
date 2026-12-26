@@ -438,6 +438,10 @@
       else if (target.matches(".turn-status, .queued") && target.parentElement) boxes.add(target.parentElement);
     }
     boxes.forEach(markRunning);
+    // A reply's buttons that come with the end of its turn take their height off the room under
+    // it: without this the sent message sat that much too high until the next touch, which
+    // moved the chat from under the finger.
+    if (pin && boxes.has(pin.box)) fitTail();
   }), { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
   // New things at the end of an open chat come in rather than appear: a sent message rises from
   // the composer, Claude's answer, a tool card or a permission card fades up a few pixels. Only

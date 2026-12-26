@@ -45,6 +45,11 @@
     const label = els.mode.closest(".phone-sheet-row")?.querySelector(".phone-sheet-label");
     if (label) label.textContent = reads ? "Read only" : "Plan first";
   }
+  // The host says the mode with every start, also for a change made in another app. Right after a
+  // press here it still tells of the presses before it, and one made during a turn has not gone out.
+  function botModeStarted(chat, id) {
+    return chat.restartPending || Date.now() - (chat.botModeAt || 0) < 3000 ? chat.mode : botMode(chat.harness, id);
+  }
   // The user's plan was approved: the host says so, in every app. A switch the user made meanwhile
   // (restartPending) stays.
   function botModeHeard(chat, d) {
@@ -54,11 +59,10 @@
     if (chat.id === activeId) syncComposer();
   }
 
-  // The answers to a plan. Other asks come only from an older host.
-  function botPermOptions(chat, msg) {
-    if (msg.toolName === "ExitPlanMode") return [{ label: "Yes", allow: true }, { label: "No, keep planning (esc)", allow: false }];
-    if (!botAcp(chat.harness)) return null;
-    return [{ label: "Yes", allow: true }, { label: "No, and tell " + harnessLabel(chat.harness) + " what to do differently (esc)", allow: false }];
+  // The answers to a plan. Other asks come only from a host that has not updated yet.
+  function botPermOptions(msg) {
+    const plan = msg.toolName === "ExitPlanMode";
+    return [{ label: plan ? "Approve plan" : "Allow", allow: true }, { label: plan ? "Change it" : "Don't allow", allow: false }];
   }
 
   // A plan where it is asked about, and in the chat after that. Studio opens it in a tab of the

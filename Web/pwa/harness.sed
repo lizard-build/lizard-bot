@@ -14,12 +14,14 @@ s/^      mode: opts.mode || lastFor(opts.harness || lastHarness).mode,$/      mo
 s/^    chat.mode = last.mode || modesFor(id)\[0\].id;$/    chat.mode = botMode(id, chat.mode);/
 /^  function applyMode(chat, modeId) {$/,/^  }$/{
   /^    lastFor(chat.harness).mode = m.id;$/d
+  s/^    chat.mode = m.id;$/&\
+    chat.botModeAt = Date.now();/
 }
 /^    els.mode.addEventListener("click", (e) => {$/,/^    });$/s/^      toggleModeMenu();$/      cycleMode();/
 s/^    els.mode.title = mode.hint;$/&\
     botModeButton(chat);/
 s/^          if (d.permissionMode) chat.mode = d.permissionMode;$/          \/\/ d.permissionMode: claude may be in a plan of its own, which the user did not ask for./
-s/^          if (msg.permissionMode) chat.mode = msg.permissionMode;$/          if (msg.permissionMode) chat.mode = botMode(chat.harness, msg.permissionMode);/
+s/^          if (msg.permissionMode) chat.mode = msg.permissionMode;$/          if (msg.permissionMode) chat.mode = botModeStarted(chat, msg.permissionMode);/
 s/^  function modelsFor(harness) {$/  function modelsFor(harness) {\
     if (botAcp(harness)) return botAcpModels(harness);/
 s/^  function defaultModelFor(harness) {$/  function defaultModelFor(harness) {\
@@ -49,7 +51,7 @@ s/^  function toggleModelMenu() {$/  function toggleModelMenu() {\
     if (botAcp(activeHarness()) \&\& !botAcpControls(activeHarness())) return;\
     if (botAcp(activeHarness()) \&\& !menuIsOpen(els.modelMenu) \&\& Date.now() - acpCatalog[activeHarness()].at > 300000) botAcpRefresh(activeHarness());/
 # The answers to a plan; the ACP agents' name over a question.
-s/^    ] : permOptions(toolName, msg.suggestions);$/    ] : botPermOptions(chat, msg) || permOptions(toolName, msg.suggestions);/
+s/^    ] : permOptions(toolName, msg.suggestions);$/    ] : botPermOptions(msg);/
 s/chat.harness === "codex" ? "ChatGPT is asking" : "Claude is asking"/botAcp(chat.harness) ? harnessLabel(chat.harness) + " is asking" : &/
 s/renderAskBlock(card, "Claude asked", /renderAskBlock(card, botAcp(chat.harness) ? harnessLabel(chat.harness) + " asked" : "Claude asked", /
 /^      case "system":$/{

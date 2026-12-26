@@ -32,6 +32,9 @@ pub struct Book {
     removed: HashMap<String, u64>,
     /// Conversations a chat left for a new one, old session id to new (Book::replace).
     moved: HashMap<String, (String, u64)>,
+    /// Conversations an agent started itself (transcript::is_own_run): no list shows them, and the
+    /// apps hear they are removed, since an app may have listed one before.
+    own: HashSet<String>,
     /// The disk has been read once (until then the list holds only what moved since the start).
     pub loaded: bool,
     /// Conversations whose line in the list changed since the apps were last told.
@@ -54,7 +57,7 @@ impl Book {
         let moved = saved.get("moved").and_then(Value::as_object)
             .map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), (v.get(0)?.as_str()?.to_owned(), v.get(1)?.as_u64()?)))).collect())
             .unwrap_or_default();
-        Book { path, chats: HashMap::new(), names, removed, moved, loaded: false, changed: HashSet::new() }
+        Book { path, chats: HashMap::new(), names, removed, moved, own: HashSet::new(), loaded: false, changed: HashSet::new() }
     }
 
     fn save(&self) {
@@ -66,7 +69,10 @@ impl Book {
     /// The conversations on disk (transcript::past_chats): a newer time seen live stays.
     pub fn load(&mut self, past: Vec<Value>) {
         for c in past {
-            self.touch(c);
+            if !crate::transcript::is_own_run(&c) { self.touch(c); continue; }
+            let Some(sid) = c["sessionId"].as_str() else { continue };
+            // One the user talks to here now is a chat.
+            if !self.chats.contains_key(sid) && self.own.insert(sid.to_owned()) { self.changed.insert(sid.to_owned()); }
         }
         self.loaded = true;
     }
@@ -81,6 +87,7 @@ impl Book {
         let Some(sid) = entry.get("sessionId").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned) else { return };
         // A conversation a chat left: its file holds nothing more (or is gone).
         if self.moved.contains_key(&sid) { return; }
+        self.own.remove(&sid);
         let at = u(&entry, "updatedAt");
         let keep = |e: &Value| json!({ "agent": e.get("agent").cloned().unwrap_or(json!("claude")), "sessionId": sid,
             "cwd": e.get("cwd").cloned().unwrap_or(Value::Null), "title": e.get("title").cloned().unwrap_or(json!("")), "updatedAt": u(e, "updatedAt") });
@@ -196,7 +203,7 @@ impl Book {
         let chats: Vec<Value> = list.into_iter().map(|c| self.line(c, tabs)).collect();
         let removed: Vec<&String> = self.removed.iter()
             .filter(|(sid, at)| self.chats.get(*sid).map_or(true, |c| u(c, "updatedAt") <= **at))
-            .map(|(sid, _)| sid).collect();
+            .map(|(sid, _)| sid).chain(self.own.iter().filter(|sid| !self.removed.contains_key(*sid))).collect();
         let moved = self.moved_map(self.moved.keys());
         json!({ "type": "chatList", "chats": chats, "removed": removed, "moved": moved, "complete": self.loaded, "delta": false })
     }
@@ -213,7 +220,7 @@ impl Book {
         for sid in changed {
             match self.chats.get(&sid) {
                 Some(c) if !self.is_removed(&sid, u(c, "updatedAt")) => chats.push(self.line(c, tabs)),
-                _ if self.removed.contains_key(&sid) => removed.push(sid),
+                _ if self.removed.contains_key(&sid) || self.own.contains(&sid) => removed.push(sid),
                 _ => {}
             }
         }
@@ -299,6 +306,24 @@ mod tests {
         b.mark("a");
         let tabs = HashMap::from([("a".to_owned(), "tab-9".to_owned())]);
         assert_eq!(b.take_changes(&tabs).unwrap()["chats"][0]["tab"], "tab-9");
+    }
+
+    #[test]
+    fn an_agents_own_run_leaves_every_list() {
+        let mut b = book("own");
+        let own = json!({ "agent": "codex", "sessionId": "x", "own": true });
+        b.load(vec![chat("a", "one", 100), own.clone()]);
+        let f = b.frame(&HashMap::new());
+        assert_eq!((sids(&f), &f["removed"]), (vec!["a".to_owned()], &json!(["x"])));
+        assert_eq!(b.take_changes(&HashMap::new()).unwrap()["removed"], json!(["x"]));
+        // Found again: no news.
+        b.load(vec![own.clone()]);
+        assert!(b.take_changes(&HashMap::new()).is_none());
+        // The user writes in it: a chat, also when the disk is read again.
+        b.touch(chat("x", "go on", 200));
+        b.load(vec![own]);
+        let f = b.frame(&HashMap::new());
+        assert_eq!((sids(&f), &f["removed"]), (vec!["x".to_owned(), "a".to_owned()], &json!([])));
     }
 
     #[test]

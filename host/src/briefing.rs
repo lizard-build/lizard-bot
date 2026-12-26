@@ -35,10 +35,28 @@ pub fn child_env() -> Vec<(String, String)> {
         env.push(("SHELL".into(), "/bin/bash".into()));
     }
     env.push(("CLAUDE_CODE_ENTRYPOINT".into(), "lizard-chat".into()));
+    if let Some(file) = TOOL_ENV.get().filter(|_| std::env::var_os("CLAUDE_ENV_FILE").is_none()) {
+        env.push(("CLAUDE_ENV_FILE".into(), file.to_string_lossy().into_owned()));
+    }
     env.push(("IS_SANDBOX".into(), "1".into()));
     env.push(("LIZARD_STUDIO_CLOUD".into(), "1".into()));
     env.extend(agent_env(&home));
     env
+}
+
+/// The CLAUDE_CODE_ENTRYPOINT of what an agent runs in its shell. A `claude -p` there would take
+/// the chat's own "lizard-chat" and look like a chat of the user's in the list
+/// (transcript::message_chats).
+pub const TOOL_ENTRYPOINT: &str = "lizard-tool";
+static TOOL_ENV: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Writes the script Claude Code sources before each shell command (CLAUDE_ENV_FILE).
+pub fn mark_tools(state: &Path) {
+    let file = state.join("tool-env.sh");
+    match std::fs::write(&file, format!("export CLAUDE_CODE_ENTRYPOINT={TOOL_ENTRYPOINT}\n")) {
+        Ok(()) => { let _ = TOOL_ENV.set(file); }
+        Err(e) => crate::log!("tool env: {e}"),
+    }
 }
 
 /// ~/.lizard-studio/agent-env.json, written by Lizard (POST /api/studio/agent-env, which the
@@ -136,7 +154,7 @@ mod tests {
     fn briefing() {
         let p = system_prompt(true, false);
         assert!(!p.contains("mcp__camoufox__") && system_prompt(false, true).contains("mcp__camoufox__"));
-        assert!(p.contains("mcp__mac__") && p.contains("Lizard Sandboxes") && p.contains("A2UI") && p.contains("--schedule-name"));
+        assert!(p.contains("mcp__mac__") && p.contains("Lizard Sandboxes") && p.contains("A2UI") && p.contains("--schedule-name") && p.contains("codex exec"));
         assert!(!system_prompt(false, false).contains("Lizard Sandboxes"));
     }
 

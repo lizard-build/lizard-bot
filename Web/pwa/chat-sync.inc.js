@@ -1,4 +1,4 @@
-  // ---- Lizard Bot: a chat moved on in another app (Web/pwa/chat-sync.inc.js) -----------------
+  // ---- Lizard Crew: a chat moved on in another app (Web/pwa/chat-sync.inc.js) -----------------
   // build.sh puts this into Studio's chat.js, inside its scope. A tab reads its conversation from
   // the host once (chat.replayed); turns another app on the same host ran after that never came
   // here, so the Mac app and a phone showed the same chat with different turns. Web/bot/worker.js
@@ -185,7 +185,7 @@
   };
 
 
-  // ---- Lizard Bot: one chat list in every app (Web/pwa/chat-sync.inc.js) ---------------------
+  // ---- Lizard Crew: one chat list in every app (Web/pwa/chat-sync.inc.js) ---------------------
   // The host keeps the list (host/src/chat_book.rs): each conversation, its name, when it last
   // moved, the chats the user removed, and `tab`, the chat that holds the conversation on the
   // host now. Web/bot/worker.js keeps the latest in __botChatBook and calls __botApplyChatBook;

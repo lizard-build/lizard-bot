@@ -1,6 +1,6 @@
-# Lizard Bot
+# Lizard Crew
 
-**[Download for Mac →](https://github.com/lizard-build/lizard-bot/releases/latest/download/Lizard-Bot.zip)** (macOS 14 or later, Apple silicon and Intel) · **[In a browser or on a phone →](https://lizard-bot-os711.onlizard.com)** (a web app: iPhone with iOS 16.4 or later, Android)
+**[Download for Mac →](https://github.com/lizard-build/lizard-bot/releases/latest/download/Lizard-Crew.zip)** (macOS 14 or later, Apple silicon and Intel) · **[In a browser or on a phone →](https://lizard-bot-os711.onlizard.com)** (a web app: iPhone with iOS 16.4 or later, Android)
 
 Chat with Claude Code, ChatGPT, Grok or Gemini in your own sandbox on Lizard (lizard.build). Chats keep running while your laptop sleeps. With your permission, the app can run shell commands and AppleScript, see the screen, click and type, copy files both ways and drive Chrome.
 
@@ -8,15 +8,17 @@ Chat with Claude Code, ChatGPT, Grok or Gemini in your own sandbox on Lizard (li
 - ⌥Space anywhere brings the window up.
 - Nothing runs on your Mac but the app, and nothing listens there except the sign-in redirect on 127.0.0.1 while you sign in: the app dials out to the sandbox.
 
+The app was called Lizard Bot until 2026-12-27. Its bundle id, folders, storage keys, `lizard-bot-host` and the site's address keep the old name, so sign-ins, chats and macOS permissions carry over.
+
 ## First run
 
-1. Unzip and move **Lizard Bot** to Applications. The app is signed ad hoc, not notarized, so macOS blocks the first launch: open it once, then go to System Settings → Privacy & Security and click **Open Anyway**. Or run `xattr -dr com.apple.quarantine "/Applications/Lizard Bot.app"`.
+1. Unzip and move **Lizard Crew** to Applications. The app is signed ad hoc, not notarized, so macOS blocks the first launch: open it once, then go to System Settings → Privacy & Security and click **Open Anyway**. Or run `xattr -dr com.apple.quarantine "/Applications/Lizard Crew.app"`. If you have Lizard Bot, quit it completely (menu bar icon) and delete it first: Lizard Crew takes over its sign-in, chats and permissions.
 2. Sign in with Google, GitHub or Lizard in the window: Google or GitHub makes your Lizard account if you have none. Then pick the computer. The page suggests Medium (4 vCPU, 8 GB), shows its price for a month by how much it works, and when it falls asleep. A new account starts the 7-day trial there.
-3. The app finds or creates your sandbox (workspace and project "Lizard Bot", a 50 GB volume), installs the host and connects; the window shows each step. A sandbox it has to wake takes about 10 seconds.
-4. Connect Claude, ChatGPT, Grok or Gemini while the computer starts. You can also do it later: on the "Lizard Bot" project's Agents page on lizard.build, or from the card the first chat shows.
+3. The app finds or creates your sandbox (workspace and project "Lizard Crew", or "Lizard Bot" in accounts from before the new name; a 50 GB volume), installs the host and connects; the window shows each step. A sandbox it has to wake takes about 10 seconds.
+4. Connect Claude, ChatGPT, Grok or Gemini while the computer starts. You can also do it later: on that project's Agents page on lizard.build, or from the card the first chat shows.
 5. In a new chat, open **Harness** next to the folder and pick an agent. For Grok and Gemini, pick a model from the list the agent reports (Grok's have effort levels too). Every agent works without asking for permission: there is no mode to pick, and when an agent asks for a tool anyway, the host says yes. It waits only for an answer to a question it puts to you. To see a plan first, turn on **Plan** in the composer (⋯ → **Plan first** on a phone): the agent reads the project, and the host refuses its file edits until you say yes to the plan. ChatGPT has **Read only** there. The host tells Gemini to trust the chat's folder: without that, Gemini starts no Mac or browser tools. Use `/login` to enter a provider API key in the password field. For Grok you can also click **Sign in with Grok**: the card shows a link and a code, and you confirm them with your Grok account. The sandbox stores the key in a private file on the volume, and Grok's sign-in in its profile there. Only connect an account or key you can share with others who have access to that sandbox. The host also reads `XAI_API_KEY` or `GEMINI_API_KEY` from the project or environment.
 6. To chat with an open model on your own GPU, open Settings → Models → **Add a model** and paste a Hugging Face link to a GGUF model. Pick the GPU and how long it may idle before it sleeps (the file is under **Advanced**), and connect a [Modal](https://modal.com/settings/tokens) token once. Then press **Chat** next to it, or pick **Pi** where you pick the agent. It wakes when you write to it, and Modal bills you only while it is awake. "My server" takes any address that speaks Anthropic's Messages API, or OpenAI's for ChatGPT chats. These chats run on [Pi](https://pi.dev), a small open-source agent that sends nothing home; it has files, commands, the Mac, Chrome, the cloud browser and your skills and CLAUDE.md. Hooks, subagents, plugins and MCP servers of your own work only in Claude Code: tick it under **Use in** in the model's settings, alone or next to Pi.
-7. Settings → General shows the bot's version. The bot updates itself when no chat runs; **Update** does it when you ask. Claude Code, Codex, Grok, Gemini and Pi update themselves too, to the newest version that passed our tests.
+7. Settings → General shows the version. The app updates its part in the sandbox when no chat runs; **Update** does it when you ask. Claude Code, Codex, Grok, Gemini and Pi update themselves too, to the newest version that passed our tests.
 8. For Chrome: View → Developer → **Allow JavaScript from Apple Events**, once.
 
 macOS asks for Accessibility (mouse and keyboard), Screen Recording (screenshots) and Automation (AppleScript) the first time a tool needs them.
@@ -24,7 +26,7 @@ macOS asks for Accessibility (mouse and keyboard), Screen Recording (screenshots
 ## How it works
 
 ```
-Lizard Bot.app ─ web view: Lizard Studio's panel ──wss /bot──► lizard-bot-host serve (Rust, port 8790)
+Lizard Crew.app ─ web view: Lizard Studio's panel ──wss /bot──► lizard-bot-host serve (Rust, port 8790)
   (Swift)        + Web/bot (chrome.*, worker)                     │            │
   runs mac_* and browser_* ops on this Mac                         ▼            ▼
                                                           claude (one per chat)  unix socket
@@ -34,7 +36,7 @@ Lizard Bot.app ─ web view: Lizard Studio's panel ──wss /bot──► lizar
 
 Three parts, all in this repository:
 
-- **The panel** (`Web/`). `Web/studio` is Lizard Studio's own chat panel and its worker scripts (`cloud.js`, `session-runtime.js`, `prefs-sync.js`), copied from lizard-build/lizard-studio by `scripts/sync-studio.sh` (`STUDIO_COMMIT` says which commit). `Web/bot` gives them what Chrome gives an extension: `shim.js` (the `chrome.*` calls), `worker.js` (what the extension's background script does for a chat) and `config.js` (the Lizard Bot cloud for `cloud.js`: its project, volume, image, host and port). `Web/pwa/build.sh` puts together the one site that phones, browsers and the Mac app's window all open: Studio's panel with Lizard Bot's files and the web app's layout, search and file viewer (`phone.css`, `phone.js`, `search.js`; on a computer the `lizard-desk` layout, like ChatGPT on the web).
+- **The panel** (`Web/`). `Web/studio` is Lizard Studio's own chat panel and its worker scripts (`cloud.js`, `session-runtime.js`, `prefs-sync.js`), copied from lizard-build/lizard-studio by `scripts/sync-studio.sh` (`STUDIO_COMMIT` says which commit). `Web/bot` gives them what Chrome gives an extension: `shim.js` (the `chrome.*` calls), `worker.js` (what the extension's background script does for a chat) and `config.js` (the Lizard Crew cloud for `cloud.js`: its project, volume, image, host and port). `Web/pwa/build.sh` puts together the one site that phones, browsers and the Mac app's window all open: Studio's panel with Lizard Crew's files and the web app's layout, search and file viewer (`phone.css`, `phone.js`, `search.js`; on a computer the `lizard-desk` layout, like ChatGPT on the web).
 - **The app** (`Sources/`, Swift). `LizardBot/Web` shows the web app's site (`https://lizard-bot-os711.onlizard.com`, or `LIZARD_BOT_SITE`) and gives that site alone `window.__botMac`: storage (the Lizard sign-in in the Keychain), links, the sign-in redirect, notifications and the Mac and Chrome tools (`LizardBot/Device`). The app carries no copy of the page: a change to `Web/` reaches the Mac once the site redeploys. `StudioCore` keeps the setup script and builds on Linux too.
 - **The host** (`host/`, Rust with tokio and axum). One static binary that the app installs in the sandbox (`/workspace/.lizard-bot`) from the release of its own version. It speaks Lizard Studio's host protocol:
   - `serve`: the WebSocket for the app (`/bot?k=<key>`, the Mac app and phones at once: every app sees every chat's frames, a reply goes to the app that asked, Mac tools go to the Mac used last); one `claude` per chat with stream-json and Studio's arguments; permission asks; every chat's frames since its last prompt replayed to an app that reconnects; history in pages; rewind; slash commands, skills and plugins; bash mode and background shells; git branches and diffs; CLAUDE.md, hooks, MCP and plugin settings; the cloud's folders, files and stats; Remote Control; Claude sign-in and the agent logins from the Lizard project's Agents page. It pauses the sandbox after 30 idle minutes (Settings → Cloud), also while apps are open: they keep the chat on screen and wake it when you do something. It keeps a two-hour "pause, never delete" lifetime.
@@ -73,7 +75,7 @@ It is the same panel and the same sandbox as the Mac app: sign in with the same 
 
 How it is made (`Web/pwa`):
 
-- `panel.html` is the Mac app's page plus the web app's manifest and icons. `app.js` answers what the Swift app answers on the Mac (`window.__botNative`): storage in IndexedDB, Lizard's sign-in by a redirect back to `/callback`, the setup script (`setup-script.js`, which installs the newest host release and never replaces a newer one), and the account's existing Lizard Bot sandbox before `cloud.js` would make a second one on the same volume. `phone.css` and `phone.js` fit the panel to a phone.
+- `panel.html` is the Mac app's page plus the web app's manifest and icons. `app.js` answers what the Swift app answers on the Mac (`window.__botNative`): storage in IndexedDB, Lizard's sign-in by a redirect back to `/callback`, the setup script (`setup-script.js`, which installs the newest host release and never replaces a newer one), and the account's existing Lizard Crew sandbox before `cloud.js` would make a second one on the same volume. `phone.css` and `phone.js` fit the panel to a phone.
 - The app opens from its own copy, without waiting for the server. `build.sh` gives every file it loads an address with its hash (`/b/<hash>/…`), kept for good, and puts the scripts in three files that `boot.js` runs in order. The page is kept for a week; `app.js` fetches the next build behind the running app and shows it when the app is idle or starts again. `heal.js` gets the new page when a kept page's files are gone. `lizardBot.errors` in localStorage names the script and line (`src/panel/chat.js:6123`, as in the built site). `node Web/test/delivery.mjs` tests all this with Caddy.
 - `sw.js` keeps the build's files, fetches only the ones a new build changed, and shows the host's pushes. The host (`host/src/push.rs`) makes its own VAPID key on the volume, keeps the phones' subscriptions and sends Web Push (RFC 8291 and 8292) through curl when a turn ends or Claude asks while no app watches. The phone tells the host when it leaves the screen.
 - `Dockerfile` and `Caddyfile`: `build.sh` puts the site together, Caddy serves it with a redirect for `/callback` and a strict CSP. `/` is the product page (`landing/`), `/flow/` the first run with made-up accounts, and `first-run/` the first run in the app: `first-run.js` draws it, `real.js` ties it to the account and the computer, `flow/demo.js` to the made-up ones. Lizard builds it from Lizard Git: workspace Lizard Internal Tools, project `lizard-bot-web`, service `lizard-bot`, repository `yura-build/lizard-bot` on Lizard Git. That repository is a copy: on every push to `main` the Build workflow's `lizard-git` job (`scripts/mirror-lizard-git.sh`, secret `LIZARD_GIT_TOKEN`) puts `main`'s files there as one commit, and the service redeploys when `Web/` changed. Change the code here, not there.
@@ -99,7 +101,7 @@ On a Mac with Xcode 26 or later: `scripts/ios.sh test`, `scripts/ios.sh shot`, `
 ## Safety
 
 - In the sandbox, agents run commands and change files without asking. Give the sandbox only what you would give them.
-- On your Mac, the app asks before a tool runs, as Lizard Bot → Settings (⌘,) → Mac says: ask every time (default), ask only before actions, ask only before what can't be undone (deleting files, sudo, sending), never ask, or off.
+- On your Mac, the app asks before a tool runs, as Lizard Crew → Settings (⌘,) → Mac says: ask every time (default), ask only before actions, ask only before what can't be undone (deleting files, sudo, sending), never ask, or off.
 - The app's ask offers Allow, Allow for this chat, or Don't allow.
 - An ask with no answer is refused after about three minutes.
 - The sandbox sits in a workspace of its own, so no teammate can run commands in the box that reaches your Mac. The host's port needs Lizard's port token and the host's key; the MCP socket needs a token only Claude's MCP servers get.
@@ -111,7 +113,7 @@ The app, on macOS 14 or later with Xcode 16:
 ```sh
 bash scripts/sync-studio.sh ../lizard-studio   # after a change in Lizard Studio's panel
 swift test                    # StudioCore: setup script and the rest
-bash scripts/bundle.sh 0.1.0  # dist/Lizard Bot.app and dist/Lizard-Bot.zip
+bash scripts/bundle.sh 0.1.0  # dist/Lizard Crew.app and dist/Lizard-Crew.zip
 ```
 
 The host, anywhere with Rust:
@@ -122,7 +124,7 @@ cargo test
 cargo build --release --target x86_64-unknown-linux-musl
 ```
 
-The panel test runs Lizard Studio's panel with Lizard Bot's worker against a local host and a fake `claude` (`Web/test/fake-claude.mjs`): it opens the panel, sends a prompt, opens the folder menu and the slash menu, runs a bash command, runs a tool `claude` asks about without showing a card, and reloads in the middle of a reply. In Chrome (any Chrome with `--remote-debugging-port=9333`):
+The panel test runs Lizard Studio's panel with Lizard Crew's worker against a local host and a fake `claude` (`Web/test/fake-claude.mjs`): it opens the panel, sends a prompt, opens the folder menu and the slash menu, runs a bash command, runs a tool `claude` asks about without showing a card, and reloads in the middle of a reply. In Chrome (any Chrome with `--remote-debugging-port=9333`):
 
 ```sh
 (cd host && cargo build)

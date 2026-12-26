@@ -121,7 +121,7 @@ final class WebPanel: NSObject, ObservableObject {
         let html = """
         <!DOCTYPE html><meta charset="utf-8"><meta name="color-scheme" content="dark light">
         <body style="font:14px -apple-system,system-ui;display:flex;flex-direction:column;align-items:center;justify-content:center;height:90vh;color:#999;gap:8px">
-        <b style="font-size:17px;color:CanvasText">Lizard Bot can't reach its site</b>
+        <b style="font-size:17px;color:CanvasText">Lizard Crew can't reach its site</b>
         <span>Check the internet connection. Trying again…</span></body>
         """
         webView.loadHTMLString(html, baseURL: nil)
@@ -168,7 +168,7 @@ final class WebPanel: NSObject, ObservableObject {
             reply(true, nil)
         case "turnDone":
             if !NSApp.isActive, settings.notifyWhenDone {
-                Notifier.post(title: payload["title"] as? String ?? "Lizard Bot", body: "Claude finished.", id: "done-\(payload["id"] as? String ?? "")")
+                Notifier.post(title: payload["title"] as? String ?? "Lizard Crew", body: "Claude finished.", id: "done-\(payload["id"] as? String ?? "")")
             }
             reply(true, nil)
         case "testShot":
@@ -248,7 +248,7 @@ extension WebPanel: WKScriptMessageHandlerWithReply {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
         guard message.frameInfo.isMainFrame, Self.isSite(message.frameInfo.securityOrigin) else {
-            replyHandler(nil, "Not Lizard Bot's page")
+            replyHandler(nil, "Not Lizard Crew's page")
             return
         }
         let body = message.body as? [String: Any] ?? [:]

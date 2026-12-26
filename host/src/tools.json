@@ -307,7 +307,7 @@
  "mac": [
   {
    "name": "shell",
-   "description": "Run a command with /bin/zsh -l on the user's Mac (not in this sandbox). Returns the exit code, stdout and stderr (100 KB each at most). Lizard Bot may ask the user first.",
+   "description": "Run a command with /bin/zsh -l on the user's Mac (not in this sandbox). Returns the exit code, stdout and stderr (100 KB each at most). Lizard Crew may ask the user first.",
    "inputSchema": {
     "type": "object",
     "properties": {

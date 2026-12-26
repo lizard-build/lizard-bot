@@ -1,4 +1,4 @@
-# Lizard Bot's web app (Web/pwa): the site build.sh puts together, and the sign-in's redirect. The
+# Lizard Crew's web app (Web/pwa): the site build.sh puts together, and the sign-in's redirect. The
 # product page is at /, the app at /src/panel/panel.html (Studio's panel at its own address: its
 # scripts load ../cloud.js and the like).
 {

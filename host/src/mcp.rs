@@ -1,7 +1,7 @@
 //! `lizard-bot-host mcp --toolset mac|browser`: the MCP server Claude Code starts for a chat.
 //!
 //! It speaks MCP (newline-delimited JSON-RPC) on stdin/stdout and passes each tool call to the
-//! daemon over its Unix socket; the daemon sends it to Lizard Bot on the Mac as a `browser`
+//! daemon over its Unix socket; the daemon sends it to Lizard Crew on the Mac as a `browser`
 //! frame and returns the answer. File copies between the Mac and the sandbox move in chunks
 //! here, so no single message gets large. Browser plans (browser_run and the tools built on it)
 //! run here too, on top of the same ops (workflows.rs).
@@ -61,14 +61,14 @@ impl Relay {
         let line = json!({ "reqId": id, "op": op, "args": args, "session": self.session, "token": self.token }).to_string() + "\n";
         if self.writer.lock().await.write_all(line.as_bytes()).await.is_err() {
             self.pending.lock().await.remove(&id);
-            return json!({ "ok": false, "error": "Lizard Bot's host is not answering." });
+            return json!({ "ok": false, "error": "Lizard Crew's host is not answering." });
         }
         let wait = std::time::Duration::from_millis(op_timeout_ms(op, &args) + 5_000);
         match tokio::time::timeout(wait, rx).await {
             Ok(Ok(v)) => v,
             _ => {
                 self.pending.lock().await.remove(&id);
-                json!({ "ok": false, "error": "Lizard Bot did not answer in time. Check with a read before you repeat an action; it may have happened." })
+                json!({ "ok": false, "error": "Lizard Crew did not answer in time. Check with a read before you repeat an action; it may have happened." })
             }
         }
     }
@@ -128,7 +128,7 @@ pub async fn run(opts: Options) -> Result<()> {
             r.cancel_all();
         }
         for (_, tx) in reader_relay.pending.lock().await.drain() {
-            let _ = tx.send(json!({ "ok": false, "error": "Lizard Bot's host restarted during the call." }));
+            let _ = tx.send(json!({ "ok": false, "error": "Lizard Crew's host restarted during the call." }));
         }
     });
 
@@ -343,7 +343,7 @@ mod tests {
             "browser_click_and_observe", "browser_observe", "browser_check_pages", "browser_wait_for", "browser_assert"] {
             assert!(names.contains(&n), "{n}");
         }
-        // Lizard Bot can't serve these; they stay out.
+        // Lizard Crew can't serve these; they stay out.
         for n in ["browser_console", "browser_network", "browser_dialog", "browser_handle_dialog", "browser_upload_file"] {
             assert!(!names.contains(&n), "{n}");
         }

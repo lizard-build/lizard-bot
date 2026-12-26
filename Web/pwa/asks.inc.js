@@ -1,4 +1,4 @@
-  // ---- Lizard Bot: what an agent asks, what it does and what goes wrong, in plain words ------
+  // ---- Lizard Crew: what an agent asks, what it does and what goes wrong, in plain words ------
   // (Web/pwa/asks.inc.js, styled by asks.css). build.sh puts this into Studio's chat.js, inside its
   // scope. Studio draws the terminal's own dialogs: numbered answers with a caret, tool input as
   // JSON, the API's error as it came. Its logic stays (keys, answers, restores); this dresses the

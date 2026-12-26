@@ -129,7 +129,7 @@
   const botRunning = () => [...chats.values()].filter((c) => c.turnRunning).length;
   const botChatsRun = (n) => n === 1 ? "1 chat is running" : n + " chats are running";
 
-  // ---- the bot's version ----------------------------------------------------------------------
+  // ---- the app's version ----------------------------------------------------------------------
   // The host in the sandbox says its release in `ready`. It updates itself when no chat runs, which
   // on a busy sandbox can take days: here is what it runs, what is newest, and a button.
   let botHostBuild = "", botNewest = "", botNewestAt = 0, botUpdate = null;
@@ -171,7 +171,7 @@
       if (botUpdate !== mine) return;
       if (said === "waits") return botUpdateEnd({ step: "waits", want });
       mine.step = "restart";
-      mine.timer = setTimeout(() => { if (botUpdate === mine) botUpdateEnd({ step: "error", want, text: "The bot didn't come back after the update. Try again." }); }, 90000);
+      mine.timer = setTimeout(() => { if (botUpdate === mine) botUpdateEnd({ step: "error", want, text: "The computer didn't come back after the update. Try again." }); }, 90000);
       refreshSettingsIfOpen();
     } catch (e) {
       if (botUpdate === mine) botUpdateEnd({ step: "error", want, text: e?.message || String(e) });
@@ -181,20 +181,20 @@
     const u = botUpdate, version = botIsRelease(botHostBuild) ? botHostBuild : botHostBuild ? "Development build" : "";
     const old = botHasUpdate();
     if (!connected || !hostReady) {
-      return [botSetRow(window.__botName || "Lizard Bot", { sub: u?.step === "restart" ? "Restarting…" : ["paused", "signedOut"].includes(botCloud()?.status.phase) ? "The computer is paused" : "Connecting…",
+      return [botSetRow("Lizard Crew", { sub: u?.step === "restart" ? "Restarting…" : ["paused", "signedOut"].includes(botCloud()?.status.phase) ? "The computer is paused" : "Connecting…",
         side: u?.step === "restart" ? botSetButton("Updating", () => {}, "", true) : version || null })];
     }
     if (u?.step === "load" || u?.step === "restart") {
-      return [botSetRow(window.__botName || "Lizard Bot", { sub: u.step === "load" ? `Downloading ${u.want}…` : "Restarting…", side: botSetButton("Updating", () => {}, "", true) })];
+      return [botSetRow("Lizard Crew", { sub: u.step === "load" ? `Downloading ${u.want}…` : "Restarting…", side: botSetButton("Updating", () => {}, "", true) })];
     }
     if (u?.step === "waits" && old) {
-      return [botSetRow(window.__botName || "Lizard Bot", { sub: `${u.want} installs when no chat is running`, side: botSetButton("Update now", () => botAsk("update"), "main") }),
+      return [botSetRow("Lizard Crew", { sub: `${u.want} installs when no chat is running`, side: botSetButton("Update now", () => botAsk("update"), "main") }),
         botSetAsk === "update" && botSetConfirm("Updating now stops the replies that are running. The chats stay.", "Stop and update", () => botRunUpdate(true), true)];
     }
     if (old) {
-      return [botSetRow(window.__botName || "Lizard Bot", { sub: u?.step === "error" ? el("span", "bot-set-sub bad", u.text) : `${version} · ${botNewest} is out`, side: botSetButton(u?.step === "error" ? "Try again" : "Update", () => botRunUpdate(false), "main") })];
+      return [botSetRow("Lizard Crew", { sub: u?.step === "error" ? el("span", "bot-set-sub bad", u.text) : `${version} · ${botNewest} is out`, side: botSetButton(u?.step === "error" ? "Try again" : "Update", () => botRunUpdate(false), "main") })];
     }
-    return [botSetRow(window.__botName || "Lizard Bot", { sub: botIsRelease(botHostBuild) && botNewest ? "Up to date" : "", side: version || null })];
+    return [botSetRow("Lizard Crew", { sub: botIsRelease(botHostBuild) && botNewest ? "Up to date" : "", side: version || null })];
   }
 
   // ---- General --------------------------------------------------------------------------------
@@ -212,7 +212,7 @@
       const rows = [botSetRow(c.state.user?.username || "Lizard account", { sub: "Signed in with Lizard", side: botSetButton("Sign out", () => botAsk("signout")) }),
         botSetAsk === "signout" && botSetConfirm("Signing out pauses the computer. Your chats and files stay.", "Sign out", (b) => c.run("signOut", {}, b))];
       if (c.planLabel()) rows.push(botSetRow("Plan", { sub: c.planLabel(), side: botSetLink("Manage", "https://lizard.build/profile/account-billing") }));
-      rows.push(botSetRow("Workspace", { sub: "Apps and databases your bot makes", side: botSetLink("Open", c.dashboardURL()) }));
+      rows.push(botSetRow("Workspace", { sub: "Apps and databases your agents make", side: botSetLink("Open", c.dashboardURL()) }));
       body.appendChild(botSetGroup("Account", ...rows));
     } else if (c) {
       body.appendChild(botSetGroup("Account", botSetRow("Not signed in", { sub: "Sign in with Lizard to run your chats", side: botSetButton("Sign in", (e) => c.run("signIn", {}, e.currentTarget), "main") })));
@@ -290,7 +290,7 @@
     body.appendChild(botSetGroup("Your Mac", botSetMac(), botSetSwitch("Use Chrome on your Mac", "Chats can read pages, click and type in your tabs while the Mac app is open.", st.browserAccess !== false, (on, sw) => c.run("browserAccess", { on }, sw))));
 
     body.appendChild(botSetGroup("", botSetRow("Delete everything", { sub: "The computer with all chats and files", side: botSetButton("Delete…", () => botAsk("delete"), "danger") }),
-      botSetAsk === "delete" && botSetConfirm(`This deletes the computer, every chat and file on it, and the ${globalThis.__STUDIO_CLOUD__?.name || "Lizard Bot"} workspace on Lizard with everything in it. You can't undo it.`, "Delete everything", (b) => c.run("deleteAll", {}, b), true)));
+      botSetAsk === "delete" && botSetConfirm(`This deletes the computer, every chat and file on it, and its workspace on Lizard with everything in it. You can't undo it.`, "Delete everything", (b) => c.run("deleteAll", {}, b), true)));
   }
 
   // ---- Agents ---------------------------------------------------------------------------------
@@ -322,7 +322,7 @@
   const botPiModels = () => botAllModels().filter((m) => m.agents.includes("pi"));
   function botAgentSays(id) {
     if (id === "pi") { const n = botPiModels().length; return n ? (n === 1 ? "1 model of yours" : n + " models of yours") : "Runs your own models"; }
-    if (hostReady && harnessChecked[id] && !harnessReady[id]) return botAcp(id) ? `Update ${window.__botName || "Lizard Bot"} to use it` : "Not installed";
+    if (hostReady && harnessChecked[id] && !harnessReady[id]) return botAcp(id) ? `Update Lizard Crew to use it` : "Not installed";
     const a = botAccounts?.[id];
     return !a ? "" : !a.signedIn ? "Not signed in" : [a.email || "Signed in", a.plan && botPlanName(a.plan)].filter(Boolean).join(" · ");
   }

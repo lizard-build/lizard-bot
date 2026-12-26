@@ -1,4 +1,4 @@
-// Lizard Bot's panel on Linux, without a Mac: Lizard Studio's panel (Web/studio) with Lizard
+// Lizard Crew's panel on Linux, without a Mac: Lizard Studio's panel (Web/studio) with Lizard
 // Bot's worker (Web/bot) in headless Chrome, talking to a local lizard-bot-host that runs the
 // fake claude (Web/test/fake-claude.mjs). Lizard's API is answered here; the panel believes it
 // is signed in and its sandbox runs. Screenshots and the page's log go to OUT.
@@ -58,7 +58,7 @@ for (let i = 0; i < 50; i++) { try { if ((await fetch(`http://127.0.0.1:${HOST_P
 const { nativeMock, lizardMock } = await import("./mock.mjs");
 let pageScript = nativeMock(KEY, { signedOut: scenario === "signedout" }) + "\n" + lizardMock(HOST_PORT);
 // --live <setup script> <key file>: the real Lizard. cloud.js signs in with the key in the file,
-// sets up a sandbox in project "Lizard Bot" on a volume of its own (bot-test, so the user's
+// sets up a sandbox in project "Lizard Crew" on a volume of its own (bot-test, so the user's
 // bot-data stays free) and connects to the host the setup script installs. The script is
 // CloudSetup.setupScript with __SANDBOX__ for the sandbox id (LiveCloudTests.testBestImage).
 const live = flag("--live", null);

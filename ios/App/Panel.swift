@@ -3,7 +3,7 @@ import UIKit
 import UserNotifications
 import WebKit
 
-/// The app's one screen: Lizard Bot's site (Web/pwa) in a web view, with what only an app can do
+/// The app's one screen: Lizard Crew's site (Web/pwa) in a web view, with what only an app can do
 /// behind it (window.__botIOS, read by Web/pwa/app.js): storage, the sign-in sheet, Apple's
 /// notifications, the badge. The site brings its own updates, so the app needs a new version only
 /// when this bridge changes. It answers the site's own address in the main frame and nobody else.

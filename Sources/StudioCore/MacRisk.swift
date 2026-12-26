@@ -36,7 +36,7 @@ public enum MacRisk {
         ("throws away work in git", #"\bgit\b[^;&|\n]*\s(?:push\b[^;&|\n]*\s(?:--force\S*|-f|--delete|-d|--mirror|\+\S+)|reset\s[^;&|\n]*--hard|clean\s+-\w*f)"#),
         ("runs a script from the internet", #"\b(?:curl|wget)\b[^|;&]*\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b"#),
         ("changes system files", #">\s*/(?:etc|System|Library|usr)/"#),
-        // Lizard Bot's own settings too: an agent must not switch these asks off by itself.
+        // Lizard Crew's own settings too: an agent must not switch these asks off by itself.
         ("changes an app's settings", #"\bdefaults\s+(?:-\S+\s+)*(?:delete|import)\b|\bdefaults\b[^;&|\n]*\bwrite\b[^;&|\n]*build\.lizard\.bot"#),
     ].map { ($0.0, regex($0.1)) }
 

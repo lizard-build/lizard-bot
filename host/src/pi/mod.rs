@@ -522,7 +522,7 @@ impl Chat {
     fn gate(&mut self, line: &Value) {
         let dialog = str_of(line, "id").unwrap_or("").to_owned();
         let Some(call) = str_of(line, "placeholder").and_then(|t| serde_json::from_str::<Value>(t).ok()) else {
-            return self.answer(&dialog, false, "Lizard Bot could not read this call.");
+            return self.answer(&dialog, false, "Lizard Crew could not read this call.");
         };
         let (name, input) = convert::tool_out(str_of(&call, "name").unwrap_or(""), &call["input"], &self.cwd);
         match self.rules.say(&name, &input, &self.cwd) {

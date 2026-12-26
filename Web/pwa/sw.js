@@ -1,5 +1,5 @@
 "use strict";
-// Lizard Bot's service worker (served at /sw.js). It keeps this build's files, so the app opens
+// Lizard Crew's service worker (served at /sw.js). It keeps this build's files, so the app opens
 // without a network, and it shows the host's pushes (host/src/push.rs): a turn that
 // ended, or Claude asking for a tool, while the app was off screen. build.sh writes the lists
 // below. Every file has an address with its hash (/b/<hash>/…), the page and the icons too: a new
@@ -155,8 +155,9 @@ self.addEventListener("fetch", (event) => {
 self.addEventListener("push", (event) => {
   let note = {};
   try { note = event.data ? event.data.json() : {}; } catch (_) { note = { body: event.data?.text() || "" }; }
+  // A computer whose host is older than the name still says "Lizard Bot".
   // iOS takes back the subscription of an app whose pushes show nothing: every push shows.
-  event.waitUntil(self.registration.showNotification(note.title || "Lizard Bot – Claude", {
+  event.waitUntil(self.registration.showNotification((note.title || "Lizard Crew – Claude").replace("Lizard Bot", "Lizard Crew"), {
     body: note.body || "",
     tag: note.chat || "lizard-bot",
     data: { chat: note.chat || null },

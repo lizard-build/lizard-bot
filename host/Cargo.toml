@@ -2,7 +2,7 @@
 name = "lizard-bot-host"
 version = "0.1.0"
 edition = "2021"
-description = "Lizard Bot's host: Claude Code chats in a Lizard sandbox, with tools that reach the user's Mac and Chrome."
+description = "Lizard Crew's host: Claude Code chats in a Lizard sandbox, with tools that reach the user's Mac and Chrome."
 license = "MIT"
 publish = false
 

@@ -1,4 +1,4 @@
-  // ---- Lizard Bot: the line over the composer (Web/pwa/tasks.inc.js) --------------------------
+  // ---- Lizard Crew: the line over the composer (Web/pwa/tasks.inc.js) --------------------------
   // build.sh puts this into Studio's chat.js, inside its scope. Two things live on that line.
   //
   // Background work: agents, and commands that go on after the reply. claude says what starts,

@@ -1,4 +1,4 @@
-  // ---- Lizard Bot: incognito chats (Web/pwa/incognito.inc.js) ---------------------------------
+  // ---- Lizard Crew: incognito chats (Web/pwa/incognito.inc.js) ---------------------------------
   // build.sh puts this into Studio's chat.js, inside its scope. An incognito chat is in no history,
   // no search and no other app, and is deleted when it ends (host/src/incognito.rs). Here it is a
   // chat like the others with `incognito`:

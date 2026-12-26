@@ -115,7 +115,7 @@ stops.addEventListener('click', e => {
 });
 drawMonth();
 
-// Hours a day the Lizard Bot that builds Lizard Bot had work, plus the 30 minutes before it falls asleep:
+// Hours a day the Lizard Crew that builds Lizard Crew had work, plus the 30 minutes before it falls asleep:
 // its chats' records, 10 to 25 December 2026.
 const DAYS = [5.1, 10.6, 13.2, 3.1, 4.7, 10.4, 12.6, 10.9, 11.6, 6.4, 5.0, 11.9, 11.8, 11.8, 12.3, 13.6];
 $('.lp-days').innerHTML = DAYS.map((h, i) => `<i style="--h:${h}" data-h="${h}" data-r="${Math.round(h)}" data-d="${i + 10}"></i>`).join('');

@@ -1,4 +1,4 @@
-//! `lizard-bot-host serve`: the daemon in the Lizard Bot sandbox.
+//! `lizard-bot-host serve`: the daemon in the Lizard Crew sandbox.
 //!
 //! WebSocket clients share chats over `/bot?k=<key>`. Claude uses stream-json, Codex
 //! uses app-server, and Gemini and Grok use ACP. One loop task owns the state, so nothing
@@ -472,6 +472,7 @@ pub async fn serve(opts: Options) -> Result<()> {
     let book = crate::chat_book::Book::open(opts.state.join("chat-book.json"));
     transcript::keep_in(&opts.state);
     crate::briefing::mark_tools(&opts.state);
+    crate::briefing::use_config(&opts.state);
     {
         let tx = tx.clone();
         std::thread::spawn(move || {
@@ -695,7 +696,7 @@ impl Hub {
                         let gone: Vec<u64> = self.ops.iter().filter(|(_, p)| p.conn == conn).map(|(b, _)| *b).collect();
                         for bid in gone {
                             if let Some(p) = self.ops.remove(&bid) {
-                                let _ = p.reply.send(json!({ "ok": false, "error": "Lizard Bot disconnected during the call. Check with a read before you repeat an action; it may have happened." }));
+                                let _ = p.reply.send(json!({ "ok": false, "error": "Lizard Crew disconnected during the call. Check with a read before you repeat an action; it may have happened." }));
                             }
                         }
                         log!("client {conn} gone, {} left", self.clients.len());
@@ -728,7 +729,7 @@ impl Hub {
                 Ev::Relay { req, reply } => self.relay_call(req, reply),
                 Ev::OpTimeout { bid } => {
                     if let Some(p) = self.ops.remove(&bid) {
-                        let _ = p.reply.send(json!({ "ok": false, "error": "Lizard Bot did not answer in time. Check with a read before you repeat an action; it may have happened." }));
+                        let _ = p.reply.send(json!({ "ok": false, "error": "Lizard Crew did not answer in time. Check with a read before you repeat an action; it may have happened." }));
                     }
                 }
                 Ev::Send(to, msg) => {
@@ -905,7 +906,7 @@ impl Hub {
         if self.clients.len() >= MAX_CLIENTS {
             if let Some((&old, _)) = self.clients.iter().min_by_key(|(_, c)| c.seen) {
                 if let Some(c) = self.clients.remove(&old) {
-                    c.out.close(4009, "Lizard Bot opened on too many devices");
+                    c.out.close(4009, "Lizard Crew opened on too many devices");
                 }
             }
         }
@@ -2558,9 +2559,9 @@ impl Hub {
         let mac = self.clients.iter().filter(|(_, c)| c.kind == "mac").max_by_key(|(_, c)| c.seen).map(|(conn, _)| *conn);
         let Some(mac) = mac else {
             let error = if self.clients.is_empty() {
-                "Lizard Bot is not connected right now (the Mac may be asleep or the app closed). Continue with work that does not need the Mac or its browser, and say what you could not do."
+                "Lizard Crew is not connected right now (the Mac may be asleep or the app closed). Continue with work that does not need the Mac or its browser, and say what you could not do."
             } else {
-                "Lizard Bot is open only on the user's phone now, not on the Mac: the Mac and its Chrome can't be reached until the Mac app is open. Use the sandbox (its own Chrome is there for web work), and say what you could not do."
+                "Lizard Crew is open only on the user's phone now, not on the Mac: the Mac and its Chrome can't be reached until the Mac app is open. Use the sandbox (its own Chrome is there for web work), and say what you could not do."
             };
             let _ = reply.send(json!({ "ok": false, "error": error }));
             return;
@@ -3287,8 +3288,8 @@ async fn lizard_call(cfg: &Value, action: &str, body: Value) -> Result<()> {
     Ok(())
 }
 
-/// Every push reads "Lizard Bot – Claude" over what Claude said or asks.
-const NOTE_TITLE: &str = "Lizard Bot – Claude";
+/// Every push reads "Lizard Crew – Claude" over what Claude said or asks.
+const NOTE_TITLE: &str = "Lizard Crew – Claude";
 
 /// The push for a turn that ended: its last words, or that it failed.
 fn done_note(id: &str, result: &Value) -> crate::push::Note {

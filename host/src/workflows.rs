@@ -5,7 +5,7 @@
 //! tools, limits and results. Only the listed ops and two fixed page probes run; JavaScript the
 //! model writes never runs through a plan.
 //!
-//! Lizard Bot drives Chrome through AppleScript, so console and network are no plan steps here.
+//! Lizard Crew drives Chrome through AppleScript, so console and network are no plan steps here.
 //!
 //! Runs live in this process, one per chat. When the chat's claude is killed, this process loses
 //! its stdin and exits, and its runs stop with it; `cancel_all` covers the cases where the
@@ -134,7 +134,7 @@ fn schemas() -> &'static Schemas {
 }
 
 /// The workflow tools, as tools/list shows them. Descriptions follow Lizard Studio's: they teach
-/// the model how to plan. browser_run lists no console or network steps (Lizard Bot has neither).
+/// the model how to plan. browser_run lists no console or network steps (Lizard Crew has neither).
 pub fn tools() -> Vec<Value> {
     let s = schemas();
     let tab = json!({ "type": "integer", "minimum": 1 });
@@ -297,7 +297,7 @@ fn page_moved(error: &str) -> bool {
     e.find("context").is_some_and(|i| e[i..].contains("destroyed"))
         || e.contains("cannot find context")
         || e.contains("inspected target navigated")
-        // Lizard Bot's answer while a page is still loading.
+        // Lizard Crew's answer while a page is still loading.
         || e.contains("did not answer. it may still be loading")
 }
 
@@ -1373,7 +1373,7 @@ mod tests {
             { "op": "if", "args": { "condition": { "ready": true }, "then": [{ "op": "eval", "args": { "expression": "danger()" } }] } },
         ] }), Value::Null).await.unwrap_err();
         assert!(e.contains("Unsupported"), "{e}");
-        // Lizard Bot has no console or network: no plan step either.
+        // Lizard Crew has no console or network: no plan step either.
         let e = runner.execute("browser_run", json!({ "steps": [{ "op": "console" }] }), Value::Null).await.unwrap_err();
         assert_eq!(e, "Unsupported plan operation: console");
         let e = runner.execute("browser_fill_form", json!({ "fields": [{ "selector": "#name", "value": "x" }], "submit": { "selector": "#save" } }), Value::Null).await.unwrap_err();

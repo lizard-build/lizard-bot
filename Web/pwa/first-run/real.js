@@ -42,7 +42,7 @@
   const ask = async (action, extra) => {
     await worker;
     return new Promise((resolve) => chrome.runtime.sendMessage({ type: "studioCloud", action, ...extra },
-      (r) => resolve(r || { ok: false, error: window.__botName + " didn’t answer. Reload the page." })));
+      (r) => resolve(r || { ok: false, error: "Lizard Crew didn’t answer. Reload the page." })));
   };
   let error = "", busy = false, plan = null, asked = 0, up = false, broken = false;
   const logins = {};
@@ -290,7 +290,7 @@
   // Back from the sign-in page with the browser's Back: the page is as it was left, its buttons too.
   addEventListener("pageshow", (e) => { if (e.persisted) { busy = false; draw(); } });
   // app.js could not start: the buttons load the page again.
-  window.__botFirstRunFailed = (e) => { broken = true; busy = false; error = window.__botName + " could not start: " + (e?.message || e); draw(); };
+  window.__botFirstRunFailed = (e) => { broken = true; busy = false; error = "Lizard Crew could not start: " + (e?.message || e); draw(); };
   // A sign-in that failed on its way back, from the page before this one (app.js).
   try { error = sessionStorage.getItem("lizardBot.signInError") || ""; sessionStorage.removeItem("lizardBot.signInError"); } catch (_) {}
   window.__botLoad("link").catch(() => {}).then(draw);

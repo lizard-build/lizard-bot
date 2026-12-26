@@ -17,20 +17,22 @@ public struct CloudState: Codable, Equatable, Sendable {
     public init() {}
 }
 
-/// Finds (or creates) the user's Lizard Bot sandbox, wakes it, installs and starts the host
+/// Finds (or creates) the user's Lizard Crew sandbox, wakes it, installs and starts the host
 /// (lizard-bot-host, built from host/ in this repository) and returns its WebSocket URL.
 ///
-/// The sandbox has its own workspace and project, "Lizard Bot", so no teammate can run
+/// The sandbox has its own workspace and project, "Lizard Crew", so no teammate can run
 /// commands in the box that reaches the user's Mac; a persistent volume, "bot-data", keeps
 /// projects, Claude's sign-in and chats when the sandbox is replaced.
 public final class CloudSetup: @unchecked Sendable {
     public static let owner = "lizard-bot"
-    public static let name = "Lizard Bot"
+    public static let name = "Lizard Crew"
+    /// Accounts from before 2026-12-27 have the workspace and the project under the app's old name.
+    static func isOurs(_ v: JSONValue) -> Bool { [name, "Lizard Bot"].contains(v["name"]?.string ?? "") }
     public static let volume = "bot-data"
     public static let region = "us-east-1"
     public static let port = 8790
     public static let releases = "https://github.com/lizard-build/lizard-bot/releases"
-    /// The sandbox template (and snapshot name) with everything Lizard Bot needs baked in.
+    /// The sandbox template (and snapshot name) with everything Lizard Crew needs baked in.
     public static let template = "lizard-bot"
 
     public let api: LizardAPI
@@ -70,12 +72,12 @@ public final class CloudSetup: @unchecked Sendable {
         var setup = false
         var sb = try await sandboxInfo(state.sandboxId)
         if sb == nil {
-            progress("Finding your Lizard Bot sandbox…")
+            progress("Finding your Lizard Crew sandbox…")
             sb = try await findSandbox()
             setup = true
         }
         if sb == nil {
-            progress("Creating your Lizard Bot sandbox…")
+            progress("Creating your Lizard Crew sandbox…")
             sb = try await createSandbox()
             setup = true
         }
@@ -90,7 +92,7 @@ public final class CloudSetup: @unchecked Sendable {
         box = try await waitRunning(id)
         if setup || forceSetup || state.bridgeKey == nil || state.hostVersion != hostVersion || hostVersion == "dev" {
             forceSetup = false
-            progress("Starting the Lizard Bot host…")
+            progress("Starting the Lizard Crew host…")
             try await runSetup(id)
         }
         let exposed = (box["exposedPorts"]?.array ?? []).contains { ($0["port"]?.int ?? $0.int) == Self.port }
@@ -130,7 +132,7 @@ public final class CloudSetup: @unchecked Sendable {
         }
     }
 
-    /// A sandbox this app made earlier: in project "Lizard Bot", newest first.
+    /// A sandbox this app made earlier: in project "Lizard Crew", newest first.
     func findSandbox() async throws -> JSONValue? {
         guard let project = try await findProject(create: false), let pid = project["id"]?.string else { return nil }
         let list = try await api.call("GET", "/api/projects/\(pid)/sandboxes").array ?? []
@@ -144,7 +146,7 @@ public final class CloudSetup: @unchecked Sendable {
     func findProject(create: Bool) async throws -> JSONValue? {
         let workspaces = list(try await api.call("GET", "/api/workspaces"), key: "workspaces")
         var ws = workspaces.first { $0["id"]?.string == state.workspaceId && state.workspaceId != nil }
-            ?? workspaces.first { $0["name"]?.string == Self.name }
+            ?? workspaces.first(where: Self.isOurs)
         if ws == nil {
             guard create else { return nil }
             ws = try await api.call("POST", "/api/workspaces", body: ["name": .string(Self.name)])
@@ -153,7 +155,7 @@ public final class CloudSetup: @unchecked Sendable {
         update { $0.workspaceId = wid }
         let projects = list(try await api.call("GET", "/api/projects"), key: "projects")
         var project = projects.first { $0["id"]?.string == state.projectId && state.projectId != nil }
-            ?? projects.first { $0["name"]?.string == Self.name && ($0["workspaceId"]?.string ?? $0["workspace_id"]?.string) == wid }
+            ?? projects.first { Self.isOurs($0) && ($0["workspaceId"]?.string ?? $0["workspace_id"]?.string) == wid }
         if project == nil {
             guard create else { return nil }
             project = try await api.call("POST", "/api/projects", body: ["name": .string(Self.name), "workspaceId": .string(wid)])
@@ -166,7 +168,7 @@ public final class CloudSetup: @unchecked Sendable {
 
     func createSandbox() async throws -> JSONValue? {
         guard let project = try await findProject(create: true), let pid = project["id"]?.string else {
-            throw LizardError("Could not make the Lizard Bot project.", code: "SETUP_FAILED")
+            throw LizardError("Could not make the Lizard Crew project.", code: "SETUP_FAILED")
         }
         _ = try await api.call("POST", "/api/projects/\(pid)/volumes", body: [
             "name": .string(Self.volume), "sizeGb": 50, "getOrCreate": true, "region": .string(Self.region),
@@ -195,7 +197,7 @@ public final class CloudSetup: @unchecked Sendable {
                     body["withSessionKey"] = nil
                     continue
                 }
-                if e.status == 402 { throw LizardError("Start Lizard Pro on lizard.build to create the Lizard Bot sandbox.", code: "NEEDS_PLAN", status: 402) }
+                if e.status == 402 { throw LizardError("Start Lizard Pro on lizard.build to create the Lizard Crew sandbox.", code: "NEEDS_PLAN", status: 402) }
                 throw e
             }
         }
@@ -322,7 +324,7 @@ public final class CloudSetup: @unchecked Sendable {
           (cd /workspace; IS_SANDBOX=1 setsid nohup bash -c 'exec -a lizard-bot-loop bash -c "while true; do \\"\\$0\\" serve --port \(port) --state \\"\\$1\\"; sleep 2; done" "$0" "$1"' "$B/bin/lizard-bot-host" "$B/state" >>"$B/state/loop.out" 2>&1 </dev/null &)
         fi
         for i in $(seq 1 100); do curl -fsS -m 1 http://127.0.0.1:\(port)/health >/dev/null 2>&1 && break; sleep 0.1; done
-        curl -fsS -m 2 http://127.0.0.1:\(port)/health >/dev/null || { echo "The Lizard Bot host did not start" >&2; tail -5 "$B/state/loop.out" >&2 || true; exit 4; }
+        curl -fsS -m 2 http://127.0.0.1:\(port)/health >/dev/null || { echo "The Lizard Crew host did not start" >&2; tail -5 "$B/state/loop.out" >&2 || true; exit 4; }
         printf '@@HOST@@%s\\n' "$(cat "$B/bin/.version" 2>/dev/null || echo "$want")"
         printf '@@KEY@@%s\\n' "$(cat "$B/state/key")"
         """

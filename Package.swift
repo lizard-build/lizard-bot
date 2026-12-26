@@ -1,5 +1,5 @@
 // swift-tools-version:5.10
-// Lizard Bot: a Mac app for Claude Code chats in the user's Lizard Studio cloud, with tools
+// Lizard Crew: a Mac app for Claude Code chats in the user's Lizard Studio cloud, with tools
 // that act on this Mac and its Chrome. StudioCore (the Studio host protocol, chat model,
 // Lizard API) is plain Foundation and builds on Linux too; the app target needs macOS.
 import PackageDescription

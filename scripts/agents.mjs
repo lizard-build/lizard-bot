@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The list of agent versions that every Lizard Bot host follows (host/src/agents.rs): agents.json in
+// The list of agent versions that every Lizard Crew host follows (host/src/agents.rs): agents.json in
 // the release `agents`. .github/workflows/agents.yml runs these steps; Web/test/agents.mjs is the
 // test between them.
 //
@@ -40,7 +40,7 @@ function writeList(list, files = []) {
   console.log(text);
   if (FILE) return writeFileSync(FILE, text);
   if (!released()) run("gh", ["release", "create", "agents", "--prerelease", "--latest=false", "--title", "Agent versions",
-    "--notes", "The versions of Claude Code, Codex, Grok, Gemini and Pi that passed Lizard Bot's tests. Every sandbox reads `agents.json` and installs from it. Written by the Agents workflow."]);
+    "--notes", "The versions of Claude Code, Codex, Grok, Gemini and Pi that passed Lizard Crew's tests. Every sandbox reads `agents.json` and installs from it. Written by the Agents workflow."]);
   const out = join(mkdtempSync(join(tmpdir(), "agents-")), "agents.json");
   writeFileSync(out, text);
   if (files.length) run("gh", ["release", "upload", "agents", ...files, "--clobber"]); // the list names them, so it goes last
@@ -90,7 +90,7 @@ const steps = {
         list[agent] = { ...kept, version, before: had.version, at: new Date().toISOString() };
         if (agent === "pi") files.push(join(dir, `pi-${version}.json`));
       } else {
-        if (had.failed?.version !== version) news.push(`${AGENTS[agent][0]} ${version} did not pass Lizard Bot's tests: ${why || "no reason given"}. Sandboxes stay on ${had.version || "the version they have"}.`);
+        if (had.failed?.version !== version) news.push(`${AGENTS[agent][0]} ${version} did not pass Lizard Crew's tests: ${why || "no reason given"}. Sandboxes stay on ${had.version || "the version they have"}.`);
         had.failed = { version, at: new Date().toISOString(), why };
       }
     }

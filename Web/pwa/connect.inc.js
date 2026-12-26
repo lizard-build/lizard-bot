@@ -1,4 +1,4 @@
-  // ---- Lizard Bot: connecting and coming back (Web/pwa/connect.inc.js) -----------------------
+  // ---- Lizard Crew: connecting and coming back (Web/pwa/connect.inc.js) -----------------------
   // build.sh puts this into Studio's cloud.js, inside its scope. Studio asked Lizard about the
   // sandbox before each connection, and ran the host's whole setup when the first try failed: from
   // far away that was most of the wait. Here the saved address is opened at once (app.js opens the

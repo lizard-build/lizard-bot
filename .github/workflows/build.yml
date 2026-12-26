@@ -1,7 +1,7 @@
 # Builds the two halves: lizard-bot-host (Rust, a static Linux binary for the sandbox) and the
-# universal "Lizard Bot.app" (Swift). A push to main publishes both as release v0.1.<run>, so
+# universal "Lizard Crew.app" (Swift). A push to main publishes both as release v0.1.<run>, so
 # the newest app downloads from
-# https://github.com/lizard-build/lizard-bot/releases/latest/download/Lizard-Bot.zip
+# https://github.com/lizard-build/lizard-bot/releases/latest/download/Lizard-Crew.zip
 # and the app installs the host of its own version in the sandbox.
 name: Build
 
@@ -69,7 +69,7 @@ jobs:
       - name: esbuild
         run: npm install -g esbuild@0.21.5
 
-      # Lizard Studio's panel with Lizard Bot's worker, against lizard-bot-host and the fake claude.
+      # Lizard Studio's panel with Lizard Crew's worker, against lizard-bot-host and the fake claude.
       - name: Panel test
         run: |
           node Web/test/run.mjs signedout --out dist/web-signedout
@@ -120,7 +120,7 @@ jobs:
       - name: Test StudioCore
         run: swift test
 
-      # The "Lizard Bot" certificate (self-signed; secrets MAC_SIGN_P12, MAC_SIGN_PASSWORD): every
+      # The certificate, still named "Lizard Bot" (self-signed; secrets MAC_SIGN_P12, MAC_SIGN_PASSWORD): every
       # build gets the same designated requirement, so macOS keeps the privacy permissions the
       # user gave across updates. Without the secrets (a fork's pull request): ad hoc.
       - name: Signing certificate
@@ -149,8 +149,8 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Lizard-Bot
-          path: dist/Lizard-Bot.zip
+          name: Lizard-Crew
+          path: dist/Lizard-Crew.zip
           if-no-files-found: error
 
       # Lizard Studio's panel in the real app (WKWebView, the app's bridge), against a local
@@ -167,7 +167,7 @@ jobs:
           for i in $(seq 1 50); do curl -s 127.0.0.1:18790/health && break; sleep 0.2; done
           node Web/test/in-app.mjs --host-port 18790 --key test-key-123 --script "$T/test.js" --storage "$T/storage"
           LIZARD_BOT_PANEL_TEST="$T/test.js" LIZARD_BOT_PANEL_OUT="$PWD/dist/panel" LIZARD_BOT_STORAGE_DIR="$T/storage" \
-            "dist/Lizard Bot.app/Contents/MacOS/LizardBot" > dist/panel/app.log 2>&1 &
+            "dist/Lizard Crew.app/Contents/MacOS/LizardBot" > dist/panel/app.log 2>&1 &
           APP=$!
           sleep 14
           osascript -e 'tell application "System Events" to tell (first process whose name is "LizardBot") to set frontmost to true' || true
@@ -186,7 +186,7 @@ jobs:
         timeout-minutes: 3
         run: |
           set -x
-          APP="$PWD/dist/Lizard Bot.app"
+          APP="$PWD/dist/Lizard Crew.app"
           # Ad hoc signatures print the requirement as a comment: "# designated => cdhash H\"…\"".
           REQ=$(codesign -d -r- "$APP" 2>&1 | grep -o 'designated => .*' | sed 's/^designated => //' | head -1)
           printf '%s' "$REQ" > /tmp/req.txt
@@ -249,7 +249,7 @@ jobs:
           # Through LaunchServices, so macOS holds the app itself responsible and the grants above
           # apply (started from this shell, the runner would be asked about Chrome and hang).
           set +x
-          open -n "dist/Lizard Bot.app" --args --selftest "$PWD/dist/selftest" --selftest-form http://127.0.0.1:8765/form.html
+          open -n "dist/Lizard Crew.app" --args --selftest "$PWD/dist/selftest" --selftest-form http://127.0.0.1:8765/form.html
           for i in $(seq 1 400); do [ -f dist/selftest/results.json ] && break; sleep 1; done
           pkill -x LizardBot || true
           python3 -c '
@@ -267,8 +267,8 @@ jobs:
         timeout-minutes: 2
         run: |
           pkill -x LizardBot || true
-          plutil -p "dist/Lizard Bot.app/Contents/Library/LaunchAgents/build.lizard.bot.agent.plist"
-          "dist/Lizard Bot.app/Contents/MacOS/LizardBot" --service-check "$PWD/dist/selftest/service.json" &
+          plutil -p "dist/Lizard Crew.app/Contents/Library/LaunchAgents/build.lizard.bot.agent.plist"
+          "dist/Lizard Crew.app/Contents/MacOS/LizardBot" --service-check "$PWD/dist/selftest/service.json" &
           for i in $(seq 1 40); do [ -f dist/selftest/service.json ] && break; sleep 1; done
           cat dist/selftest/service.json
           pkill -x LizardBot || true
@@ -323,6 +323,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           v="0.1.${{ github.run_number }}"
-          gh release create "v$v" out/Lizard-Bot/Lizard-Bot.zip out/lizard-bot-host/lizard-bot-host-x86_64-linux \
-            --repo "${{ github.repository }}" --title "Lizard Bot $v" --latest \
-            --notes "Built from ${GITHUB_SHA::7}. Unzip and move Lizard Bot to Applications. It is not notarized: open it once, then System Settings → Privacy & Security → Open Anyway. lizard-bot-host-x86_64-linux is the sandbox half; the app installs it."
+          # Links to the download from before the app was called Lizard Crew.
+          cp out/Lizard-Crew/Lizard-Crew.zip out/Lizard-Crew/Lizard-Bot.zip
+          gh release create "v$v" out/Lizard-Crew/Lizard-Crew.zip out/Lizard-Crew/Lizard-Bot.zip out/lizard-bot-host/lizard-bot-host-x86_64-linux \
+            --repo "${{ github.repository }}" --title "Lizard Crew $v" --latest \
+            --notes "Built from ${GITHUB_SHA::7}. Unzip and move Lizard Crew to Applications. It is not notarized: open it once, then System Settings → Privacy & Security → Open Anyway. lizard-bot-host-x86_64-linux is the sandbox half; the app installs it."

@@ -32,13 +32,13 @@ final class DeviceGate {
         let what = op.hasPrefix("mac_") ? MacController.describe(op: op, args: args) : Self.describeBrowser(op, args)
         if access.paused {
             ActionLog.write(op, what, decision: "blocked: paused", session: session)
-            finish(.failure("The user paused Lizard Bot's access to this Mac and its browser (menu bar → Lizard Bot). Do not retry; say what you need it for and ask them to resume it."))
+            finish(.failure("The user paused Lizard Crew's access to this Mac and its browser (menu bar → Lizard Crew). Do not retry; say what you need it for and ask them to resume it."))
             return
         }
         if op.hasPrefix("mac_") { macOp(op, args, session, what, finish); return }
         guard settings.browserControl else {
             ActionLog.write(op, what, decision: "blocked: browser off", session: session)
-            finish(.failure("The user turned off browser control in Lizard Bot (Settings → Browser). Ask them to turn it on, or work without the browser."))
+            finish(.failure("The user turned off browser control in Lizard Crew (Settings → Browser). Ask them to turn it on, or work without the browser."))
             return
         }
         let chrome = self.chrome
@@ -72,7 +72,7 @@ final class DeviceGate {
         let policy = settings.macControl
         if policy == .off {
             ActionLog.write(op, what, decision: "blocked: Mac off", session: session)
-            finish(.failure("The user turned off Mac control in Lizard Bot (Settings → Mac). Continue without it and say what you could not do."))
+            finish(.failure("The user turned off Mac control in Lizard Crew (Settings → Mac). Continue without it and say what you could not do."))
             return
         }
         let now = Date()
@@ -110,8 +110,8 @@ final class DeviceGate {
     private func ask(_ summary: String, risk: String?, _ done: @escaping (Answer) -> Void) {
         let alert = NSAlert()
         let risky = risk != nil
-        alert.messageText = risk.map { "This \($0). Allow it?" } ?? "Lizard Bot wants to act on your Mac"
-        alert.informativeText = summary + "\n\nHow often it asks: Lizard Bot → Settings… → Mac."
+        alert.messageText = risk.map { "This \($0). Allow it?" } ?? "Lizard Crew wants to act on your Mac"
+        alert.informativeText = summary + "\n\nHow often it asks: Lizard Crew → Settings… → Mac."
         alert.alertStyle = risky ? .critical : .warning
         alert.addButton(withTitle: "Allow")
         // A risky action is allowed once: "for this chat" would let the next one through.

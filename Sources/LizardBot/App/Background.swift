@@ -1,7 +1,7 @@
 import AppKit
 import ServiceManagement
 
-/// Lizard Bot keeps running without its window: Claude's Mac and Chrome tools reach this Mac as
+/// Lizard Crew keeps running without its window: Claude's Mac and Chrome tools reach this Mac as
 /// long as the app runs, and the app is what holds the connection (the panel's page).
 ///
 ///   - At login, and after a crash, launchd starts it with --background: the Dock and menu bar
@@ -9,7 +9,7 @@ import ServiceManagement
 ///     (scripts/bundle.sh), registered with SMAppService; macOS lists it under System Settings →
 ///     General → Login Items & Extensions, where the user can turn it off.
 ///   - Closing the window, or ⌘Q, leaves the app running, in the Dock and the menu bar: a click
-///     on either opens the window again. Quit in the Dock's menu, or "Quit Lizard Bot completely"
+///     on either opens the window again. Quit in the Dock's menu, or "Quit Lizard Crew completely"
 ///     in the menu bar, ends it (until the next login).
 ///   - The page runs while the window is closed: WebKit does not suspend it (WebPanel) and App Nap
 ///     leaves the app alone.
@@ -24,7 +24,7 @@ enum Background {
     static var launchedInBackground: Bool { CommandLine.arguments.contains("--background") }
     static var agent: SMAppService { SMAppService.agent(plistName: plistName) }
 
-    /// Set by "Quit Lizard Bot completely", a logout or a shutdown: the app may end.
+    /// Set by "Quit Lizard Crew completely", a logout or a shutdown: the app may end.
     static var quitting = false
 
     /// SMAppService waits on the system's background-items service, which may take its time or
@@ -70,7 +70,7 @@ enum Background {
                 LaunchLog.step("service: registered")
             } catch {
                 LaunchLog.step("service: \(error.localizedDescription)")
-                NSLog("[Lizard Bot] Background service: %@", error.localizedDescription)
+                NSLog("[Lizard Crew] Background service: %@", error.localizedDescription)
             }
         }
     }
@@ -93,7 +93,7 @@ enum Background {
         }
     }
 
-    /// Lizard Bot already runs (launchd started it while the user opened the app, or the other
+    /// Lizard Crew already runs (launchd started it while the user opened the app, or the other
     /// way round): this copy asks that one to show its window and ends. A copy that launchd
     /// started in the background just ends.
     ///
@@ -108,6 +108,13 @@ enum Background {
         guard !others.isEmpty else { return }
         // Exit 0: launchd's KeepAlive (SuccessfulExit false) does not start it again.
         if launchedInBackground { exit(0) }
+        // "Lizard Bot.app", this app under its name until 2026-12-27: asked to show its window, it
+        // would open the old app each time. It ends, and this copy goes on.
+        if others.allSatisfy({ $0.bundleURL?.lastPathComponent == "Lizard Bot.app" }) {
+            LaunchLog.step("Lizard Bot.app ran: it ends, this one goes on")
+            for app in others { app.forceTerminate() }
+            return
+        }
         let answered = Flag()
         let center = DistributedNotificationCenter.default()
         let token = center.addObserver(forName: shownNotification, object: nil, queue: nil) { _ in answered.set() }
@@ -122,7 +129,7 @@ enum Background {
             exit(0)
         }
         LaunchLog.step("the running copy did not answer: it ends, this one goes on")
-        NSLog("[Lizard Bot] The running copy did not answer: it ends, and this one takes its place")
+        NSLog("[Lizard Crew] The running copy did not answer: it ends, and this one takes its place")
         for app in others { app.forceTerminate() }
         // launchd starts its background copy again in a while; that one sees this copy and ends.
     }
@@ -167,7 +174,7 @@ enum Background {
     static func stayResponsive() {
         guard activity == nil else { return }
         activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep],
-                                                         reason: "Lizard Bot keeps the connection for Claude's Mac tools")
+                                                         reason: "Lizard Crew keeps the connection for Claude's Mac tools")
     }
 
     /// The Dock icon and the app menu, with the window open or not: a closed window must not

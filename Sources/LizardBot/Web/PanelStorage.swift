@@ -46,7 +46,7 @@ final class PanelStorage {
             return
         }
         LaunchLog.step("storage: the Keychain did not answer in 1.5 s")
-        NSLog("[Lizard Bot] The Keychain asks for the Mac's password: starting without the Lizard sign-in for now")
+        NSLog("[Lizard Crew] The Keychain asks for the Mac's password: starting without the Lizard sign-in for now")
         Self.keychainQueue.async { [weak self] in
             let values = found.values
             DispatchQueue.main.async {
@@ -128,7 +128,7 @@ final class PanelStorage {
             let file = self.file, store = copy
             Self.saveQueue.async {
                 guard let data = Self.jsonData(store, sorted: true) else {
-                    NSLog("[Lizard Bot] Storage not saved: it holds a value JSON cannot")
+                    NSLog("[Lizard Crew] Storage not saved: it holds a value JSON cannot")
                     return
                 }
                 try? data.write(to: file, options: [.atomic])

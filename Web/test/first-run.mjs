@@ -5,7 +5,7 @@
 
 // In the page before its scripts: the account, kept in localStorage as "test.acct".
 //   { plan: "none" | "trialing" | "pro" | "pastDue" | "usedUp", eligible, old: a server that knows
-//     nothing of studioHost, box: the sandbox's status }
+//     nothing of studioHost, box: the sandbox's status, name: of its workspace and project }
 export const mock = () => `
   window.__opened = JSON.parse(sessionStorage.opened || "[]");
   window.open = (url) => { window.__opened.push(String(url)); sessionStorage.opened = JSON.stringify(window.__opened); return null; };
@@ -15,10 +15,10 @@ export const mock = () => `
     const trial = a.plan === "trialing" || a.plan === "usedUp";
     const sent = () => { const all = JSON.parse(localStorage.getItem("test.sent") || "[]"); all.push([m, p, body]); localStorage.setItem("test.sent", JSON.stringify(all)); };
     if (p === "/api/auth/me") return json({ id: a.user || "u1", username: "new-person" });
-    if (p === "/api/workspaces" && m === "GET") return json(a.home ? [{ id: "w1", name: "Lizard Bot", role: "owner" }] : [{ id: "w9", name: "My Workspace", role: "owner" }]);
-    if (p === "/api/workspaces" && m === "POST") { window.__acct({ home: 1 }); return json({ id: "w1", name: "Lizard Bot", slug: "lizard-bot" }); }
-    if (p === "/api/projects" && m === "GET") return json(a.project ? [{ id: "p1", name: "Lizard Bot", workspaceId: "w1" }] : []);
-    if (p === "/api/projects" && m === "POST") { window.__acct({ project: 1 }); return json({ id: "p1", name: "Lizard Bot", slug: "lizard-bot" }); }
+    if (p === "/api/workspaces" && m === "GET") return json(a.home ? [{ id: "w1", name: a.name || "Lizard Crew", role: "owner" }] : [{ id: "w9", name: "My Workspace", role: "owner" }]);
+    if (p === "/api/workspaces" && m === "POST") { window.__acct({ home: 1, made: [...(a.made || []), "workspace " + body.name] }); return json({ id: "w1", name: body.name, slug: "lizard-crew" }); }
+    if (p === "/api/projects" && m === "GET") return json(a.project ? [{ id: "p1", name: a.name || "Lizard Crew", workspaceId: "w1" }] : []);
+    if (p === "/api/projects" && m === "POST") { window.__acct({ project: 1, made: [...(a.made || []), "project " + body.name] }); return json({ id: "p1", name: body.name, slug: "lizard-crew" }); }
     if (p === "/api/projects/p1/volumes") return json(m === "POST" ? { id: "v1", sizeGb: 50 } : [{ name: "bot-data", lastUsedBytes: 4000, attachedTo: a.box ? "test-box" : null }]);
     if (p === "/api/projects/p1/sandboxes") return json(a.box ? [{ id: "test-box", status: a.box, size: a.size || "medium", createdAt: "2026-12-26" }] : []);
     if (p === "/api/billing/subscription") return json(a.plan === "none" ? { plan: "none", status: "none", priceCents: 1900, trial: { eligible: a.eligible !== false, days: 7, creditCents: 500 } }
@@ -71,11 +71,13 @@ export default async function ({ step, evaluate, waitFor, screenshot, sleep, typ
   };
   const signIn = async (way) => {
     const n = paused.length;
-    await waitFor(says("Set up Lizard Bot"));
+    await waitFor(says("Set up Lizard Crew"));
     await press(`[data-provider="${way}"]`);
     await waitFor(`!document.querySelector('[data-provider]') && !!document.querySelector("#first-run .fr-card")`, 25000);
     return paused.slice(n);
   };
+  // The names the setup script gives the host.
+  const saved = () => evaluate(`chrome.storage.local.get("studioCloud").then(({ studioCloud: s }) => s.workspaceName + "/" + s.projectName)`);
   const receipt = () => evaluate(`document.querySelector(".fr-bill").innerText`);
 
   await step("the product page leads to the app", async () => {
@@ -84,7 +86,7 @@ export default async function ({ step, evaluate, waitFor, screenshot, sleep, typ
     await sleep(500);
     await screenshot("landing");
     await press(".lp-hero .lp-btn.is-go, main .lp-btn.is-go");
-    await waitFor(says("Set up Lizard Bot"), 20000);
+    await waitFor(says("Set up Lizard Crew"), 20000);
     await sleep(400);
     const behind = await evaluate(`[...document.body.querySelectorAll("*")].filter((e) => !e.closest("#first-run") && e.getClientRects().length && getComputedStyle(e).visibility !== "hidden").map((e) => e.tagName + "." + e.className + "#" + e.id).slice(0, 8).join(", ")`);
     if (behind) throw new Error("behind it: " + behind);
@@ -188,7 +190,7 @@ export default async function ({ step, evaluate, waitFor, screenshot, sleep, typ
     await sleep(1000);
     if (await evaluate(`document.body.classList.contains("fr-open") || !!document.querySelector("#first-run:not([hidden])")`)) throw new Error("the first run is back");
     await cdp("Page.navigate", { url: ORIGIN + "/" });
-    await waitFor(`document.querySelector(".lp-btn.is-go")?.textContent.includes("Open Lizard Bot")`);
+    await waitFor(`document.querySelector(".lp-btn.is-go")?.textContent.includes("Open Lizard Crew")`);
   });
   await step("a server without the host's trial rule: Small, for an hour at a time", async () => {
     await visit({ plan: "trialing", old: true });
@@ -215,13 +217,25 @@ export default async function ({ step, evaluate, waitFor, screenshot, sleep, typ
     if (await evaluate(`document.querySelectorAll('[name="fr-size"]:disabled').length`)) throw new Error("a size is shut");
     await press('[data-act="choose"]');
     await waitFor(says("Your computer is ready"), 40000);
+    const made = await evaluate("window.__acct().made.join()"), names = await saved();
+    if (made !== "workspace Lizard Crew,project Lizard Crew" || names !== "Lizard Crew/Lizard Crew") throw new Error(made + " " + names);
+  });
+  // The app was called Lizard Bot until 2026-12-27. A second workspace would be an empty computer.
+  await step("an account from before the new name gets its computer in the workspace it has", async () => {
+    await visit({ plan: "pro", home: 1, project: 1, name: "Lizard Bot" });
+    await signIn("lizard");
+    await waitFor(says("Choose a computer"));
+    await press('[data-act="choose"]');
+    await waitFor(says("Your computer is ready"), 40000);
+    const made = await evaluate("window.__acct().made"), names = await saved();
+    if (made || names !== "Lizard Bot/Lizard Bot") throw new Error(JSON.stringify(made) + " " + names);
   });
   await step("someone whose bot runs already goes straight to the chats", async () => {
-    await visit({ plan: "pro", home: 1, project: 1, box: "running" });
-    await waitFor(says("Set up Lizard Bot"));
+    await visit({ plan: "pro", home: 1, project: 1, box: "running", name: "Lizard Bot" });
+    await waitFor(says("Set up Lizard Crew"));
     await press('[data-provider="lizard"]');
     await waitFor(opened + ` && !document.body.classList.contains("fr-open") && window.__botConnected?.()`, 40000);
-    if ((await calls()).length) throw new Error(JSON.stringify(await calls()));
+    if ((await calls()).length || await evaluate("window.__acct().made")) throw new Error(JSON.stringify([await calls(), await evaluate("window.__acct().made")]));
     return await screenshot("back");
   });
   await step("an open invoice and a used-up trial say what to pay", async () => {
@@ -232,7 +246,7 @@ export default async function ({ step, evaluate, waitFor, screenshot, sleep, typ
     await press('[data-act="pay"]');
     if (await evaluate("window.__opened.at(-1)") !== "https://invoice.stripe.com/i/test") throw new Error("opened " + await evaluate("window.__opened.at(-1)"));
     await visit({ plan: "usedUp", home: 1, project: 1, box: "paused" });
-    await waitFor(says("Set up Lizard Bot"));
+    await waitFor(says("Set up Lizard Crew"));
     await press('[data-provider="lizard"]');
     await waitFor(says("Your computer is paused"), 40000);
     await sleep(400);

@@ -3,7 +3,7 @@
 #
 #   bash scripts/sync-studio.sh [<lizard-studio checkout>]   # default ../lizard-studio
 #
-# Lizard Bot shows Lizard Studio's own chat panel, so the two look and work the same. Run this
+# Lizard Crew shows Lizard Studio's own chat panel, so the two look and work the same. Run this
 # after a change there, then commit Web/studio/ (its STUDIO_COMMIT says which commit it is).
 set -euo pipefail
 cd "$(dirname "$0")/.."

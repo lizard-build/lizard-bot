@@ -1,5 +1,5 @@
 "use strict";
-// Lizard Bot on a phone: Lizard Studio's panel as a web app on the Home Screen.
+// Lizard Crew on a phone: Lizard Studio's panel as a web app on the Home Screen.
 //
 // The Mac app shows the same panel (Web/studio with Web/bot) in a web view and answers its
 // window.__botNative from Swift (Sources/LizardBot/Web). Here this file answers it:
@@ -53,12 +53,6 @@
     warn(...args);
   };
   const mac = window.__botMac || null, ios = mac ? null : window.__botIOS || null;
-  // The iPhone app has a name of its own in the App Store; elsewhere this is Lizard Bot.
-  const NAME = window.__botName = ios ? "Lizard Crew" : "Lizard Bot";
-  if (ios) {
-    document.title = NAME;
-    for (const el of document.querySelectorAll("strong")) if (el.textContent === "Lizard Bot") el.textContent = NAME;
-  }
   const app = mac || ios; // an app around the page: its storage, its sign-in, no service worker
   const PAGE = "/src/panel/panel.html";
   const REDIRECT = location.origin + "/callback";
@@ -107,7 +101,7 @@
       r.onsuccess = () => resolve(r.result);
       r.onerror = () => reject(r.error);
     });
-  } catch (e) { console.warn("[Lizard Bot] No IndexedDB, keeping storage in localStorage", e); }
+  } catch (e) { console.warn("[Lizard Crew] No IndexedDB, keeping storage in localStorage", e); }
   const readLocal = () => new Promise((resolve, reject) => {
     if (!db) { try { resolve(JSON.parse(localStorage.getItem("lizardBot.local")) || {}); } catch (_) { resolve({}); } return; }
     const tx = db.transaction(STORE);
@@ -604,7 +598,7 @@
       return true;
     },
     chromeTabs: async () => [],
-    browserOp: async () => ({ ok: false, error: NAME + " is open on a phone: there is no Mac or Chrome to reach from here." }),
+    browserOp: async () => ({ ok: false, error: "Lizard Crew is open on a phone: there is no Mac or Chrome to reach from here." }),
     setupScript: async ({ sandbox, api }) => globalThis.__botSetupScript(sandbox, api),
     async activity({ unread }) {
       try {
@@ -618,7 +612,7 @@
       // The host pushes when this phone subscribed; this covers a page that still runs unseen.
       if (!document.hidden || push.endpoint || Notification?.permission !== "granted") return true;
       const reg = await navigator.serviceWorker?.getRegistration();
-      await reg?.showNotification("Lizard Bot – Claude", { body: title || "The reply is in.", tag: id, data: { chat: id }, icon: "/pwa/icons/icon-192.png" });
+      await reg?.showNotification("Lizard Crew – Claude", { body: title || "The reply is in.", tag: id, data: { chat: id }, icon: "/pwa/icons/icon-192.png" });
       return true;
     },
     testShot: async () => true,
@@ -719,7 +713,7 @@
       const frames = (text) => { for (const data of text.split("\n")) deliver(new MessageEvent("message", { data })); };
       const inTurn = (fn) => { waiting++; turn = turn.then(fn).catch((e) => {
         // A message that does not unpack: connect again, without gzip.
-        console.warn("[Lizard Bot] unpacking", e);
+        console.warn("[Lizard Crew] unpacking", e);
         broken = true;
         pack = "lines";
         this.close(4000, "unpacking failed");
@@ -853,10 +847,10 @@
     onChange: (fn) => { push.listeners.add(fn); return () => push.listeners.delete(fn); },
     // From a tap: the browser asks for notifications, then this phone subscribes with the host's key.
     async enable() {
-      if (!window.__botPush.supported()) throw new Error("Add Lizard Bot to the Home Screen first: notifications work only there.");
+      if (!window.__botPush.supported()) throw new Error("Add Lizard Crew to the Home Screen first: notifications work only there.");
       if (!push.key) throw new Error("Connect to your sandbox first.");
       const permission = await Notification.requestPermission();
-      if (permission !== "granted") throw new Error("Notifications are off for Lizard Bot. Turn them on in Settings → Notifications.");
+      if (permission !== "granted") throw new Error("Notifications are off for Lizard Crew. Turn them on in Settings → Notifications.");
       const reg = await registration() || await navigator.serviceWorker.register("/sw.js", { scope: "/" });
       let sub = await reg.pushManager.getSubscription();
       if (sub && !sameKey(sub.options?.applicationServerKey, b64(push.key))) { await sub.unsubscribe(); sub = null; }
@@ -970,7 +964,7 @@
   };
 
   // ---- one workspace for every app: /bot/sandbox.js ------------------------------------------
-  // Before cloud.js starts: an app that saved another "Lizard Bot" workspace moves to the
+  // Before cloud.js starts: an app that saved another workspace of ours moves to the
   // account's one, where the Mac app and the other apps keep the volume with the chats.
   // boot.js runs them. build.sh takes the files' names from this line and from "const scripts".
   for (const src of ["/pwa/setup-script.js", "/bot/sandbox.js", "/bot/shim.js", "/pwa/first-run/kit.js", "/pwa/first-run/first-run.js", "/pwa/first-run/real.js"]) await window.__botRun(src);
@@ -1034,7 +1028,7 @@
       await chrome.storage.session.set({ botHome: proof });
       chrome.storage.local.set({ botVerifiedHome: proof }).catch(() => {});
     }
-  })().catch((e) => { delete window.__botInitialSandbox; console.warn("[Lizard Bot] workspace check", e); });
+  })().catch((e) => { delete window.__botInitialSandbox; console.warn("[Lizard Crew] workspace check", e); });
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
     if (changes.studioCloud || changes.studioCloudAuth) window.__botPages.tidy();
@@ -1060,7 +1054,7 @@
     const saved = local.studioCloud;
     if (src === "../cloud.js" && !back && local.studioCloudAuth?.accessToken && (app && !saved?.size || saved?.sandboxId && !saved.bridgeKey)) {
       const look = () => Promise.race([window.__botSandbox.find(StudioCloud._test.api), new Promise((_, no) => setTimeout(no, 10000, new Error("no answer")))]);
-      const pick = await look().catch(look).catch((e) => { console.warn("[Lizard Bot] looking for the computer", e); });
+      const pick = await look().catch(look).catch((e) => { console.warn("[Lizard Crew] looking for the computer", e); });
       if (pick && pick.sb.id !== saved?.sandboxId) { await adopt(pick); return; }
     }
     if (!mac && back && src === "../cloud.js") try {
@@ -1099,7 +1093,7 @@
   const kept = !worker?.controller; // the browser's cache gave the page, not a service worker
   if (worker) {
     // The first time, it waits for the panel's own downloads to end.
-    setTimeout(() => worker.register("/sw.js", { scope: "/" }).catch((e) => console.warn("[Lizard Bot] service worker", e)), kept ? 1500 : 0);
+    setTimeout(() => worker.register("/sw.js", { scope: "/" }).catch((e) => console.warn("[Lizard Crew] service worker", e)), kept ? 1500 : 0);
     // iOS keeps a Home Screen app's page alive for hours: each time it comes back on screen it
     // asks for a newer build. Reload in the background once the user is idle.
     let fresh = kept;
@@ -1159,12 +1153,12 @@
     }, 5 * 60 * 1000);
   }
 })().catch((e) => {
-  console.error("[Lizard Bot]", e);
+  console.error("[Lizard Crew]", e);
   if (window.__botFirstRunFailed) window.__botFirstRunFailed(e); else document.body.classList.remove("fr-open");
   // Not the same page the next time, if the server has a better one.
   fetch("/src/panel/panel.html", { cache: "reload" }).catch(() => {});
   const msg = document.getElementById("panel-startup-message");
-  if (msg) msg.textContent = "Lizard Bot could not start: " + (e?.message || e);
+  if (msg) msg.textContent = "Lizard Crew could not start: " + (e?.message || e);
   const retry = document.getElementById("panel-startup-retry");
   if (retry) { retry.hidden = false; retry.onclick = () => location.reload(); }
 });

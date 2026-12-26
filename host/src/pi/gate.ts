@@ -1,4 +1,4 @@
-// Asks Lizard Bot's host before every tool call (host/src/pi/mod.rs decides or asks the user),
+// Asks Lizard Crew's host before every tool call (host/src/pi/mod.rs decides or asks the user),
 // and gives the model the note that comes with a refusal.
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 

@@ -27,7 +27,7 @@ final class ChromeController: @unchecked Sendable {
              "navigate", "reload", "screenshot":
             return await runTabOp(call)
         case "console", "network", "dialog", "handle_dialog", "upload_begin", "upload_chunk", "upload_commit", "upload_abort":
-            return .failure("\(op) needs the Lizard Studio Chrome extension; Lizard Bot drives Chrome through AppleScript and cannot read it.")
+            return .failure("\(op) needs the Lizard Studio Chrome extension; Lizard Crew drives Chrome through AppleScript and cannot read it.")
         default:
             return .failure("Unknown browser op: \(op)")
         }
@@ -160,7 +160,7 @@ final class ChromeController: @unchecked Sendable {
 
         if call.op == "screenshot", !CGPreflightScreenCaptureAccess() {
             await MainActor.run { _ = CGRequestScreenCaptureAccess() }
-            return .failure("Lizard Bot needs Screen Recording permission: System Settings → Privacy & Security → Screen & System Audio Recording.")
+            return .failure("Lizard Crew needs Screen Recording permission: System Settings → Privacy & Security → Screen & System Audio Recording.")
         }
 
         var params = plan.params
@@ -397,7 +397,7 @@ final class ChromeController: @unchecked Sendable {
         let result = await ProcessRunner.run("/usr/bin/osascript", ["-l", "JavaScript"], stdin: Data(program.utf8), timeout: timeout)
         if result.timedOut {
             return .failed("\(call.op) timed out: \(call.app) did not answer within \(Int(timeout)) seconds. The page may be busy or "
-                + "showing a dialog. If macOS is asking whether Lizard Bot may control \(call.app), answer that first.")
+                + "showing a dialog. If macOS is asking whether Lizard Crew may control \(call.app), answer that first.")
         }
         let text = result.stdoutText.trimmingCharacters(in: .whitespacesAndNewlines)
         if let value = try? JSONValue.parse(text), value.object != nil { return .answered(value) }
@@ -440,7 +440,7 @@ final class ChromeController: @unchecked Sendable {
             return "Turn on JavaScript from Apple Events in Chrome: View → Developer → Allow JavaScript from Apple Events. Then try again."
         }
         if number == -1743 || lower.contains("not authorized to send apple events") || lower.contains("not allowed to send apple events") {
-            return "Lizard Bot may not control Chrome: allow it in System Settings → Privacy & Security → Automation."
+            return "Lizard Crew may not control Chrome: allow it in System Settings → Privacy & Security → Automation."
         }
         if number == -600 || lower.contains("isn't running") || lower.contains("isn’t running") {
             return Self.notRunning(call.app)

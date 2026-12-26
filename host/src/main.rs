@@ -1,4 +1,4 @@
-//! lizard-bot-host: runs in the user's Lizard Bot sandbox.
+//! lizard-bot-host: runs in the user's Lizard Crew sandbox.
 //!
 //!   lizard-bot-host serve [--port 8790] [--state /workspace/.lizard-bot/state]
 //!   lizard-bot-host mcp --toolset mac|browser --session <chat id> --socket <path>

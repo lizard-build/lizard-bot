@@ -105,7 +105,7 @@
       quiet = running === 0 && phase === "connected" ? quiet + 1 : 0;
     }
     if (state().sandboxId !== id) return;
-    console.log("[Lizard Bot] moving sandbox", id, "from", sb.template || "a snapshot", "to", TEMPLATE);
+    console.log("[Lizard Crew] moving sandbox", id, "from", sb.template || "a snapshot", "to", TEMPLATE);
     await api("DELETE", `/api/sandboxes/${id}`).catch((e) => { if (e.status !== 404) throw e; });
     const st = (await get("studioCloud")) || {};
     await set({ studioCloud: { ...st, sandboxId: undefined, bridgeKey: undefined, host: undefined, hostVersion: undefined, error: undefined } });

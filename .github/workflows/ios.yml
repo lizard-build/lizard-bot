@@ -1,0 +1,30 @@
+# Lizard Bot for iPhone (ios/): built and tested in the simulator, with a picture of the app on its
+# live site. TestFlight builds are made with scripts/ios.sh testflight.
+name: iPhone app
+
+on:
+  push:
+    paths: ["ios/**", "scripts/ios.sh", ".github/workflows/ios.yml"]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: The relay
+        run: node --test ios/relay/test.mjs
+      - name: Build and test
+        run: scripts/ios.sh test
+      - name: A picture of the app
+        run: scripts/ios.sh shot
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios
+          path: dist/ios/app.png
+          if-no-files-found: ignore

@@ -439,6 +439,9 @@
     if (box.dataset.mark === mark && box.childNodes.length) return;
     box.dataset.mark = mark;
     box.title = repo ? `${repo.root}, ${branch}` : "";
+    // A phone has no room for it over the composer and shows it in Diffs (phone.css).
+    const head = els.gitDrawerHead?.querySelector(".git-diff-drawer-title"), of = [...new Set([name, branch])].filter(Boolean).join(" · ");
+    if (head) of ? head.dataset.of = of : delete head.dataset.of;
     box.replaceChildren(...(name && branch ? [el("span", "bot-bar-repo", name), " · "] : []), branch || name);
   }
   // Pictures and renames change no line: "+0 -0" said nothing changed.

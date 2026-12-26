@@ -2374,7 +2374,7 @@ const scenarios = {
       await screenshot("tasks");
       await evaluate(`document.getElementById("tasks-drawer-head").click()`);
       await sleep(500);
-      if (!head.free || !stop.free || d.top < more.bottom || Math.abs(d.bottom - bar.top) > 1 || Math.abs(d.left - bar.left) > 1 || Math.abs(d.right - bar.right) > 1) throw new Error(JSON.stringify({ d, head, stop, more, bar }));
+      if (!head.free || !stop.free || d.top < more.bottom || Math.abs(bar.top - d.bottom - 8) > 1 || Math.abs(d.left - bar.left) > 1 || Math.abs(d.right - bar.right) > 1) throw new Error(JSON.stringify({ d, head, stop, more, bar }));
     });
     await step("the bash pill sits on the line of the command", async () => {
       await evaluate(`document.getElementById("composer-input").focus()`);

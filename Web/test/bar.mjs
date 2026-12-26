@@ -34,6 +34,16 @@ export default async function bar({ step, evaluate, waitFor, screenshot, sleep, 
   };
   const until = (expr, ms, what) => waitFor(expr, ms).catch(async () => { throw new Error(what + ": " + JSON.stringify(await evaluate(cards)) + ", the count says " + await evaluate(count)); });
 
+  // On a phone: only the two buttons, on the right, each with room for a thumb; Diffs says whose
+  // the changes are, and a finger beside the buttons moves the chat.
+  const phoneBar = async () => {
+    const r = await evaluate(`(() => { const bar = document.getElementById("git-status-bar"), box = document.querySelector(".composer-box").getBoundingClientRect(), b = document.getElementById("git-status-badge").getBoundingClientRect(), t = document.getElementById("git-tasks-chip").getBoundingClientRect();
+      const hit = (x, y) => document.elementFromPoint(x, y); return { text: bar.innerText.trim(), of: document.querySelector("#git-diff-drawer-head .git-diff-drawer-title").dataset.of || "",
+        right: box.right - t.right, over: box.top - b.bottom, apart: t.left - b.right, high: hit(b.x + b.width / 2, b.top - 4)?.id, beside: !!hit(box.left + 30, b.top + 17)?.closest(".chat-messages"), field: hit(box.left + box.width / 2, box.top + 20)?.id }; })()`);
+    if (/site/.test(r.text) || r.of !== "site · fix/header" || r.right < 0 || r.right > 12 || r.over < 4 || r.apart < 4 || r.high !== "git-status-badge" || !r.beside || r.field !== "composer-input") throw new Error(JSON.stringify(r));
+    return r.text.replace(/\s+/g, " ") + ", in Diffs: " + r.of;
+  };
+
   // A repository beside the chat's folder, which has none: how chats in /workspace are.
   const site = join(work, "site");
   mkdirSync(site, { recursive: true });
@@ -133,6 +143,7 @@ export default async function bar({ step, evaluate, waitFor, screenshot, sleep, 
     await waitFor(`!!document.querySelector(".git-stat-add")?.getClientRects().length`, 5000).catch(async () => { throw new Error("no changes shown: " + await evaluate(`document.getElementById("git-status-bar").innerText`)); });
     const seen = await evaluate(`document.getElementById("git-status-bar")?.innerText.replace(/\\s+/g, " ").trim() || document.querySelector(".git-stat-add").parentElement.parentElement.innerText.replace(/\\s+/g, " ")`);
     await screenshot("the-repository");
+    if (!desk) return phoneBar();
     if (!/site/.test(seen) || !/fix\/header/.test(seen)) throw new Error(seen);
     return seen;
   });
@@ -163,5 +174,28 @@ export default async function bar({ step, evaluate, waitFor, screenshot, sleep, 
     await waitFor(`!!document.querySelector(".git-stat-add")?.getClientRects().length`, 10000);
     await sleep(1500);
     if (await evaluate(chip)) throw new Error("it came back");
+  });
+  if (!desk) await step("bar: a chat at its end stays there when the buttons come", async () => {
+    const bar = `document.getElementById("git-status-bar")`, gap = `Math.round(document.querySelector(".composer").getBoundingClientRect().top - [...${messages}.querySelectorAll(".msg")].pop().getBoundingClientRect().bottom)`;
+    // Just loaded: the changes came after the chat did.
+    const short = await evaluate(`${messages}.scrollHeight - ${messages}.clientHeight - ${messages}.scrollTop`);
+    if (short > 2) throw new Error("the chat opened " + short + " px short of its end");
+    await evaluate(`${bar}.classList.add("hidden")`);
+    await sleep(200);
+    await evaluate(`${messages}.scrollTop = ${messages}.scrollHeight`);
+    await sleep(200);
+    const before = await evaluate(gap);
+    await evaluate(`${bar}.classList.remove("hidden")`);
+    await sleep(300);
+    const after = await evaluate(gap);
+    if (Math.abs(after - before) > 2 || after < 20) throw new Error(`${before} px over the composer, then ${after}`);
+    // Someone who reads further up is left where they are.
+    await evaluate(`${bar}.classList.add("hidden"), ${messages}.scrollTop -= 200`);
+    await sleep(200);
+    const at = await evaluate(`${messages}.scrollTop`);
+    await evaluate(`${bar}.classList.remove("hidden")`);
+    await sleep(300);
+    if (Math.abs(await evaluate(`${messages}.scrollTop`) - at) > 1) throw new Error("it moved someone who reads further up");
+    return after + " px over the buttons";
   });
 }

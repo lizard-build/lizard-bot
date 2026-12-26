@@ -423,7 +423,8 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
    (top left, bottom right), faint along the sides, drawn by ::after as a 1 px gradient ring (a
    mask cuts out the middle); an inner glow near the edge gives it thickness. Apple's bending of
    what is under the edge (refraction) needs an SVG filter in backdrop-filter, which Safari does
-   not run, so there is none here. The composer floats on the chat's bottom edge. */
+   not run, so there is none here. The composer floats on the chat's bottom edge; what is typed there
+   has to be read, so its glass is thicker and the chat fades out behind it. */
 .lizard-phone {
   --glass: rgba(60, 60, 64, 0.55);
   --glass-blur: blur(1.5px) saturate(160%);
@@ -444,6 +445,7 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
 .lizard-phone .subbar-actions .icon-btn::after,
 .lizard-phone .phone-pill::after,
 .lizard-phone .composer-box::after,
+.lizard-phone .git-status-bar :is(.git-status-badge, .git-tasks-chip)::after,
 .phone-row-menu-list::after {
   content: "";
   position: absolute;
@@ -500,6 +502,53 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   z-index: 5;
   background: none;
 }
+.lizard-phone .composer-box {
+  background: rgba(44, 44, 47, 0.82);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(24px) saturate(160%);
+}
+/* The fade: black by the composer's upper half, so no words show through it or under it. */
+.lizard-phone .bot-pocket::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -16px -10px calc(-1 * max(10px, var(--phone-bottom)));
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.8) 34px, #000 52px);
+  pointer-events: none;
+}
+/* Under it the chat is out of sight: a press there is not for what lies beneath. */
+.lizard-phone .bot-pocket::after { content: ""; position: absolute; inset: 100% -10px calc(-1 * max(10px, var(--phone-bottom))); }
+.lizard-phone .git-status-bar:not(.hidden) ~ .bot-pocket::before {
+  top: -54px;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.8) 58px, #000 82px);
+}
+/* The changes and the background tasks: two buttons on the right over the composer, with the chat
+   beside them. The repository's name is in Diffs (tasks.inc.js). A finger beside them moves the chat. */
+.lizard-phone .git-status-bar {
+  gap: 6px;
+  height: 34px;
+  margin: 0 0 8px;
+  padding: 0 4px;
+  border-radius: 0;
+  background: none;
+}
+.lizard-phone .composer:has(> .git-status-bar:not(.hidden)),
+.lizard-phone .git-status-bar { pointer-events: none; }
+.lizard-phone .composer > :not(.git-status-bar),
+.lizard-phone .git-status-bar > * { pointer-events: auto; }
+.lizard-phone .git-status-bar .git-bar-spacer { pointer-events: none; }
+.lizard-phone .git-status-bar :is(.git-bar-ic, .git-bar-branch) { display: none; }
+.lizard-phone .git-status-bar :is(.git-status-badge, .git-tasks-chip) {
+  position: relative;
+  height: 34px;
+  padding: 0 13px;
+  border: 1px solid transparent;
+  background: rgba(40, 40, 43, 0.96);
+  box-shadow: var(--glass-shine);
+  font-size: 13px;
+}
+/* 34 px to see, 44 px to press. */
+.lizard-phone .git-status-bar :is(.git-status-badge, .git-tasks-chip)::before { content: ""; position: absolute; inset: -5px -3px; }
 /* Room under the last message for the floating composer. A spacer, not padding-bottom: Safari
    leaves a flex scroller's bottom padding out of what it scrolls (Chrome counts it). */
 .lizard-phone .chat-messages { padding-bottom: 0; }
@@ -542,21 +591,32 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   backdrop-filter: blur(22px);
 }
 
-/* The diffs and the background tasks: between the buttons at the top and the bar they open from,
-   as wide as the bar. The composer floats over the chat here, so the panel's own place (the whole
+/* The diffs and the background tasks: between the buttons at the top and the ones they open from,
+   as wide as the composer. The composer floats over the chat here, so the panel's own place (the whole
    chat) put the title under the clock, a task's stop button under ⋯ and the last lines of a diff
    under the composer. */
 .lizard-phone .git-diff-drawer {
   left: 10px;
   right: 10px;
   top: calc(var(--phone-top) + 58px);
-  bottom: var(--composer-h, 120px);
+  bottom: calc(var(--composer-h, 120px) + 8px);
+  border-radius: 22px;
+  overflow: hidden;
 }
 .lizard-phone .git-diff-drawer-head { min-height: 44px; }
+/* Whose changes: the line over the composer says it on a computer. */
+.lizard-phone .git-diff-drawer-title[data-of]::after {
+  content: attr(data-of);
+  margin-left: 8px;
+  color: var(--text-tertiary);
+  font-size: var(--fs-small);
+  font-weight: 400;
+}
+.lizard-phone .chat-stack.drawer-shown ~ .composer .bot-pocket::before { top: -42px; background: #000; }
 /* 24 px to see, 44 px to press. */
 .lizard-phone .task-card-stop::before { content: ""; position: absolute; inset: -11px; }
 
-/* The line over the composer, both layouts (tasks.inc.js): the repository, then its branch. An
+/* The line over the composer (tasks.inc.js): the repository, then its branch, on a computer. An
    agent's card opens its steps wherever it is pressed; under it, what the agent does now or the
    command itself, in one line. */
 :is(.lizard-phone, .lizard-desk) .bot-bar-repo { color: var(--text-primary); }

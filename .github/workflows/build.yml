@@ -81,6 +81,8 @@ jobs:
           node Web/test/pwa.mjs site --out dist/pwa-site
           node Web/test/pwa.mjs phone --out dist/pwa-phone
           node Web/test/pwa.mjs signin --out dist/pwa-signin
+          node Web/test/pwa.mjs firstrun --out dist/pwa-firstrun
+          node Web/test/pwa.mjs sleep --out dist/pwa-sleep
           node Web/test/pwa.mjs chat --out dist/pwa-chat
           node Web/test/pwa.mjs together --out dist/pwa-together
           node Web/test/pwa.mjs drop --out dist/pwa-drop

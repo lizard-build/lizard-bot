@@ -2,7 +2,7 @@ import XCTest
 @testable import StudioCore
 
 /// Runs only with LIZARD_TEST_KEY (a Lizard API key) and LIZARD_TEST_OUT (a file for the result):
-/// the app's own cloud setup against the real Lizard. It creates or wakes the "Lizard Bot" sandbox.
+/// the app's own cloud setup against the real Lizard. It creates or wakes the "Lizard Crew" sandbox.
 final class LiveCloudTests: XCTestCase {
     func testEnsureMakesAWorkingSandbox() async throws {
         let env = ProcessInfo.processInfo.environment

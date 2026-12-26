@@ -1,4 +1,4 @@
-// Lizard Bot's web app (Web/pwa) as an iPhone sees it: the site as build.sh puts it together,
+// Lizard Crew's web app (Web/pwa) as an iPhone sees it: the site as build.sh puts it together,
 // served with the server's redirect (Web/pwa/Caddyfile), in headless Chrome made to look
 // like an iPhone (393 x 798 under the status bar, touch, the home bar's safe area), with a local lizard-bot-host that
 // runs the fake claude. Lizard's API is answered in the page. Screenshots and logs go to OUT.
@@ -355,13 +355,13 @@ const pageScript = `
     }
     if (p === "/api/workspaces" && sessionStorage.holdHome) await new Promise(r => { window.releaseHome = r; });
     if (sessionStorage.twoHomes) {
-      if (p === "/api/workspaces") return json(["w1", "w2"].map(id => ({ id, name: "Lizard Bot", role: "owner" })));
-      if (p === "/api/projects") return json([1, 2].map(i => ({ id: "p" + i, name: "Lizard Bot", workspaceId: "w" + i })));
+      if (p === "/api/workspaces") return json(["w1", "w2"].map((id, i) => ({ id, name: ["Lizard Bot", "Lizard Crew"][i], role: "owner" })));
+      if (p === "/api/projects") return json([1, 2].map(i => ({ id: "p" + i, name: ["Lizard Bot", "Lizard Crew"][i - 1], workspaceId: "w" + i })));
       if (p.endsWith("/volumes")) return json([{ name: "bot-data", lastUsedBytes: p.includes(sessionStorage.twoHomes === "moved" ? "/p2/" : "/p1/") ? 4000 : 1 }]);
     }
     if (p === "/api/workspaces" && ${scenario === "newaccount"}) return json([]);
-    if (p === "/api/workspaces") return json([{ id: "w1", name: "Lizard Bot", slug: "lizard-bot-w1" }, { id: "w2", name: "Other" }]);
-    if (p === "/api/projects") return json([{ id: "p1", name: "Lizard Bot", slug: "lizard-bot-p1", workspaceId: "w1" }]);
+    if (p === "/api/workspaces") return json([{ id: "w1", name: "Lizard Crew", slug: "lizard-bot-w1" }, { id: "w2", name: "Other" }]);
+    if (p === "/api/projects") return json([{ id: "p1", name: "Lizard Crew", slug: "lizard-bot-p1", workspaceId: "w1" }]);
     if (p === "/api/projects/p1/sandboxes") return json([{ id: "old-box", status: "paused", size: "small", createdAt: "2026-12-01" },
       { id: "test-box", status: "running", size: "big", createdAt: "2026-12-09" }]);
     if (p === "/api/sandboxes/test-box") return json({ id: "test-box", status: "running", exposedPorts: [{ port: 8790 }], accessToken: "t", ...JSON.parse(sessionStorage.box || "{}") });

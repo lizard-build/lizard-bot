@@ -14,7 +14,7 @@ final class NotificationService: UNNotificationServiceExtension {
            let plain = try? WebPushKeys.load()?.decrypt(message),
            let note = try? JSONSerialization.jsonObject(with: plain) as? [String: Any] {
             if let title = note["title"] as? String, !title.isEmpty {
-                // The host says "Lizard Bot – Claude" to every device; here the app has another name.
+                // A computer whose host is older than the name still says "Lizard Bot – Claude".
                 content.title = title.replacingOccurrences(of: "Lizard Bot", with: "Lizard Crew")
             }
             if let body = note["body"] as? String { content.body = body }

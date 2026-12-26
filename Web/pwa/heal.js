@@ -11,7 +11,7 @@
   let tries = [];
   try { tries = JSON.parse(sessionStorage.getItem(KEY)).filter((at) => Date.now() - at < 60000); } catch (_) {}
   if (tries.length >= 4) {
-    document.getElementById("panel-startup-message").textContent = "Lizard Bot is being updated. Try again in a minute.";
+    document.getElementById("panel-startup-message").textContent = "Lizard Crew is being updated. Try again in a minute.";
     const retry = document.getElementById("panel-startup-retry");
     retry.hidden = false;
     retry.onclick = () => location.reload();

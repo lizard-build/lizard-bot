@@ -8,7 +8,10 @@
   const RELEASES = "https://github.com/lizard-build/lizard-bot/releases";
   const PORT = 8790;
 
-  globalThis.__botSetupScript = function setupScript(sandbox, api) {
+  // names: the workspace and project as the account has them, for what the host tells the agents
+  // (briefing.rs). Without them config.json keeps the ones it has.
+  globalThis.__botSetupScript = function setupScript(sandbox, api, names) {
+    const word = (s) => (/^[^"'`$\\\p{Cc}]{1,80}$/u.test(s || "") ? s : "");
     if (!/^[A-Za-z0-9_.-]+$/.test(String(sandbox || ""))) throw new Error("bad sandbox id");
     const base = /^https:\/\/[A-Za-z0-9.-]+$/.test(String(api || "")) ? api : "https://lizard.build";
     return `set -e
@@ -126,13 +129,13 @@ if ! command -v claude >/dev/null 2>&1; then
 fi
 [ -s "$B/state/key" ] || (umask 077; head -c 24 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\\n' > "$B/state/key")
 node -e 'const fs=require("fs"),f=process.argv[1];let j={};try{j=JSON.parse(fs.readFileSync(f,"utf8"))}catch{}
-  j.sandboxId=process.argv[2];j.api=process.argv[3];if(!Number.isFinite(j.idleMinutes))j.idleMinutes=30;
-  fs.writeFileSync(f,JSON.stringify(j),{mode:0o600})' "$B/state/config.json" '${sandbox}' '${base}'
+  j.sandboxId=process.argv[2];j.api=process.argv[3];if(process.argv[4])j.workspace=process.argv[4];if(process.argv[5])j.project=process.argv[5];if(!Number.isFinite(j.idleMinutes))j.idleMinutes=30;
+  fs.writeFileSync(f,JSON.stringify(j),{mode:0o600})' "$B/state/config.json" '${sandbox}' '${base}' '${word(names?.workspace)}' '${word(names?.project)}'
 if ! pgrep -f "^lizard-bot-loop" >/dev/null 2>&1; then
   (cd /workspace; IS_SANDBOX=1 setsid nohup bash -c 'exec -a lizard-bot-loop bash "$0" "$1" "$2"' "$B/bin/host-loop.sh" "$B" ${PORT} >>"$B/state/loop.out" 2>&1 </dev/null &)
 fi
 for i in $(seq 1 100); do curl -fsS -m 1 http://127.0.0.1:${PORT}/health >/dev/null 2>&1 && break; sleep 0.1; done
-curl -fsS -m 2 http://127.0.0.1:${PORT}/health >/dev/null || { echo "The Lizard Bot host did not start" >&2; tail -5 "$B/state/loop.out" >&2 || true; exit 4; }
+curl -fsS -m 2 http://127.0.0.1:${PORT}/health >/dev/null || { echo "The Lizard Crew host did not start" >&2; tail -5 "$B/state/loop.out" >&2 || true; exit 4; }
 if ! pgrep -f "[u]pdate.sh $B ${PORT} update" >/dev/null 2>&1; then
   (setsid nohup bash "$B/bin/update.sh" "$B" ${PORT} update >>"$B/state/update.log" 2>&1 </dev/null &)
 fi

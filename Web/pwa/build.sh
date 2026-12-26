@@ -2,7 +2,7 @@
 # Puts the web app's site together in one folder (default: Web/pwa/site):
 #   /src/...                Lizard Studio's panel and worker scripts (Web/studio/src)
 #   /src/panel/panel.html   the web app's page (Web/pwa/panel.html) in place of Studio's
-#   /icons/, /bot/, /pwa/   Studio's icons, Lizard Bot's shim and worker, the web app's own files
+#   /icons/, /bot/, /pwa/   Studio's icons, Lizard Crew's shim and worker, the web app's own files
 #   /sw.js, /manifest.webmanifest
 #   /index.html             the product page (Web/pwa/landing); /flow/ is its try-out of the first run
 #   /b/<hash>/...           what the app loads, each file at an address of its own content: the
@@ -703,13 +703,25 @@ done
 sedi 's/let opened = false, pongs = false, lastPong = 0;/let opened = false, pongs = false, lastPong = 0, unanswered = 0;/' "$CLOUD_JS"
 sedi 's/if (pongs \&\& Date.now() - lastPong > PING_MS \* 2 + 5000)/if (pongs \&\& ++unanswered > 3)/' "$CLOUD_JS"
 sedi 's/^        if (msg.type === "cloudPong") return;$/        unanswered = 0; if (msg.type === "cloudPong") return;/' "$CLOUD_JS"
-# cloud.js picks a saved workspace, else one "named Lizard Bot and mine" by ownerId, which the API
-# does not give: so it made a new "Lizard Bot" workspace (a new volume, no chats) whenever an app
+# cloud.js picks a saved workspace, else one "named Lizard Crew and mine" by ownerId, which the API
+# does not give: so it made a new "Lizard Crew" workspace (a new volume, no chats) whenever an app
 # started without one saved. Take the account's one (Web/bot/sandbox.js home(), oldest owned).
 WS_LINE='      || all.find((w) => w.name === NAME && (!state.user?.id || w.ownerId === state.user.id || w.owner_id === state.user.id));'
 grep -qF "$WS_LINE" "$CLOUD_JS" || { echo "build.sh: ensureWorkspace's find not found in cloud.js" >&2; exit 1; }
 sedi 's/      || all.find((w) => w.name === NAME \&\& (!state.user?.id || w.ownerId === state.user.id || w.owner_id === state.user.id));/      || globalThis.__botSandbox.home(all);/' "$CLOUD_JS"
 grep -qF '|| globalThis.__botSandbox.home(all);' "$CLOUD_JS" || { echo "build.sh: ensureWorkspace patch did not apply" >&2; exit 1; }
+# The same for the project in it: accounts from before 2026-12-27 have it as "Lizard Bot". The names
+# are kept for the setup script, which tells the host (bot/config.js).
+sedi 's/all.find((x) => x.name === NAME \&\& /all.find((x) => globalThis.__botSandbox.ours(x) \&\& /
+  s/saveState({ workspaceId: ws.id, /&workspaceName: ws.name || NAME, /
+  s/saveState({ projectId: p.id, /&projectName: p.name || NAME, /' "$CLOUD_JS"
+for line in 'all.find((x) => globalThis.__botSandbox.ours(x) && ' 'workspaceName: ws.name || NAME, ' 'projectName: p.name || NAME, '; do
+  [ "$(grep -cF "$line" "$CLOUD_JS")" = 1 ] || { echo "build.sh: the project patch '$line' did not apply" >&2; exit 1; }
+done
+# Studio's texts say Lizard Bot, this app's name until then. A host from before still says it too.
+sedi 's/\/Lizard Bot\/.test(/\/Lizard (Bot|Crew)\/.test(/' "$CLOUD_JS"
+sedi 's/Lizard Bot/Lizard Crew/g' "$OUT/src/panel/cloud-panel.js"
+grep -qF '/Lizard (Bot|Crew)/.test(' "$CLOUD_JS" && grep -qF 'Lizard Crew on your Mac took over' "$OUT/src/panel/cloud-panel.js" || { echo "build.sh: the name's patch did not apply" >&2; exit 1; }
 # The web redirect starts a fresh page without the original sign-in promise. Finish
 # the profile lookup before publishing credentials or starting the chat panel.
 grep -qF 'await saveAuth(await tokenRequest({ grant_type: "authorization_code"' "$CLOUD_JS"

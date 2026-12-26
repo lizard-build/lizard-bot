@@ -238,10 +238,10 @@ final class MacController: @unchecked Sendable {
                 ?? firstCapture(#"application\s+"([^"]+)""#, in: script)
                 ?? firstCapture(#"Application\(\s*["']([^"']+)["']"#, in: script)
                 ?? "that app"
-            return "macOS blocked Lizard Bot from controlling \(app): allow it in System Settings → Privacy & Security → Automation."
+            return "macOS blocked Lizard Crew from controlling \(app): allow it in System Settings → Privacy & Security → Automation."
         }
         if error.contains("-25211") || error.localizedCaseInsensitiveContains("not allowed assistive access") {
-            return "macOS blocked Lizard Bot from controlling other apps' windows and menus: allow it in System Settings → Privacy & Security → Accessibility."
+            return "macOS blocked Lizard Crew from controlling other apps' windows and menus: allow it in System Settings → Privacy & Security → Accessibility."
         }
         return nil
     }
@@ -336,7 +336,7 @@ final class MacController: @unchecked Sendable {
 
     private static func requireScreenRecording() async throws {
         if CGPreflightScreenCaptureAccess() { return }
-        // Shows the system prompt the first time and adds Lizard Bot to the list in System Settings.
+        // Shows the system prompt the first time and adds Lizard Crew to the list in System Settings.
         await MainActor.run { _ = CGRequestScreenCaptureAccess() }
         throw MacError(screenRecordingMessage)
     }
@@ -688,7 +688,7 @@ final class MacController: @unchecked Sendable {
         up.post(tap: .cghidEventTap)
     }
 
-    /// Keys go to the app in front. That is often Lizard Bot itself (the user just wrote to it),
+    /// Keys go to the app in front. That is often Lizard Crew itself (the user just wrote to it),
     /// and since macOS 14 a background process (osascript, open) may bring another app forward
     /// only when the front app yields. So this app yields: to `app` when one is named, else (for
     /// keys) it steps back so the app the user had in front gets the keys.
@@ -922,8 +922,8 @@ final class MacController: @unchecked Sendable {
 
     // MARK: - Helpers
 
-    private static let screenRecordingMessage = "Lizard Bot needs Screen Recording permission: System Settings → Privacy & Security → Screen & System Audio Recording. Turn it on, then quit and reopen Lizard Bot."
-    private static let accessibilityMessage = "Lizard Bot needs Accessibility permission to use the mouse and keyboard: System Settings → Privacy & Security → Accessibility."
+    private static let screenRecordingMessage = "Lizard Crew needs Screen Recording permission: System Settings → Privacy & Security → Screen & System Audio Recording. Turn it on, then quit and reopen Lizard Crew."
+    private static let accessibilityMessage = "Lizard Crew needs Accessibility permission to use the mouse and keyboard: System Settings → Privacy & Security → Accessibility."
 
     private static func required(_ args: JSONValue, _ key: String, op: String) throws -> String {
         guard let value = nonEmpty(args.argString(key)) else { throw MacError("\(op) needs `\(key)`.") }
@@ -1001,7 +1001,7 @@ final class MacController: @unchecked Sendable {
         if let posix, posix.domain == NSPOSIXErrorDomain {
             let text = String(cString: strerror(Int32(posix.code)))
             if posix.code == Int(EPERM) {
-                return text + " (allow Lizard Bot in System Settings → Privacy & Security → Files and Folders or Full Disk Access)"
+                return text + " (allow Lizard Crew in System Settings → Privacy & Security → Files and Folders or Full Disk Access)"
             }
             return text
         }

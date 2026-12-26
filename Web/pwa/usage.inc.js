@@ -1,4 +1,4 @@
-  // ---- Lizard Bot: the usage panel (Web/pwa/usage.inc.js) ------------------------------------
+  // ---- Lizard Crew: the usage panel (Web/pwa/usage.inc.js) ------------------------------------
   // build.sh puts this into Studio's chat.js in place of its renderUsageMenu: the context and the
   // plan side by side, the sandbox's CPU and memory over the last minute, and its disk. The panel
   // is built once for what it has to show; after that only what moved is changed. Studio's was

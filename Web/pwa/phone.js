@@ -1,5 +1,5 @@
 "use strict";
-// Lizard Bot on a phone: what phone.css can't do alone.
+// Lizard Crew on a phone: what phone.css can't do alone.
 //   - The keyboard: iOS keeps the page's height and slides it up under the keyboard. The page's
 //     bottom edge moves up by the keyboard's height instead (--kb), so the header stays put and
 //     the composer sits on the keyboard, as in the ChatGPT app.
@@ -233,7 +233,7 @@
     if (!ios || window.__botIOS || navigator.standalone || matchMedia("(display-mode: standalone)").matches || dismissed) return;
     const el = document.createElement("div");
     el.className = "phone-install";
-    el.innerHTML = '<img src="/pwa/icons/apple-touch-icon.png" alt=""><div><b>Put Lizard Bot on your Home Screen</b>' +
+    el.innerHTML = '<img src="/pwa/icons/apple-touch-icon.png" alt=""><div><b>Put Lizard Crew on your Home Screen</b>' +
       "<span>Tap Share, then Add to Home Screen. It opens full screen there and can notify you.</span></div>" +
       '<button type="button" aria-label="Close">×</button>';
     el.querySelector("button").addEventListener("click", () => {
@@ -837,7 +837,7 @@
     const head = document.querySelector(".chat-menu-head");
     if (!head) return false;
     const title = head.querySelector(".chat-menu-title");
-    const name = window.__botName || "Lizard Bot";
+    const name = "Lizard Crew";
     if (title && title.textContent !== name) title.textContent = name;
     if (document.querySelector(".desk-nav")) return true;
     const nav = document.createElement("div");

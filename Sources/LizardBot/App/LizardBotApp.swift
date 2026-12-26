@@ -8,7 +8,7 @@ struct LizardBotApp: App {
     @StateObject private var panel = WebPanel.shared
 
     var body: some Scene {
-        Window("Lizard Bot", id: "main") {
+        Window("Lizard Crew", id: "main") {
             PanelView()
                 .frame(minWidth: 420, minHeight: 480)
         }
@@ -21,12 +21,12 @@ struct LizardBotApp: App {
                 Button("Reload") { panel.reload() }.keyboardShortcut("r")
             }
             // ⌘Q closes the window and keeps Mac access (Background); the menu bar's
-            // "Quit Lizard Bot completely" ends it.
+            // "Quit Lizard Crew completely" ends it.
             CommandGroup(replacing: .appTermination) {
-                Button(panel.settings.keepRunning ? "Close Lizard Bot (keeps running)" : "Quit Lizard Bot") { NSApp.terminate(nil) }
+                Button(panel.settings.keepRunning ? "Close Lizard Crew (keeps running)" : "Quit Lizard Crew") { NSApp.terminate(nil) }
                     .keyboardShortcut("q")
                 if panel.settings.keepRunning {
-                    Button("Quit Lizard Bot completely") { MainWindow.quitCompletely() }
+                    Button("Quit Lizard Crew completely") { MainWindow.quitCompletely() }
                 }
             }
         }
@@ -136,7 +136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 /// ⌥Space: bring the window up, or put it away when it is in front.
 @MainActor
 enum MainWindow {
-    static var window: NSWindow? { NSApp.windows.first { $0.identifier?.rawValue == "main" || $0.title == "Lizard Bot" } }
+    static var window: NSWindow? { NSApp.windows.first { $0.identifier?.rawValue == "main" || $0.title == "Lizard Crew" } }
 
     /// SwiftUI's openWindow for the main window (MenuBarIcon).
     static var opener: (@MainActor () -> Void)?
@@ -154,7 +154,7 @@ enum MainWindow {
         if NSApp.isActive, window?.isKeyWindow == true { NSApp.hide(nil) } else { show() }
     }
 
-    /// The menu bar's "Quit Lizard Bot completely": Mac access stops until the next login.
+    /// The menu bar's "Quit Lizard Crew completely": Mac access stops until the next login.
     static func quitCompletely() {
         Background.quitting = true
         NSApp.terminate(nil)
@@ -201,7 +201,7 @@ enum MenuBarImage {
             image = NSImage(systemSymbolName: name, accessibilityDescription: nil) ?? NSImage()
         }
         image.isTemplate = true
-        image.accessibilityDescription = "Lizard Bot"
+        image.accessibilityDescription = "Lizard Crew"
         made[key] = image
         return image
     }
@@ -227,12 +227,12 @@ struct MenuBarContent: View {
             MainWindow.show()
             panel.newChat()
         }
-        Button("Open Lizard Bot  ⌥Space") { MainWindow.show() }
+        Button("Open Lizard Crew  ⌥Space") { MainWindow.show() }
         Button("Activity log") { ActionLog.show() }
         Divider()
         SettingsLink { Text("Settings…") }
         Divider()
-        Button(panel.settings.keepRunning ? "Quit Lizard Bot completely" : "Quit Lizard Bot") { MainWindow.quitCompletely() }
+        Button(panel.settings.keepRunning ? "Quit Lizard Crew completely" : "Quit Lizard Crew") { MainWindow.quitCompletely() }
     }
 
     private var statusText: String {
@@ -242,7 +242,7 @@ struct MenuBarContent: View {
         case "setup", "waking", "connecting", "reconnecting": return "Cloud: starting"
         case "signedOut": return "Not signed in"
         case "error": return "Cloud: can't connect"
-        default: return "Lizard Bot"
+        default: return "Lizard Crew"
         }
     }
 }
@@ -260,7 +260,7 @@ struct SettingsView: View {
                 Picker("Claude on this Mac", selection: $settings.macControl) {
                     ForEach(MacControl.allCases) { Text($0.label).tag($0) }
                 }
-                Text("Claude asks in the chat before it uses a Mac tool. In Auto and in modes that don't ask, Lizard Bot asks here instead.")
+                Text("Claude asks in the chat before it uses a Mac tool. In Auto and in modes that don't ask, Lizard Crew asks here instead.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Browser") {
@@ -276,11 +276,11 @@ struct SettingsView: View {
                     }
                 Text(serviceError ?? serviceStatus)
                     .font(.caption).foregroundStyle(serviceError == nil ? Color.secondary : Color.red)
-                Text("Claude reaches this Mac only while Lizard Bot runs. With this on, closing the window or ⌘Q keeps it running in the Dock and the menu bar. Quit in the Dock's menu ends it.")
+                Text("Claude reaches this Mac only while Lizard Crew runs. With this on, closing the window or ⌘Q keeps it running in the Dock and the menu bar. Quit in the Dock's menu ends it.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("App") {
-                Toggle("⌥Space opens Lizard Bot", isOn: $settings.quickPanelHotKey)
+                Toggle("⌥Space opens Lizard Crew", isOn: $settings.quickPanelHotKey)
                 Toggle("Notify me when Claude finishes", isOn: $settings.notifyWhenDone)
             }
         }

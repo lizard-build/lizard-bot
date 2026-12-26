@@ -5,7 +5,7 @@ import UIKit
 /// Sign in with Lizard, Google or GitHub, in the system's sign-in sheet: Google refuses to sign in
 /// inside an app's own web view, and the sheet knows who is signed in in Safari.
 ///
-/// Lizard sends the sign-in back to http://127.0.0.1:<port>/callback, the address Lizard Bot has
+/// Lizard sends the sign-in back to http://127.0.0.1:<port>/callback, the address Lizard Crew has
 /// registered (as on the Mac). A listener here answers that one request with a redirect to
 /// lizardbot://, which closes the sheet and carries the code.
 @MainActor

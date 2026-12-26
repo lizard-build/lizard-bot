@@ -2,7 +2,8 @@ import Foundation
 import Security
 import StudioCore
 
-/// Files in ~/Library/Application Support/Lizard Bot, and the Lizard sign-in in the Keychain.
+/// Files in ~/Library/Application Support/Lizard Bot (the app's name until 2026-12-27: the folder
+/// stays, with what it holds), and the Lizard sign-in in the Keychain.
 enum Storage {
     /// LIZARD_BOT_STORAGE_DIR: another folder, and no Keychain (the in-app panel test).
     static let isTest = ProcessInfo.processInfo.environment["LIZARD_BOT_STORAGE_DIR"] != nil

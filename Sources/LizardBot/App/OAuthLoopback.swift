@@ -71,7 +71,7 @@ enum OAuthLoopback {
                                   completion: .contentProcessed { _ in conn.cancel() })
                         return
                     }
-                    let body = "<!doctype html><meta charset=utf-8><title>Lizard Bot</title><body style=\"font:16px -apple-system;padding:48px;text-align:center\"><h2>Signed in</h2><p>You can close this tab and go back to Lizard Bot.</p>"
+                    let body = "<!doctype html><meta charset=utf-8><title>Lizard Crew</title><body style=\"font:16px -apple-system;padding:48px;text-align:center\"><h2>Signed in</h2><p>You can close this tab and go back to Lizard Crew.</p>"
                     let response = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n" + body
                     conn.send(content: Data(response.utf8), completion: .contentProcessed { _ in conn.cancel() })
                     if once.claim() { cont.resume(returning: target) }

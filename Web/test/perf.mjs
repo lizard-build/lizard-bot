@@ -114,8 +114,8 @@ http2.createSecureServer(tls(API_HOST), (req, res) => {
   if (req.method === "OPTIONS") { res.writeHead(204, { ...cors, "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS", "access-control-allow-headers": "Content-Type, Authorization" }); return res.end(); }
   const p = new URL(req.url, "https://" + API_HOST).pathname;
   apiCalls.push(req.method + " " + p);
-  const body = p === "/api/workspaces" ? [{ id: "w1", name: "Lizard Bot", slug: "lizard-bot-w1", role: "owner" }, { id: "w2", name: "Other", role: "owner" }]
-    : p === "/api/projects" ? [{ id: "p1", name: "Lizard Bot", slug: "lizard-bot-p1", workspaceId: "w1", workspaceSlug: "lizard-bot-w1" }]
+  const body = p === "/api/workspaces" ? [{ id: "w1", name: "Lizard Crew", slug: "lizard-bot-w1", role: "owner" }, { id: "w2", name: "Other", role: "owner" }]
+    : p === "/api/projects" ? [{ id: "p1", name: "Lizard Crew", slug: "lizard-bot-p1", workspaceId: "w1", workspaceSlug: "lizard-bot-w1" }]
     : /\/volumes$/.test(p) ? [{ name: "bot-data", lastUsedBytes: 4000 }]
     : p === "/api/projects/p1/sandboxes" ? [{ id: "test-box", status: "running", size: "medium", createdAt: "2026-12-09" }]
     : p === "/api/sandboxes/test-box" ? { id: "test-box", projectId: "p1", status: "running", exposedPorts: [{ port: 8790 }], accessToken: "t", template: "desktop-camoufox", proxy: null }

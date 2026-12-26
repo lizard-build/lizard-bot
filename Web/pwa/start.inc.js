@@ -1,4 +1,4 @@
-  // ---- Lizard Bot: a chat's claude, up in time (Web/pwa/start.inc.js) --------------------------
+  // ---- Lizard Crew: a chat's claude, up in time (Web/pwa/start.inc.js) --------------------------
   // build.sh puts this into Studio's chat.js, inside its scope. A claude takes seconds to come up
   // with the user's hooks, plugins and MCP servers. Studio started one for every tab shown; the
   // host now waits (`lazy` in the start message) until the user is about to write: they stay on

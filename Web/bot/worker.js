@@ -1,5 +1,5 @@
 "use strict";
-// Lizard Bot's stand-in for Lizard Studio's background.js: the part of the worker a chat needs.
+// Lizard Crew's stand-in for Lizard Studio's background.js: the part of the worker a chat needs.
 // session-runtime.js keeps the host connection and the chats; cloud.js signs in and keeps the
 // sandbox. Browser and Mac tools go to the app (Chrome through AppleScript, the Mac directly)
 // instead of chrome.debugger. No toolbar, page tools or side panel: this is a window.
@@ -118,7 +118,7 @@
     const listeners = [];
     const addListener = port.onMessage.addListener.bind(port.onMessage);
     port.onMessage.addListener = (fn) => { listeners.push(fn); return addListener(fn); };
-    const emit = (m) => { for (const fn of listeners) { try { fn({ ...m, where: "cloud" }); } catch (e) { console.error("[Lizard Bot] sign-in", e); } } };
+    const emit = (m) => { for (const fn of listeners) { try { fn({ ...m, where: "cloud" }); } catch (e) { console.error("[Lizard Crew] sign-in", e); } } };
     const logins = new Map();
     // Which agent each chat runs: Claude's sign-in goes to the Agents page, ChatGPT's (Codex)
     // stays the host's own.
@@ -138,7 +138,7 @@
         logins.set(msg.id, { loginId: r.loginId, projectId: st.projectId });
         emit({ type: "authUrl", id: msg.id, url: r.url, paste: true });
       } catch (e) {
-        console.warn("[Lizard Bot] Agents sign-in refused, signing in in the sandbox", e?.message || e);
+        console.warn("[Lizard Crew] Agents sign-in refused, signing in in the sandbox", e?.message || e);
         post(msg);
       }
     }
@@ -182,7 +182,7 @@
     chrome.storage.local.get(["rkChatV2"], (d) => {
       const tab = (d?.rkChatV2?.tabs || []).find((t) => t.id === id);
       if (tab?.incognito?.over) return;
-      native.call("turnDone", { id, title: tab?.title || "Lizard Bot" }).catch(() => {});
+      native.call("turnDone", { id, title: tab?.title || "Lizard Crew" }).catch(() => {});
     });
   }
 
@@ -197,7 +197,7 @@
   const chatTimes = globalThis.__botChatTimes = new Map();
   // An error thrown here while the panel starts would end it on "Couldn't open chats": these
   // hooks into the panel never throw, and reading a chat again waits until the panel is up.
-  const quietly = (what, fn) => { try { fn(); } catch (e) { console.warn("[Lizard Bot] " + what, e); } };
+  const quietly = (what, fn) => { try { fn(); } catch (e) { console.warn("[Lizard Crew] " + what, e); } };
   const panelUp = () => globalThis.RKPanelStartup?.snapshot?.().finished !== false;
   chrome.storage.local.get([TIMES_KEY], (d) => {
     // What the host said since the page started is newer than what was saved.
@@ -278,7 +278,7 @@
       await cloud.api("POST", `/api/sandboxes/${id}/exec`, { cmd: ["bash", "-c", globalThis.__botSetupScript(id, "https://lizard.build")], timeoutMs: 300000 },
         { timeoutMs: 320000 });
     } catch (e) {
-      console.warn("[Lizard Bot] host update", e?.message || e);
+      console.warn("[Lizard Crew] host update", e?.message || e);
     } finally { setupRunning = false; }
   }
 
@@ -385,7 +385,7 @@
       const prefs = Object.values(d || {})[0];
       if (!(prefs?.tabs || []).some(unnamed)) return;
       prefsStore.update((p) => ({ ...p, tabs: (p.tabs || []).map((t) => unnamed(t) ? { ...t, title: titles.get(t.sessionId) } : t) }))
-        .catch((e) => console.error("[Lizard Bot] Chat names", e));
+        .catch((e) => console.error("[Lizard Crew] Chat names", e));
     });
     // The tabs for the host's chats are saved a moment after it connects.
     apply();

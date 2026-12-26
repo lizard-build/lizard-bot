@@ -1,4 +1,4 @@
-"""A GGUF model on the user's own Modal account, for Lizard Bot (own_models.rs runs this file).
+"""A GGUF model on the user's own Modal account, for Lizard Crew (own_models.rs runs this file).
 
     python modal_server.py deploy   puts the server up; JSON lines: {"step"}, {"progress", "total"}, {"url"}, {"error"}
     python modal_server.py sleep    stops the running container; the next request starts one again

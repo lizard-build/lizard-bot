@@ -1,4 +1,4 @@
-// What the panel tests put in the page before Lizard Bot's scripts: Lizard's API answered in the
+// What the panel tests put in the page before Lizard Crew's scripts: Lizard's API answered in the
 // page, and the sandbox's address pointed at a local lizard-bot-host. The panel then believes it
 // is signed in and its sandbox runs. Used by run.mjs (Chrome) and in-app.mjs (the real app).
 
@@ -32,9 +32,9 @@ export function lizardMock(hostPort) {
       } else proxy = null;
       return json({ id: "test-box", proxy });
     }
-    // The Lizard Bot workspace, and a project of another one.
+    // The Lizard Crew workspace, and a project of another one.
     if (p === "/api/projects") return json([
-      { id: "p1", slug: "lizard-bot", name: "Lizard Bot", workspaceId: "w1", workspaceSlug: "lizard-bot" },
+      { id: "p1", slug: "lizard-bot", name: "Lizard Crew", workspaceId: "w1", workspaceSlug: "lizard-bot" },
       { id: "p2", slug: "todo-app", name: "todo-app", workspaceId: "w1", workspaceSlug: "lizard-bot" },
       { id: "p9", slug: "other", name: "other", workspaceId: "w9", workspaceSlug: "elsewhere" }]);
     // run.mjs move: a sandbox from an older image (window.__mockTemplate), which moves once.

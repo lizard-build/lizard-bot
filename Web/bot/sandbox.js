@@ -1,30 +1,33 @@
 "use strict";
-// The sandbox another Lizard Bot app made (the Mac app or the web app): Lizard Studio's cloud.js
+// The sandbox another Lizard Crew app made (the Mac app or the web app): Lizard Studio's cloud.js
 // finds the workspace and project by name but not their sandbox, and a second sandbox can't take
 // the volume the first one holds. Before cloud.js makes one, this looks for a sandbox in any
-// "Lizard Bot" project of the account (running first, then the newest) and starts the page again
+// "Lizard Crew" project of the account (running first, then the newest) and starts the page again
 // with it. Loaded after cloud.js; app.js (the web app) and the Mac app's panel.html use it.
 (function () {
   // Not "crashed": cloud.js gives up on a sandbox that will not resume, and must not get it back.
   const ALIVE = ["running", "resuming", "pausing", "paused"];
   const list = (v, k) => (Array.isArray(v) ? v : v?.[k] || []);
-  // The account's one "Lizard Bot" workspace. Every app (the Mac app, each browser, each phone)
+  // Our workspace, or the project in it. The app was called Lizard Bot until 2026-12-27, and the
+  // accounts from before keep that name: missing it here would make them a new, empty computer.
+  const ours = (x) => x.name === "Lizard Crew" || x.name === "Lizard Bot";
+  // The account's one "Lizard Crew" workspace. Every app (the Mac app, each browser, each phone)
   // must land in the same one, or each gets its own volume and its own chats. The API gives no
-  // ownerId, so cloud.js's "named Lizard Bot and mine" never matched and it made a new workspace
+  // ownerId, so cloud.js's "named Lizard Crew and mine" never matched and it made a new workspace
   // whenever an app started without one saved (build.sh points it at home() instead).
   // home(): the one pick() chose on this page, else the oldest owned (cloud.js, synchronous).
-  const owned = (workspaces) => workspaces.filter((w) => w.name === "Lizard Bot" && (!w.role || w.role === "owner"))
+  const owned = (workspaces) => workspaces.filter((w) => ours(w) && (!w.role || w.role === "owner"))
     .sort((a, b) => Number(a.createdAt) - Number(b.createdAt) || String(a.id).localeCompare(String(b.id)));
   function home(workspaces) {
     const all = owned(workspaces);
     return all.find((w) => w.id === globalThis.__botHomeId) || all[0] || null;
   }
-  // pick(): the one whose "Lizard Bot" project holds the chats' volume (the biggest in use when
+  // pick(): the one whose "Lizard Crew" project holds the chats' volume (the biggest in use when
   // there are more), else the oldest. Returns { w, p } and remembers it for home().
   async function pick(call, workspaces, projectsRequest) {
     const all = owned(workspaces || list(await call("GET", "/api/workspaces"), "workspaces"));
     if (!all.length) return null;
-    const projects = list(await (projectsRequest || call("GET", "/api/projects")), "projects").filter((p) => p.name === "Lizard Bot");
+    const projects = list(await (projectsRequest || call("GET", "/api/projects")), "projects").filter(ours);
     const VOLUME = globalThis.__STUDIO_CLOUD__?.volume || "bot-data";
     // Compare all candidates only after every volume request succeeded.
     // Promise.all preserves the workspace order for equal scores.
@@ -70,7 +73,7 @@
     if (!h || !state?.workspaceId || h.w.id === state.workspaceId) return null;
     const found = await find(call, h);
     const project = found?.p || h.p;
-    return { ...state, workspaceId: h.w.id, workspaceSlug: h.w.slug, projectId: project?.id, projectSlug: project?.slug,
+    return { ...state, workspaceId: h.w.id, workspaceSlug: h.w.slug, workspaceName: h.w.name, projectId: project?.id, projectSlug: project?.slug, projectName: project?.name,
       volumeId: undefined, sandboxId: found?.sb.id, size: found?.sb.size || state.size,
       bridgeKey: undefined, host: undefined, hostVersion: undefined, error: undefined };
   }
@@ -78,7 +81,7 @@
   async function adopt(pick) {
     const state = (await new Promise((r) => chrome.storage.local.get("studioCloud", r)))?.studioCloud || {};
     await new Promise((r) => chrome.storage.local.set({ studioCloud: { ...state, mode: "cloud",
-      workspaceId: pick.w?.id, workspaceSlug: pick.w?.slug, projectId: pick.p.id, projectSlug: pick.p.slug,
+      workspaceId: pick.w?.id, workspaceSlug: pick.w?.slug, workspaceName: pick.w?.name, projectId: pick.p.id, projectSlug: pick.p.slug, projectName: pick.p.name,
       sandboxId: pick.sb.id, size: pick.sb.size || state.size || "medium", bridgeKey: undefined, host: undefined, error: undefined } }, r));
   }
   // cloud.js asks for an image only when it is about to make a sandbox: take one that exists.
@@ -92,5 +95,5 @@
       return image(api);
     };
   }
-  globalThis.__botSandbox = { home, pick, find, pin, adopt, guard };
+  globalThis.__botSandbox = { ours, home, pick, find, pin, adopt, guard };
 })();

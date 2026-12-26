@@ -1,4 +1,4 @@
-  // ---- Lizard Bot: less work per change on screen (Web/pwa/render.inc.js) --------------------
+  // ---- Lizard Crew: less work per change on screen (Web/pwa/render.inc.js) --------------------
   // build.sh puts this into Studio's chat.js, inside its scope.
 
   // Opening or sending in a chat saves the list of chats three or four times in one task, and

@@ -1,4 +1,4 @@
-  // ---- Lizard Bot: a chat opens with the page kept on this device (Web/pwa/kept-pages.inc.js) --
+  // ---- Lizard Crew: a chat opens with the page kept on this device (Web/pwa/kept-pages.inc.js) --
   // build.sh puts this into Studio's chat.js, inside its scope. app.js (__botPages) keeps the
   // newest page of the chats at the top of the list, as the host sent it. Opening a chat draws
   // that page through the panel's own replay at once, connected or not (botPaintKept), then asks
@@ -32,7 +32,7 @@
       receiveHistoryPage(chat, { ...msg, id: chat.id, sessionId: chat.sessionId, requestId: request.id });
     } catch (e) {
       // A page this panel can't draw must not keep the chat from the host's.
-      console.warn("[Lizard Bot] kept page", e);
+      console.warn("[Lizard Crew] kept page", e);
       if (chat.historyRequest === request) chat.historyRequest = null;
       botUnpaint(chat);
       botPages.drop((p) => p.key === key);

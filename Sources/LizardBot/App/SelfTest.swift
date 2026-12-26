@@ -92,10 +92,10 @@ enum SelfTest {
         // This app is in front (it just launched): `app` makes it hand the keys to TextEdit.
         await step("key-new-doc", "mac_key", ["key": "cmd+n", "app": "TextEdit"])
         try? await Task.sleep(nanoseconds: 1_000_000_000)
-        await step("type", "mac_type", ["text": "Typed by Lizard Bot", "app": "TextEdit"])
+        await step("type", "mac_type", ["text": "Typed by Lizard Crew", "app": "TextEdit"])
         // cmd+n opened a second document; the text is in one of them.
         await step("typed-check", "mac_applescript", ["script": "tell application \"TextEdit\" to get text of every document"]) {
-            str($0, "result").contains("Typed by Lizard Bot") ? nil : "TextEdit has \(str($0, "result"))"
+            str($0, "result").contains("Typed by Lizard Crew") ? nil : "TextEdit has \(str($0, "result"))"
         }
         await step("screenshot-app", "mac_screenshot", ["app": "TextEdit"]) {
             str($0, "dataUrl").hasPrefix("data:image/") ? nil : ($0.error ?? "no image")

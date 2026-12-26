@@ -1,9 +1,9 @@
 //! What every `claude` this host starts gets: its environment and its briefing.
 //!
 //! The same as Lizard Studio's host (claude-host.mjs `buildChildEnv`, `withAgentEnv`, the
-//! hints), so a chat behaves the same in Lizard Bot as in Studio.
+//! hints), so a chat behaves the same in Lizard Crew as in Studio.
 
-use crate::util::home;
+use crate::util::{home, read_json};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use tokio::process::Command;
@@ -80,12 +80,12 @@ fn is_env_name(k: &str) -> bool {
 
 // ---- the briefing (one --append-system-prompt) ----------------------------------------------
 
-const MAC_AND_BROWSER: &str = "You run in the user's Lizard Bot sandbox, a Linux machine in the cloud; the user talks to you from Lizard Bot, a Mac app. \
+const MAC_AND_BROWSER: &str = "You run in the user's Lizard Crew sandbox, a Linux machine in the cloud; the user talks to you from Lizard Crew, a Mac app. \
 The mcp__mac__* tools act on that Mac, not on this sandbox: shell runs zsh there, applescript runs AppleScript or JavaScript for Automation, screenshot / click / drag / scroll / type / key see and drive the screen (click with the pixel coordinates of the last screenshot), open opens URLs, files and apps, apps lists displays, apps and windows, clipboard reads or writes the clipboard, file_get copies a file from the Mac into this sandbox and file_put copies one back. \
 The mcp__browser__browser_* tools drive Chrome on the same Mac through AppleScript: tabs, page text, snapshot with @refs, clicks, typing, navigation and screenshots; there are no console or network logs, dialogs or file uploads. \
 For known browser sequences prefer browser_run: send one plan with steps {op,args}; the local runner handles actions, wait_for, assert and if branches without model turns between steps. Use selectors across page changes. browser_open_page opens/waits/observes; browser_fill_form fills all fields and can submit with a waitFor postcondition; browser_click_and_observe clicks once, waits and observes. browser_observe returns compact text or mode:changes; request full text or browser_snapshot only when needed. browser_check_pages checks independent URLs with bounded parallelism in new background tabs and closes only its own tabs. If a run pauses, browser_resume continues its next unfinished step; browser_run_result reads retained step results; browser_cancel stops future steps. Do not repeat a failed action without checking the page. A workflow needs the same user authorization as its individual actions; do not hide writes in a batch. \
 Files and programs on the Mac are not in this sandbox, and the reverse. Prefer shell and applescript when an app can be scripted; use the screen tools for the rest. \
-Keys and clicks go to the app in front, which is often Lizard Bot itself: pass app to type, key and click to bring the right app forward first. \
+Keys and clicks go to the app in front, which is often Lizard Crew itself: pass app to type, key and click to bring the right app forward first. \
 The user may approve or refuse each action on the Mac; a refusal is final for that action. Never run a destructive command on the Mac (deleting files, changing system settings, sending messages or mail) unless the user asked for exactly that. \
 When the Mac is not connected those tools fail at once: continue with what you can do here and say what you could not. \
 Only /workspace (and ~/.claude, ~/.config, ~/.ssh) survive if this sandbox is replaced; keep projects in /workspace.";
@@ -94,15 +94,30 @@ const CLOUD_BROWSER: &str = "The mcp__camoufox__* tools drive a browser in this 
 Use it for ordinary web work: reading pages, searching, filling forms, sites that block bots. Use Chrome on the Mac (mcp__browser__*) only when the task needs the user's own sign-ins there or the user asks for their Chrome. \
 navigate, click, type and the other actions answer with the page's snapshot, whose elements carry refs (ref=e12): pass ref to click, type, hover and select; take a new snapshot when a ref no longer works. Its profile keeps sign-ins and cookies between chats.";
 
-/// What the agent builds on Lizard goes in the user's Lizard Bot workspace. Part of every chat's
+/// What the agent builds on Lizard goes in the workspace the app made. Part of every chat's
 /// system prompt, so a user can't lose it by editing CLAUDE.md.
 const LIZARD_WORK: &str = include_str!("hints/lizard-work.txt");
+static CONFIG: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// config.json, where the setup script (Web/pwa/setup-script.js) puts the names of the app's
+/// workspace and project.
+pub fn use_config(state: &Path) {
+    let _ = CONFIG.set(state.join("config.json"));
+}
+
+/// The names as the account has them. A config without them is from before 2026-12-27, when the
+/// app and its workspace were called Lizard Bot.
+fn lizard_work(config: &Value) -> String {
+    let name = |key: &str| config.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or("Lizard Bot");
+    LIZARD_WORK.replace("{workspace}", name("workspace")).replace("{project}", name("project"))
+}
 
 const SANDBOX: &str = include_str!("hints/sandbox.txt");
 const A2UI: &str = include_str!("hints/a2ui.txt");
 
 pub fn system_prompt(with_skill: bool, cloud_browser: bool) -> String {
-    let mut parts = vec![MAC_AND_BROWSER, LIZARD_WORK];
+    let work = lizard_work(&CONFIG.get().map(|f| read_json(f)).unwrap_or_default());
+    let mut parts = vec![MAC_AND_BROWSER, work.as_str()];
     if cloud_browser {
         parts.push(CLOUD_BROWSER);
     }
@@ -156,6 +171,14 @@ mod tests {
         assert!(!p.contains("mcp__camoufox__") && system_prompt(false, true).contains("mcp__camoufox__"));
         assert!(p.contains("mcp__mac__") && p.contains("Lizard Sandboxes") && p.contains("A2UI") && p.contains("--schedule-name") && p.contains("codex exec"));
         assert!(!system_prompt(false, false).contains("Lizard Sandboxes"));
+    }
+
+    #[test]
+    fn briefing_names_the_accounts_own_project() {
+        let old = lizard_work(&serde_json::json!({ "sandboxId": "s1" }));
+        assert!(old.contains(r#"-p "Lizard Bot""#) && old.contains(r#"-w "Lizard Bot""#) && !old.contains("{project}") && !old.contains("{workspace}"));
+        let new = lizard_work(&serde_json::json!({ "workspace": "Lizard Crew", "project": "Lizard Crew" }));
+        assert!(new.contains(r#"-p "Lizard Crew""#) && new.contains(r#"-w "Lizard Crew""#) && !new.contains("Lizard Bot"));
     }
 
     #[test]

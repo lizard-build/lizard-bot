@@ -35,7 +35,7 @@
     }
 
     async function setUp() {
-      const names = ["Workspace and project", "Persistent volume", "Sandbox", "Lizard Bot host"];
+      const names = ["Workspace and project", "Persistent volume", "Sandbox", "Lizard Crew host"];
       const steps = names.map((name) => ({ name, state: "wait" }));
       st.setup = { phase: "setup", steps };
       for (const [i, ms] of [900, 700, 3500, 4500].entries()) {
@@ -53,7 +53,7 @@
         st.busy = provider; draw();
         const first = await visit({ google: "accounts.google.com", github: "github.com/login/oauth", lizard: "lizard.build/login" }[provider], `Sign in with ${name}`,
           provider === "lizard" ? "The person signs in to the Lizard account they have." : who === "new" ? "Lizard makes an account from it." : "Lizard finds their account by it.", ["Sign in", "Cancel"]);
-        const ok = first === 0 && await visit("lizard.build/oauth/authorize", "Lizard Bot wants to use your Lizard account", "It makes one computer for you and starts and stops it.", ["Allow", "Cancel"]) === 0;
+        const ok = first === 0 && await visit("lizard.build/oauth/authorize", "Lizard Crew wants to use your Lizard account", "It makes one computer for you and starts and stops it.", ["Allow", "Cancel"]) === 0;
         st.busy = "";
         if (!ok) { draw(); return; }
         Object.assign(st, { signedIn: true, user: WHO[who].user, error: "" });
@@ -88,7 +88,7 @@
         if (!ai) { visit(url, "Get an API key", "The provider’s own page.", ["Close"]); return; }
         if (ai === "claude") await visit(url, "Let Claude Code use your Claude plan?", "Press Authorize and Claude shows a code to copy:", ["Copy and close"], "k3Vt9…8Qx#a7f2");
         if (ai === "codex") await visit(url, "Sign in to ChatGPT", "Then the browser lands on an address that won’t load. That address is what we need:", ["Copy and close"], "http://localhost:1455/auth/callback?code=…");
-        if (ai === "grok") { if (await visit(url, "Is this your code?", "Grok asks to confirm the code Lizard Bot shows.", ["Yes, connect"], "WXYZ-1234") === 0) { await wait(800); connected(ai); } return; }
+        if (ai === "grok") { if (await visit(url, "Is this your code?", "Grok asks to confirm the code Lizard Crew shows.", ["Yes, connect"], "WXYZ-1234") === 0) { await wait(800); connected(ai); } return; }
         const field = document.getElementById("fr-code-" + ai);
         if (field) { field.value = ai === "claude" ? "k3Vt9…8Qx#a7f2" : "http://localhost:1455/auth/callback?code=…"; field.focus(); }
       },
@@ -100,7 +100,7 @@
       signOut() { again(); },
     };
     function connected(ai) { st.logins[ai] = { phase: "done" }; draw(); }
-    function chat(title, text) { visit("Lizard Bot", title, "This is where the first run ends.", ["Start over"], text).then((i) => { if (i === 0) again(); }); }
+    function chat(title, text) { visit("Lizard Crew", title, "This is where the first run ends.", ["Start over"], text).then((i) => { if (i === 0) again(); }); }
 
     function again(next) {
       if (WHO[next]) who = next;

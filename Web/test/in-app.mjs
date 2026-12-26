@@ -1,4 +1,4 @@
-// The panel test inside the real Lizard Bot app (CI on macOS): writes the page script the app
+// The panel test inside the real Lizard Crew app (CI on macOS): writes the page script the app
 // runs after its bridge (LIZARD_BOT_PANEL_TEST) and the storage it starts from
 // (LIZARD_BOT_STORAGE_DIR/panel-storage.json), builds the web app's site (Web/pwa/build.sh) and
 // serves it on 127.0.0.1 from a process that outlives this one; <script>.site names its address,

@@ -1,6 +1,6 @@
 "use strict";
-// Lizard Bot's cloud, for Lizard Studio's cloud.js (globalThis.__STUDIO_CLOUD__): its own
-// workspace and project "Lizard Bot", volume bot-data, and lizard-bot-host (the Rust host in
+// Lizard Crew's cloud, for Lizard Studio's cloud.js (globalThis.__STUDIO_CLOUD__): its own
+// workspace and project "Lizard Crew", volume bot-data, and lizard-bot-host (the Rust host in
 // host/) on port 8790 instead of the Studio host. Loaded before cloud.js.
 (function () {
   const native = window.__botNative;
@@ -22,13 +22,13 @@
     return pick ? { snapshotId: pick.id } : { template: "claude" };
   }
   globalThis.__STUDIO_CLOUD__ = {
-    name: "Lizard Bot",
+    name: "Lizard Crew",
     volume: "bot-data",
     bridgePort: 8790,
     bridgePath: "/bot",
     client: "mac",
     cloudOnly: true,
-    hostLabel: "Lizard Bot host",
+    hostLabel: "Lizard Crew host",
     browserLabel: "Cloud chats can use Chrome on this Mac",
     signInText: "Sign in with Lizard to run your chats. A Lizard sandbox runs the agent; it works on this Mac and in its Chrome when you let it, and keeps working while your laptop sleeps.",
     // lizardStudio=host lets Lizard write the project's agent logins into it (POST /api/studio/agent-env):
@@ -42,6 +42,10 @@
     // The site's script (/pwa/setup-script.js, the same on the Mac and a phone): installs the
     // newest lizard-bot-host on the volume, starts it, prints @@HOST@@ and @@KEY@@. The app's
     // own (CloudSetup.setupScript) where the page has no such script.
-    setupScript: (id, api) => (globalThis.__botSetupScript ? globalThis.__botSetupScript(id, api) : native.call("setupScript", { sandbox: id, api })),
+    async setupScript(id, api) {
+      if (!globalThis.__botSetupScript) return native.call("setupScript", { sandbox: id, api });
+      const { studioCloud: state } = await chrome.storage.local.get("studioCloud");
+      return globalThis.__botSetupScript(id, api, { workspace: state?.workspaceName, project: state?.projectName });
+    },
   };
 })();

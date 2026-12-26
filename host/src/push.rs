@@ -1,4 +1,4 @@
-//! Web Push for Lizard Bot on a phone (the web app in Web/pwa, added to the Home Screen).
+//! Web Push for Lizard Crew on a phone (the web app in Web/pwa, added to the Home Screen).
 //!
 //! A phone puts the app to sleep soon after it leaves the screen, and its WebSocket with it. The
 //! chats go on here; when a turn ends or Claude asks for a tool while no client watches, the host

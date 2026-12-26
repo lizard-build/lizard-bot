@@ -1,7 +1,7 @@
 "use strict";
-// The chrome.* APIs Lizard Studio's panel and worker scripts use, for Lizard Bot's web view.
+// The chrome.* APIs Lizard Studio's panel and worker scripts use, for Lizard Crew's web view.
 //
-// Lizard Bot shows Lizard Studio's own panel (src/panel, synced from lizard-build/lizard-studio)
+// Lizard Crew shows Lizard Studio's own panel (src/panel, synced from lizard-build/lizard-studio)
 // and runs its worker scripts (cloud.js, session-runtime.js, prefs-sync.js) in the same page.
 // What an extension gets from Chrome comes from here: ports and messages between panel and
 // worker stay in the page; storage, opening links, the Lizard sign-in redirect and the browser
@@ -13,7 +13,7 @@
 // window.__botRedirectURL (the sign-in comes back to its own site) and window.__botOS.
 (function () {
   const native = window.__botNative;
-  if (!native) throw new Error("Lizard Bot: no native bridge");
+  if (!native) throw new Error("Lizard Crew: no native bridge");
   const ORIGIN = location.origin;
   const ID = "lizard-bot";
   const PANEL_URL = ORIGIN + "/src/panel/panel.html";
@@ -26,13 +26,13 @@
       addListener: (fn) => { if (!fns.includes(fn)) fns.push(fn); },
       removeListener: (fn) => { const i = fns.indexOf(fn); if (i >= 0) fns.splice(i, 1); },
       hasListener: (fn) => fns.includes(fn),
-      emit: (...args) => { for (const fn of [...fns]) { try { fn(...args); } catch (e) { console.error("[Lizard Bot]", e); } } },
+      emit: (...args) => { for (const fn of [...fns]) { try { fn(...args); } catch (e) { console.error("[Lizard Crew]", e); } } },
       fns,
     };
   }
   // Callback or Promise, as chrome.* calls take both.
   function both(promise, cb) {
-    if (typeof cb === "function") { promise.then((v) => cb(v), (e) => { console.error("[Lizard Bot]", e); cb(undefined); }); return undefined; }
+    if (typeof cb === "function") { promise.then((v) => cb(v), (e) => { console.error("[Lizard Crew]", e); cb(undefined); }); return undefined; }
     return promise;
   }
 
@@ -104,7 +104,7 @@
     later(() => onConnect.emit(theirs));
     return mine;
   }
-  // No Studio host on this Mac: Lizard Bot's chats all run in the cloud. cloud.js reads a port
+  // No Studio host on this Mac: Lizard Crew's chats all run in the cloud. cloud.js reads a port
   // that drops before it ever answered as "no helper here" and goes cloud only.
   function connectNative() {
     const port = makePort("native");
@@ -119,7 +119,7 @@
       let answered = false, kept = false;
       const respond = (v) => { if (!answered) { answered = true; resolve(clone(v)); } };
       for (const fn of [...onMessage.fns]) {
-        try { if (fn(copy, sender, respond) === true) kept = true; } catch (e) { console.error("[Lizard Bot]", e); }
+        try { if (fn(copy, sender, respond) === true) kept = true; } catch (e) { console.error("[Lizard Crew]", e); }
       }
       if (!kept) later(() => respond(undefined));
     });
@@ -192,7 +192,7 @@
       id: ID,
       lastError: undefined,
       getURL: (p) => ORIGIN + "/" + String(p || "").replace(/^\//, ""),
-      getManifest: () => ({ version: String(window.__botVersion || "0.0.0"), name: "Lizard Bot" }),
+      getManifest: () => ({ version: String(window.__botVersion || "0.0.0"), name: "Lizard Crew" }),
       getPlatformInfo: (cb) => both(Promise.resolve({ os: window.__botOS || "mac", arch: "arm" }), cb),
       connect, connectNative, sendMessage,
       sendNativeMessage: (h, m, cb) => both(Promise.reject(new Error("No native host")), cb),

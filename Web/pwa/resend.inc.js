@@ -1,4 +1,4 @@
-  // ---- Lizard Bot: a prompt lost with the connection (Web/pwa/resend.inc.js) -----------------
+  // ---- Lizard Crew: a prompt lost with the connection (Web/pwa/resend.inc.js) -----------------
   // build.sh puts this into Studio's chat.js, inside its scope. A cloud chat's prompt can go into
   // a WebSocket that has already died: post() succeeds and the host never gets it. The host
   // answers each prompt with promptAck and, when an app connects, lists each chat's last
@@ -72,7 +72,7 @@
   }
 
 
-  // ---- Lizard Bot: a reconnect leaves the chat as it is (Web/pwa/resend.inc.js) --------------
+  // ---- Lizard Crew: a reconnect leaves the chat as it is (Web/pwa/resend.inc.js) --------------
   // The restore after a reconnect made every chat anew: the messages went, and came back from the
   // transcript a round trip later, at the bottom. An idle chat whose words are here keeps them,
   // its scroll position and its state. Then the host says whether the transcript is still the one

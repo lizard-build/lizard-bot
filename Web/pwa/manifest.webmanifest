@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Lizard Bot",
-  "short_name": "Lizard Bot",
+  "name": "Lizard Crew",
+  "short_name": "Lizard Crew",
   "description": "Claude Code chats in your own Lizard sandbox. They keep working while your phone sleeps.",
   "start_url": "/src/panel/panel.html",
   "scope": "/",

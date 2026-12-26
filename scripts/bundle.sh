@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds "Lizard Bot.app" (universal: Apple silicon and Intel) into dist/ and zips it.
+# Builds "Lizard Crew.app" (universal: Apple silicon and Intel) into dist/ and zips it.
 #
 #   bash scripts/bundle.sh [version]
 #
@@ -11,7 +11,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 VERSION=${1:-0.1.0}
-APP="dist/Lizard Bot.app"
+APP="dist/Lizard Crew.app"
 BUILD=$(git rev-list --count HEAD 2>/dev/null || echo 1)
 
 swift build -c release --arch arm64 --arch x86_64 --product LizardBot
@@ -40,8 +40,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
   <key>CFBundleIdentifier</key><string>build.lizard.bot</string>
-  <key>CFBundleName</key><string>Lizard Bot</string>
-  <key>CFBundleDisplayName</key><string>Lizard Bot</string>
+  <key>CFBundleName</key><string>Lizard Crew</string>
+  <key>CFBundleDisplayName</key><string>Lizard Crew</string>
   <key>CFBundleExecutable</key><string>LizardBot</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
@@ -85,7 +85,7 @@ cat > "$APP/Contents/Library/LaunchAgents/build.lizard.bot.agent.plist" <<PLIST
 PLIST
 plutil -lint "$APP/Contents/Library/LaunchAgents/build.lizard.bot.agent.plist"
 
-# MAC_SIGN_IDENTITY (CI: the "Lizard Bot" certificate from the repository's secrets) keeps the
+# MAC_SIGN_IDENTITY (CI: the certificate from the repository's secrets) keeps the
 # app's designated requirement the same from build to build, so macOS keeps the privacy
 # permissions (Accessibility, Screen Recording, Automation) across updates. Without it: ad hoc,
 # and every build asks again.
@@ -94,5 +94,5 @@ codesign --force --deep --sign "$IDENTITY" "$APP"
 codesign --verify --verbose "$APP"
 codesign -d -r- "$APP" 2>&1 | tail -1
 
-(cd dist && rm -f "Lizard-Bot.zip" && ditto -c -k --keepParent "Lizard Bot.app" "Lizard-Bot.zip")
+(cd dist && rm -f "Lizard-Crew.zip" && ditto -c -k --keepParent "Lizard Crew.app" "Lizard-Crew.zip")
 echo "Built $APP ($VERSION, build $BUILD)"

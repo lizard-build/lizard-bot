@@ -43,6 +43,8 @@ class Host {
   // Chats' processes: not the throwaway ones that list a folder's commands (plan mode, "hi").
   starts() { const hi = new Set(this.notes((n) => n.prompt === "hi").map((n) => n.pid)); return this.notes((n) => n.start && !(n.mode === "plan" && !n.effort) && !hi.has(n.pid)); }
   prompts(text) { return this.notes((n) => n.prompt === text); }
+  // The start of the process that got a prompt. Not the last start: that may be the next spare.
+  took(text) { const { pid } = this.prompts(text)[0]; return this.starts().find((n) => n.pid === pid); }
   up() { return this.starts().filter((n) => alive(n.pid)); }
   async settle(f, what, ms = 6000) { for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) if (f()) return; throw new Error(what); }
 }
@@ -175,7 +177,7 @@ const tests = {
   },
   async "an idle claude that ends is no failure"(h) {
     const a = await h.app(); a.open("t1"); await a.ask("t1", "one"); process.kill(h.up()[0].pid, "SIGKILL"); await sleep(300);
-    check(!a.got.some((m) => m.type === "exit" || m.type === "error"), "the app saw a failure"); await a.ask("t1", "two"); check(h.starts().at(-1).resume, "resumed");
+    check(!a.got.some((m) => m.type === "exit" || m.type === "error"), "the app saw a failure"); await a.ask("t1", "two"); check(h.took("two").resume, "resumed");
   },
   async "after a host restart the chats in use are up again, with their settings"(h) {
     let a = await h.app(); a.open("t1", { model: "sonnet" }); const sid = (await a.ask("t1", "one")).data.session_id; const old = h.up().map((n) => n.pid);
@@ -194,7 +196,7 @@ const tests = {
     // Six idle ones, the one with a job and the spare.
     await h.settle(() => h.up().length === 8 && h.starts().length === 10, "the least used stayed", 100000);
     const job = h.prompts("background 0")[0].pid, next = h.prompts("hello 1")[0].pid; check(alive(job) && !alive(next), "the one with a background job was ended, or the least used was not");
-    await a.ask("t1", "again"); check(h.starts().at(-1).resume, "an ended one goes on where it was");
+    await a.ask("t1", "again"); check(h.took("again").resume, "an ended one goes on where it was");
   },
   async "an incognito chat reaches its own app only and is saved nowhere else"(h) {
     writeFileSync(join(h.dir, "home/.claude.json"), "{}"); mkdirSync(join(h.dir, "home/.claude/skills"), { recursive: true });
@@ -231,7 +233,7 @@ const tests = {
     check((await a.until((m) => m.type === "incognitoEnded", "the end of the other")).id === "i2", "the wrong one ended");
     a.open("i1", { resume: sid, incognito: "hour" }); a.send({ type: "loadTranscript", id: "i1", sessionId: sid, cwd: h.w, requestId: "r", paged: true });
     check(/zebramark one/.test(JSON.stringify(await a.until((m) => m.type === "transcript", "its history"))), "no history");
-    check((await a.ask("i1", "two")).data.session_id === sid && h.starts().at(-1).config, "not the same chat");
+    check((await a.ask("i1", "two")).data.session_id === sid && h.took("two").config, "not the same chat");
     a.open("i3", { incognito: "leave", resume: "0a1b2c3d-1111-2222-3333-444455556666" }); await a.until((m) => m.type === "incognitoEnded" && m.id === "i3", "one that ended");
     // Left while claude works: the reply waits an hour.
     a.send({ type: "incognitoRule", id: "i1", rule: "leave" }); a.say("i1", "slow words"); a.send({ type: "incognitoRule", id: "i1", rule: "leave", left: true });
@@ -245,7 +247,7 @@ const tests = {
     const saved = await a.until((m) => m.type === "incognitoSaved", "saved"); check(saved.ok && saved.title === "Plan the party" && saved.sessionId === sid, JSON.stringify(saved));
     const line = await b.until((m) => m.type === "cloudSessions" && m.sessions.some((s) => s.sessionId === sid), "the other app's list"); check(line.sessions[0].title === "Plan the party", JSON.stringify(line));
     check(files(join(h.dir, "home/.claude/projects"), /Plan the party/).length === 1 && !existsSync(join(h.dir, "state/incognito/c-i1")), "its file");
-    await a.ask("i1", "more"); check(h.starts().at(-1).resume === sid && !h.starts().at(-1).config, "its claude is still incognito");
+    await a.ask("i1", "more"); check(h.took("more").resume === sid && !h.took("more").config, "its claude is still incognito");
     await b.until((m) => m.id === "i1" && m.data?.type === "result", "the reply in the other app");
   },
   async "Grok and Gemini have no incognito chats; one nobody wrote in leaves at once"(h) {

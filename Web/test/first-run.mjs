@@ -98,6 +98,8 @@ export default async function ({ step, evaluate, waitFor, screenshot, sleep, typ
     await sleep(400);
     await screenshot("computer");
     if (await evaluate(`document.querySelector('[name="fr-size"]:checked').value`) !== "medium") throw new Error("Medium is not picked");
+    // Safari hides the copies of a hidden cube, Chrome does not: so ask the cube itself.
+    if (await evaluate(`getComputedStyle(document.querySelector("#pc-cube path")).visibility`) !== "visible") throw new Error("the sizes have no picture in Safari");
     const bill = await receipt();
     if (!/Today\s+\$0/.test(bill) || !/a month/.test(bill)) throw new Error(bill);
     if ((await calls()).length) throw new Error("asked for a sandbox before the plan");

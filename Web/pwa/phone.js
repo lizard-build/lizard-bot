@@ -486,6 +486,10 @@
   document.addEventListener("click", (e) => {
     if (e.target?.closest?.("#send-btn") && draft()) { sentAt = Date.now(); setTimeout(markDraft, 0); }
   }, true);
+  // Opening a menu puts the focus on its current row, and WebKit draws the keyboard's ring there
+  // after a click too. phone.css shows it only while keys are in use.
+  document.addEventListener("keydown", () => document.body.classList.add("bot-keys"), true);
+  document.addEventListener("pointerdown", () => document.body.classList.remove("bot-keys"), true);
   document.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !matchMedia("(pointer: coarse)").matches && e.target?.id === "composer-input" && draft()) { sentAt = Date.now(); setTimeout(markDraft, 0); }
   }, true);

@@ -1175,6 +1175,44 @@ const scenarios = {
       await sleep(300);
       return before + " -> " + on;
     });
+    if (DESK) await step("the model menu: a click shows no keyboard ring, an arrow key does; Manage leads to Settings", async () => {
+      // As in WebKit, where a click leaves the focus in the composer.
+      await evaluate('window.__keep = (e) => e.preventDefault(); document.addEventListener("mousedown", __keep, true); window.__pops = 0; document.getElementById("model-menu").addEventListener("animationstart", (e) => { if (e.animationName === "pop-in") __pops++; })');
+      const press = async (sel) => {
+        const at = await place(sel), x = (at.left + at.right) / 2, y = (at.top + at.bottom) / 2;
+        for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+        await sleep(300);
+      };
+      const ring = () => evaluate('(() => { const e = document.activeElement; return e.matches(".model-item") ? getComputedStyle(e).outlineStyle : "focus on " + (e.id || e.className); })()');
+      await evaluate('document.getElementById("composer-input").focus()');
+      await key("Shift");
+      await press("#model-btn");
+      const clicked = await ring();
+      await screenshot("own-menu-clicked");
+      await key("ArrowDown");
+      await key("ArrowUp");
+      await waitFor('document.activeElement.matches(".model-item")', 2000);
+      const keyed = await ring();
+      if (clicked !== "none" || keyed !== "solid") throw Error("clicked: " + clicked + ", keys: " + keyed);
+      const look = await evaluate('(() => { const r = document.querySelector("#model-menu .model-item"); return [r.dataset.phase, r.querySelector(".model-description").textContent, document.querySelectorAll("#model-menu .model-group").length]; })()');
+      if (look[0] !== "asleep" || !/^127\.0\.0\.1|^Asleep/.test(look[1]) || look[2]) throw Error(look.join(" | "));
+      await press("#model-menu .model-refresh");
+      await waitFor('document.querySelector(".bot-own-row")?.offsetWidth');
+      await key("Escape");
+      await sleep(300);
+      // The list arrives while Claude's menu is open: it does not open a second time.
+      await agent("Claude Code");
+      await evaluate("__pops = 0");
+      await press("#model-btn");
+      await waitFor('/^Refresh$/.test(document.querySelector("#model-menu .model-refresh").textContent)', 50000);
+      await sleep(300);
+      const pops = await evaluate("__pops");
+      await key("Escape");
+      await evaluate('document.removeEventListener("mousedown", __keep, true)');
+      await agent("Pi");
+      if (pops !== 1) throw Error("the menu opened " + pops + " times");
+      return look[1];
+    });
     if (!DESK) await step("the ⋯ sheet shows every model without a list to scroll inside it", async () => {
       await agent("Claude Code");
       await tap('document.querySelector(".phone-more")');

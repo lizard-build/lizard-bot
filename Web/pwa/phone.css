@@ -1304,6 +1304,27 @@ body.lizard-phone { font-size: var(--fs-body); }
   max-width: 260px;
 }
 .chat-setup .harness-menu { width: 260px; }
+/* The composer's menus: one shape, and one look for the chosen row in all of them, grey with a
+   white check. `body` puts these over panel.css, which loads later. */
+body :is(.harness-menu, .mode-menu, .model-menu) { padding: 6px; border-radius: 14px; }
+body :is(.effort-menu, .usage-menu) { border-radius: 14px; }
+body :is(.harness-menu, .mode-menu, .model-menu) :is(.branch-item, .mode-item, .model-item) { border-radius: 8px; }
+body :is(.mode-menu, .model-menu) button.current:is(.mode-item, .model-item) { background: rgba(255, 255, 255, 0.08); }
+body .model-menu .model-item-ic { align-self: center; margin-top: 0; color: var(--text-primary); }
+body .model-menu button.model-item.current .model-item-logo { color: var(--text-primary); }
+@media (hover: hover) {
+  body :is(.harness-menu, .mode-menu, .model-menu) button.current:is(.branch-item, .mode-item, .model-item):hover { background: rgba(255, 255, 255, 0.11); }
+}
+/* The keyboard's ring is for the keyboard (phone.js: bot-keys). */
+body.bot-keys :is(.branch-item, .mode-item, .model-item):focus-visible { outline: 1.5px solid rgba(255, 255, 255, 0.55); outline-offset: -1.5px; }
+body:not(.bot-keys) :is(.branch-item, .mode-item, .model-item):focus-visible { outline: none; }
+body:not(.bot-keys) :is(.branch-item, .mode-item, .model-item):focus-visible:not(.current, :hover) { background: none; }
+body .model-menu.bot-still:not(.is-closing) { animation: none; }
+/* One of the user's own models: a dot for its state where the others have a logo. */
+body .model-item[data-phase] .model-item-logo { width: 15px; height: 15px; margin-top: 0; align-items: center; justify-content: center; }
+.model-item[data-phase="awake"] .bot-own-dot { background: #22c55e; }
+.model-item[data-phase="error"] .bot-own-dot { background: #f87171; }
+.model-item[data-phase] .model-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 /* What a switch does, whole. */
 .settings-toggle-info .settings-toggle-sub { white-space: normal; }
 
@@ -1340,13 +1361,20 @@ body.lizard-desk.chat-menu-docked .view { --chat-menu-w: 280px; }
   left: max(24px, calc((100% - var(--desk-col)) / 2));
   right: max(24px, calc((100% - var(--desk-col)) / 2));
 }
-/* The permission modes open over their button, from the toolbar's left edge, 6 px up as the
+/* The permission modes open over their button, from the toolbar's left edge, 8 px up as the
    model's and the effort's menus do. */
 .lizard-desk .mode-menu {
   left: calc(max(24px, calc((100% - var(--desk-col)) / 2)) + 12px);
-  bottom: 62px;
+  bottom: 64px;
 }
 .lizard-desk .composer-box { border-radius: 24px; }
+/* There is room for a model's whole name here. The button of an open menu is lit, so the menu
+   needs no arrow to point at it. */
+body.lizard-desk .model-btn { max-width: 280px; }
+body.lizard-desk .effort-btn { max-width: 90px; }
+body.lizard-desk .composer-toolbar button[aria-expanded="true"]:is(.model-btn, .usage-btn) { background: rgba(255, 255, 255, 0.08); color: var(--text-primary); }
+body.lizard-desk .pop::after { content: none; }
+body.lizard-desk :is(.model-menu, .effort-menu, .usage-menu) { bottom: calc(100% + 8px); }
 .lizard-desk .md { line-height: 1.65; }
 .lizard-desk .msg-user { justify-content: flex-end; }
 .lizard-desk .msg-user .bubble {
@@ -1871,6 +1899,8 @@ select.set-field-input { appearance: auto; text-overflow: ellipsis; }
 .lizard-phone .phone-sheet :is(.model-head, .mode-head) { display: none; }
 .lizard-phone .phone-sheet :is(.model-item, .mode-item) { min-height: 46px; padding: 11px 12px; border-radius: 12px; }
 .lizard-phone .phone-sheet .model-group { padding-left: 12px; }
+.lizard-phone .phone-sheet #model-btn { max-width: calc(100% - 70px); }
+.lizard-phone .phone-sheet .model-item[data-phase] .model-item-logo { margin-top: 2px; }
 
 /* ---- settings on a phone ---------------------------------------------------------------------
    Text a step up and every control big enough for a thumb (44 px), as in iOS's own settings. */

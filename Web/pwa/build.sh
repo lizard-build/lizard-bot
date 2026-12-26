@@ -98,13 +98,13 @@ sedi 's/^    const h = HARNESSES.find((x) => x.id === id);$/    const h = botMen
     s/HARNESS_ICON(id, 13)/HARNESS_ICON(face, 13)/
   }
   /^  function renderModelMenu() {$/,/^  }$/s/modelsFor(agent), chat \&\& chat.model, applyModel, agent);/botMenuModels(chat, agent), chat \&\& chat.model, applyModel, agent);\
-    if (botFace(chat) === "pi") els.modelMenu.querySelector(".model-refresh")?.remove();/
+    botDressModels(chat);/
   s/^    if (chat?.harness === "claude") refreshClaudeModels();$/    if (botFace(chat) === "claude") refreshClaudeModels();/
   s/modesFor(chat.harness)/botModes(chat)/
   s/modesFor((chats.get(activeId) || {}).harness)/botModes(chats.get(activeId))/
   s/^    botAcpComposer(chat);$/    botAcpComposer(chat);\
     botPiComposer(chat);/' "$PANEL_JS"
-for hook in 'botMenuHarnesses().find(' 'harnessLabel(botFace(chat));' 'const current = chat ? botFace(chat)' 'of botMenuHarnesses())' 'if (h.id === "pi") {' 'else if (!harnessReady[h.id]) row' 'botChooseHarness(chat, h.id)' 'const face = botFace(chat), id' 'harnessLabel(face);' 'HARNESS_ICON(face, 13)' 'botMenuModels(chat, agent), chat' 'if (botFace(chat) === "claude") refresh' 'botModes(chats.get(activeId))' '    botPiComposer(chat);'; do
+for hook in 'botMenuHarnesses().find(' 'harnessLabel(botFace(chat));' 'const current = chat ? botFace(chat)' 'of botMenuHarnesses())' 'if (h.id === "pi") {' 'else if (!harnessReady[h.id]) row' 'botChooseHarness(chat, h.id)' 'const face = botFace(chat), id' 'harnessLabel(face);' 'HARNESS_ICON(face, 13)' 'botMenuModels(chat, agent), chat' '    botDressModels(chat);' 'if (botFace(chat) === "claude") refresh' 'botModes(chats.get(activeId))' '    botPiComposer(chat);'; do
   [ "$(grep -acF "$hook" "$PANEL_JS")" = 1 ] || { echo "Missing Pi hook $hook" >&2; exit 1; }
 done
 [ "$(grep -acF ' = botModes(chat);' "$PANEL_JS")" = 3 ] || { echo "Missing Pi modes" >&2; exit 1; }

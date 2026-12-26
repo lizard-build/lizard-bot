@@ -13,7 +13,8 @@
   const botOwnUsd = (n) => "$" + n.toFixed(2) + "/h";
   const botOwnRow = (id) => botOwn?.models.find((m) => m.id === id);
   const botOwnModels = () => (botOwn?.models || []).filter((m) => m.ready).map((m) => ({ id: m.id, label: m.label, custom: true,
-    description: m.provider === "modal" ? `Modal · ${m.gpu} · sleeps after ${Math.round(m.idle / 60)} min` : "Your server" }));
+    description: botOwnStatus(m) }));
+  const BOT_OWN_BUSY = ["setup", "waking", "stopping", "removing"];
   const BOT_OWN_IDLE = [1, 2, 5, 10, 15, 30, 60];
 
   // Pi, an agent of its own in the harness menu. To the host its chats are Claude Code chats on one
@@ -85,6 +86,30 @@
       if (!msg.error) botOwnDraft = botOwnFound = null;
     }
     if (botOwnShown()) renderSettings();
+  }
+  // The model menu: one of the user's own shows whether it is up, as in Settings, by a dot in place
+  // of a logo (a server's state is not known: its icon); Pi's menu, which has only those, leads to where they are added and changed.
+  function botDressModels(chat) {
+    const menu = els.modelMenu;
+    // Drawn again while open (a state changed, the list came): it stays where it is.
+    menu.classList.toggle("bot-still", menuIsOpen(menu));
+    for (const row of menu.querySelectorAll(".model-item")) {
+      const m = botOwnRow(row.dataset.modelId);
+      if (!m) continue;
+      row.dataset.phase = m.phase;
+      const mark = row.querySelector(".model-item-logo");
+      if (m.provider === "modal" || m.phase === "error") mark.replaceChildren(el("span", BOT_OWN_BUSY.includes(m.phase) ? "bot-own-spin" : "bot-own-dot"));
+      else mark.innerHTML = ICON("server", 15);
+      if (m.phase === "error") row.title = m.detail;
+    }
+    if (botFace(chat) !== "pi") return;
+    menu.querySelector(".model-group")?.remove();
+    const refresh = menu.querySelector(".model-refresh"), focused = refresh === document.activeElement;
+    const manage = el("button", "model-refresh", "Manage");
+    manage.type = "button";
+    manage.addEventListener("click", () => { hideModelMenu(); openSettings(); settingsTab = "models"; renderSettings(); });
+    refresh.replaceWith(manage);
+    if (focused) manage.focus({ preventScroll: true });
   }
   const botOwnShown = () => settingsOpen() && settingsTab === "models";
 
@@ -182,7 +207,7 @@
       mark.title = harnessLabel(m.agent);
       const main = el("span", "custom-model-main");
       const status = el("span", "bot-own-status");
-      if (m.provider === "modal" || m.phase === "error") status.appendChild(el("span", ["setup", "waking", "stopping", "removing"].includes(m.phase) ? "bot-own-spin" : "bot-own-dot"));
+      if (m.provider === "modal" || m.phase === "error") status.appendChild(el("span", BOT_OWN_BUSY.includes(m.phase) ? "bot-own-spin" : "bot-own-dot"));
       status.appendChild(el("span", "bot-own-text", botOwnStatus(m)));
       main.append(el("span", "custom-model-label", m.label), status);
       open.append(mark, main);

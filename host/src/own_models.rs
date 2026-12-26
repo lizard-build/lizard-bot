@@ -54,7 +54,7 @@ pub fn mode<'a>(model: Option<&str>, mode: &'a str) -> &'a str {
 
 #[derive(Clone, Default)]
 struct Live {
-    /// "" (asleep or not known), setup, waking, awake, removing, error
+    /// "" (asleep or not known), setup, waking, awake, stopping, removing, error
     phase: &'static str,
     since: u64,
     detail: String,
@@ -235,9 +235,14 @@ impl OwnModels {
             "ownModelSetup" => if let Some(m) = self.get(&id) { tokio::spawn(async move { own.setup(m).await; }); },
             "ownModelSleep" => { tokio::spawn(async move {
                 let Some(m) = own.get(&id) else { return };
-                match own.modal(&m, "sleep").await {
+                if own.phase_of(&id) == "stopping" { return; }
+                own.phase(&id, "stopping", "");
+                let done = own.modal(&m, "sleep").await;
+                // Someone wrote to it meanwhile: it wakes again.
+                if own.phase_of(&id) != "stopping" { return; }
+                match done {
                     Ok(_) => own.phase(&id, "", ""),
-                    Err(e) => own.set(&id, |l| l.detail = format!("Not stopped: {e:#}")),
+                    Err(e) => own.phase(&id, "awake", &format!("Not stopped: {e:#}")),
                 }
             }); }
             "ownModelRemove" => { tokio::spawn(async move {

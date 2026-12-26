@@ -55,6 +55,7 @@
   function botOwnFrame(msg) {
     if (msg.type === "ownModels") {
       botOwn = msg;
+      botOwnSettled(msg.models);
       try { localStorage.setItem(BOT_OWN_KEY, JSON.stringify(msg)); } catch {}
       // A model that was removed leaves the next chat, and the empty one that is open, to Claude.
       const gone = (model) => /^own-/.test(model || "") && !botOwnRow(model);
@@ -102,6 +103,8 @@
       return m.detail + (p && p[1] ? ` · ${Math.floor(p[0] / p[1] * 100)}% of ${botOwnGb(p[1])}` : "…");
     }
     if (m.provider !== "modal") return m.baseUrl.replace(/^https?:\/\//, "");
+    if (m.phase === "stopping") return "Going to sleep…";
+    if (m.phase === "awake" && m.detail) return m.detail;
     const now = m.phase === "awake" ? "Awake" : m.phase === "waking" ? "Waking up" : m.detail || "Asleep";
     return [now, m.gpu, m.price && botOwnUsd(m.price)].filter(Boolean).join(" · ");
   }
@@ -147,31 +150,57 @@
     else applyModel(chat, m.id);
   }
 
+  // Pressed here, and the host has not answered yet: the row changes at once.
+  const botOwnStopping = new Map();
+  function botOwnSleep(m) {
+    if (botOwnStopping.has(m.id) || !post({ type: "ownModelSleep", model: m.id })) return;
+    const done = () => { clearTimeout(botOwnStopping.get(m.id)); botOwnStopping.delete(m.id); if (botOwnShown() && !botOwnDraft) renderSettings(); };
+    botOwnStopping.set(m.id, setTimeout(done, 60000));
+    renderSettings();
+  }
+  function botOwnSettled(models) {
+    for (const [id, timer] of botOwnStopping) {
+      const m = models.find((x) => x.id === id);
+      if (m?.phase === "awake" && !m.detail) continue;
+      clearTimeout(timer);
+      botOwnStopping.delete(id);
+    }
+  }
+
   function botOwnList() {
     const list = el("div", "custom-model-list bot-own-list");
-    for (const m of botAllModels()) {
+    for (const one of botAllModels()) {
+      const m = botOwnStopping.has(one.id) ? { ...one, phase: "stopping" } : one;
       const row = el("div", "custom-model-row bot-own-row");
       row.dataset.phase = m.phase;
       const open = el("button", "bot-own-open");
       open.type = "button";
       open.title = "Edit";
-      open.disabled = m.phase === "setup" || m.phase === "removing";
+      open.disabled = ["setup", "removing", "stopping"].includes(m.phase);
       const mark = el("span", "bot-own-mark");
       mark.innerHTML = HARNESS_ICON(m.agent, 16);
       mark.title = harnessLabel(m.agent);
       const main = el("span", "custom-model-main");
       const status = el("span", "bot-own-status");
-      if (m.provider === "modal" || m.phase === "error") status.appendChild(el("span", "bot-own-dot"));
+      if (m.provider === "modal" || m.phase === "error") status.appendChild(el("span", ["setup", "waking", "stopping", "removing"].includes(m.phase) ? "bot-own-spin" : "bot-own-dot"));
       status.appendChild(el("span", "bot-own-text", botOwnStatus(m)));
       main.append(el("span", "custom-model-label", m.label), status);
       open.append(mark, main);
       if (!open.disabled) { const pen = open.appendChild(el("span", "bot-own-pen")); pen.innerHTML = ICON("edit", 14); }
       open.addEventListener("click", () => botOwnEdit(m));
       const acts = el("div", "custom-model-row-acts");
-      if (m.phase === "awake" && m.provider === "modal") acts.appendChild(botOwnButton("Sleep", () => post({ type: "ownModelSleep", model: m.id })));
+      if (m.phase === "awake" && m.provider === "modal") acts.appendChild(botOwnButton("Sleep", () => botOwnSleep(m)));
+      if (m.phase === "stopping") {
+        const b = botOwnButton("Sleep", () => {}, " bot-own-busy");
+        b.disabled = true;
+        b.setAttribute("aria-busy", "true");
+        b.prepend(el("span", "bot-own-spin"));
+        acts.appendChild(b);
+      }
       if (m.phase === "error") acts.appendChild(botOwnButton("Try again", () => post({ type: "ownModelSetup", model: m.id }), " bot-own-main"));
-      else if (m.ready && m.phase !== "removing") acts.appendChild(botOwnButton("Chat", () => botOwnChat(m), " bot-own-main"));
-      row.append(open, acts);
+      else if (m.ready && m.phase !== "removing" && m.phase !== "stopping") acts.appendChild(botOwnButton("Chat", () => botOwnChat(m), " bot-own-main"));
+      row.append(open);
+      if (acts.childElementCount) row.append(acts);
       list.appendChild(row);
     }
     return list;

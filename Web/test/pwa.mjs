@@ -1175,6 +1175,20 @@ const scenarios = {
       await sleep(300);
       return before + " -> " + on;
     });
+    if (!DESK) await step("the ⋯ sheet shows every model without a list to scroll inside it", async () => {
+      await agent("Claude Code");
+      await tap('document.querySelector(".phone-more")');
+      await sleep(400);
+      await tap('document.querySelector("#model-btn")');
+      await sleep(500);
+      await screenshot("own-sheet");
+      const [seen, all, rows] = await evaluate('(() => { const l = document.querySelector("#model-menu .model-list"); return [l.clientHeight, l.scrollHeight, l.querySelectorAll(".model-item").length]; })()');
+      if (seen < all || rows < 3 || seen < rows * 44) throw Error([seen, all, rows].join(" "));
+      await tap('document.querySelector("#model-btn")');
+      await tap('document.querySelector(".phone-more")');
+      await agent("Pi");
+      return rows + " models, " + seen + " px";
+    });
     if (!LIVE) await step("a server for ChatGPT is in the same list; Chat opens it; it goes again", async () => {
       await settings();
       await click("Add a model");

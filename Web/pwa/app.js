@@ -808,7 +808,7 @@
   // developer, not from each sandbox. So the host sends its Web Push, unchanged and encrypted for
   // this phone, to the relay (ios/relay), which hands it to Apple unread; the app decrypts it.
   // The address is here and not in the app, so it can change without a new app.
-  const PUSH_RELAY = window.__botPushRelay || "";
+  const PUSH_RELAY = window.__botPushRelay || "https://lizard-crew-push-a3d91.onlizard.com";
   const iosSubscription = (p) => (PUSH_RELAY && p?.token
     ? { endpoint: `${PUSH_RELAY}/apns/${p.env}/${p.token}`, keys: { p256dh: p.p256dh, auth: p.auth } } : null);
   async function resubscribe() {

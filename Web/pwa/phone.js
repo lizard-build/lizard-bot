@@ -273,13 +273,20 @@
     document.addEventListener(type, (e) => { if (e.target?.id === "composer-input") markDraft(); }, true);
   }
 
-  // The chat ends above the composer however tall it grows (lines of text, the git flap, the
-  // setup chips): --composer-h is its height, the messages' bottom padding follows it.
+  // The chat ends above the composer however tall it grows (lines of text, the changes and tasks,
+  // the setup chips): --composer-h is its height, the messages' bottom padding follows it. A chat
+  // read to its end stays there: else its last lines went under what came.
   whenPanel(() => {
     const c = document.querySelector(".composer");
     new ResizeObserver(() => {
       const h = Math.ceil(c.getBoundingClientRect().height);
-      if (root.style.getPropertyValue("--composer-h") !== h + "px") root.style.setProperty("--composer-h", h + "px");
+      if (root.style.getPropertyValue("--composer-h") === h + "px") return;
+      const box = !desk && document.querySelector(".chat-messages:not(.hidden)");
+      const end = box && box.scrollHeight - box.clientHeight - box.scrollTop < 4;
+      root.style.setProperty("--composer-h", h + "px");
+      if (!end) return;
+      fitTail();
+      box.scrollTop = box.scrollHeight;
     }).observe(c);
     new MutationObserver(markDraft).observe(c, { subtree: true, attributes: true, attributeFilter: ["class"], childList: true });
   });

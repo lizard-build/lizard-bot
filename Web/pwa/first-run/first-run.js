@@ -40,7 +40,7 @@
     ["Work on a file", "Spreadsheet or PDF", "I will attach a file. Ask me what I need from it, then do it."],
   ];
   // The setup's steps, as cloud.js names them, in plain words.
-  const STEPS = { "Workspace and project": "Making your workspace", "Persistent volume": "Adding a disk for your files", Sandbox: "Creating the computer", "Lizard Bot host": "Putting Lizard Bot on it" };
+  const STEPS = { "Workspace and project": "Making your workspace", "Persistent volume": "Adding a disk for your files", Sandbox: "Creating the computer", "Lizard Bot host": "Putting " + (globalThis.__botName || "Lizard Bot") + " on it" };
 
   function mount(root, driver) {
     const ui = { size: null, hours: null, idle: null, sizes: false, ai: null, key: {}, task: null };
@@ -84,7 +84,7 @@
           <span class="fr-mark">${M[id]}</span>${id === "lizard" ? "Sign in with Lizard" : "Continue with " + PROVIDERS[id]}${s.lastProvider === id ? '<small>Last used</small>' : ""}${s.busy === id ? '<i class="fr-spin"></i>' : ""}</button>`;
       const quick = [["google", "is-light"], ["github", "is-dark"]].filter(([id]) => ways.includes(id));
       return `<div class="fr-card is-narrow">
-        ${head(s.returning ? "Welcome back" : "Set up Lizard Bot", s.returning || quick.length ? "" : "New here? Signing in makes your Lizard account.")}
+        ${head(s.returning ? "Welcome back" : `Set up ${globalThis.__botName || "Lizard Bot"}`, s.returning || quick.length ? "" : "New here? Signing in makes your Lizard account.")}
         ${problem(s.error)}
         ${quick.length ? `<div class="fr-stack">${quick.map(([id, cls]) => b(id, cls)).join("")}</div>
         <p class="fr-or"><span>${s.returning ? "or" : "Already have a Lizard account?"}</span></p>` : ""}
@@ -256,7 +256,7 @@
       }
       const step = STEP[id];
       const bar = s.returning && id === "signIn" ? "" : `<ol class="fr-bar" aria-label="Step ${step} of 3">${["Sign in", "Computer", "Your AI"].map((n, i) => `<li class="${i + 1 < step ? "done" : i + 1 === step ? "now" : ""}"${i + 1 === step ? ' aria-current="step"' : ""}><i>${i + 1 < step ? M.check : i + 1}</i><span>${n}</span></li>`).join("")}</ol>`;
-      const html = `<div class="fr-top">${driver.home === "" ? `<span class="fr-brand">${M.lizard}<b>Lizard Bot</b></span>` : `<a class="fr-brand" href="${esc(driver.home || "/")}">${M.lizard}<b>Lizard Bot</b></a>`}${bar}${s.signedIn ? `<button type="button" class="fr-who" data-act="signOut" title="Sign out"><em>${s.user ? "@" + esc(s.user) : "Signed in"}</em><span>Sign out</span></button>` : '<span class="fr-who"></span>'}</div><main class="fr-main">${SCREENS[id](s)}</main>`;
+      const html = `<div class="fr-top">${driver.home === "" ? `<span class="fr-brand">${M.lizard}<b>${globalThis.__botName || "Lizard Bot"}</b></span>` : `<a class="fr-brand" href="${esc(driver.home || "/")}">${M.lizard}<b>${globalThis.__botName || "Lizard Bot"}</b></a>`}${bar}${s.signedIn ? `<button type="button" class="fr-who" data-act="signOut" title="Sign out"><em>${s.user ? "@" + esc(s.user) : "Signed in"}</em><span>Sign out</span></button>` : '<span class="fr-who"></span>'}</div><main class="fr-main">${SCREENS[id](s)}</main>`;
       if (html === drawn) return;
       // The words being typed, the focus and the scroll stay through a redraw.
       const typed = new Map([...root.querySelectorAll("input[id]")].map((i) => [i.id, i.value]));

@@ -22,6 +22,8 @@
 //   signin  signed out: Lizard's sign-in and back, then the account's sandbox is taken over
 //   firstrun  the product page and the first run, for each kind of account (first-run.mjs); a
 //             computer with --width 1440
+//   ios     the iPhone app's window (window.__botIOS, ios/App/Panel.swift): its storage, its
+//           notifications through the relay, a chat, and a new build loaded as the app goes away
 //   chat    the Mac app's chat scenario (scenarios.mjs), on the phone
 //   site    a deployed site (--origin https://…): the service worker keeps the build, no CSP errors
 //   pages   a chat whose last turn is long opens on its newest steps, fills the screen from the
@@ -263,6 +265,30 @@ const folderItems = [
 const pageScript = `
 (() => {
   ${signedIn ? `window.__botTestSeed = ${JSON.stringify(seed(KEY))};` : ""}
+  if (${scenario === "ios"}) {
+    const kept = JSON.parse(sessionStorage.getItem("__ios")) || window.__botTestSeed;
+    window.__botPushRelay = "https://relay.test";
+    window.iosCalls = [];
+    let on = !!sessionStorage.getItem("__iosPush");
+    const phone = { token: "ab".repeat(32), env: "production", auth: "BTBZMqHH6r4Tts7J_aSIgg",
+      p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4" };
+    window.__botIOS = Object.freeze({ version: "1.0", oauthPort: 47789, providers: true, storage: JSON.parse(JSON.stringify({ local: kept, session: {} })),
+      async call(op, payload) {
+        window.iosCalls.push([op, payload]);
+        if (op === "storageSet") {
+          if (payload.area === "session") return true;
+          for (const k of payload.removed) delete kept[k];
+          for (const [k, v] of Object.entries(payload.values)) if (v !== null) kept[k] = v;
+          sessionStorage.setItem("__ios", JSON.stringify(kept));
+          return true;
+        }
+        if (op === "pushState") return on ? phone : null;
+        if (op === "pushEnable") { on = true; sessionStorage.setItem("__iosPush", "1"); return phone; }
+        if (op === "pushDisable") { on = false; sessionStorage.removeItem("__iosPush"); return true; }
+        if (["openURL", "activity", "turnDone"].includes(op)) return true;
+        throw new Error("Unknown op " + op);
+      } });
+  }
   if (${scenario === "sync"}) {
     window.__botTestSeed.rkChatV2 = { activeId: "alpha", history: [], tabs: ["alpha", "beta"].map(id => ({
       id, sessionId: id, where: "cloud", harness: "claude", title: "Chat " + id, cwd: ${JSON.stringify(join(work, "demo-app"))},
@@ -471,7 +497,7 @@ await new Promise((r) => (ws.onopen = r));
 await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Log.enable");
 // An iPhone 15/16 Pro with the app's opaque status bar: the page starts under it (852 - 54 pt).
 // "desktop": a computer's browser window, with a mouse and no notch.
-const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat", "incognito", "bar", "own", "ownmodal", "usage", "settings"].includes(scenario) || scenario === "firstrun" && !!flag("--width")) && Number(flag("--width", 1440)) >= 900;
+const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat", "incognito", "bar", "own", "ownmodal", "usage", "settings", "asks"].includes(scenario) || scenario === "firstrun" && !!flag("--width")) && Number(flag("--width", 1440)) >= 900;
 const W = Number(flag("--width", DESK ? 1440 : 390)), H = Number(flag("--height", DESK ? 900 : 844));
 if (DESK) {
   await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
@@ -730,6 +756,11 @@ async function usageSteps() {
 }
 
 const scenarios = {
+  async asks() {
+    const reload = async () => { await cdp("Page.reload", {}); await sleep(1000); await waitFor(opened, 20000); };
+    await step("opens on the chat", async () => { await waitFor(opened, 20000); await waitFor("window.__botConnected()", 20000); await sleep(800); });
+    await (await import("./asks.mjs")).default({ step, evaluate, waitFor, screenshot, sleep, type, cdp, front, work, desk: DESK, reload });
+  },
   async bar() {
     const reload = async () => { await cdp("Page.reload", {}); await sleep(1000); await waitFor(opened, 20000); };
     await step("opens on the chat", async () => { await waitFor(opened, 20000); });
@@ -1651,12 +1682,14 @@ const scenarios = {
       if (await evaluate('!!document.querySelector(".perm-card")')) throw Error("It asked");
     });
     const answers = '[...document.querySelectorAll(".perm-card .perm-opt-label")].map(e => e.textContent).join("/")';
-    const answer = (label) => evaluate(`[...document.querySelectorAll(".perm-card .perm-opt")].find(e => e.textContent.includes(${JSON.stringify(label)})).click()`);
+    const answer = (label) => evaluate(`[...document.querySelectorAll(".perm-card .perm-opt")].find(e => e.textContent.trim() === ${JSON.stringify(label)}).click()`);
     const planCard = async () => {
-      await waitFor('document.querySelector(".perm-card .bot-plan h1")?.textContent === "Add a page"');
+      await waitFor('document.querySelector(".perm-card .perm-title")?.textContent.trim() === "Add a page" && !!document.querySelector(".perm-card .bot-plan")');
       if (!await evaluate('document.querySelector(".perm-card .bot-plan").innerText.includes("Last line of the plan.")')) throw Error("The plan is cut");
       const got = await evaluate(answers);
-      if (got !== "Yes/No, keep planning (esc)") throw Error("Plan answers: " + got);
+      if (got !== "Approve plan/Change it") throw Error("Plan answers: " + got);
+      const lit = await evaluate('[...document.querySelectorAll(".perm-card .perm-opt.selected")].map(e => e.textContent.trim()).join("/")');
+      if (lit !== "Approve plan") throw Error("Enter would answer: " + lit);
       const seen = await evaluate('(() => { const c = document.querySelector(".perm-card").getBoundingClientRect(); return c.top >= 0 && c.bottom <= innerHeight; })()');
       if (!seen) throw Error("The plan pushes its answers off the screen");
     };
@@ -1666,14 +1699,15 @@ const scenarios = {
       await waitFor('document.body.innerText.includes("settings grok-fast/low/plan")');
       const questions = async () => {
         await send("make a plan");
-        await waitFor('document.querySelector(".ask-card")?.innerText.includes("Grok is asking") && document.querySelector(".ask-card .ask-question").textContent === "Which page?"');
+        await waitFor('document.querySelector(".ask-card .ask-question")?.textContent === "Which page?"');
         await waitFor('document.body.innerText.includes("Reading the project.")');
-        const order = await evaluate('(() => { const t = document.querySelector(".chat-messages").innerText; return [t.lastIndexOf("Reading the project."), t.lastIndexOf("Grok asked"), t.lastIndexOf("Grok is asking")]; })()');
-        if (!(order[0] < order[1] && order[1] < order[2])) throw Error("The question is above the words before it: " + order);
+        const order = await evaluate('(() => { const t = document.querySelector(".chat-messages").innerText; return [t.lastIndexOf("Reading the project."), t.indexOf("Which page?", t.lastIndexOf("Reading the project.")), t.lastIndexOf("Which page?")]; })()');
+        if (order[0] < 0 || order[1] < order[0]) throw Error("The question is above the words before it: " + order);
+        if (order[1] !== order[2]) throw Error("The question shows twice: " + order);
         await screenshot("grok-question");
         await evaluate('[...document.querySelectorAll(".ask-card .perm-opt")].find(e => e.textContent.includes("Prices, monthly")).click()');
+        await evaluate('document.querySelector(".ask-card .bot-ask-bar .main").click()');
         await waitFor('document.querySelector(".ask-card .ask-question").textContent === "What title?"');
-        await evaluate('[...document.querySelectorAll(".ask-card .perm-opt")].at(-1).click()');
         await waitFor('document.querySelector(".ask-card .ask-other-input")?.offsetWidth');
         await evaluate('document.querySelector(".ask-card .ask-other-input").focus()');
         await type("Our prices");
@@ -1687,11 +1721,11 @@ const scenarios = {
       await waitFor('document.querySelector(".ask-block .ask-dismissed") && document.body.innerText.includes("stopped by the user")');
       await questions();
       await screenshot("grok-plan");
-      await answer("No, keep planning");
+      await answer("Change it");
       await waitFor('document.body.innerText.split("stopped by the user").length === 3');
       await planIs(true);
       await questions();
-      await answer("Yes");
+      await answer("Approve plan");
       await waitFor('document.body.innerText.includes("plan carried out")');
       await planIs(false);
       if (await evaluate('!!document.querySelector(".perm-card")')) throw Error("Asked for an edit after the plan");
@@ -1758,11 +1792,11 @@ const scenarios = {
       await send("make a plan");
       await planCard();
       await screenshot("gemini-plan");
-      await answer("No, keep planning");
+      await answer("Change it");
       await waitFor('document.body.innerText.includes("stopped by the user")');
       await send("make a plan");
       await planCard();
-      await answer("Yes");
+      await answer("Approve plan");
       await waitFor('document.body.innerText.includes("plan carried out")');
       await planIs(false);
       if (await evaluate('!!document.querySelector(".perm-card")')) throw Error("Asked for an edit after the plan");
@@ -2230,9 +2264,9 @@ const scenarios = {
       await evaluate(`document.querySelector("textarea").focus()`);
       await type("make a plan");
       await key("Enter");
-      await waitFor(`document.querySelector(".perm-card .bot-plan h1")?.textContent === "Add a page"`, 20000);
+      await waitFor(`document.querySelector(".perm-card .perm-title")?.textContent.trim() === "Add a page"`, 20000);
       const options = await evaluate(`[...document.querySelectorAll(".perm-card .perm-opt-label")].map((e) => e.textContent).join("/")`);
-      if (options !== "Yes/No, keep planning (esc)") throw new Error(options);
+      if (options !== "Approve plan/Change it") throw new Error(options);
       await screenshot("plan");
       await evaluate(`document.querySelector(".perm-card .perm-opt").click()`);
       await waitFor(`document.body.innerText.includes("The plan is carried out")`, 20000);
@@ -2715,7 +2749,7 @@ const scenarios = {
         order: rows.findIndex((r) => r.textContent.includes("ask me please")) < rows.findIndex((r) => r.classList.contains("ask-card")) }; })()`);
       if (state.prompts !== 1 || state.answers !== 1 || state.cards !== 1 || !state.order) throw Error(JSON.stringify(state));
       await screenshot("asks");
-      await evaluate(`${box}.querySelector(".ask-card .perm-opt").click()`);
+      await evaluate(`${box}.querySelector(".ask-card .perm-opt").click(); ${box}.querySelector(".ask-card .bot-ask-bar .main").click()`);
       await waitFor(`${seen("You picked Red.")} === 1`, 15000);
     });
     await step("a ChatGPT chat opens from its kept page, and its answer adds nothing twice", async () => {
@@ -3340,7 +3374,7 @@ const scenarios = {
       await mac.type("ask me"); await mac.key("Enter");
       await mac.waitFor(`!!document.querySelector(".ask-card")`, 15000);
       await both("slow one", "wait");
-      await mac.evaluate(`document.querySelector(".ask-card .perm-opt").click()`);
+      await mac.evaluate(`document.querySelector(".ask-card .perm-opt").click(); document.querySelector(".ask-card .bot-ask-bar .main").click()`);
       await both("slow one", "none", 10000);
     });
     await mac.close();
@@ -3386,6 +3420,7 @@ const scenarios = {
       const onMac = await mac.waitFor(card, 10000).then(() => true, () => false);
       await mac.screenshot("mac-ask");
       await tap(`document.querySelector(".ask-card .perm-opt")`);
+      await tap(`document.querySelector(".ask-card .bot-ask-bar .main")`);
       await waitFor(`!document.querySelector(".ask-card")`, 10000);
       const leftMac = onMac ? await mac.waitFor(`!document.querySelector(".ask-card")`, 10000).then(() => true, () => false) : null;
       await mac.screenshot("mac-after");
@@ -3649,7 +3684,7 @@ const scenarios = {
       const shown = await mac.waitFor(`${open(".chat-messages")} > 0`, 15000).then(() => true, () => false);
       await mac.screenshot("mac-codex-question");
       // Answer on the phone: the first option.
-      await evaluate(`(() => { const c = [...document.querySelectorAll(".chat-messages:not(.hidden) .ask-card")].pop(); const t = [...c.querySelectorAll("*")].find((e) => e.children.length === 0 && e.textContent.trim() === "Test site"); (t.closest("button, [role=option], .perm-opt") || t).click(); })()`);
+      await evaluate(`(() => { const c = [...document.querySelectorAll(".chat-messages:not(.hidden) .ask-card")].pop(); const t = [...c.querySelectorAll("*")].find((e) => e.children.length === 0 && e.textContent.trim() === "Test site"); (t.closest("button, [role=option], .perm-opt") || t).click(); c.querySelector(".bot-ask-bar .main").click(); })()`);
       await waitFor(`${open(".chat-messages:not(.hidden)")} === 0`, 10000).catch(() => {});
       await screenshot("phone-codex-answered");
       const phoneOpen = await evaluate(open(".chat-messages:not(.hidden)"));
@@ -3738,6 +3773,57 @@ const scenarios = {
       return list.join(" | ");
     });
     await mac.close();
+  },
+  async ios() {
+    const subs = () => JSON.parse(readFileSync(join(state, "push.json"), "utf8")).subs.map((s) => s.endpoint);
+    const until = async (fn, what) => { for (let i = 0; i < 50; i++) { if (fn()) return; await sleep(200); } throw new Error("Timed out waiting for " + what); };
+    const endpoint = "https://relay.test/apns/production/" + "ab".repeat(32);
+    await step("opens signed in from the app's storage, in the phone's layout", async () => {
+      await waitFor(opened, 20000);
+      await waitFor(`window.__botPush?.state.key?.length > 80`, 15000);
+      const is = await evaluate(`({ phone: document.body.classList.contains("lizard-phone"), os: window.__botOS, hint: !!document.querySelector(".phone-install"), name: document.title })`);
+      if (!is.phone || is.os !== "ios" || is.hint || is.name !== "Lizard Crew") throw new Error(JSON.stringify(is));
+      if (await evaluate(`navigator.serviceWorker.getRegistrations().then((r) => r.length)`)) throw new Error("a service worker in the app");
+      return await screenshot("ios-opened");
+    });
+    await step("a chat runs, and the app keeps it", async () => {
+      await evaluate(`document.querySelector("textarea").focus()`);
+      await type("hello from the app");
+      await key("Enter");
+      await waitFor(`document.body.innerText.includes("This is a test reply")`, 20000);
+      await waitFor(`iosCalls.some((c) => c[0] === "turnDone") && iosCalls.some((c) => c[0] === "storageSet" && c[1].values.rkChatV2)`, 10000);
+    });
+    await step("notifications go through the relay", async () => {
+      await evaluate(`window.__botPush.enable()`);
+      await waitFor(`window.__botPush.state.subscribed`, 10000);
+      await until(() => subs().includes(endpoint), "the subscription");
+    });
+    await step("after a restart the host still knows this phone", async () => {
+      await cdp("Page.reload", {});
+      await sleep(1000);
+      await waitFor(opened, 20000);
+      await waitFor(`window.__botPush?.state.subscribed && window.__botPush.state.endpoint === ${JSON.stringify(endpoint)}`, 15000);
+      await waitFor(`document.body.innerText.includes("This is a test reply")`, 15000);
+      return await screenshot("ios-again");
+    });
+    await step("and forgets it when they are turned off", async () => {
+      await evaluate(`window.__botPush.disable()`);
+      await until(() => !subs().length, "no subscription");
+      if (await evaluate(`window.__botPush.state.subscribed`)) throw new Error("still on");
+    });
+    await step("a new build loads as the app leaves the screen", async () => {
+      const page = join(SITE, "src/panel/panel.html"), name = join(SITE, "pwa/build.txt");
+      const was = readFileSync(name, "utf8").trim();
+      writeFileSync(page, readFileSync(page, "utf8").replace(`data-build="${was}"`, 'data-build="nextbuild"'));
+      writeFileSync(name, "nextbuild\n");
+      const show = (hidden) => evaluate(`Object.defineProperty(document, "hidden", { configurable: true, value: ${hidden} }); document.dispatchEvent(new Event("visibilitychange"))`);
+      await show(false);
+      await sleep(3000);
+      if (await evaluate(`document.documentElement.dataset.build`) !== was) throw new Error("it loaded under the user's eyes");
+      await show(true).catch(() => {});
+      await waitFor(`document.documentElement.dataset.build === "nextbuild"`, 15000);
+      await waitFor(opened, 20000);
+    });
   },
   async chat() {
     const all = (await import("./scenarios.mjs")).default;

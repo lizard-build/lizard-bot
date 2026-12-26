@@ -8,7 +8,7 @@
 // and Mac tools go to the app through window.__botNative (see Sources/LizardBot/Web).
 //
 // window.__botNative: { call(op, payload) -> Promise, storage: { local, session } } is set by
-// the app before this file runs (or by a test page, or by Web/pwa/app.js on a phone). The app
+// Web/pwa/app.js before this file runs (over window.__botMac or window.__botIOS in an app). The app
 // calls window.__bot.tabUpdated(id, url) when the Lizard sign-in comes back. The web app sets
 // window.__botRedirectURL (the sign-in comes back to its own site) and window.__botOS.
 (function () {

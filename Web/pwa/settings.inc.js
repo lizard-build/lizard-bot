@@ -167,20 +167,20 @@
     const u = botUpdate, version = botIsRelease(botHostBuild) ? botHostBuild : botHostBuild ? "Development build" : "";
     const old = botHasUpdate();
     if (!connected || !hostReady) {
-      return [botSetRow("Lizard Bot", { sub: u?.step === "restart" ? "Restarting…" : ["paused", "signedOut"].includes(botCloud()?.status.phase) ? "The computer is paused" : "Connecting…",
+      return [botSetRow(window.__botName || "Lizard Bot", { sub: u?.step === "restart" ? "Restarting…" : ["paused", "signedOut"].includes(botCloud()?.status.phase) ? "The computer is paused" : "Connecting…",
         side: u?.step === "restart" ? botSetButton("Updating", () => {}, "", true) : version || null })];
     }
     if (u?.step === "load" || u?.step === "restart") {
-      return [botSetRow("Lizard Bot", { sub: u.step === "load" ? `Downloading ${u.want}…` : "Restarting…", side: botSetButton("Updating", () => {}, "", true) })];
+      return [botSetRow(window.__botName || "Lizard Bot", { sub: u.step === "load" ? `Downloading ${u.want}…` : "Restarting…", side: botSetButton("Updating", () => {}, "", true) })];
     }
     if (u?.step === "waits" && old) {
-      return [botSetRow("Lizard Bot", { sub: `${u.want} installs when no chat is running`, side: botSetButton("Update now", () => botAsk("update"), "main") }),
+      return [botSetRow(window.__botName || "Lizard Bot", { sub: `${u.want} installs when no chat is running`, side: botSetButton("Update now", () => botAsk("update"), "main") }),
         botSetAsk === "update" && botSetConfirm("Updating now stops the replies that are running. The chats stay.", "Stop and update", () => botRunUpdate(true), true)];
     }
     if (old) {
-      return [botSetRow("Lizard Bot", { sub: u?.step === "error" ? el("span", "bot-set-sub bad", u.text) : `${version} · ${botNewest} is out`, side: botSetButton(u?.step === "error" ? "Try again" : "Update", () => botRunUpdate(false), "main") })];
+      return [botSetRow(window.__botName || "Lizard Bot", { sub: u?.step === "error" ? el("span", "bot-set-sub bad", u.text) : `${version} · ${botNewest} is out`, side: botSetButton(u?.step === "error" ? "Try again" : "Update", () => botRunUpdate(false), "main") })];
     }
-    return [botSetRow("Lizard Bot", { sub: botIsRelease(botHostBuild) && botNewest ? "Up to date" : "", side: version || null })];
+    return [botSetRow(window.__botName || "Lizard Bot", { sub: botIsRelease(botHostBuild) && botNewest ? "Up to date" : "", side: version || null })];
   }
 
   // ---- General --------------------------------------------------------------------------------
@@ -292,7 +292,7 @@
   const botPiModels = () => botAllModels().filter((m) => m.agents.includes("pi"));
   function botAgentSays(id) {
     if (id === "pi") { const n = botPiModels().length; return n ? (n === 1 ? "1 model of yours" : n + " models of yours") : "Runs your own models"; }
-    if (hostReady && harnessChecked[id] && !harnessReady[id]) return botAcp(id) ? "Update Lizard Bot to use it" : "Not installed";
+    if (hostReady && harnessChecked[id] && !harnessReady[id]) return botAcp(id) ? `Update ${window.__botName || "Lizard Bot"} to use it` : "Not installed";
     const a = botAccounts?.[id];
     return !a ? "" : !a.signedIn ? "Not signed in" : [a.email || "Signed in", a.plan && botPlanName(a.plan)].filter(Boolean).join(" · ");
   }

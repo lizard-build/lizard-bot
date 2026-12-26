@@ -1326,7 +1326,8 @@ body .model-menu button.model-item.current .model-item-logo { color: var(--text-
    minute, its disk. A bar is green, amber from 75 % and red from 90 %, as the ring is. */
 body .usage-menu { width: 342px; gap: 14px; padding: 16px; font-size: 12px; font-weight: 500; line-height: 15px; font-variant-numeric: tabular-nums; }
 .usage-menu b { font-weight: 600; }
-.bot-use-cells { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 14px 12px; } /* "resets 10:00 PM" fits a third */
+.bot-use-cells { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 14px 18px; }
+.lizard-phone .bot-use-cells { column-gap: 8px; } /* "resets 10:08 PM" fits a third of a phone */
 .bot-use-cell { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
 .bot-use-cell.wide { grid-column: 1 / -1; }
 .bot-use-head { display: flex; justify-content: space-between; gap: 8px; min-height: 15px; }

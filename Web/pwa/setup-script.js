@@ -5,7 +5,7 @@
 // The site has no version of its own, so it asks for the newest release, and it never replaces a
 // newer host (the Mac app and the phone share this host).
 (function () {
-  const RELEASES = "https://github.com/lizard-build/lizard-bot/releases";
+  const RELEASES = "https://github.com/lizard-build/lizard-crew/releases";
   const PORT = 8790;
 
   // names: the workspace and project as the account has them, and their ids, for what the host

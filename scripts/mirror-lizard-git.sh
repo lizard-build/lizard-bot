@@ -22,5 +22,5 @@ if [ "$changes" = 0 ]; then
   exit 0
 fi
 subject=$(git -C "$SRC" log -1 --format=%s "$SHA")
-lizard git commit -m "$subject (github.com/lizard-build/lizard-bot@${SHA:0:7})" --push --json
+lizard git commit -m "$subject (github.com/lizard-build/lizard-crew@${SHA:0:7})" --push --json
 echo "Lizard Git now has ${SHA:0:7}: $changes files changed"

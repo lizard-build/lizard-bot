@@ -31,7 +31,7 @@ esac
 for (const name of ["npm", "codex", "claude"]) writeFileSync(join(bin, name), "#!/bin/bash\nexit 1\n");
 for (const name of ["curl", "npm", "codex", "claude"]) chmodSync(join(bin, name), 0o755);
 await import(join(ROOT, "Web/pwa/setup-script.js"));
-writeFileSync(join(T, "setup.sh"), globalThis.__botSetupScript("sbx-1", "https://lizard.build", { workspace: "Команда Лизард", project: "x'; touch /tmp/no; '" }));
+writeFileSync(join(T, "setup.sh"), globalThis.__botSetupScript("sbx-1", "https://lizard.build", { workspace: "Команда Лизард", project: "x'; touch /tmp/no; '", workspaceId: "w-1", projectId: "p$(id)" }));
 // Settings' Update button: the same, then a wait for the new host. A busy host is put back first.
 for (const [name, want, now] of [["ask", "1.3.0", false], ["now", "1.3.0", true], ["idle", "1.4.0", false], ["gone", "9.0.0", false]])
   writeFileSync(join(T, `update-${name}.sh`), globalThis.__botUpdateScript("sbx-1", "https://lizard.build", want, now));
@@ -68,7 +68,7 @@ const fail = (why) => { console.error("FAIL " + why); process.exit(1); };
 if (!(ms("first") > 3000)) fail("the first setup waits for its host");
 for (const name of ["again", "update", "second", "older"]) if (!(ms(name) < 2500)) fail(name + " waited for GitHub");
 const config = JSON.parse(out.match(/^config: (.*)$/m)?.[1] || "{}");
-if (config.workspace !== "Команда Лизард" || "project" in config || config.sandboxId !== "sbx-1") fail("the names in config.json: a quote in one leaves it out");
+if (config.workspace !== "Команда Лизард" || "project" in config || config.workspaceId !== "w-1" || "projectId" in config || config.sandboxId !== "sbx-1") fail("the names in config.json: a quote in one leaves it out");
 const keys = out.match(/@@KEY@@\S+/g);
 if (keys?.length !== 5 || new Set(keys).size !== 1) fail("one key, printed each time");
 if (!/same host: yes/.test(out) || !/new host: yes/.test(out)) fail("the host is replaced for a newer release only");

@@ -45,7 +45,9 @@
     async setupScript(id, api) {
       if (!globalThis.__botSetupScript) return native.call("setupScript", { sandbox: id, api });
       const { studioCloud: state } = await chrome.storage.local.get("studioCloud");
-      return globalThis.__botSetupScript(id, api, { workspace: state?.workspaceName, project: state?.projectName });
+      return globalThis.__botSetupScript(id, api, {
+        workspace: state?.workspaceName, project: state?.projectName, workspaceId: state?.workspaceId, projectId: state?.projectId,
+      });
     },
   };
 })();

@@ -109,7 +109,13 @@ pub fn use_config(state: &Path) {
 /// app and its workspace were called Lizard Bot.
 fn lizard_work(config: &Value) -> String {
     let name = |key: &str| config.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or("Lizard Bot");
-    LIZARD_WORK.replace("{workspace}", name("workspace")).replace("{project}", name("project"))
+    // Commands get the id: an account can have two workspaces of one name.
+    let of = |key: &str, id: &str| config.get(id).and_then(Value::as_str).filter(|s| !s.is_empty()).map_or_else(|| format!("\"{}\"", name(key)), str::to_string);
+    LIZARD_WORK
+        .replace("{workspaceRef}", &of("workspace", "workspaceId"))
+        .replace("{projectRef}", &of("project", "projectId"))
+        .replace("{workspace}", name("workspace"))
+        .replace("{project}", name("project"))
 }
 
 const SANDBOX: &str = include_str!("hints/sandbox.txt");
@@ -179,6 +185,8 @@ mod tests {
         assert!(old.contains(r#"-p "Lizard Bot""#) && old.contains(r#"-w "Lizard Bot""#) && !old.contains("{project}") && !old.contains("{workspace}"));
         let new = lizard_work(&serde_json::json!({ "workspace": "Lizard Crew", "project": "Lizard Crew" }));
         assert!(new.contains(r#"-p "Lizard Crew""#) && new.contains(r#"-w "Lizard Crew""#) && !new.contains("Lizard Bot"));
+        let ids = lizard_work(&serde_json::json!({ "workspace": "Lizard Crew", "workspaceId": "w1", "projectId": "p1" }));
+        assert!(ids.contains("workspace \"Lizard Crew\"") && ids.contains("create -p p1 ") && ids.contains("-w w1`") && !ids.contains("Ref}"));
     }
 
     #[test]

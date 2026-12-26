@@ -6,7 +6,7 @@
     { id: "gemini", label: "Gemini" },/
 s/^  const lastBy = {$/  const lastBy = {\
     grok: { model: null, effort: null, mode: "default" },\
-    gemini: { model: "default", effort: null, mode: "default" },/
+    gemini: { model: null, effort: null, mode: "default" },/
 s/^  function modesFor(harness) {$/  function modesFor(harness) {\
     if (botAcp(harness)) return botAcpModes(harness);/
 s/^  function modelsFor(harness) {$/  function modelsFor(harness) {\
@@ -22,7 +22,7 @@ s/^  function effortTipFor(chat, effortId) {$/  function effortTipFor(chat, effo
 s/^  function withLocalCommands(list, agent) {$/  function withLocalCommands(list, agent) {\
     if (botAcp(agent)) return ["login", "clear"];/
 s/^        agentInstalled.claude = msg.ok === true;$/        agentInstalled.claude = msg.ok === true;\
-        botAcpReady(msg.acp, msg.acpControls);/
+        botAcpReady(msg.acp, msg.acpControls, msg.acpModes);/
 s/if (chat \&\& harnessChecked\[chat.harness\]/if (chat \&\& !botAcp(chat.harness) \&\& harnessChecked[chat.harness]/
 s/if (!harnessReady\[h.id\]) row.appendChild(el("span", "branch-item-note", "Install"));/if (!harnessReady[h.id]) row.appendChild(el("span", "branch-item-note", botAcp(h.id) ? "Update" : "Install"));/
 s/^        if (!isCur \&\& chat) chooseHarness(chat, h.id);$/        if (botAcp(h.id) \&\& !harnessReady[h.id]) return globalThis.__botUpdateAgents();\
@@ -36,7 +36,29 @@ s/^  function cycleMode() {$/  function cycleMode() {\
 s/^  function toggleModelMenu() {$/  function toggleModelMenu() {\
     if (botAcp(activeHarness()) \&\& !botAcpControls(activeHarness())) return;\
     if (botAcp(activeHarness()) \&\& !menuIsOpen(els.modelMenu) \&\& Date.now() - acpCatalog[activeHarness()].at > 300000) botAcpRefresh(activeHarness());/
-# Grok's model list (host acp::grok_models) in Studio's catalog picker.
+# The ACP agents' asks: their own answers, their name over a question, a mode they changed themselves.
+s/^    ] : permOptions(toolName, msg.suggestions);$/    ] : botAcpPermOptions(chat, msg) || permOptions(toolName, msg.suggestions);/
+s/chat.harness === "codex" ? "ChatGPT is asking" : "Claude is asking"/botAcp(chat.harness) ? harnessLabel(chat.harness) + " is asking" : &/
+s/renderAskBlock(card, "Claude asked", /renderAskBlock(card, botAcp(chat.harness) ? harnessLabel(chat.harness) + " asked" : "Claude asked", /
+/^      case "system":$/{
+  n
+  s/^        if (d.subtype === "init") {$/        botAcpMode(chat, d);\
+&/
+}
+# Any agent's plan in full, in the ask and in its tool card.
+s/^      return planDetail(input.plan);$/      return botPlan(input.plan, "perm-detail perm-plan");/
+s/^  function toolDetail(name, input) {$/&\
+    if (name === "ExitPlanMode" \&\& input?.plan) return botPlan(String(input.plan), "tool-detail");/
+/^  function toolSummary(chat, name, input) {$/,/^  }$/s/^    switch (name) {$/&\
+      case "ExitPlanMode": return botPlanTitle(input.plan);/
+s/^      case "TodoWrite": return "plan";$/&\
+      case "ExitPlanMode": return "ready-plan";/
+s/^      case "plan": return one ? "updated the plan"/      case "ready-plan": return one ? "wrote a plan" : `wrote ${n} plans`;\
+&/
+# An ACP agent's words and the tool after them can come at once (Gemini sends both in one piece):
+# the typewriter would put the words under the tool, so they go in whole.
+s/^        if (blk.type === "text" \&\& blk.shown < blk.buf.length \&\& /&(blk.appended || !botAcp(chat.harness)) \&\& /
+# The ACP agents' model lists (host acp::models) in Studio's catalog picker.
 s/^        if (msg.agent === "claude") { receiveClaudeModels(msg); break; }$/        if (botAcpCatalog(msg)) break;\
         if (msg.agent === "claude") { receiveClaudeModels(msg); break; }/
 s/^    const catalog = agent === "codex" ? codexCatalog : claudeCatalog;$/    const catalog = botAcp(agent) ? acpCatalog[agent] : agent === "codex" ? codexCatalog : claudeCatalog;/

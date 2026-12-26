@@ -60,10 +60,12 @@ sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => r
 
 # Add the Bot host's ACP agents while leaving the pinned Studio source untouched.
 sed -f "$WEB/pwa/harness.sed" "$PANEL_JS" > "$PANEL_JS.acp" && mv "$PANEL_JS.acp" "$PANEL_JS"
-for hook in 'id: "grok", label: "Grok"' 'id: "gemini", label: "Gemini"' 'botAcpReady(msg.acp, msg.acpControls)' 'botAcpComposer(chat);' 'return botAcpLogin(chat' 'botAcp(obj?.agent)' 'botAcp(h.id) && !harnessReady[h.id]' 'return botAcpDefaultModel(harness)' 'botAcp(chat.harness) ? message || "Key saved."' 'it shows this code:' '"acpKey", "authLogin"' \
+for hook in 'id: "grok", label: "Grok"' 'id: "gemini", label: "Gemini"' 'botAcpReady(msg.acp, msg.acpControls, msg.acpModes)' 'botAcpComposer(chat);' 'return botAcpLogin(chat' 'botAcp(obj?.agent)' 'botAcp(h.id) && !harnessReady[h.id]' 'return botAcpDefaultModel(harness)' 'botAcp(chat.harness) ? message || "Key saved."' 'it shows this code:' '"acpKey", "authLogin"' \
   'return botAcpModes(harness)' 'return botAcpModels(harness)' 'return botAcpEfforts(chat)' 'return botAcpDefaultEffort(chat)' 'return botAcpEffortTip(chat, effortId)' \
   'if (botAcpCatalog(msg)) break;' 'botAcp(agent) ? acpCatalog[agent] : agent === "codex"' '() => refreshAgentModels(agent)' 'HARNESS_ICON(agent, 15)' \
-  'botAcp(agent) ? acpCatalog[agent].defaultModel' 'harnessLabel(agent) + " models"' '"Connect to " + harnessLabel(agent)' 'id === "codex" || botAcp(id) ? null' 'botAcpRefresh(activeHarness())'; do
+  'botAcp(agent) ? acpCatalog[agent].defaultModel' 'harnessLabel(agent) + " models"' '"Connect to " + harnessLabel(agent)' 'id === "codex" || botAcp(id) ? null' 'botAcpRefresh(activeHarness())' \
+  '] : botAcpPermOptions(chat, msg) || permOptions(' 'harnessLabel(chat.harness) + " is asking"' 'harnessLabel(chat.harness) + " asked"' '        botAcpMode(chat, d);' 'return botPlan(input.plan, ' 'return botPlan(String(input.plan), ' \
+  'return botPlanTitle(input.plan);' 'return "ready-plan";' '`wrote ${n} plans`' '(blk.appended || !botAcp(chat.harness)) && '; do
   grep -qF "$hook" "$PANEL_JS" || { echo "Missing harness hook $hook" >&2; exit 1; }
 done
 # The user's own models (Web/pwa/own-models.inc.js): the host's frames, Settings → Models, a group of

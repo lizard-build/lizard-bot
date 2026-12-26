@@ -2,34 +2,77 @@
   // Older ones interpret an unknown agent as Claude.
   function botAcp(id) { return id === "grok" || id === "gemini"; }
   // Agents whose model, effort and permission mode this panel sets: the host lists them in
-  // ready.acpControls. An older host only runs the CLI's defaults.
+  // ready.acpControls and their modes in ready.acpModes. An older host only runs the CLI's
+  // defaults, or has no plan mode.
   const acpControls = { grok: false, gemini: false };
+  const acpModes = { grok: [], gemini: [] };
   function botAcpControls(id) { return !!acpControls[id]; }
-  function botAcpReady(agents, controls) {
+  function botAcpReady(agents, controls, modes) {
     for (const id of ["grok", "gemini"]) {
       harnessReady[id] = Array.isArray(agents) && agents.includes(id);
       harnessChecked[id] = true;
       agentInstalled[id] = harnessReady[id];
       acpControls[id] = harnessReady[id] && Array.isArray(controls) && controls.includes(id);
+      acpModes[id] = Array.isArray(modes?.[id]) ? modes[id] : ["default", "acceptEdits", "auto", "bypassPermissions"];
     }
     botAcpLoadCatalog();
     if (els.harnessMenu && menuIsOpen(els.harnessMenu)) renderHarnessMenu();
     if (mounted) syncComposer();
   }
 
-  // Grok's ACP has two modes of its own (ask, plan) and two per-session switches (always-approve,
-  // auto). Its plan approval is not in the protocol, so plan stays out. The host approves
-  // edits inside the chat's folder for Accept edits.
-  const GROK_MODES = [
-    { id: "default", label: "Ask permissions", short: "Ask", hint: "Grok asks before edits and commands that change things.", cls: "mode-default" },
-    { id: "acceptEdits", label: "Accept edits", short: "Accept", hint: "Edits in the project folder run without asking; Grok still asks before commands.", cls: "mode-accept" },
-    { id: "auto", label: "Auto mode", short: "Auto", hint: "Grok's safety check runs safe tool calls and asks about the rest.", cls: "mode-auto" },
-    { id: "bypassPermissions", label: "Always approve", short: "Always", hint: "Grok runs every tool without asking. Use with care.", cls: "mode-bypass" },
+  const ACP_MODES = (name) => [
+    { id: "default", label: "Ask permissions", short: "Ask", hint: name + " asks before edits and commands that change things.", cls: "mode-default" },
+    { id: "acceptEdits", label: "Accept edits", short: "Accept", hint: "Edits in the project folder run without asking; " + name + " still asks before commands.", cls: "mode-accept" },
+    { id: "plan", label: "Plan mode", short: "Plan", hint: name + " reads the project and writes a plan. It changes nothing until you approve it.", cls: "mode-plan" },
+    { id: "auto", label: "Auto mode", short: "Auto", hint: name + "'s safety check runs safe tool calls and asks about the rest.", cls: "mode-auto" },
+    { id: "bypassPermissions", label: "Always approve", short: "Always", hint: name + " runs every tool without asking. Use with care.", cls: "mode-bypass" },
   ];
   const ACP_DEFAULT_MODE = [{ id: "default", label: "Default", hint: "Agent defaults", cls: "mode-default" }];
-  function botAcpModes(harness) { return botAcpControls(harness) && harness === "grok" ? GROK_MODES : ACP_DEFAULT_MODE; }
+  function botAcpModes(harness) {
+    return botAcpControls(harness) ? ACP_MODES(harnessLabel(harness)).filter((m) => acpModes[harness].includes(m.id)) : ACP_DEFAULT_MODE;
+  }
+  // The agent changed its mode itself: its plan was approved, or it began one. A switch the user made
+  // meanwhile (restartPending) stays.
+  function botAcpMode(chat, d) {
+    if (d.subtype !== "mode" || !botAcp(chat.harness) || chat.restartPending || !botAcpModes(chat.harness).some((m) => m.id === d.permissionMode)) return;
+    chat.mode = d.permissionMode;
+    savePrefs();
+    if (chat.id === activeId) syncComposer();
+  }
 
-  // Each model and its reasoning levels, as the CLI reports them (host acp::grok_models), kept
+  // What the user can answer an ACP agent's ask with. The host takes a yes for this time only, and
+  // offers (suggestions) to accept the edits from here on.
+  function botAcpPermOptions(chat, msg) {
+    if (!botAcp(chat.harness)) return null;
+    const edits = Array.isArray(msg.suggestions) && msg.suggestions.some((s) => s?.mode === "acceptEdits") ? msg.suggestions : null;
+    if (msg.toolName === "ExitPlanMode") return [
+      ...(edits ? [{ label: "Yes, and accept edits", allow: true, updatedPermissions: edits }] : []),
+      { label: edits ? "Yes, and ask before edits" : "Yes", allow: true },
+      { label: "No, keep planning (esc)", allow: false },
+    ];
+    return [
+      { label: "Yes", allow: true },
+      ...(edits ? [{ label: "Yes, and accept edits from now on", allow: true, updatedPermissions: edits }] : []),
+      { label: "No, and tell " + harnessLabel(chat.harness) + " what to do differently (esc)", allow: false },
+    ];
+  }
+
+  // A plan where it is asked about, and in the chat after that. Studio opens it in a tab of the
+  // extension; the web app has no such page.
+  function botPlan(plan, cls) {
+    const wrap = el("div", cls);
+    const text = el("div", "bot-plan");
+    text.appendChild(R.markdown(plan));
+    wrap.appendChild(text);
+    return wrap;
+  }
+
+  function botPlanTitle(plan) {
+    const line = String(plan || "").split("\n").find((l) => l.trim()) || "";
+    return line.replace(/^\s*#+\s*/, "").replace(/[*_`]/g, "").trim().slice(0, 120);
+  }
+
+  // Each model and its reasoning levels, as the CLI reports them (host acp::models), kept
   // between visits so the picker has rows before the host answers.
   const ACP_CATALOG_KEY = "lizardBotAcpModels";
   const acpCatalog = {
@@ -109,6 +152,7 @@
   // A chat holds only what its agent offers: a model the catalog lists (its default otherwise),
   // a rung that model has, and a mode the agent takes.
   function botAcpSettle(chat) {
+    if (!harnessChecked[chat.harness]) return; // the host has not said yet what it takes
     if (!botAcpControls(chat.harness)) {
       chat.model = "default";
       chat.mode = "default";

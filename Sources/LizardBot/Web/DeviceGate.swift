@@ -6,8 +6,8 @@ import StudioCore
 ///
 /// Agents work without asks in the chat (host/src/warm.rs answers them), so this is the one place
 /// that asks before an action on this Mac, as Settings → Mac says.
-/// Risky actions (MacController.isRisky) always get an ask; the menu bar's pause stops all of
-/// it; every action goes to the activity log (ActionLog).
+/// What can't be undone (MacRisk) gets an ask even in a chat the user trusts, unless they chose
+/// "Never ask"; the menu bar's pause stops all of it; every action goes to the activity log (ActionLog).
 @MainActor
 final class DeviceGate {
     let settings: AppSettings
@@ -78,26 +78,28 @@ final class DeviceGate {
         let now = Date()
         approvedFiles = approvedFiles.filter { $0.value > now }
         let key = Self.key(op, args)
-        let risky = MacController.isRisky(op: op, args: args)
-        if !risky {
-            if policy == .allow { _ = run("allowed: Allow everything"); return }
+        if policy == .never { _ = run("allowed: Never ask"); return }
+        let risk = MacController.risk(op: op, args: args)
+        if risk == nil {
+            if policy == .allow { _ = run("allowed: can be undone"); return }
             if trustedChats.contains(session) { _ = run("allowed: chat trusted"); return }
             if approvedFiles[key] != nil { _ = run("allowed: same file"); return }
             if policy == .askActions && MacController.isReadOnly(op: op, args: args) { _ = run("allowed: looking only"); return }
         }
-        ask(what, risky: risky) { [weak self] answer in
+        let why = risk.map { " (\($0))" } ?? ""
+        ask(what, risk: risk) { [weak self] answer in
             switch answer {
             case .allow:
                 if op == "mac_file_read" || op == "mac_file_write" { self?.approvedFiles[key] = Date().addingTimeInterval(600) }
-                _ = run("asked: allowed")
+                _ = run("asked: allowed" + why)
             case .allowChat:
                 self?.trustedChats.insert(session)
                 _ = run("asked: allowed for the chat")
             case .deny:
-                ActionLog.write(op, what, decision: "asked: refused", session: session)
+                ActionLog.write(op, what, decision: "asked: refused" + why, session: session)
                 finish(.failure("The user refused this action on their Mac. Do not retry it; ask what to do instead."))
             case .timeout:
-                ActionLog.write(op, what, decision: "asked: no answer", session: session)
+                ActionLog.write(op, what, decision: "asked: no answer" + why, session: session)
                 finish(.failure("The user did not answer in time. Ask them before trying again."))
             }
         }
@@ -105,10 +107,11 @@ final class DeviceGate {
 
     enum Answer { case allow, allowChat, deny, timeout }
 
-    private func ask(_ summary: String, risky: Bool, _ done: @escaping (Answer) -> Void) {
+    private func ask(_ summary: String, risk: String?, _ done: @escaping (Answer) -> Void) {
         let alert = NSAlert()
-        alert.messageText = risky ? "Lizard Bot wants to do something that can't be undone easily" : "Lizard Bot wants to act on your Mac"
-        alert.informativeText = summary
+        let risky = risk != nil
+        alert.messageText = risk.map { "This \($0). Allow it?" } ?? "Lizard Bot wants to act on your Mac"
+        alert.informativeText = summary + "\n\nHow often it asks: Lizard Bot → Settings… → Mac."
         alert.alertStyle = risky ? .critical : .warning
         alert.addButton(withTitle: "Allow")
         // A risky action is allowed once: "for this chat" would let the next one through.

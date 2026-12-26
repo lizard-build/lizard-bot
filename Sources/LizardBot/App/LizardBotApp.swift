@@ -140,6 +140,13 @@ enum MainWindow {
 
     /// SwiftUI's openWindow for the main window (MenuBarIcon).
     static var opener: (@MainActor () -> Void)?
+    /// The same for the app's own Settings window.
+    static var settingsOpener: (@MainActor () -> Void)?
+
+    static func showSettings() {
+        NSApp.activate(ignoringOtherApps: true)
+        settingsOpener?()
+    }
 
     static func show() {
         Background.showInDock()
@@ -166,12 +173,16 @@ struct MenuBarIcon: View {
     @ObservedObject var panel: WebPanel
     @ObservedObject var access: MacAccess
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         Image(nsImage: MenuBarImage.make(paused: access.paused, working: panel.running > 0))
             // The menu bar icon is there from launch, window or not: it lends MainWindow the way
             // to open the window again once SwiftUI has closed it.
-            .onAppear { MainWindow.opener = { openWindow(id: "main") } }
+            .onAppear {
+                MainWindow.opener = { openWindow(id: "main") }
+                MainWindow.settingsOpener = { openSettings() }
+            }
     }
 }
 
@@ -257,10 +268,12 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section("Mac") {
-                Picker("Claude on this Mac", selection: $settings.macControl) {
+                Picker("Agents on this Mac", selection: $settings.macControl) {
                     ForEach(MacControl.allCases) { Text($0.label).tag($0) }
                 }
-                Text("Claude asks in the chat before it uses a Mac tool. In Auto and in modes that don't ask, Lizard Bot asks here instead.")
+                Text(settings.macControl == .never
+                     ? "Agents can delete files, use sudo and send messages on this Mac without a yes from you. The menu bar keeps the activity log and the pause."
+                     : "What can't be undone: deleting files outside temporary folders, sudo, erasing a disk, sending from an app, reading your keychain, throwing away work in git. The menu bar keeps the activity log and the pause.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Browser") {

@@ -99,7 +99,7 @@ On a Mac with Xcode 26 or later: `scripts/ios.sh test`, `scripts/ios.sh shot`, `
 ## Safety
 
 - In the sandbox, agents run commands and change files without asking. Give the sandbox only what you would give them.
-- On your Mac, the app asks before a tool runs, as Lizard Bot → Settings (⌘,) → Mac says: ask every time (default), ask only before actions, allow everything, or off.
+- On your Mac, the app asks before a tool runs, as Lizard Bot → Settings (⌘,) → Mac says: ask every time (default), ask only before actions, ask only before what can't be undone (deleting files, sudo, sending), never ask, or off.
 - The app's ask offers Allow, Allow for this chat, or Don't allow.
 - An ask with no answer is refused after about three minutes.
 - The sandbox sits in a workspace of its own, so no teammate can run commands in the box that reaches your Mac. The host's port needs Lizard's port token and the host's key; the MCP socket needs a token only Claude's MCP servers get.

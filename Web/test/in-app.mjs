@@ -77,6 +77,15 @@ const steps = `
       await sleep(800);
       await shot("tool-ran");
     });
+    await step("Settings say how often this Mac asks, and open the app's own", async () => {
+      document.getElementById("settings-btn").click();
+      await waitFor(() => document.querySelector(".settings-tab"));
+      [...document.querySelectorAll(".settings-tab")].find((t) => t.textContent.trim() === "Computer").click();
+      await waitFor(() => text().includes("Permission to act on this Mac") && text().includes("Ask every time"));
+      await shot("mac-settings");
+      [...document.querySelectorAll(".bot-set-btn")].find((b) => b.textContent === "Change…").click();
+      await sleep(1000);
+    });
     await native.call("testDone", { results, failed: results.filter((r) => !r.ok).length });
   }
   if (document.readyState === "complete") run(); else window.addEventListener("load", () => run(), { once: true });

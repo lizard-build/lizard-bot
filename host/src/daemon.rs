@@ -471,6 +471,7 @@ pub async fn serve(opts: Options) -> Result<()> {
     let push = crate::push::Push::load(&opts.state);
     let book = crate::chat_book::Book::open(opts.state.join("chat-book.json"));
     transcript::keep_in(&opts.state);
+    crate::briefing::mark_tools(&opts.state);
     {
         let tx = tx.clone();
         std::thread::spawn(move || {
@@ -805,7 +806,7 @@ impl Hub {
                 Ev::PastChats { to, req, list, reply } => {
                     if reply && to.is_some_and(|c| self.clients.contains_key(&c)) {
                         self.origin = to;
-                        self.send(json!({ "type": "cloudSessions", "reqId": req, "sessions": list.clone() }));
+                        self.send(json!({ "type": "cloudSessions", "reqId": req, "sessions": list.iter().filter(|c| !transcript::is_own_run(c)).collect::<Vec<_>>() }));
                         self.origin = None;
                     }
                     self.book.load(list);

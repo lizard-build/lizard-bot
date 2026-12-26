@@ -146,6 +146,7 @@ impl Inner {
                 cmd.env(k, v);
             }
         }
+        cmd.env("CLAUDE_CODE_ENTRYPOINT", crate::briefing::TOOL_ENTRYPOINT);
         cmd.env_remove("CODEX_MANAGED_BY_NPM");
         for (k, v) in st.keys.iter().chain(st.env.iter().map(|(k, v)| (k, v))) {
             cmd.env(k, v);

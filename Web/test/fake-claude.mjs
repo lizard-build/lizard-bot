@@ -25,7 +25,7 @@ mkdirSync(dir, { recursive: true });
 const file = join(dir, sessionId + ".jsonl");
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
 const save = (o) => appendFileSync(file, JSON.stringify({ ...o, sessionId, cwd, timestamp: new Date().toISOString() }) + "\n");
-let pendingTool = null, n = 0, streaming = false, stop = false;
+let pendingTool = null, n = 0, streaming = false, stop = false, context = 10;
 note({ start: true, cwd, model, mode, effort: opt("--effort"), resume: opt("--resume"), flag: args.includes("--mcp-config"),
   config: process.env.CLAUDE_CONFIG_DIR, memory: process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY !== "1" });
 if (args.includes("--resume") && process.env.FAKE_CLAUDE_LOG && !existsSync(file)) { console.error("No conversation found with session ID: " + sessionId); process.exit(1); }
@@ -43,7 +43,7 @@ function init() {
 async function reply(text, delayMs = 0) {
   streaming = true; stop = false;
   const id = "msg_" + (++n);
-  out({ type: "stream_event", session_id: sessionId, event: { type: "message_start", message: { id, type: "message", role: "assistant", model, content: [], usage: { input_tokens: 10, output_tokens: 0 } } } });
+  out({ type: "stream_event", session_id: sessionId, event: { type: "message_start", message: { id, type: "message", role: "assistant", model, content: [], usage: { input_tokens: context, output_tokens: 0 } } } });
   out({ type: "stream_event", session_id: sessionId, event: { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } } });
   for (const word of text.match(/\S+\s*/g) || []) {
     out({ type: "stream_event", session_id: sessionId, event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: word } } });
@@ -54,11 +54,11 @@ async function reply(text, delayMs = 0) {
   out({ type: "stream_event", session_id: sessionId, event: { type: "content_block_stop", index: 0 } });
   out({ type: "stream_event", session_id: sessionId, event: { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 12 } } });
   out({ type: "stream_event", session_id: sessionId, event: { type: "message_stop" } });
-  const message = { id, type: "message", role: "assistant", model, content: [{ type: "text", text }], stop_reason: "end_turn", usage: { input_tokens: 10, output_tokens: 12 } };
+  const message = { id, type: "message", role: "assistant", model, content: [{ type: "text", text }], stop_reason: "end_turn", usage: { input_tokens: context, output_tokens: 12 } };
   out({ type: "assistant", session_id: sessionId, message });
   save({ type: "assistant", uuid: randomUUID(), message });
   out({ type: "result", subtype: "success", is_error: false, duration_ms: 420, num_turns: 1, result: text, session_id: sessionId, total_cost_usd: 0.001,
-    usage: { input_tokens: 10, output_tokens: 12 } });
+    usage: { input_tokens: context, output_tokens: 12 } });
 }
 function stopped() {
   streaming = false; pendingTool = null;
@@ -141,6 +141,14 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       reply("The background task ended and this reply came by itself, one word at a time.", 300);
     }, 3000));
     return;
+  }
+  // "usage 182k 78 94": this many tokens of context, and these percents of the plan's windows.
+  const plan = /\busage (\d+)k (\d+) (\d+)\b/.exec(text);
+  if (plan) {
+    const now = Math.floor(Date.now() / 1000);
+    context = Number(plan[1]) * 1000;
+    out({ type: "rate_limit_event", session_id: sessionId, rate_limit_info: { status: "allowed", unifiedWindows: {
+      five_hour: { utilization: plan[2] / 100, resetsAt: now + 7200 }, seven_day: { utilization: plan[3] / 100, resetsAt: now + 3 * 86400 } } } });
   }
   // "slow": a reply that takes a few seconds, for reconnects in the middle of a turn.
   // "stream N words": a long Markdown reply at about 120 words a second (perf.mjs).

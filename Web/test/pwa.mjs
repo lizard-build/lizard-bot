@@ -3870,6 +3870,20 @@ const scenarios = {
       const touched = await evaluate(`__lizardCalls.filter((c) => c.includes("helper-box"))`);
       if (touched.length) throw new Error("asked something of the other sandbox: " + touched);
     });
+    await step("a new build loads at once when the app can't reach the cloud", async () => {
+      const page = join(SITE, "src/panel/panel.html"), name = join(SITE, "pwa/build.txt"), was = readFileSync(name, "utf8").trim();
+      await sleep(6000); // past its first look for a build
+      writeFileSync(page, readFileSync(page, "utf8").replace(`data-build="${was}"`, 'data-build="curebuild"'));
+      writeFileSync(name, "curebuild\n");
+      await evaluate(`StudioCloud._test.setStatus({ phase: "error", message: "node: command not found" })`);
+      await waitFor(`document.documentElement.dataset.build === "curebuild"`, 15000);
+      await waitFor(opened, 20000);
+      // The same build does not come a second time, whatever the error.
+      await evaluate(`window.same = true; StudioCloud._test.setStatus({ phase: "error", message: "still" })`);
+      await sleep(3000);
+      if (!await evaluate("window.same")) throw new Error("it loaded again");
+      await evaluate(`StudioCloud._test.setStatus({ phase: "connected" })`);
+    });
     await step("a new build loads as the app leaves the screen", async () => {
       const page = join(SITE, "src/panel/panel.html"), name = join(SITE, "pwa/build.txt");
       const was = readFileSync(name, "utf8").trim();

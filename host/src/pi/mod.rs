@@ -24,6 +24,7 @@ use tokio::process::{Child, Command};
 use tokio::sync::mpsc;
 
 pub const VERSION: &str = "1.12.0";
+const MAIN: &str = "node_modules/@earendil-works/pi-coding-agent/dist/cli.js";
 const PROVIDER: &str = "lizard-bot";
 const PACKAGE: &str = include_str!("package.json");
 const LOCK: &str = include_str!("package-lock.json");
@@ -33,22 +34,47 @@ const TOOL_SECS: u64 = 800;
 
 // ---- the install ------------------------------------------------------------------------------
 
+/// The version chats start with: the list's (agents.rs) or this host's own, whichever is newer.
+/// None before the first chat.
+pub fn current(state: &Path) -> Option<String> {
+    let root = state.join("pi");
+    let there = |v: &str| root.join(v).join(MAIN).exists();
+    let listed = std::fs::read_to_string(root.join("current")).ok().map(|v| v.trim().to_owned())
+        .filter(|v| crate::agents::newer(v, VERSION) && there(v));
+    listed.or_else(|| there(VERSION).then(|| VERSION.to_owned()))
+}
+
+/// The list's version, with the package files it was tested with.
+pub async fn update(state: &Path, version: &str, files: Option<&Value>) -> Result<()> {
+    let (package, lock) = files.map_or((PACKAGE.to_owned(), LOCK.to_owned()), |f| (f["package"].to_string(), f["lock"].to_string()));
+    install_version(state, version, &package, &lock).await?;
+    write_private(&state.join("pi/current"), version.as_bytes())?;
+    Ok(())
+}
+
+pub async fn install(state: &Path) -> Result<PathBuf> {
+    match current(state) {
+        Some(v) => Ok(state.join("pi").join(v).join(MAIN)),
+        None => install_version(state, VERSION, PACKAGE, LOCK).await,
+    }
+}
+
 /// Pi's entry point, installed on first use: exact versions, checked by npm against the lock
 /// file, and no install scripts.
-pub async fn install(state: &Path) -> Result<PathBuf> {
+async fn install_version(state: &Path, version: &str, package: &str, lock: &str) -> Result<PathBuf> {
     let root = state.join("pi");
-    let dir = root.join(VERSION);
-    let main = dir.join("node_modules/@earendil-works/pi-coding-agent/dist/cli.js");
+    let dir = root.join(version);
+    let main = dir.join(MAIN);
     // One at a time: a second one in this process would clear the first one's folder.
     static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _turn = TURN.lock().await;
     if main.exists() { return Ok(main); }
     std::fs::create_dir_all(&root)?;
-    let part = root.join(format!("{VERSION}.{}", std::process::id()));
+    let part = root.join(format!("{version}.{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&part);
     std::fs::create_dir_all(&part)?;
-    std::fs::write(part.join("package.json"), PACKAGE)?;
-    std::fs::write(part.join("package-lock.json"), LOCK)?;
+    std::fs::write(part.join("package.json"), package)?;
+    std::fs::write(part.join("package-lock.json"), lock)?;
     let out = Command::new("npm").args(["ci", "--ignore-scripts", "--no-audit", "--no-fund"]).current_dir(&part)
         .stdin(Stdio::null()).kill_on_drop(true).output().await.context("npm did not start")?;
     if !out.status.success() {
@@ -60,9 +86,9 @@ pub async fn install(state: &Path) -> Result<PathBuf> {
     if std::fs::rename(&part, &dir).is_err() { let _ = std::fs::remove_dir_all(&part); }
     if !main.exists() { bail!("Could not install Pi: its files are missing"); }
     // Older versions stay while a chat may still run on one; a day later they go.
-    for old in std::fs::read_dir(&root).into_iter().flatten().flatten().filter(|e| e.path() != dir) {
+    for old in std::fs::read_dir(&root).into_iter().flatten().flatten().filter(|e| e.path() != dir && e.path().is_dir()) {
         let aged = old.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e > Duration::from_secs(86_400)));
-        if aged { let _ = std::fs::remove_dir_all(old.path()); }
+        if aged && !crate::agents::running(&old.path()) { let _ = std::fs::remove_dir_all(old.path()); }
     }
     Ok(main)
 }

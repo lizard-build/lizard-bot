@@ -1,0 +1,149 @@
+# Keeps the agents (Claude Code, Codex, Grok, Gemini, Pi) current in every sandbox. Every three hours:
+# is there a new version on npm? Then the released host gets it the way a sandbox does and works
+# with it (Web/test/agents.mjs). What passes goes on the list in the release `agents`, which every
+# host reads (host/src/agents.rs). What fails stays off it, and Slack hears why.
+#
+# To take a version back that turned out bad: Run workflow, `drop` = claude@2.1.359. Hosts go back
+# to the one before within three hours.
+name: Agents
+
+on:
+  schedule:
+    - cron: "23 */3 * * *"
+  workflow_dispatch:
+    inputs:
+      drop:
+        description: "A version to take back, e.g. claude@2.1.359. Empty: look for new ones."
+        default: ""
+  # A change to any of this: all five at their newest, with the host built from the change.
+  push:
+    paths:
+      - .github/workflows/agents.yml
+      - scripts/agents.mjs
+      - Web/test/agents.mjs
+      - host/src/agents.rs
+      - host/src/acp.rs
+      - host/src/codex/**
+      - host/src/pi/**
+
+permissions:
+  contents: write
+
+# One at a time: each reads the list and writes it back.
+concurrency:
+  group: agents-${{ github.ref }}
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      agents: ${{ steps.plan.outputs.agents }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Take a version back
+        if: inputs.drop != ''
+        env:
+          DROP: ${{ inputs.drop }}
+        run: node scripts/agents.mjs drop "$DROP"
+
+      - name: New versions
+        id: plan
+        run: |
+          agents=$(node scripts/agents.mjs plan ${{ github.event_name == 'push' && '--all' || '' }})
+          echo "$agents"
+          echo "agents=$agents" >> "$GITHUB_OUTPUT"
+
+      - name: The host sandboxes run
+        if: steps.plan.outputs.agents != '[]' && github.event_name != 'push'
+        run: gh release download -p lizard-bot-host-x86_64-linux -O lizard-bot-host
+
+      - name: The host of this change
+        if: steps.plan.outputs.agents != '[]' && github.event_name == 'push'
+        run: cd host && cargo build && cp target/debug/lizard-bot-host ..
+
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.agents != '[]'
+        with:
+          name: host
+          path: lizard-bot-host
+          if-no-files-found: error
+
+  test:
+    needs: plan
+    if: needs.plan.outputs.agents != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.agents) }}
+    name: ${{ matrix.agent }} ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      AGENT: ${{ matrix.agent }}
+      VERSION: ${{ matrix.version }}
+      FROM: ${{ matrix.from }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: host
+
+      - name: Pi's package files
+        if: matrix.agent == 'pi'
+        run: mkdir -p out && node scripts/agents.mjs pi "$VERSION" "out/pi-$VERSION.json"
+
+      # Twice before it counts as a failure: a download may break off.
+      - name: Test
+        run: |
+          mkdir -p out && chmod +x lizard-bot-host
+          args=("$AGENT" "$VERSION" --from "$FROM" --host ./lizard-bot-host --result "out/$AGENT.json")
+          if [ "$AGENT" = pi ]; then args+=(--pi "out/pi-$VERSION.json"); fi
+          node Web/test/agents.mjs "${args[@]}" || { sleep 60; node Web/test/agents.mjs "${args[@]}"; } || true
+          test -s "out/$AGENT.json"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: result-${{ matrix.agent }}
+          path: out
+
+      - name: Passed
+        run: jq -e .ok "out/$AGENT.json"
+
+  publish:
+    needs: [plan, test]
+    # Also when a version failed: the others go on the list.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.agents != '[]' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: result-*
+          path: results
+          merge-multiple: true
+
+      - name: The list
+        env:
+          SLACK_WEBHOOK: ${{ secrets.SLACK_AGENTS_WEBHOOK }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/agents.mjs publish results

@@ -180,6 +180,9 @@ if (scenario === "ranges") {
   }
 }
 writeFileSync(join(state, "key"), KEY);
+// One on Modal, as the host keeps it (saved before a model could be on for both agents). Nothing here reaches Modal.
+if (scenario === "ownmodal") writeFileSync(join(state, "own-models.json"), JSON.stringify({ secret: "s", modal: { id: "ak-x", secret: "as-x" }, models: [{ id: "own-muse", label: "Muse", provider: "modal", agent: "pi",
+  repo: "nobody/none-GGUF", file: "none-Q8_0", files: ["none-Q8_0.gguf"], gpu: "L40S", idle: 300, context: 131072, ready: true, baseUrl: "http://127.0.0.1:9" }] }));
 const agentEnv = {};
 const LIVE = scenario === "own" && argv.includes("--live");
 if (LIVE) {
@@ -435,7 +438,7 @@ await new Promise((r) => (ws.onopen = r));
 await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Log.enable");
 // An iPhone 15/16 Pro with the app's opaque status bar: the page starts under it (852 - 54 pt).
 // "desktop": a computer's browser window, with a mouse and no notch.
-const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat", "incognito", "bar", "own"].includes(scenario) && Number(flag("--width", 1440)) >= 900);
+const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat", "incognito", "bar", "own", "ownmodal"].includes(scenario) && Number(flag("--width", 1440)) >= 900);
 const W = Number(flag("--width", DESK ? 1440 : 390)), H = Number(flag("--height", DESK ? 900 : 844));
 if (DESK) {
   await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
@@ -1077,6 +1080,26 @@ const scenarios = {
       await waitFor('!document.querySelector(".phone-toast")', 5500);
     });
   },
+  async ownmodal() {
+    await step("one on Modal: its row, both menus after a second agent is on, and nothing to set up again", async () => {
+      await waitFor(opened, 20000);
+      await waitFor("window.__botConnected()");
+      await evaluate('document.getElementById("settings-btn").click()');
+      await evaluate('[...document.querySelectorAll("#settings-tabs button")].find((b) => b.textContent === "Models").click()');
+      await waitFor('/^Asleep · L40S/.test(document.querySelector(".bot-own-status")?.innerText.trim())');
+      await evaluate('document.querySelector(".bot-own-open").click()');
+      await waitFor('document.querySelector(".bot-own-form")');
+      const save = 'document.querySelector(".bot-own-save").disabled', again = 'document.querySelector(".bot-own-form > .bot-own-note:not([hidden])")?.innerText || ""';
+      if (!await evaluate(save) || await evaluate(again)) throw Error("Changed before anybody touched it");
+      await evaluate(`document.querySelector('[data-key="agents-claude"]').click()`);
+      if (await evaluate(save) || await evaluate(again)) throw Error("A second agent has to be saved, with nothing to set up");
+      await evaluate(`(() => { const f = document.querySelector('.bot-own-form [data-key="idle"]'); f.value = "15"; f.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+      if (!/sets it up again/.test(await evaluate(again))) throw Error("No word that Modal sets it up again");
+      await screenshot("ownmodal-edit");
+      await key("Escape");
+      await waitFor('document.querySelector(".bot-own-row")');
+    });
+  },
   async own() {
     const field = (key, value) => evaluate(`(() => { const f = document.querySelector('.bot-own-form [data-key="${key}"]'); f.value = ${JSON.stringify(value)};
       f.dispatchEvent(new Event(f.tagName === "SELECT" ? "change" : "input", { bubbles: true })); })()`);
@@ -1227,11 +1250,41 @@ const scenarios = {
       await agent("Pi");
       return rows + " models, " + seen + " px";
     });
+    if (!LIVE) await step("on for both agents, it is in both menus, and a chat runs on the one it is in", async () => {
+      const open = async () => { await settings(); await evaluate('document.querySelector(".bot-own-open").click()'); await waitFor('document.querySelector(".bot-own-form")'); };
+      const check = (id) => evaluate(`document.querySelector('.bot-own-check [data-key="agents-${id}"]').click()`);
+      const save = async () => { await click("Save", ".bot-own-form"); await waitFor('!document.querySelector(".bot-own-form")'); await key("Escape"); await sleep(300); };
+      await open();
+      const idle = await evaluate('[document.querySelector(".bot-own-save").disabled, document.querySelector(".bot-own-check input").disabled]');
+      if (idle.join() !== "true,true") throw Error("Nothing changed, yet it can be saved, or the only agent can go: " + idle);
+      await check("claude");
+      await screenshot("own-both-agents");
+      await save();
+      await agent("Claude Code");
+      const claude = await inMenu();
+      if (!claude.includes(name) || !claude.includes("Sonnet")) throw Error("Claude's menu: " + claude);
+      await evaluate('document.getElementById("model-btn").click()');
+      await sleep(300);
+      await evaluate(`[...document.querySelectorAll("#model-menu .model-item")].find(e => e.querySelector(".model-item-label").textContent === ${JSON.stringify(name)}).click()`);
+      await sleep(300);
+      if (!/^Claude Code\/.*GPU box$/.test(await chip())) throw Error(await chip());
+      await send("hello there");
+      await waitFor('/You said: hello there/.test(document.querySelector(".chat-messages:not(.hidden)").innerText)', 20000);
+      const ran = readFileSync(join(state, "host.log"), "utf8").split("\n").filter((l) => /--model own-/.test(l)).at(-1);
+      if (!/--model own-gpu-box@claude /.test(ran)) throw Error(ran);
+      // Off again for Claude Code: the chat goes on with Pi.
+      await open();
+      await check("claude");
+      await save();
+      await waitFor('document.querySelector("#harness-btn .harness-label")?.textContent === "Pi"');
+      await evaluate('document.getElementById("new-chat-btn").click()');
+      await sleep(400);
+    });
     if (!LIVE) await step("a server for ChatGPT is in the same list; Chat opens it; it goes again", async () => {
       await settings();
       await click("Add a model");
       await click("My server", ".bot-own-form");
-      await click("ChatGPT", ".bot-own-form");
+      await click("OpenAI", ".bot-own-form");
       for (const [key, value] of [["label", "Router"], ["baseUrl", "http://127.0.0.1:9/v1"], ["name", "some-model"]]) await field(key, value);
       await evaluate('document.querySelector(".bot-own-more summary").click()');
       await sleep(200);

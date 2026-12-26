@@ -1874,10 +1874,14 @@ body { --inc-hat: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/s
 .bot-own-back:hover { background: var(--control-secondary); }
 .bot-own-back span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .custom-model-form.bot-own-form { margin: 0; padding: 0; gap: 14px; border: 0; background: none; }
-.bot-own-note { font-size: 12px; color: var(--text-secondary); }
+.bot-own-note { display: flex; align-items: center; gap: 8px; margin-top: -4px; font-size: 12px; color: var(--text-secondary); }
+.bot-own-note[hidden] { display: none; }
 .settings-scope.bot-own-choice { display: flex; width: 100%; box-sizing: border-box; }
 .bot-own-choice .settings-scope-btn { flex: 1 1 0; height: 26px; padding: 0 8px; white-space: nowrap; }
-.bot-own-more summary { width: max-content; font-size: 12px; font-weight: 600; color: var(--text-secondary); cursor: pointer; }
+.bot-own-more summary::-webkit-details-marker { display: none; }
+.bot-own-more summary svg { transform: rotate(180deg); transition: transform 0.15s; }
+.bot-own-more[open] summary svg { transform: rotate(270deg); }
+.bot-own-more summary { display: flex; align-items: center; gap: 6px; list-style: none; width: max-content; font-size: 12px; font-weight: 600; color: var(--text-secondary); cursor: pointer; }
 .bot-own-more summary:hover { color: var(--text-primary); }
 .bot-own-extra { display: flex; flex-direction: column; gap: 14px; margin-top: 12px; }
 .settings-save-btn.bot-own-save { background: rgba(16, 185, 129, 0.5); box-shadow: inset 0 0 0 1px var(--control-primary); }
@@ -1885,7 +1889,23 @@ body { --inc-hat: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/s
 .custom-model-act.bot-own-remove { height: 30px; margin-left: auto; padding: 0 12px; }
 .custom-model-act.bot-own-link { align-self: flex-start; padding-left: 0; }
 .custom-model-act.bot-own-link:hover { background: transparent; }
-select.set-field-input { appearance: auto; text-overflow: ellipsis; }
+body select.set-field-input { appearance: none; -webkit-appearance: none; padding-right: 32px; text-overflow: ellipsis; cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23858b94' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6.25 4 4 4-4'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; background-size: 14px; }
+.bot-own-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.bot-own-name .custom-model-label { min-width: 0; }
+.bot-own-name .bot-own-mark { color: var(--text-tertiary); }
+.bot-own-name .bot-own-mark + .bot-own-mark { margin-left: -2px; }
+.bot-own-checks { border: 1px solid var(--border-primary); border-radius: 8px; overflow: hidden; }
+.bot-own-check { display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 0 11px; cursor: pointer; }
+.bot-own-check + .bot-own-check { border-top: 1px solid var(--border-secondary); }
+.bot-own-check:has(input:disabled) { cursor: default; }
+.bot-own-check input { appearance: none; -webkit-appearance: none; flex: 0 0 auto; width: 16px; height: 16px; margin: 0; border: 1.5px solid var(--text-tertiary); border-radius: 5px; background: center / 12px no-repeat; cursor: inherit; transition: background-color 0.12s, border-color 0.12s; }
+.bot-own-check input:checked { border-color: var(--control-primary); background-color: var(--control-primary);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.5 6.4 2.3 2.3 4.7-5'/%3E%3C/svg%3E"); }
+.bot-own-check input:focus-visible { outline: 2px solid var(--control-primary); outline-offset: 2px; }
+.bot-own-check-name { flex: 0 0 auto; font-size: 13px; font-weight: 600; color: var(--text-primary); }
+.bot-own-check-about { min-width: 0; margin-left: auto; overflow: hidden; font-size: 12px; color: var(--text-tertiary); text-overflow: ellipsis; white-space: nowrap; }
+@media (hover: hover) { .bot-own-check:hover { background: rgba(255, 255, 255, 0.03); } .custom-model-list .bot-own-open:hover { background: none; } }
 @media (max-width: 599px) {
   .bot-own-form .set-field-pair { grid-template-columns: 1fr; }
 }
@@ -1937,7 +1957,7 @@ select.set-field-input { appearance: auto; text-overflow: ellipsis; }
 .lizard-phone .bot-own-open { padding: 14px; }
 .lizard-phone .bot-own-row .custom-model-label { overflow: visible; white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
 .lizard-phone .bot-own-status { font-size: var(--fs-sub); }
-.lizard-phone .bot-own-row .custom-model-row-acts { gap: 8px; padding: 0 14px 14px 42px; }
+.lizard-phone .bot-own-row .custom-model-row-acts { gap: 8px; padding: 0 14px 14px; }
 .lizard-phone .bot-own-row .custom-model-act { flex: 1 1 0; justify-content: center; height: 44px; border-radius: 11px; background: rgba(255, 255, 255, 0.05); color: var(--text-primary); font-size: var(--fs-sub); }
 .lizard-phone .bot-own-row .custom-model-act.bot-own-main { background: var(--control-secondary); }
 .lizard-phone .bot-own-row .custom-model-act.bot-own-busy { background: rgba(255, 255, 255, 0.05); color: var(--text-secondary); }
@@ -1952,3 +1972,9 @@ select.set-field-input { appearance: auto; text-overflow: ellipsis; }
 .lizard-phone .settings-body .settings-save-btn.bot-own-save { min-height: 50px; font-size: var(--fs-body); }
 .lizard-phone .custom-model-act.bot-own-remove { height: 46px; margin: 0; border-radius: 11px; color: #f87171; font-size: var(--fs-sub); }
 .lizard-phone .custom-model-act.bot-own-link { height: 44px; margin: -8px 0; font-size: var(--fs-sub); color: var(--text-primary); text-decoration: underline; text-underline-offset: 3px; }
+.lizard-phone .set-field-input { background-position-x: calc(100% - 13px); }
+.lizard-phone .bot-own-checks { border-radius: 11px; }
+.lizard-phone .bot-own-check { gap: 12px; min-height: 50px; padding: 0 13px; }
+.lizard-phone .bot-own-check input { width: 22px; height: 22px; border-radius: 7px; background-size: 16px; }
+.lizard-phone .bot-own-check-name { font-size: var(--fs-sub); }
+.lizard-phone .bot-own-check-about { font-size: var(--fs-small); }

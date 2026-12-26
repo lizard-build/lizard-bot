@@ -324,9 +324,9 @@ for line in '      type: "start",' '      const compacting = !!chat.compacting;'
 done
 sedi 's/^      type: "start",$/      type: "start", lazy: true,/' "$PANEL_JS"
 sedi 's/^      const compacting = !!chat.compacting;$/      const compacting = !!chat.compacting || !!chat.botStarting;/' "$PANEL_JS"
-sedi 's/^        word.textContent = `${chat.statusWord || "Compacting"}…`;$/        word.textContent = chat.botStarting ? "Starting Claude…" : `${chat.statusWord || "Compacting"}…`;/' "$PANEL_JS"
+sedi 's/^        word.textContent = `${chat.statusWord || "Compacting"}…`;$/        word.textContent = chat.botStarting ? `Starting ${botFace(chat) === "pi" ? "Pi" : "Claude"}…` : `${chat.statusWord || "Compacting"}…`;/' "$PANEL_JS"
 sedi 's/^  function onHostMessage(msg) { if (botPromptHeard(msg)) return;$/  function onHostMessage(msg) { if (botPromptHeard(msg) || botStartHeard(msg)) return;/' "$PANEL_JS"
-for line in 'type: "start", lazy: true,' '|| !!chat.botStarting;' '? "Starting Claude…" :' '|| botStartHeard(msg)) return;'; do
+for line in 'type: "start", lazy: true,' '|| !!chat.botStarting;' '? `Starting ${botFace(chat) === "pi" ? "Pi" : "Claude"}…` :' '|| botStartHeard(msg)) return;'; do
   grep -qF -- "$line" "$PANEL_JS" || { echo "build.sh: the start patch '$line' did not apply" >&2; exit 1; }
 done
 RUNTIME="$OUT/src/session-runtime.js"

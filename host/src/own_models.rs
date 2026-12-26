@@ -42,6 +42,17 @@ const GPUS: &[(&str, f64, f64)] = &[
 /// Room for the conversation. Longer ones are compacted by Claude Code, as with Claude.
 const CONTEXT: u64 = 131_072;
 
+/// A model may be on for both agents. Its chats on Claude Code then say so in the model's id.
+const IN_CLAUDE: &str = "@claude";
+fn bare(id: &str) -> &str { id.strip_suffix(IN_CLAUDE).unwrap_or(id) }
+
+/// The agents a model is on for: at least one. `agent` is how versions before 0.1.241 kept it.
+fn agents(m: &Value) -> Vec<&'static str> {
+    let on = |a: &str| m["agents"].as_array().map_or(m["agent"] == a, |l| l.iter().any(|x| x == a));
+    let list: Vec<_> = ["pi", "claude"].into_iter().filter(|a| on(a)).collect();
+    if list.is_empty() { vec!["pi"] } else { list }
+}
+
 pub fn is(model: Option<&str>) -> bool {
     model.is_some_and(|m| m.starts_with("own-"))
 }
@@ -96,7 +107,7 @@ impl OwnModels {
 
     /// The proxy for the chats' claudes. A fixed port, so one that outlives the host still finds it.
     pub async fn serve(&self) {
-        if self.0.data.lock().unwrap()["models"].as_array().is_some_and(|l| l.iter().any(|m| m["agent"] != "claude")) { self.fetch_pi(); }
+        if self.0.data.lock().unwrap()["models"].as_array().is_some_and(|l| l.iter().any(|m| agents(m).contains(&"pi"))) { self.fetch_pi(); }
         let app = axum::Router::new().route("/m/{id}/{*rest}", axum::routing::any(proxy))
             .layer(axum::extract::DefaultBodyLimit::max(256 << 20)).with_state(self.clone());
         let listener = match tokio::net::TcpListener::bind(("127.0.0.1", PORT)).await {
@@ -118,7 +129,7 @@ impl OwnModels {
     }
 
     fn get(&self, id: &str) -> Option<Value> {
-        self.0.data.lock().unwrap()["models"].as_array()?.iter().find(|m| m["id"] == id).cloned()
+        self.0.data.lock().unwrap()["models"].as_array()?.iter().find(|m| m["id"] == bare(id)).cloned()
     }
 
     fn put(&self, model: Value) {
@@ -137,8 +148,8 @@ impl OwnModels {
         self.save();
     }
 
-    /// Which agent a chat with this model runs on: Pi, unless the user wants Claude Code.
-    pub fn on_pi(&self, id: &str) -> bool { self.get(id).is_none_or(|m| m["agent"] != "claude") }
+    /// Which agent a chat with this model runs on: Pi, unless its id or the model says Claude Code.
+    pub fn on_pi(&self, id: &str) -> bool { bare(id) == id && self.get(id).is_none_or(|m| agents(&m).contains(&"pi")) }
 
     /// Pi, ready before the first chat needs it.
     fn fetch_pi(&self) {
@@ -152,7 +163,7 @@ impl OwnModels {
         let secret = self.0.data.lock().unwrap()["secret"].as_str().unwrap_or("").to_owned();
         let context = m["context"].as_u64().unwrap_or(CONTEXT);
         let mut env = vec![
-            ("ANTHROPIC_BASE_URL".to_owned(), format!("http://127.0.0.1:{}/m/{id}", *self.0.port.lock().unwrap())),
+            ("ANTHROPIC_BASE_URL".to_owned(), format!("http://127.0.0.1:{}/m/{}", *self.0.port.lock().unwrap(), bare(id))),
             ("ANTHROPIC_AUTH_TOKEN".into(), secret),
             // Asleep, the model takes a while to answer; the proxy sends pings meanwhile.
             ("API_TIMEOUT_MS".into(), (WAKE.as_millis() + 600_000).to_string()),
@@ -184,6 +195,7 @@ impl OwnModels {
                 let has = str_of(m, key).is_some_and(|k| !k.is_empty());
                 row[key] = json!(has);
             }
+            row["agents"] = json!(agents(m));
             row["price"] = json!(price(str_of(m, "gpu").unwrap_or("")));
             row["phase"] = json!(if l.phase.is_empty() { "asleep" } else { l.phase });
             row["since"] = json!(l.since);
@@ -269,8 +281,8 @@ impl OwnModels {
         let id = match &old { Some(m) => id_of(m), None => self.free_id(&label) };
         let kept = |key: &str| string_of(&row, key).or_else(|| old.as_ref().and_then(|m| string_of(m, key))).unwrap_or_default();
         let mut m = json!({ "id": id, "label": label, "provider": str_of(&row, "provider").unwrap_or("modal"),
-            "agent": if row["agent"] == "claude" { "claude" } else { "pi" } });
-        if m["agent"] == "pi" { self.fetch_pi(); }
+            "agents": agents(&row) });
+        if agents(&m).contains(&"pi") { self.fetch_pi(); }
         if m["provider"] == "url" {
             let base = string_of(&row, "baseUrl").context("Enter the server's address.")?;
             if !base.starts_with("http://") && !base.starts_with("https://") { bail!("The address has to start with http:// or https://."); }
@@ -862,6 +874,12 @@ mod tests {
         assert!(!own.frame().to_string().contains("hf_x"));
         assert_eq!(own.free_id("A"), "own-a-2");
         assert!(own.env("own-gone").is_none());
+        // On for both: the id tells which one a chat runs on, and both reach the same model.
+        own.put(json!({ "id": "own-c", "label": "C", "provider": "url", "agents": ["pi", "claude"] }));
+        own.put(json!({ "id": "own-d", "label": "D", "provider": "url", "agent": "claude" }));
+        assert_eq!(["own-a", "own-c", "own-c@claude", "own-d", "own-d@claude"].map(|id| own.on_pi(id)), [true, true, false, false, false]);
+        assert_eq!(own.env("own-c@claude").unwrap()[0].1, own.env("own-c").unwrap()[0].1);
+        assert_eq!(own.frame()["models"][3]["agents"], json!(["claude"]));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

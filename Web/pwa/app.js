@@ -1113,7 +1113,8 @@
   // without asking the server, on the build it had. Then, and every 5 minutes, it asks for the
   // build's name; a new one goes into the browser's cache for the next start, the page last, so
   // that a kept page never misses a file. It shows when the window is off screen, or after 10
-  // minutes without a key or a click while no turn runs; never with words in the composer.
+  // minutes without a key or a click while no turn runs; never with words in the composer. A page
+  // that can't reach the cloud does not wait for that: the new build may be the cure.
   if (kept) {
     const get = (url, cache) => fetch(url, { cache }).then((r) => (r.ok && !r.headers.has("X-Bot-Gone") ? r.text() : "")).catch(() => "");
     const buildNow = async () => (await get("/pwa/build.txt", "no-store")).trim();
@@ -1135,7 +1136,19 @@
     for (const ev of ["keydown", "pointerdown", "wheel"]) addEventListener(ev, () => { lastInput = Date.now(); }, true);
     const quiet = () => !busy()
       && (hidden() || (Date.now() - lastInput > 10 * 60 * 1000 && !(globalThis.__botRunning > 0)));
-    setTimeout(fetchBuild, 5000);
+    const CURED = "lizardBot.cured"; // the build an error already brought: never twice
+    const cure = async () => {
+      await fetchBuild();
+      const { studioCloudStatus: now } = await chrome.storage.session.get("studioCloudStatus");
+      if (now?.phase !== "error" || !ready || ready === running || busy() || sessionStorage.getItem(CURED) === ready) return;
+      sessionStorage.setItem(CURED, ready);
+      history.replaceState(null, "", PAGE);
+      reloadQuietly();
+    };
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === "session" && changes.studioCloudStatus?.newValue?.phase === "error") cure();
+    });
+    setTimeout(cure, 5000);
     // iOS stops the page's timers once the app leaves the screen: look when it comes back, and
     // load a build that is ready as the app goes (the app keeps running for some seconds).
     if (ios) document.addEventListener("visibilitychange", () => {

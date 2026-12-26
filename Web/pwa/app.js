@@ -959,7 +959,7 @@
       for (const k of keys) values[k] = saved[k] || {};
     }
     await chrome.storage.local.set(values);
-    if (app && !same) { location.replace(PAGE); return new Promise(() => {}); }
+    if (app && !(same && state.sandboxId)) { location.replace(PAGE); return new Promise(() => {}); }
     return { state, me };
   };
 
@@ -1046,6 +1046,14 @@
   const scripts = ["/bot/config.js", ...(mac ? [] : ["/pwa/config.js"]), "../cloud.js", "../prefs-sync.js", "../session-runtime.js", "/bot/worker.js", "/bot/cloud-browser.js", "/pwa/phone.js", "/pwa/desk-lists.js", "/pwa/search.js", "startup.js"];
   for (const src of scripts) {
     await window.__botRun(src);
+    // Signed in inside an app (__botSignIn started the page again) and about to be asked for a
+    // computer: the account may have one, from another device. Take it, as the way back from the
+    // sign-in page below does. cloud.js's own api, which renews an old sign-in.
+    if (app && src === "../cloud.js" && local.studioCloudAuth?.accessToken && !local.studioCloud?.size) {
+      const look = () => Promise.race([window.__botSandbox.find(StudioCloud._test.api), new Promise((_, no) => setTimeout(no, 10000, new Error("no answer")))]);
+      const pick = await look().catch(look).catch((e) => { console.warn("[Lizard Bot] looking for the computer", e); });
+      if (pick) { await adopt(pick); return; }
+    }
     if (!mac && back && src === "../cloud.js") try {
       const flow = session.studioCloudSignIn;
       if (!flow?.state || flow.state !== params.get("state") || flow.redirect !== REDIRECT) {

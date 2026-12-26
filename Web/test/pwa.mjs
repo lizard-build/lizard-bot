@@ -266,6 +266,7 @@ const pageScript = `
 (() => {
   ${signedIn ? `window.__botTestSeed = ${JSON.stringify(seed(KEY))};` : ""}
   if (${scenario === "ios"}) {
+    if (sessionStorage.iosFresh) { delete sessionStorage.iosFresh; sessionStorage.setItem("__ios", "{}"); }
     const kept = JSON.parse(sessionStorage.getItem("__ios")) || window.__botTestSeed;
     window.__botPushRelay = "https://relay.test";
     window.iosCalls = [];
@@ -3810,6 +3811,24 @@ const scenarios = {
       await evaluate(`window.__botPush.disable()`);
       await until(() => !subs().length, "no subscription");
       if (await evaluate(`window.__botPush.state.subscribed`)) throw new Error("still on");
+    });
+    await step("signing in inside the app takes the account's computer, and never offers a new one", async () => {
+      await evaluate(`sessionStorage.iosFresh = "1"`); // a new install
+      await cdp("Page.reload", {});
+      await waitFor(`document.querySelector("#first-run")?.innerText.includes("Sign in with Lizard")`, 20000);
+      await evaluate(`window.beforeSignIn = true`);
+      await tap(`[...document.querySelectorAll("#first-run button")].find((b) => b.textContent.includes("Sign in with Lizard"))`);
+      await waitFor(`iosCalls.some((c) => c[0] === "openURL" && c[1].url.includes("/oauth/authorize"))`, 10000);
+      await sleep(300);
+      // What the app's sign-in sheet hands back (ios/App/SignIn.swift).
+      await evaluate(`(() => { const { url, tabId } = iosCalls.find((c) => c[0] === "openURL")[1];
+        window.__bot.tabUpdated(tabId, "http://127.0.0.1:47789/callback?code=ok&state=" + new URL(url).searchParams.get("state")); })()`);
+      await waitFor(`!window.beforeSignIn && window.StudioCloud?._test.state.sandboxId === "test-box"`, 20000)
+        .catch(async (e) => { await screenshot("ios-no-computer"); throw new Error(e.message + ": " + (await evaluate(`document.querySelector("#first-run")?.innerText || ""`)).slice(0, 200)); });
+      await waitFor(opened, 20000);
+      const is = await evaluate(`({ size: StudioCloud._test.state.size, asked: document.body.innerText.includes("Choose a computer"), made: __lizardCalls.includes("POST /api/sandboxes") })`);
+      if (is.size !== "big" || is.asked || is.made) throw new Error(JSON.stringify(is));
+      return await screenshot("ios-signed-in");
     });
     await step("a new build loads as the app leaves the screen", async () => {
       const page = join(SITE, "src/panel/panel.html"), name = join(SITE, "pwa/build.txt");

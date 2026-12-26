@@ -393,8 +393,7 @@ impl Chat {
     }
 
     fn set_mode(&mut self, mode: &str) {
-        // A chat that did not begin in bypass never gets there (warm::changes starts a new one).
-        if mode != "bypassPermissions" { self.rules.mode = crate::own_models::mode(Some(&self.args.model), mode).to_owned(); }
+        self.rules.mode = mode.to_owned();
     }
 
     // ---- from Pi -----------------------------------------------------------------------------------

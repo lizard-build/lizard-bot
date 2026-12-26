@@ -254,7 +254,7 @@ impl Inner {
             };
             // An explicit effort is kept before the catalog arrives; the server validates it.
             s.effort = string_of(&msg, "effort");
-            s.mode = string_of(&msg, "permissionMode").unwrap_or_else(|| "default".into());
+            s.mode = mode(text(&msg, "permissionMode")).to_owned();
             s.incognito = truthy(msg.get("incognito").unwrap_or(&Value::Null));
             st.sessions.insert(id.clone(), s);
             serial
@@ -651,7 +651,7 @@ impl Inner {
             let p = {
                 let st = self.lock();
                 let mut p = json!({ "cwd": real_path(&cwd), "developerInstructions": developer_instructions(&st) });
-                merge(&mut p, thread_profile("default"));
+                merge(&mut p, thread_profile("full-access"));
                 put(&mut p, "model", if st.default_model.is_empty() { Value::Null } else { json!(st.default_model) });
                 put(&mut p, "config", mcp_servers(&st, &browser).map(|m| json!({ "mcp_servers": m })).unwrap_or(Value::Null));
                 p

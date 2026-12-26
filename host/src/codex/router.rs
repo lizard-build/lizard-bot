@@ -138,6 +138,7 @@ impl Router {
             "close" | "stop" => self.chats.retain(|c| c.id != id),
             "start" | "restartSession" => {
                 let mut spec = msg.clone();
+                spec["permissionMode"] = json!(super::translate::mode(msg.get("permissionMode").and_then(Value::as_str)));
                 // A restart names no folder; the chat's is still the one it had.
                 if spec.get("cwd").is_none() {
                     if let Some(old) = self.chat(&id).and_then(|c| c.spec.get("cwd").cloned()) {

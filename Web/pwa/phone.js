@@ -206,7 +206,7 @@
       const on = !!push.state.endpoint && push.state.subscribed;
       sw.classList.toggle("on", on);
       sw.setAttribute("aria-checked", String(on));
-      sub.textContent = push.supported()
+      sub.textContent = !push.supported() && window.__botIOS ? "Not in this version of the app yet." : push.supported()
         ? `On this ${desk ? "computer" : "phone"} when a chat finishes or needs you and the app is closed.`
         : desk ? "Not in this window. Turn them on in the app on your phone." : "Only in the app opened from the Home Screen.";
     };
@@ -230,7 +230,7 @@
     const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
     let dismissed = false;
     try { dismissed = localStorage.getItem("lizardBot.installHint") === "closed"; } catch (_) {}
-    if (!ios || navigator.standalone || matchMedia("(display-mode: standalone)").matches || dismissed) return;
+    if (!ios || window.__botIOS || navigator.standalone || matchMedia("(display-mode: standalone)").matches || dismissed) return;
     const el = document.createElement("div");
     el.className = "phone-install";
     el.innerHTML = '<img src="/pwa/icons/apple-touch-icon.png" alt=""><div><b>Put Lizard Bot on your Home Screen</b>' +
@@ -833,7 +833,8 @@
     const head = document.querySelector(".chat-menu-head");
     if (!head) return false;
     const title = head.querySelector(".chat-menu-title");
-    if (title && title.textContent !== "Lizard Bot") title.textContent = "Lizard Bot";
+    const name = window.__botName || "Lizard Bot";
+    if (title && title.textContent !== name) title.textContent = name;
     if (document.querySelector(".desk-nav")) return true;
     const nav = document.createElement("div");
     nav.className = "desk-nav";

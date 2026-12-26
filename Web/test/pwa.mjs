@@ -22,6 +22,8 @@
 //   signin  signed out: Lizard's sign-in and back, then the account's sandbox is taken over
 //   firstrun  the product page and the first run, for each kind of account (first-run.mjs); a
 //             computer with --width 1440
+//   ios     the iPhone app's window (window.__botIOS, ios/App/Panel.swift): its storage, its
+//           notifications through the relay, a chat, and a new build loaded as the app goes away
 //   chat    the Mac app's chat scenario (scenarios.mjs), on the phone
 //   site    a deployed site (--origin https://…): the service worker keeps the build, no CSP errors
 //   pages   a chat whose last turn is long opens on its newest steps, fills the screen from the
@@ -263,6 +265,30 @@ const folderItems = [
 const pageScript = `
 (() => {
   ${signedIn ? `window.__botTestSeed = ${JSON.stringify(seed(KEY))};` : ""}
+  if (${scenario === "ios"}) {
+    const kept = JSON.parse(sessionStorage.getItem("__ios")) || window.__botTestSeed;
+    window.__botPushRelay = "https://relay.test";
+    window.iosCalls = [];
+    let on = !!sessionStorage.getItem("__iosPush");
+    const phone = { token: "ab".repeat(32), env: "production", auth: "BTBZMqHH6r4Tts7J_aSIgg",
+      p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4" };
+    window.__botIOS = Object.freeze({ version: "1.0", oauthPort: 47789, providers: true, storage: JSON.parse(JSON.stringify({ local: kept, session: {} })),
+      async call(op, payload) {
+        window.iosCalls.push([op, payload]);
+        if (op === "storageSet") {
+          if (payload.area === "session") return true;
+          for (const k of payload.removed) delete kept[k];
+          for (const [k, v] of Object.entries(payload.values)) if (v !== null) kept[k] = v;
+          sessionStorage.setItem("__ios", JSON.stringify(kept));
+          return true;
+        }
+        if (op === "pushState") return on ? phone : null;
+        if (op === "pushEnable") { on = true; sessionStorage.setItem("__iosPush", "1"); return phone; }
+        if (op === "pushDisable") { on = false; sessionStorage.removeItem("__iosPush"); return true; }
+        if (["openURL", "activity", "turnDone"].includes(op)) return true;
+        throw new Error("Unknown op " + op);
+      } });
+  }
   if (${scenario === "sync"}) {
     window.__botTestSeed.rkChatV2 = { activeId: "alpha", history: [], tabs: ["alpha", "beta"].map(id => ({
       id, sessionId: id, where: "cloud", harness: "claude", title: "Chat " + id, cwd: ${JSON.stringify(join(work, "demo-app"))},
@@ -3738,6 +3764,57 @@ const scenarios = {
       return list.join(" | ");
     });
     await mac.close();
+  },
+  async ios() {
+    const subs = () => JSON.parse(readFileSync(join(state, "push.json"), "utf8")).subs.map((s) => s.endpoint);
+    const until = async (fn, what) => { for (let i = 0; i < 50; i++) { if (fn()) return; await sleep(200); } throw new Error("Timed out waiting for " + what); };
+    const endpoint = "https://relay.test/apns/production/" + "ab".repeat(32);
+    await step("opens signed in from the app's storage, in the phone's layout", async () => {
+      await waitFor(opened, 20000);
+      await waitFor(`window.__botPush?.state.key?.length > 80`, 15000);
+      const is = await evaluate(`({ phone: document.body.classList.contains("lizard-phone"), os: window.__botOS, hint: !!document.querySelector(".phone-install"), name: document.title })`);
+      if (!is.phone || is.os !== "ios" || is.hint || is.name !== "Lizard Crew") throw new Error(JSON.stringify(is));
+      if (await evaluate(`navigator.serviceWorker.getRegistrations().then((r) => r.length)`)) throw new Error("a service worker in the app");
+      return await screenshot("ios-opened");
+    });
+    await step("a chat runs, and the app keeps it", async () => {
+      await evaluate(`document.querySelector("textarea").focus()`);
+      await type("hello from the app");
+      await key("Enter");
+      await waitFor(`document.body.innerText.includes("This is a test reply")`, 20000);
+      await waitFor(`iosCalls.some((c) => c[0] === "turnDone") && iosCalls.some((c) => c[0] === "storageSet" && c[1].values.rkChatV2)`, 10000);
+    });
+    await step("notifications go through the relay", async () => {
+      await evaluate(`window.__botPush.enable()`);
+      await waitFor(`window.__botPush.state.subscribed`, 10000);
+      await until(() => subs().includes(endpoint), "the subscription");
+    });
+    await step("after a restart the host still knows this phone", async () => {
+      await cdp("Page.reload", {});
+      await sleep(1000);
+      await waitFor(opened, 20000);
+      await waitFor(`window.__botPush?.state.subscribed && window.__botPush.state.endpoint === ${JSON.stringify(endpoint)}`, 15000);
+      await waitFor(`document.body.innerText.includes("This is a test reply")`, 15000);
+      return await screenshot("ios-again");
+    });
+    await step("and forgets it when they are turned off", async () => {
+      await evaluate(`window.__botPush.disable()`);
+      await until(() => !subs().length, "no subscription");
+      if (await evaluate(`window.__botPush.state.subscribed`)) throw new Error("still on");
+    });
+    await step("a new build loads as the app leaves the screen", async () => {
+      const page = join(SITE, "src/panel/panel.html"), name = join(SITE, "pwa/build.txt");
+      const was = readFileSync(name, "utf8").trim();
+      writeFileSync(page, readFileSync(page, "utf8").replace(`data-build="${was}"`, 'data-build="nextbuild"'));
+      writeFileSync(name, "nextbuild\n");
+      const show = (hidden) => evaluate(`Object.defineProperty(document, "hidden", { configurable: true, value: ${hidden} }); document.dispatchEvent(new Event("visibilitychange"))`);
+      await show(false);
+      await sleep(3000);
+      if (await evaluate(`document.documentElement.dataset.build`) !== was) throw new Error("it loaded under the user's eyes");
+      await show(true).catch(() => {});
+      await waitFor(`document.documentElement.dataset.build === "nextbuild"`, 15000);
+      await waitFor(opened, 20000);
+    });
   },
   async chat() {
     const all = (await import("./scenarios.mjs")).default;

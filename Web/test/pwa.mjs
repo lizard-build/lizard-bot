@@ -413,9 +413,13 @@ const pageScript = `
     if (p === "/api/sandboxes" && m === "POST") return json({ error: "the test never makes a sandbox" }, 500);
     // Claude's sign-in on the project's Agents page (Web/bot/worker.js).
     if (p === "/api/projects/p1/agents/credentials/claude/login" && m === "POST") return json({ loginId: "login-1", url: "https://claude.ai/oauth/authorize?test=1" });
+    if (p === "/api/projects/p1/agents/credentials/claude/login/login-1" && m === "POST" && JSON.parse(opts?.body || "{}").for === "sandboxes") (window.projectHas ||= ["chatgpt"]).push("claude");
     if (p === "/api/projects/p1/agents/credentials/claude/login/login-1" && m === "POST")
       return JSON.parse(opts?.body || "{}").code === "good-code-123" ? json({ connected: true, account: "me@example.com" }) : json({ error: "Invalid code" }, 400);
-    if (p === "/api/studio/agent-env" && m === "POST") return json({ written: ["CLAUDE_CODE_OAUTH_TOKEN"] });
+    if (p === "/api/studio/agent-env" && m === "POST") {
+      (window.sharedLogins ||= []).push(JSON.parse(opts?.body || "{}").signedIn || "");
+      return json({ written: ["CLAUDE_CODE_OAUTH_TOKEN"], connected: window.projectHas || ["chatgpt"], claudeOwn: true });
+    }
     return json({});
   };
   // The ops the page asks of app.js, as mock.mjs logs them for the Mac app's scenarios.
@@ -1285,6 +1289,30 @@ const scenarios = {
       await back();
       await says("Grok");
       for (const id of ["codex", "grok", "gemini", "pi"]) { await row("agent:" + id); await sleep(200); await screenshot("set-" + id); await back(); }
+    });
+    await step("Other sandboxes: Claude's second sign-in, which this computer does not take", async () => {
+      await row("agent:claude");
+      await says("Claude needs one more sign-in");
+      await screenshot("set-claude-sandboxes");
+      await press("Sign in");
+      await waitFor(`!!document.querySelector(".login-row:not(.hidden) .login-input")`, 15000);
+      await evaluate(`(() => { const i = document.querySelector(".login-input"); i.value = "good-code-123"; document.querySelector(".login-submit").click(); })()`);
+      await waitFor(`document.body.innerText.includes("Signed in.")`, 15000);
+      await openSettingsAt("Agents");
+      await row("agent:claude");
+      await says("Signed in there too");
+      await back();
+      await row("agent:grok");
+      if (/Other sandboxes/.test(await at())) throw Error("Grok is not signed in here");
+      await back();
+    });
+    await step("a sign-in made here goes to the project", async () => {
+      await row("agent:gemini");
+      await press("Sign in");
+      await waitFor('document.querySelector(".login-card")?.offsetWidth && document.querySelector("#harness-btn .harness-label").textContent === "Gemini"');
+      await evaluate(`(() => { const i = [...document.querySelectorAll('.login-card input[type="password"]')].find((e) => e.offsetWidth); i.value = "AIza-test-key"; i.form.requestSubmit(); })()`);
+      await waitFor('window.sharedLogins.includes("gemini")', 15000);
+      await openSettingsAt("Agents");
     });
     await step("Sign in opens the agent's card in a chat", async () => {
       await row("agent:gemini");

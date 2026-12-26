@@ -283,7 +283,23 @@
   // { claude: { signedIn, email, plan } | null, … } from the host (host/src/accounts.rs); null: not
   // asked yet, or a host from before it.
   let botAccounts = null, botAccountsKnown = false;
-  function botAskAccounts() { if (botAccountsKnown && connected && hostReady) post({ type: "agentAccounts" }); }
+  function botAskAccounts() {
+    if (botAccountsKnown && connected && hostReady) post({ type: "agentAccounts" });
+    globalThis.__botShareLogins?.();
+  }
+  globalThis.__botTakeProject = () => { if (settingsOpen() && settingsTab === "agents") renderSettings(); };
+  // Whether an agent this computer starts in another sandbox is signed in there (Web/bot/worker.js
+  // shareLogins). Null where there is nothing to say: not signed in here either, or an older Lizard.
+  const BOT_KINDS = { claude: ["claude", "anthropic_key"], codex: ["chatgpt", "openai_key"], gemini: ["gemini", "gemini_key"] };
+  function botSetSandboxes(id) {
+    const p = globalThis.__botProjectLogins;
+    if (!p || !botAccounts?.[id]?.signedIn) return null;
+    if (!BOT_KINDS[id]) return botSetRow("Other sandboxes", { sub: harnessLabel(id) + " doesn’t run there yet" });
+    if (BOT_KINDS[id].some((k) => p.connected.includes(k))) return botSetRow("Other sandboxes", { sub: "Signed in there too" });
+    if (id !== "claude") return botSetRow("Other sandboxes", { sub: "Not signed in there. Change the account above to sign in again" });
+    return botSetRow("Other sandboxes", { sub: "Claude needs one more sign-in for them. This computer keeps its own",
+      side: botSetButton("Sign in", () => { globalThis.__botForSandboxes = Date.now(); botAgentSignIn("claude"); }, "main") });
+  }
   function botTakeAccounts(msg) {
     botAccounts = msg.agents || {};
     if (settingsOpen() && settingsTab === "agents") renderSettings();
@@ -312,7 +328,7 @@
     const a = botAccounts?.[id], broken = hostReady && harnessChecked[id] && !harnessReady[id];
     body.appendChild(botSetGroup("Account", botSetRow(a?.signedIn ? a.email || (a.plan === "API key" ? "API key" : "Signed in") : a ? "Not signed in" : harnessLabel(id) + " account", {
       sub: broken ? botAgentSays(id) : a?.signedIn ? (a.plan && !(a.plan === "API key" && !a.email) ? botPlanName(a.plan) : "") : botAcp(id) ? (id === "grok" ? "A Grok account or an API key" : "Works with an API key") : "",
-      side: botSetButton(a?.signedIn ? "Change" : "Sign in", () => botAgentSignIn(id), a && !a.signedIn ? "main" : "") })));
+      side: botSetButton(a?.signedIn ? "Change" : "Sign in", () => botAgentSignIn(id), a && !a.signedIn ? "main" : "") }), botSetSandboxes(id)));
     if (BOT_FILES[id]) {
       body.appendChild(botSetGroup("Settings", ...BOT_FILES[id].map(([key, name, about]) => botSetRow(name, { sub: about, key: "file:" + key, open: () => {
         cfgKeyBy[id] = key;

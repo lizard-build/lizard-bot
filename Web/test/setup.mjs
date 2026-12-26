@@ -23,6 +23,7 @@ writeFileSync(join(bin, "curl"), `#!/bin/bash
 case "$*" in
   *releases/latest/download*|*releases/download*) sleep 1; while [ $# -gt 0 ]; do [ "$1" = -o ] && cp "$FAKE_HOST" "$2"; shift; done ;;
   *releases/latest*) sleep 3; [ -s "$T/latest" ] && printf 'https://github.com/x/releases/tag/v%s' "$(cat "$T/latest")" ;;
+  *127.0.0.1*health*) [ -e "$T/busy" ] && { echo '{"ok":true,"busy":2}'; exit 0; }; exec ${REAL} "$@" ;;
   *127.0.0.1*) exec ${REAL} "$@" ;;
   *) exit 7 ;;
 esac
@@ -31,6 +32,9 @@ for (const name of ["npm", "codex", "claude"]) writeFileSync(join(bin, name), "#
 for (const name of ["curl", "npm", "codex", "claude"]) chmodSync(join(bin, name), 0o755);
 await import(join(ROOT, "Web/pwa/setup-script.js"));
 writeFileSync(join(T, "setup.sh"), globalThis.__botSetupScript("sbx-1", "https://lizard.build"));
+// Settings' Update button: the same, then a wait for the new host. A busy host is put back first.
+for (const [name, want, now] of [["ask", "1.3.0", false], ["now", "1.3.0", true], ["idle", "1.4.0", false], ["gone", "9.0.0", false]])
+  writeFileSync(join(T, `update-${name}.sh`), globalThis.__botUpdateScript("sbx-1", "https://lizard.build", want, now));
 writeFileSync(join(T, "test.sh"), `
 mount --bind "$T/work" /workspace && mount -t tmpfs tmpfs /tmp && ip link set lo up || exit 9
 now() { date +%s%3N; }
@@ -52,6 +56,9 @@ echo 1.2.0 > "$T/latest"; setup second
 for i in $(seq 1 1000); do [ "$(cat $B/bin/.version)" = 1.2.0 ] && break; sleep 0.01; done; sleep 1
 echo "updated again: version $(cat $B/bin/.version), hosts $(hosts), loops $(pgrep -fc '^lizard-bot-loop'), left waiting $(pgrep -fc '^lizard-bot-swap')"
 echo 1.0.5 > "$T/latest"; setup older; sleep 5; echo "kept: $(cat $B/bin/.version)"
+press() { echo "press $1: $(bash "$T/update-$1.sh" 2>&1 | grep -o '@@UPDATE@@.*'), version $(cat $B/bin/.version), hosts $(hosts)"; }
+echo 1.3.0 > "$T/latest"; touch "$T/busy"; press ask; press now; rm "$T/busy"; sleep 1
+echo 1.4.0 > "$T/latest"; press idle; press gone; sleep 1; echo "at the end: hosts $(hosts), loops $(pgrep -fc '^lizard-bot-loop')"
 `);
 const r = spawnSync("unshare", ["-pfmn", "--mount-proc", "bash", join(T, "test.sh")], { encoding: "utf8", timeout: 120000,
   env: { ...process.env, T, FAKE_HOST: join(T, "host"), HOME: join(T, "home"), PATH: bin + ":" + process.env.PATH } });
@@ -66,4 +73,8 @@ if (!/same host: yes/.test(out) || !/new host: yes/.test(out)) fail("the host is
 if (!/updated: version 1\.1\.0, down (\d+) ms, hosts 1, loops 1/.test(out) || Number(RegExp.$1) > 1500) fail("the update");
 if (!/updated again: version 1\.2\.0, hosts 1, loops 1, left waiting 0/.test(out)) fail("the update after an update");
 if (!/kept: 1\.2\.0/.test(out)) fail("never an older host");
+if (!/press ask: @@UPDATE@@waits, version 1\.2\.0, hosts 1/.test(out)) fail("a busy host is replaced only when asked again");
+if (!/press now: @@UPDATE@@done, version 1\.3\.0/.test(out)) fail("the update at once");
+if (!/press idle: @@UPDATE@@done, version 1\.4\.0/.test(out)) fail("the update of an idle host");
+if (!/press gone: @@UPDATE@@failed, version 1\.4\.0/.test(out) || !/at the end: hosts 1, loops 1/.test(out)) fail("a release that isn't there");
 console.log("ok");

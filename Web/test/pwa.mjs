@@ -9,6 +9,7 @@
 //
 //   startup   cached messages, draft, attachments and account boundaries
 //   harness    Grok and Gemini login, selection, permission, history and reload
+//   settings  the Settings window: its four pages, an update, the questions before a change, an agent's files
 //   own    the user's own models: added in Settings, picked in the menu, removed. With --live, a
 //          real one on Modal (the account in ~/.config/modal.toml pays) and the real claude:
 //          --repo owner/model-GGUF, --keep leaves it there
@@ -311,6 +312,7 @@ const pageScript = `
   const json = (v, status = 200) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
   window.fetch = async (url, opts) => {
     const u = new URL(String(url), location.href);
+    if (u.host === "api.github.com") return json({ tag_name: "v" + (sessionStorage.newest || "0.0.1") });
     if (u.host !== "lizard.build") return realFetch(url, opts);
     const p = u.pathname, m = (opts?.method || "GET").toUpperCase();
     calls.push(m + " " + p);
@@ -339,6 +341,11 @@ const pageScript = `
     if (p === "/api/sandboxes/test-box/resume") { delete sessionStorage.box; return json({}); }
     if (p === "/api/sandboxes/test-box/exec" && sessionStorage.holdSetup && opts?.body?.includes("lizard-bot-host")) await new Promise(r => { window.releaseSetup = r; });
     if (p === "/api/sandboxes/test-box/expose/8790") return json({ hostname: "test-box-8790.local", accessToken: "t" });
+    if (p === "/api/sandboxes/test-box/exec" && opts?.body?.includes("@@UPDATE@@")) {
+      (window.updates ??= []).push(opts.body.includes("'1' = 0") ? "now" : "ask");
+      await new Promise((r) => setTimeout(r, 600));
+      return json({ exitCode: 0, stdout: "@@UPDATE@@" + (window.updateSays || "done") + "\\n" });
+    }
     if (p === "/api/sandboxes/test-box/exec") {
       // search.js: the find script, then the viewer's; anything else is the host's setup.
       const cmd = JSON.parse(opts?.body || "{}").cmd || [];
@@ -392,6 +399,11 @@ const pageScript = `
     v.call = (op, payload) => { v.calls.push([op, payload]); return call(op, payload); };
     native = v;
   } });
+  // The host here is a development build: Settings' update needs a release.
+  if (${scenario === "settings"}) {
+    const parse = JSON.parse;
+    JSON.parse = function () { const v = parse.apply(this, arguments); if (v?.type === "ready" && v.build) v.build = sessionStorage.build || "0.1.231"; return v; };
+  }
   const RealWS = window.WebSocket;
   window.WebSocket = class extends RealWS {
     constructor(url, protocols) {
@@ -459,7 +471,7 @@ await new Promise((r) => (ws.onopen = r));
 await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Log.enable");
 // An iPhone 15/16 Pro with the app's opaque status bar: the page starts under it (852 - 54 pt).
 // "desktop": a computer's browser window, with a mouse and no notch.
-const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat", "incognito", "bar", "own", "ownmodal", "usage"].includes(scenario) || scenario === "firstrun" && !!flag("--width")) && Number(flag("--width", 1440)) >= 900;
+const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat", "incognito", "bar", "own", "ownmodal", "usage", "settings"].includes(scenario) || scenario === "firstrun" && !!flag("--width")) && Number(flag("--width", 1440)) >= 900;
 const W = Number(flag("--width", DESK ? 1440 : 390)), H = Number(flag("--height", DESK ? 900 : 844));
 if (DESK) {
   await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
@@ -501,17 +513,30 @@ const type = async (text) => { await cdp("Input.insertText", { text }); };
 const place = (sel) => evaluate(`(() => { const e = [...document.querySelectorAll(${JSON.stringify(sel)})].find((e) => e.getClientRects().length); if (!e) return null;
   const r = e.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
   return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, free: at === e || e.contains(at) }; })()`);
-// Every tab of Settings is on screen whole and has a page of its own.
+// The Settings window at one of its four pages: a tab on a computer, a row of the first list on a phone.
+async function openSettingsAt(label) {
+  await evaluate(`(() => { if (document.getElementById("settings-overlay").classList.contains("hidden")) document.getElementById("settings-btn").click(); })()`);
+  await waitFor(`!document.getElementById("settings-overlay").classList.contains("hidden")`);
+  if (DESK) return evaluate(`[...document.querySelectorAll("#settings-tabs button")].find((b) => b.textContent === ${JSON.stringify(label)}).click()`);
+  for (let i = 0; i < 4 && await evaluate(`!document.querySelector(".bot-set-back").hidden`); i++) await evaluate(`document.querySelector(".bot-set-back").click()`);
+  await evaluate(`[...document.querySelectorAll('#settings-body [data-key^="tab:"]')].find((b) => b.querySelector(".bot-set-name").textContent === ${JSON.stringify(label)}).click()`);
+}
+// Every page of Settings has its own content, and nothing in it is cut off or too small for a thumb.
 async function settingsTabs() {
-  const tabs = await evaluate(`[...document.querySelectorAll("#settings-tabs button")].map((b) => b.textContent)`), pages = [];
-  for (let i = 0; i < tabs.length; i++) {
-    const seen = await evaluate(`(() => { const row = document.getElementById("settings-tabs"), b = row.querySelectorAll("button")[${i}], r = b.getBoundingClientRect(), all = row.getBoundingClientRect(); b.click();
-      return { cut: r.right > all.right + 0.5 || r.left < all.left - 0.5, page: document.getElementById("settings-body").innerText }; })()`);
-    if (seen.cut) throw new Error(tabs[i] + " is cut off");
-    if (pages.includes(seen.page)) throw new Error(tabs[i] + " shows another tab's page");
+  const pages = [];
+  for (const label of ["General", "Computer", "Agents", "Models"]) {
+    await openSettingsAt(label);
+    const seen = await evaluate(`(() => { const body = document.getElementById("settings-body"), all = body.getBoundingClientRect(), row = document.getElementById("settings-tabs").getBoundingClientRect();
+      const out = [...body.querySelectorAll("button, select, input, .bot-set-name"), ...(${DESK} ? document.querySelectorAll("#settings-tabs button") : [])].filter((e) => { const r = e.getBoundingClientRect(); return r.width && (r.right > all.right + 0.5 || r.left < all.left - 0.5); });
+      const small = ${DESK} ? [] : [...body.querySelectorAll("button:not(.settings-switch), select, input")].filter((e) => { const r = e.getBoundingClientRect(); return r.height && r.height < 43.5; });
+      return { cut: out.map((e) => e.outerHTML.slice(0, 90)), small: small.map((e) => e.outerHTML.slice(0, 90)), page: body.innerText, title: document.querySelector(".settings-title").textContent }; })()`);
+    if (seen.cut.length) throw new Error(label + " is cut off: " + seen.cut[0]);
+    if (seen.small.length) throw new Error(label + " is too small to press: " + seen.small[0]);
+    if (!DESK && seen.title !== label) throw new Error("The header says " + seen.title);
+    if (pages.includes(seen.page)) throw new Error(label + " shows another page");
     pages.push(seen.page);
   }
-  return tabs.join(", ");
+  return "four pages";
 }
 const key = async (k) => {
   if (k === "Enter" && await evaluate(`document.activeElement?.id === "composer-input" && document.getElementById("slash-menu").classList.contains("hidden") && !!document.getElementById("composer-input").value.trim()`)) {
@@ -1146,12 +1171,108 @@ const scenarios = {
       await waitFor('!document.querySelector(".phone-toast")', 5500);
     });
   },
+  async settings() {
+    const press = (text) => evaluate(`[...document.querySelectorAll("#settings-body button")].find((b) => b.offsetWidth && b.textContent.trim() === ${JSON.stringify(text)}).click()`);
+    const says = (text) => waitFor(`document.getElementById("settings-body").innerText.includes(${JSON.stringify(text)})`, 8000);
+    const row = (k) => evaluate(`document.querySelector('#settings-body [data-key="${k}"]').click()`);
+    const back = () => DESK ? evaluate('document.querySelector("#settings-body > .bot-own-back").click()') : evaluate('document.querySelector(".bot-set-back").click()');
+    const at = () => evaluate(`document.getElementById("settings-body").innerText`);
+    await step("four pages, each whole", async () => {
+      await waitFor(opened, 20000);
+      await evaluate('sessionStorage.newest = "0.1.231"');
+      await waitFor("window.__botConnected()");
+      if (!DESK) {
+        await evaluate('document.getElementById("settings-btn").click()');
+        await sleep(400);
+        await screenshot("set-home");
+      }
+      for (const label of ["General", "Computer", "Agents", "Models"]) { await openSettingsAt(label); await sleep(600); await screenshot("set-" + label); }
+      return settingsTabs();
+    });
+    await step("General: up to date, and no numbers of the protocol", async () => {
+      await openSettingsAt("General");
+      await says("Up to date");
+      if (/Required version|Host version/.test(await at())) throw Error("Still says the protocol");
+    });
+    await step("an update: asked, it waits for running chats; pressed again and agreed to, it goes in", async () => {
+      await evaluate(`document.getElementById("settings-close").click(); sessionStorage.newest = "0.1.300"; Date.now = ((now) => () => now() + 11 * 60000)(Date.now)`);
+      await openSettingsAt("General");
+      await says("0.1.231 · 0.1.300 is out");
+      await screenshot("set-update");
+      await evaluate('window.updateSays = "waits"');
+      await press("Update");
+      await says("Downloading 0.1.300");
+      await says("installs when no chat is running");
+      await press("Update now");
+      await says("stops the replies");
+      await screenshot("set-update-now");
+      await evaluate('window.updateSays = "done"');
+      await press("Stop and update");
+      await says("Restarting…");
+      await evaluate('sessionStorage.build = "0.1.300"');
+      gate.drop();
+      await says("Up to date");
+      const asked = await evaluate("window.updates.join()");
+      if (asked !== "ask,now") throw Error(asked);
+    });
+    await step("Computer: a bigger size asks first; Cancel and Escape leave it", async () => {
+      await openSettingsAt("Computer");
+      await says("Running");
+      const size = await evaluate(`document.querySelector('[data-key="v:Size"]').value`);
+      await evaluate(`(() => { const s = document.querySelector('[data-key="v:Size"]'); s.value = "small"; s.dispatchEvent(new Event("change")); })()`);
+      await says("restarts the computer");
+      await screenshot("set-size");
+      await press("Cancel");
+      if (await evaluate(`document.querySelector('[data-key="v:Size"]').value`) !== size) throw Error("The size changed");
+      await press("Delete…");
+      await says("You can't undo it");
+      await evaluate('document.querySelector(".bot-set-ask").scrollIntoView()');
+      await screenshot("set-delete");
+      await key("Escape");
+      if (/undo it/.test(await at())) throw Error("Escape left the question");
+      if (await evaluate(`document.getElementById("settings-overlay").classList.contains("hidden")`)) throw Error("Escape closed the window");
+      if (await evaluate(`window.__lizardCalls.some((c) => c.startsWith("DELETE") || c.includes("/resize"))`)) throw Error("Did it without a yes");
+    });
+    await step("Agents: who is signed in, and Claude's instructions a screen deeper", async () => {
+      await openSettingsAt("Agents");
+      await says("me@example.com · Max plan");
+      await screenshot("set-agents");
+      await row("agent:claude");
+      await says("What Claude reads before every chat");
+      await screenshot("set-claude");
+      await row("file:claudemd");
+      await waitFor('document.querySelector("#settings-body textarea")');
+      await evaluate(`(() => { const t = document.querySelector("#settings-body textarea"); t.value = "Be brief."; t.dispatchEvent(new Event("input")); })()`);
+      await press("Save");
+      await says("Saved");
+      if (readFileSync(join(home, ".claude/CLAUDE.md"), "utf8") !== "Be brief.") throw Error("Not in the file");
+      await screenshot("set-instructions");
+      await key("Escape");
+      await says("Hooks");
+      await back();
+      await says("Grok");
+      for (const id of ["codex", "grok", "gemini", "pi"]) { await row("agent:" + id); await sleep(200); await screenshot("set-" + id); await back(); }
+    });
+    await step("Sign in opens the agent's card in a chat", async () => {
+      await row("agent:gemini");
+      await press("Sign in");
+      await waitFor('document.querySelector(".login-card")?.offsetWidth && document.querySelector("#harness-btn .harness-label").textContent === "Gemini"');
+      if (!await evaluate(`document.getElementById("settings-overlay").classList.contains("hidden")`)) throw Error("Settings stayed over it");
+      await screenshot("set-signin");
+    });
+    await step("sign out asks first", async () => {
+      await openSettingsAt("General");
+      await press("Sign out");
+      await says("Your chats and files stay");
+      await press("Cancel");
+      if (await evaluate(`window.__lizardCalls.some((c) => c.endsWith("/pause"))`)) throw Error("Paused");
+    });
+  },
   async ownmodal() {
     await step("one on Modal: its row, both menus after a second agent is on, and nothing to set up again", async () => {
       await waitFor(opened, 20000);
       await waitFor("window.__botConnected()");
-      await evaluate('document.getElementById("settings-btn").click()');
-      await evaluate('[...document.querySelectorAll("#settings-tabs button")].find((b) => b.textContent === "Models").click()');
+      await openSettingsAt("Models");
       await waitFor('/^Asleep · L40S/.test(document.querySelector(".bot-own-status")?.innerText.trim())');
       await evaluate('document.querySelector(".bot-own-open").click()');
       await waitFor('document.querySelector(".bot-own-form")');
@@ -1170,7 +1291,7 @@ const scenarios = {
     const field = (key, value) => evaluate(`(() => { const f = document.querySelector('.bot-own-form [data-key="${key}"]'); f.value = ${JSON.stringify(value)};
       f.dispatchEvent(new Event(f.tagName === "SELECT" ? "change" : "input", { bubbles: true })); })()`);
     const click = (text, inside = "body") => evaluate(`[...document.querySelectorAll(${JSON.stringify(inside + " button")})].find(b => b.textContent.trim() === ${JSON.stringify(text)} && b.offsetWidth).click()`);
-    const settings = async () => { await evaluate('document.getElementById("settings-btn").click()'); await waitFor('document.querySelector("#settings-tabs")?.offsetWidth'); await click("Models", "#settings-tabs"); };
+    const settings = () => openSettingsAt("Models");
     const send = async (value) => { await evaluate('document.getElementById("composer-input").focus()'); await type(value); await key("Enter"); };
     const about = () => evaluate('document.querySelector(".bot-own-row")?.innerText');
     const agent = async (label) => {
@@ -2334,6 +2455,7 @@ const scenarios = {
       if (await evaluate(`!!document.querySelector(".chat-menu-foot .phone-notify")`)) throw new Error("the bell is still in the chat list");
       await evaluate(`document.getElementById("settings-btn")?.click()`);
       await sleep(900);
+      await openSettingsAt("General");
       await waitFor(`!!document.querySelector("#settings-body .phone-push-row .settings-switch")`, 5000);
       await screenshot("settings");
       return await settingsTabs();

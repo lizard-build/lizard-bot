@@ -1310,6 +1310,10 @@ impl Hub {
                 let (tx, to) = (self.tx.clone(), self.origin);
                 self.own_models.handle(&msg, move |frame| { let _ = tx.send(Ev::Send(to, frame)); });
             }
+            "agentAccounts" => {
+                let (tx, to, state) = (self.tx.clone(), self.origin, self.opts.state.clone());
+                tokio::spawn(async move { let _ = tx.send(Ev::Send(to, crate::accounts::frame(&state).await)); });
+            }
             "refreshModels" if acp_models => {
                 let (tx, to, state, agent) = (self.tx.clone(), self.origin, self.opts.state.clone(), agent.to_owned());
                 tokio::spawn(async move {
@@ -1390,7 +1394,7 @@ impl Hub {
         let mut frames: Vec<Frame> = [Some(json!({ "type": "daemonSnapshot", "sessions": sessions })),
             Some(json!({ "type": "ready", "version": PROTOCOL, "build": BUILD, "home": home(), "claudePath": claude,
                 "ok": claude.is_some(), "user": std::env::var("USER").ok(), "acp": acp::AGENTS, "acpControls": acp::CONTROLS,
-                "acpModes": acp::CONTROLS.iter().map(|a| ((*a).to_owned(), json!(acp::MODES))).collect::<serde_json::Map<_, _>>(), "incognito": true, "tasks": true })),
+                "acpModes": acp::CONTROLS.iter().map(|a| ((*a).to_owned(), json!(acp::MODES))).collect::<serde_json::Map<_, _>>(), "incognito": true, "tasks": true, "accounts": true })),
             self.models.clone(), Some(self.own_models.frame())].into_iter().flatten().map(|m| Frame::text(m.to_string())).collect();
         frames.extend(self.codex_router.ready().into_iter().map(Frame::text));
         // A new client can open inactive conversations from disk. Keep the

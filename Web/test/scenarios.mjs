@@ -1,24 +1,26 @@
 // What the panel test does (run.mjs): each scenario drives the page and checks it.
 export default {
-  // Settings → Claude reads and writes the sandbox's CLAUDE.md through the host.
+  // Settings → Agents → Claude Code → Instructions reads and writes the sandbox's CLAUDE.md through the host.
   async claudemd({ step, evaluate, waitFor, screenshot, sleep }) {
     await step("CLAUDE.md loads and saves", async () => {
       await waitFor(`document.getElementById("panel-startup")?.hidden`, 20000);
       await sleep(2500);
       await evaluate(`document.getElementById("settings-btn").click()`);
       await sleep(600);
-      await evaluate(`[...document.querySelectorAll("[role=tab], .settings-nav button, .settings-tabs button")].find((b) => b.textContent.trim() === "Claude").click()`);
+      await evaluate(`[...document.querySelectorAll("[role=tab], .settings-nav button, .settings-tabs button")].find((b) => b.textContent.trim() === "Agents").click()`);
+      await evaluate(`document.querySelector('[data-key="agent:claude"]').click()`);
+      await evaluate(`document.querySelector('[data-key="file:claudemd"]').click()`);
       await waitFor(`!document.querySelector(".settings-body, .settings")?.innerText.includes("Loading")`, 15000);
       await screenshot("claude-md");
       return await evaluate(`(document.querySelector("textarea.settings-editor, .settings textarea, textarea[spellcheck=false]") || {}).value ?? "no editor"`);
     });
   },
-  // Settings → Sandbox → Proxy: a wrong URL is refused with Lizard's reason, a right one is set on
+  // Settings → Computer → Proxy: a wrong URL is refused with Lizard's reason, a right one is set on
   // the running sandbox (shown back without its password) and kept for the next sandbox.
   async proxy({ step, evaluate, waitFor, screenshot, sleep }) {
     const input = `document.querySelector(".bot-proxy-input")`;
     const enter = (v) => evaluate(`(() => { const i = ${input}; i.value = ${JSON.stringify(v)}; i.dispatchEvent(new Event("change")); })()`);
-    await step("the Sandbox section has a Proxy field", async () => {
+    await step("the Machine section has a Proxy field", async () => {
       await waitFor(`document.getElementById("panel-startup")?.hidden`, 20000);
       await sleep(2500);
       await evaluate(`document.getElementById("settings-btn").click()`);

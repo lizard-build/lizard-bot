@@ -5,6 +5,7 @@
 //!   lizard-bot-host pi <claude's arguments>
 //!   lizard-bot-host version
 
+mod accounts;
 mod acp;
 mod briefing;
 mod claude_config;

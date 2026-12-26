@@ -198,16 +198,16 @@
     const list = section?.querySelector(".settings-toggle-list");
     if (!list || list.querySelector(".phone-push-row")) return;
     const row = document.createElement("div");
-    row.className = "settings-toggle-row phone-push-row";
-    row.innerHTML = '<div class="settings-toggle-info"><div class="settings-toggle-name">Push notifications</div><div class="settings-toggle-sub"></div></div>' +
+    row.className = "bot-set-row phone-push-row";
+    row.innerHTML = '<span class="bot-set-main"><span class="bot-set-name">Push notifications</span><span class="bot-set-sub"></span></span>' +
       '<button type="button" class="settings-switch" role="switch" aria-label="Push notifications"><span class="settings-switch-knob"></span></button>';
-    const sw = row.querySelector("button"), sub = row.querySelector(".settings-toggle-sub");
+    const sw = row.querySelector("button"), sub = row.querySelector(".bot-set-sub");
     const render = () => {
       const on = !!push.state.endpoint && push.state.subscribed;
       sw.classList.toggle("on", on);
       sw.setAttribute("aria-checked", String(on));
       sub.textContent = push.supported()
-        ? `On this ${desk ? "computer" : "phone"} when Claude finishes or needs your OK while the app is closed.`
+        ? `On this ${desk ? "computer" : "phone"} when a chat finishes or needs you and the app is closed.`
         : desk ? "Not in this window. Turn them on in the app on your phone." : "Only in the app opened from the Home Screen.";
     };
     sw.addEventListener("click", async () => {

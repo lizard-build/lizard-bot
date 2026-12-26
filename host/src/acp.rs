@@ -154,6 +154,9 @@ struct Client {
     model: Option<String>,
     /// The chat's mode now: its plan may have been approved since it began.
     mode: String,
+    /// What the agent's last answer took of the context, in Claude's words, and how much there is.
+    usage: Value,
+    window: Option<u64>,
 }
 
 /// What the user said to an ask: yes, or no and to stop there; answers to questions.
@@ -271,13 +274,23 @@ impl Client {
             if mode != "default" || (!gemini && opts.resume.is_some()) {
                 rpc.call("session/set_mode", json!({"sessionId":id, "modeId":mode})).await?;
             }
-            Ok::<_, anyhow::Error>((id, model))
+            Ok::<_, anyhow::Error>((id, model, info))
         };
-        let (id, model) = timeout(Duration::from_secs(90), initialize).await.context("The agent took too long to start.")??;
+        let (id, model, info) = timeout(Duration::from_secs(90), initialize).await.context("The agent took too long to start.")??;
         let path = transcript(&format!("{}-{id}", opts.agent)).context("Invalid session")?;
         tokio::fs::create_dir_all(path.parent().unwrap()).await?;
         let file = tokio::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(path).await?;
-        Ok(Self {rpc, id, file, model, mode: opts.mode.clone()})
+        let window = grok_window(&info["_meta"]["modelState"], model.as_deref());
+        Ok(Self {rpc, id, file, model, mode: opts.mode.clone(), usage: Value::Null, window})
+    }
+
+    /// The agent's line with the model and the context it took, as Claude's have them.
+    fn measured(&self, mut line: Value) -> Value {
+        if line["type"] == "assistant" && !self.usage.is_null() {
+            line["message"]["usage"] = self.usage.clone();
+            if let Some(m) = &self.model { line["message"]["model"] = json!(m); }
+        }
+        line
     }
 
     async fn record(&mut self, opts: &Options, mut line: Value) -> Result<()> {
@@ -373,7 +386,7 @@ impl Client {
     async fn show_tool(&mut self, opts: &Options, id: &Value, name: &str, shown: &Value, reply: &mut Reply, emit: &impl Fn(Value)) -> Result<()> {
         self.finish_text(opts, reply, emit).await?;
         let Some(id) = id.as_str().filter(|id| reply.tools.insert((*id).to_owned())) else { return Ok(()) };
-        let line = tool_use(id, name, shown.clone());
+        let line = self.measured(tool_use(id, name, shown.clone()));
         self.record(opts, line.clone()).await?;
         emit(line);
         Ok(())
@@ -407,16 +420,27 @@ impl Client {
                                 None => reply.chunk(text, &self.id, self.rpc.seq, emit),
                             }
                         }
+                        // Gemini's count after each answer.
+                        Some("usage_update") => {
+                            self.usage = json!({"input_tokens":u["used"].as_u64().unwrap_or(0)});
+                            self.window = u["size"].as_u64().filter(|n| *n > 0).or(self.window);
+                        }
                         Some("current_mode_update") => self.agent_mode(str_of(u, "currentModeId").unwrap_or(""), emit),
                         Some("tool_call" | "tool_call_update") => {
                             self.finish_text(opts, &mut reply, emit).await?;
                             for line in reply.tool(u) {
+                                let line = self.measured(line);
                                 self.record(opts, line.clone()).await?;
                                 emit(line);
                             }
                         }
                         _ => {}
                     }
+                }
+                // Grok's, which comes after the answer's words and before its tools.
+                Some("_x.ai/session_notification" | "x.ai/session_notification") if same => {
+                    let u = &msg["params"]["update"];
+                    if u["sessionUpdate"] == "response_completed" && u["usage"].is_object() { self.usage = u["usage"].clone(); }
                 }
                 // The user stopped the turn with a no: nothing more to ask before it ends.
                 Some("session/request_permission") if reply.stopped => self.reply(&msg, json!({"outcome":{"outcome":"cancelled"}}), false, &mut reply).await?,
@@ -441,7 +465,7 @@ impl Client {
         emit(json!({"type":"stream_event","event":{"type":"content_block_stop","index":0}}));
         emit(json!({"type":"stream_event","event":{"type":"message_stop"}}));
         let text = std::mem::take(&mut reply.text);
-        let line = json!({"type":"assistant","message":{"id":reply.id,"role":"assistant","content":[{"type":"text","text":text}]}});
+        let line = self.measured(json!({"type":"assistant","message":{"id":reply.id,"role":"assistant","content":[{"type":"text","text":text}]}}));
         self.record(opts, line.clone()).await?;
         emit(line);
         Ok(())
@@ -631,6 +655,11 @@ fn words(id: &str) -> String {
     }).collect::<Vec<_>>().join(" ")
 }
 
+/// The tokens of context a Grok model has, from its model list.
+fn grok_window(state: &Value, model: Option<&str>) -> Option<u64> {
+    state["availableModels"].as_array()?.iter().find(|m| m["modelId"].as_str() == model)?["_meta"]["totalContextTokens"].as_u64()
+}
+
 fn catalog(state: &Value) -> Option<Value> {
     const LADDER: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
     let rank = |id: &str| LADDER.iter().position(|l| *l == id).unwrap_or(LADDER.len());
@@ -751,10 +780,11 @@ pub async fn run(mut opts: Options, mut input: UnboundedReceiver<String>, emit: 
             turn
         }.await;
         let error = result.err().map(|e| e.to_string());
+        let window = client.as_ref().and_then(|c| Some(json!({ c.model.as_ref()?: { "contextWindow": c.window? } })));
         if error.is_some() { client = None; }
         emit(json!({"type":"result","session_id":opts.resume,"is_error":error.is_some(),
             "subtype":if error.is_some() { "error_during_execution" } else { "success" },
-            "result":error.unwrap_or_default()}));
+            "result":error.unwrap_or_default(),"modelUsage":window}));
     }
 }
 
@@ -828,6 +858,7 @@ mod tests {
         assert!(catalog(&json!({})).is_none());
         let other = catalog(&json!({"currentModelId":"gone","availableModels":[{"modelId":"grok-a"}]})).unwrap();
         assert_eq!(other["defaultModel"], "grok-a");
+        assert_eq!((grok_window(&state, Some("grok-a")), grok_window(&state, Some("grok-b")), grok_window(&state, None)), (Some(256000), None, None));
     }
 
     #[test]

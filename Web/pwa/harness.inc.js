@@ -45,6 +45,11 @@
     const label = els.mode.closest(".phone-sheet-row")?.querySelector(".phone-sheet-label");
     if (label) label.textContent = reads ? "Read only" : "Plan first";
   }
+  // The host says the mode with every start, also for a change made in another app. Right after a
+  // press here it still tells of the presses before it, and one made during a turn has not gone out.
+  function botModeStarted(chat, id) {
+    return chat.restartPending || Date.now() - (chat.botModeAt || 0) < 3000 ? chat.mode : botMode(chat.harness, id);
+  }
   // The user's plan was approved: the host says so, in every app. A switch the user made meanwhile
   // (restartPending) stays.
   function botModeHeard(chat, d) {
@@ -101,7 +106,7 @@
     const models = Array.isArray(msg.models) ? msg.models.filter((m) => m && typeof m.id === "string" && m.id).map((m) => ({
       id: m.id, label: m.label || m.id, description: m.description || "",
       efforts: Array.isArray(m.efforts) ? m.efforts.filter((e) => typeof e === "string") : [],
-      effortInfo: m.effortInfo || {}, defaultEffort: m.defaultEffort || null,
+      effortInfo: m.effortInfo || {}, defaultEffort: m.defaultEffort || null, contextWindow: m.contextWindow > 0 ? m.contextWindow : null,
     })) : [];
     if (!models.length) return false;
     cat.models = models;

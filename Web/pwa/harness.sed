@@ -14,12 +14,14 @@ s/^      mode: opts.mode || lastFor(opts.harness || lastHarness).mode,$/      mo
 s/^    chat.mode = last.mode || modesFor(id)\[0\].id;$/    chat.mode = botMode(id, chat.mode);/
 /^  function applyMode(chat, modeId) {$/,/^  }$/{
   /^    lastFor(chat.harness).mode = m.id;$/d
+  s/^    chat.mode = m.id;$/&\
+    chat.botModeAt = Date.now();/
 }
 /^    els.mode.addEventListener("click", (e) => {$/,/^    });$/s/^      toggleModeMenu();$/      cycleMode();/
 s/^    els.mode.title = mode.hint;$/&\
     botModeButton(chat);/
 s/^          if (d.permissionMode) chat.mode = d.permissionMode;$/          \/\/ d.permissionMode: claude may be in a plan of its own, which the user did not ask for./
-s/^          if (msg.permissionMode) chat.mode = msg.permissionMode;$/          if (msg.permissionMode) chat.mode = botMode(chat.harness, msg.permissionMode);/
+s/^          if (msg.permissionMode) chat.mode = msg.permissionMode;$/          if (msg.permissionMode) chat.mode = botModeStarted(chat, msg.permissionMode);/
 s/^  function modelsFor(harness) {$/  function modelsFor(harness) {\
     if (botAcp(harness)) return botAcpModels(harness);/
 s/^  function defaultModelFor(harness) {$/  function defaultModelFor(harness) {\

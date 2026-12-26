@@ -1,13 +1,14 @@
 "use strict";
 // The sandbox another Lizard Crew app made (the Mac app or the web app): Lizard Studio's cloud.js
 // finds the workspace and project by name but not their sandbox, and a second sandbox can't take
-// the volume the first one holds. Before cloud.js makes one, this looks for a sandbox in any
-// "Lizard Crew" project of the account (running first, then the newest) and starts the page again
-// with it. Loaded after cloud.js; app.js (the web app) and the Mac app's panel.html use it.
+// the volume the first one holds. Before cloud.js makes one, this looks for the sandbox that has
+// that volume in a "Lizard Crew" project of the account and starts the page again with it. Loaded
+// after cloud.js; app.js (the web app) and the Mac app's panel.html use it.
 (function () {
   // Not "crashed": cloud.js gives up on a sandbox that will not resume, and must not get it back.
   const ALIVE = ["running", "resuming", "pausing", "paused"];
   const list = (v, k) => (Array.isArray(v) ? v : v?.[k] || []);
+  const VOLUME = globalThis.__STUDIO_CLOUD__?.volume || "bot-data";
   // Our workspace, or the project in it. The app was called Lizard Bot until 2026-12-27, and the
   // accounts from before keep that name: missing it here would make them a new, empty computer.
   const ours = (x) => x.name === "Lizard Crew" || x.name === "Lizard Bot";
@@ -28,17 +29,16 @@
     const all = owned(workspaces || list(await call("GET", "/api/workspaces"), "workspaces"));
     if (!all.length) return null;
     const projects = list(await (projectsRequest || call("GET", "/api/projects")), "projects").filter(ours);
-    const VOLUME = globalThis.__STUDIO_CLOUD__?.volume || "bot-data";
     // Compare all candidates only after every volume request succeeded.
     // Promise.all preserves the workspace order for equal scores.
     const ranked = await Promise.all(all.map(async (w) => {
       const p = projects.find((p) => (p.workspaceId || p.workspace_id) === w.id);
       // A failed lookup is not an empty volume. A partial ranking could
       // switch the active account to a workspace without its chats.
-      const vols = p && all.length > 1 ? list(await call("GET", `/api/projects/${p.id}/volumes`), "volumes") : [];
-      const v = vols.find((v) => v.name === VOLUME);
+      const vols = p && all.length > 1 ? list(await call("GET", `/api/projects/${p.id}/volumes`), "volumes") : undefined;
+      const v = vols?.find((v) => v.name === VOLUME);
       const score = v ? 1 + Number(v.lastUsedBytes || v.usedBytes || 0) : 0;
-      return { w, p, score };
+      return { w, p, vols, score };
     }));
     const best = ranked.reduce((a, b) => b.score > a.score ? b : a);
     if (best) {
@@ -47,12 +47,16 @@
     }
     return best;
   }
+  // find(): the sandbox that has the chats' volume. Never another one of the project: routines and
+  // agents make theirs there too, and those have no chats, no host and work of their own.
   async function find(call, chosen) {
-    const { w, projects = [] } = chosen || await pick(call) || {};
+    const { w, p: first, vols, projects = [] } = chosen || await pick(call) || {};
     const found = [];
     for (const p of projects) {
-      const boxes = list(await call("GET", `/api/projects/${p.id}/sandboxes`), "sandboxes");
-      for (const sb of boxes) if (ALIVE.includes(sb.status)) found.push({ sb, p, w });
+      const [boxes, volumes] = await Promise.all([call("GET", `/api/projects/${p.id}/sandboxes`),
+        p.id === first?.id && vols || call("GET", `/api/projects/${p.id}/volumes`)]);
+      const holds = list(volumes, "volumes").filter((v) => v.name === VOLUME).map((v) => v.attachedTo || v.attachedSandboxId);
+      for (const sb of list(boxes, "sandboxes")) if (ALIVE.includes(sb.status) && holds.includes(sb.id)) found.push({ sb, p, w });
     }
     found.sort((a, b) => (b.sb.status === "running") - (a.sb.status === "running") || String(b.sb.createdAt).localeCompare(String(a.sb.createdAt)));
     return found[0] || null;

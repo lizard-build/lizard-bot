@@ -146,6 +146,7 @@
     if (!window.__botConnected?.()) return; // it goes when the computer is there ("bot-socket")
     // Grok's sign-in may install its CLI first.
     host.late = setTimeout(() => { if (atHost?.ai === ai && ["check", "link"].includes(logins[ai]?.phase)) fail(ai, "No answer from your computer. Try again."); }, 90000);
+    if (msg.type !== "authCode" && ai !== "claude") window.__botSigningIn = ai;
     window.__botHostSay({ ...msg, id: ID, agent: ai });
   }
   window.__botHostSaid = (m) => {

@@ -116,7 +116,7 @@ http2.createSecureServer(tls(API_HOST), (req, res) => {
   apiCalls.push(req.method + " " + p);
   const body = p === "/api/workspaces" ? [{ id: "w1", name: "Lizard Crew", slug: "lizard-bot-w1", role: "owner" }, { id: "w2", name: "Other", role: "owner" }]
     : p === "/api/projects" ? [{ id: "p1", name: "Lizard Crew", slug: "lizard-bot-p1", workspaceId: "w1", workspaceSlug: "lizard-bot-w1" }]
-    : /\/volumes$/.test(p) ? [{ name: "bot-data", lastUsedBytes: 4000 }]
+    : /\/volumes$/.test(p) ? [{ name: "bot-data", lastUsedBytes: 4000, attachedTo: "test-box" }]
     : p === "/api/projects/p1/sandboxes" ? [{ id: "test-box", status: "running", size: "medium", createdAt: "2026-12-09" }]
     : p === "/api/sandboxes/test-box" ? { id: "test-box", projectId: "p1", status: "running", exposedPorts: [{ port: 8790 }], accessToken: "t", template: "desktop-camoufox", proxy: null }
     : /\/expose\//.test(p) ? { hostname: BOX_HOST, accessToken: "t" }

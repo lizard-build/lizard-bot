@@ -1084,19 +1084,31 @@ const scenarios = {
     const settings = async () => { await evaluate('document.getElementById("settings-btn").click()'); await waitFor('document.querySelector("#settings-tabs")?.offsetWidth'); await click("Models", "#settings-tabs"); };
     const send = async (value) => { await evaluate('document.getElementById("composer-input").focus()'); await type(value); await key("Enter"); };
     const about = () => evaluate('document.querySelector(".bot-own-row")?.innerText');
-    const menu = async (label) => {
-      await evaluate('document.getElementById("model-btn").click()');
-      await waitFor(`[...document.querySelectorAll("#model-menu .model-item-label")].some(e => e.textContent === ${JSON.stringify(label)})`);
+    const agent = async (label) => {
+      await evaluate('document.getElementById("harness-btn").click()');
+      await waitFor(`[...document.querySelectorAll("#harness-menu .branch-item-name")].some(e => e.textContent === ${JSON.stringify(label)})`);
       await sleep(250);
+      await screenshot("own-agents");
+      await evaluate(`[...document.querySelectorAll("#harness-menu .branch-item")].find(e => e.querySelector(".branch-item-name").textContent === ${JSON.stringify(label)}).click()`);
+    };
+    const chip = () => evaluate('[...document.querySelectorAll("#harness-btn .harness-label, #mode-btn .mode-label, #model-btn .model-label")].map(e => e.textContent).join("/")');
+    const inMenu = async () => {
+      await evaluate('document.getElementById("model-btn").click()');
+      await sleep(300);
+      const names = await evaluate('[...document.querySelectorAll("#model-menu .model-item-label")].map(e => e.textContent)');
       await screenshot("own-menu");
-      await evaluate(`[...document.querySelectorAll("#model-menu .model-item")].find(e => e.querySelector(".model-item-label").textContent === ${JSON.stringify(label)}).click()`);
-      await waitFor(`document.querySelector("#model-btn .model-label").textContent === ${JSON.stringify(label)}`);
+      await key("Escape");
+      await sleep(250);
+      return names;
     };
     const name = LIVE ? "Muse Glimmer 1.5 30B Uncensored" : "GPU box";
-    await step("a model is added in Settings", async () => {
+    await step("Pi without a model leads to Settings", async () => {
       await waitFor(opened, 20000);
       await waitFor("window.__botConnected()");
-      await settings();
+      await waitFor('!!localStorage.getItem("lizardBot.ownModels")');
+      await agent("Pi");
+    });
+    await step("a model is added in Settings", async () => {
       await waitFor('document.querySelector(".settings-section-title")?.textContent === "Your models"');
       await click("Add a model");
       if (LIVE) {
@@ -1145,12 +1157,23 @@ const scenarios = {
       await click("Sleep now");
       await waitFor('document.querySelector(".bot-own-row").dataset.phase === "asleep"', 60000);
     });
-    await step("it is in the model menu", async () => {
+    await step("Pi runs it: its own models and modes, and Claude keeps its own", async () => {
       await screenshot("own-list");
       console.log("   ", (await about()).replace(/\n+/g, " | "));
       await key("Escape");
       await sleep(300);
-      await menu(name);
+      const before = await chip();
+      if ((await inMenu()).includes(name)) throw Error("Claude's menu has Pi's model");
+      await agent("Pi");
+      await waitFor('document.querySelector("#harness-btn .harness-label").textContent === "Pi"');
+      const on = await chip(), models = await inMenu();
+      if (!on.endsWith("/" + name) || /Auto/.test(on) || models.join() !== name) throw Error(on + " | " + models);
+      await agent("Claude Code");
+      await waitFor('document.querySelector("#harness-btn .harness-label").textContent === "Claude Code"');
+      if (await chip() !== before) throw Error("Claude came back as " + await chip() + ", it was " + before);
+      await agent("Pi");
+      await sleep(300);
+      return before + " -> " + on;
     });
     if (LIVE) await step("a chat wakes it, and it uses a tool", async () => {
       writeFileSync(join(work, "demo-app", "secret.txt"), "the word is PELICAN\n");
@@ -1168,7 +1191,7 @@ const scenarios = {
       await waitFor('/391/.test(document.body.innerText)', 60000);
       console.log("    awake, a reply took", ((Date.now() - again) / 1000).toFixed(1), "s");
     });
-    if (!LIVE) await step("a chat runs on Pi, and goes on with Claude", async () => {
+    if (!LIVE) await step("a chat runs on Pi; Claude gets a new one", async () => {
       writeFileSync(join(work, "demo-app", "secret.txt"), "the word is PELICAN\n");
       const text = () => evaluate('document.querySelector(".chat-messages:not(.hidden)").innerText');
       await send("Read " + join(work, "demo-app", "secret.txt"));
@@ -1176,25 +1199,25 @@ const scenarios = {
       await sleep(1500);
       if (!/read a file|worked/i.test(await text())) throw Error("No card for the read: " + await text());
       await screenshot("own-pi");
-      await menu("Sonnet");
+      await agent("Claude Code");
+      await waitFor('document.querySelector("#harness-btn .harness-label").textContent === "Claude Code"');
+      if (/PELICAN/.test(await text())) throw Error("Claude got the chat with Pi");
       await send("and you?");
+      await waitFor('/You said: and you/.test(document.querySelector(".chat-messages:not(.hidden)").innerText)', 20000);
       const dir = join(home, ".claude/projects");
-      for (let i = 0; ; i++) {
-        const files = readdirSync(dir).flatMap((d) => readdirSync(join(dir, d)).filter((f) => f.endsWith(".jsonl")).map((f) => readFileSync(join(dir, d, f), "utf8")));
-        const both = files.find((t) => t.includes("PELICAN"));
-        if (both?.trim().split("\n").at(-1).includes('"assistant"') && !both.trim().split("\n").at(-1).includes("own-")) break;
-        if (i > 100) throw Error("Claude did not go on in the same conversation: " + both?.slice(-600));
-        await sleep(200);
-      }
-      await sleep(800);
+      const files = readdirSync(dir).flatMap((d) => readdirSync(join(dir, d)).filter((f) => f.endsWith(".jsonl")).map((f) => readFileSync(join(dir, d, f), "utf8")));
+      if (files.some((t) => t.includes("PELICAN") && t.includes("and you?"))) throw Error("Claude went on in the conversation with Pi");
       await screenshot("own-both");
     });
-    if (!argv.includes("--keep")) await step("removing it asks once more and clears the menu", async () => {
+    if (!argv.includes("--keep")) await step("removing it asks once more, and an empty chat on it goes to Claude", async () => {
+      await agent("Pi");
+      await waitFor('document.querySelector("#harness-btn .harness-label").textContent === "Pi"');
       await settings();
       await click("Remove", ".bot-own-row");
       await click("Confirm", ".bot-own-row");
       await waitFor('!document.querySelector(".bot-own-row")', 120000);
       await key("Escape");
+      await waitFor('document.querySelector("#harness-btn .harness-label").textContent === "Claude Code"');
       await evaluate('document.getElementById("model-btn").click()');
       await waitFor(`![...document.querySelectorAll("#model-menu .model-item-label")].some(e => e.textContent === ${JSON.stringify(name)})`);
     });
@@ -1207,9 +1230,9 @@ const scenarios = {
     };
     const pick = async name => {
       await evaluate('document.getElementById("harness-btn").click()');
-      await waitFor('document.querySelectorAll("#harness-menu .branch-item-name").length === 4');
+      await waitFor('document.querySelectorAll("#harness-menu .branch-item-name").length === 5');
       const names = await evaluate('[...document.querySelectorAll("#harness-menu .branch-item-name")].map(n => n.textContent).join("/")');
-      if (names !== "Claude Code/ChatGPT/Grok/Gemini") throw Error(names);
+      if (names !== "Claude Code/ChatGPT/Grok/Gemini/Pi") throw Error(names);
       await waitFor('!document.querySelector("#harness-menu")?.innerText.includes("Update")');
       await sleep(250);
       if (name === "Grok") await screenshot("new-chat-and-harness");

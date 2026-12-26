@@ -78,11 +78,39 @@ sedi 's/^      case "models":$/      case "ownModels": case "ownModelFiles": cas
 for hook in 'botOwnFrame(msg); break;' '    botOwnKeepFocus();' '    botOwnSection(body);' 'label: "Your models", items' 'MODELS.concat(botOwnModels())' 'return botOwnRow(chat.model)?.context ||' 'botOwnWaking(chat) || cta'; do
   [ "$(grep -acF "$hook" "$PANEL_JS")" = 1 ] || { echo "Missing own-models hook $hook" >&2; exit 1; }
 done
+# Pi, which runs them, as an agent of its own: its row in the harness menu, its name and mark, and its
+# own models and modes.
+sedi 's/^    const h = HARNESSES.find((x) => x.id === id);$/    const h = botMenuHarnesses().find((x) => x.id === id);/
+  s/^    const label = harnessLabel(chat.harness || DEFAULT_HARNESS);$/    const label = harnessLabel(botFace(chat));/
+  /^  function renderHarnessMenu() {$/,/^  }$/{
+    s/const current = activeHarness();/const current = chat ? botFace(chat) : activeHarness();/
+    s/for (const h of HARNESSES) {/for (const h of botMenuHarnesses()) {/
+    s/if (!harnessReady\[h.id\]) row/if (h.id === "pi") { if (!botSideModels("pi").length) row.appendChild(el("span", "branch-item-note", "Add a model")); }\
+      else if (!harnessReady[h.id]) row/
+    s/chooseHarness(chat, h.id)/botChooseHarness(chat, h.id)/
+  }
+  /^  function syncHarness(chat) {$/,/^  }$/{
+    s/const id = (chat \&\& chat.harness) || DEFAULT_HARNESS;/const face = botFace(chat), id = chat?.harness || DEFAULT_HARNESS;/
+    s/harnessLabel(id)/harnessLabel(face)/
+    s/HARNESS_ICON(id, 13)/HARNESS_ICON(face, 13)/
+  }
+  /^  function renderModelMenu() {$/,/^  }$/s/modelsFor(agent), chat \&\& chat.model, applyModel, agent);/botMenuModels(chat, agent), chat \&\& chat.model, applyModel, agent);\
+    if (botFace(chat) === "pi") els.modelMenu.querySelector(".model-refresh")?.remove();/
+  s/^    if (chat?.harness === "claude") refreshClaudeModels();$/    if (botFace(chat) === "claude") refreshClaudeModels();/
+  s/modesFor(chat.harness)/botModes(chat)/
+  s/modesFor((chats.get(activeId) || {}).harness)/botModes(chats.get(activeId))/
+  s/^    botAcpComposer(chat);$/    botAcpComposer(chat);\
+    botPiComposer(chat);/' "$PANEL_JS"
+for hook in 'botMenuHarnesses().find(' 'harnessLabel(botFace(chat));' 'const current = chat ? botFace(chat)' 'of botMenuHarnesses())' 'if (h.id === "pi") {' 'else if (!harnessReady[h.id]) row' 'botChooseHarness(chat, h.id)' 'const face = botFace(chat), id' 'harnessLabel(face);' 'HARNESS_ICON(face, 13)' 'botMenuModels(chat, agent), chat' 'if (botFace(chat) === "claude") refresh' 'botModes(chats.get(activeId))' '    botPiComposer(chat);'; do
+  [ "$(grep -acF "$hook" "$PANEL_JS")" = 1 ] || { echo "Missing Pi hook $hook" >&2; exit 1; }
+done
+[ "$(grep -acF ' = botModes(chat);' "$PANEL_JS")" = 3 ] || { echo "Missing Pi modes" >&2; exit 1; }
 # A panel that opens later gets the last list too, as Claude's models.
 sedi 's/if (\["ready", "agentReady", "models", "planUsage"\]/if (["ready", "agentReady", "models", "ownModels", "planUsage"]/' "$OUT/src/session-runtime.js"
 grep -qF '"models", "ownModels", "planUsage"]' "$OUT/src/session-runtime.js" || { echo "Missing own-models hook in session-runtime.js" >&2; exit 1; }
-# Grok's and Gemini's marks: Lobe Icons 1.107.0 (lobehub/lobe-icons, MIT), mono, as Studio's Claude and ChatGPT.
+# Grok's, Gemini's and Pi's marks: Lobe Icons 1.107.0 (lobehub/lobe-icons, MIT), mono, as Studio's Claude and ChatGPT.
 sedi 's/^  const HARNESS_MARKS = {$/  const HARNESS_MARKS = {\
+    pi: `<path d="M1 1h16.5v11H12v5.5H6.5V23H1V1zm5.5 5.5V12H12V6.5H6.5z"\/><path d="M17.5 12H23v11h-5.5V12z"\/>`,\
     grok: `<path d="M9.27 15.29l7.978-5.897c.391-.29.95-.177 1.137.272.98 2.369.542 5.215-1.41 7.169-1.951 1.954-4.667 2.382-7.149 1.406l-2.711 1.257c3.889 2.661 8.611 2.003 11.562-.953 2.341-2.344 3.066-5.539 2.388-8.42l.006.007c-.983-4.232.242-5.924 2.75-9.383.06-.082.12-.164.179-.248l-3.301 3.305v-.01L9.267 15.292M7.623 16.723c-2.792-2.67-2.31-6.801.071-9.184 1.761-1.763 4.647-2.483 7.166-1.425l2.705-1.25a7.808 7.808 0 00-1.829-1A8.975 8.975 0 005.984 5.83c-2.533 2.536-3.33 6.436-1.962 9.764 1.022 2.487-.653 4.246-2.34 6.022-.599.63-1.199 1.259-1.682 1.925l7.62-6.815"\/>`,\
     gemini: `<path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z"\/>`,/' "$OUT/src/panel/icons.js"
 sedi 's/harness: s.agent === "codex" ? "codex" : "claude"/harness: s.agent || "claude"/' "$OUT/src/session-runtime.js"

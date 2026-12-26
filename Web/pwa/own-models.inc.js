@@ -1,6 +1,6 @@
   // Settings → Models, "Your models": an open model on the user's own GPU account, or their own
-  // server, for Claude Code chats. The host keeps them (host/src/own_models.rs) and sends
-  // `ownModels` whenever one changes; ready ones go under Claude's models in the model menu.
+  // server. The host keeps them (host/src/own_models.rs) and sends `ownModels` whenever one changes.
+  // Pi in the harness menu runs them; one set to Claude Code is in that agent's model menu.
   const BOT_OWN_KEY = "lizardBot.ownModels";
   // The host's last ownModels frame (no keys in it); null: a host from before them. Kept for the
   // next start, so a chat shows its model before the host is there.
@@ -16,12 +16,53 @@
     description: m.provider === "modal" ? `Modal · ${m.gpu} · sleeps after ${Math.round(m.idle / 60)} min` : "Your server" }));
   const BOT_OWN_IDLE = [1, 2, 5, 10, 15, 30, 60];
 
+  // Pi, an agent of its own in the harness menu. To the host its chats are Claude Code chats on one
+  // of these models (host/src/pi), so chat.harness stays "claude"; botFace is what the user sees.
+  const botOnPi = (model) => /^own-/.test(model || "") && botOwnRow(model)?.agent !== "claude";
+  const botFace = (chat) => chat?.harness === "claude" && botOnPi(chat.model) ? "pi" : chat?.harness || DEFAULT_HARNESS;
+  const botMenuHarnesses = () => botOwn ? [...HARNESSES, { id: "pi", label: "Pi" }] : HARNESSES;
+  const botSideModels = (side) => modelsFor("claude").filter((m) => botOnPi(m.id) === (side === "pi"));
+  const botMenuModels = (chat, agent) => agent === "claude" ? botSideModels(botFace(chat)) : modelsFor(agent);
+  // Auto asks Anthropic about each step, so a chat on Pi has no such mode.
+  const botModes = (chat) => modesFor(chat?.harness).filter((m) => m.id !== "auto" || botFace(chat) !== "pi");
+  function botPiComposer(chat) {
+    if (chat.mode === "auto" && botFace(chat) === "pi") chat.mode = "acceptEdits";
+  }
+  // The model and mode each of the two was left on.
+  const BOT_SIDES_KEY = "lizardBot.piOrClaude";
+  function botChooseHarness(chat, id) {
+    let sides = {};
+    try { sides = JSON.parse(localStorage.getItem(BOT_SIDES_KEY)) || {}; } catch {}
+    const last = lastBy.claude, from = chat.harness === "claude" ? chat : last;
+    sides[botOnPi(from.model) ? "pi" : "claude"] = { model: from.model, mode: from.mode };
+    try { localStorage.setItem(BOT_SIDES_KEY, JSON.stringify(sides)); } catch {}
+    if (id !== "pi" && id !== "claude") return chooseHarness(chat, id);
+    if (botIncRefuses(chat, "claude")) return;
+    const models = botSideModels(id), kept = sides[id];
+    if (!models.length) { openSettings(); settingsTab = "models"; renderSettings(); return; }
+    last.model = models.find((m) => m.id === kept?.model)?.id || (id === "pi" ? models[0].id : defaultModelFor("claude"));
+    if (kept?.mode) last.mode = kept.mode;
+    if (chat.harness !== "claude") return chooseHarness(chat, "claude");
+    // What was said to one is not handed to the other: a chat in use stays, a new one opens.
+    if ((!chat.empty && !chatHasEmptyView(chat)) || chat.turnRunning || chat.queue.length) {
+      createChat({ where: defaultWhere(), cwd: defaultCwd(), harness: "claude", model: last.model, mode: last.mode });
+      return;
+    }
+    chat.mode = last.mode;
+    applyModel(chat, last.model);
+  }
+
   function botOwnFrame(msg) {
     if (msg.type === "ownModels") {
       botOwn = msg;
       try { localStorage.setItem(BOT_OWN_KEY, JSON.stringify(msg)); } catch {}
+      // A model that was removed leaves the next chat, and the empty one that is open, to Claude.
+      const gone = (model) => /^own-/.test(model || "") && !botOwnRow(model);
+      if (gone(lastBy.claude.model)) { lastBy.claude.model = defaultModelFor("claude"); savePrefs(); }
+      for (const c of chats.values()) if (gone(c.model) && c.empty && !c.sessionId) c.model = lastBy.claude.model;
       syncComposer();
       if (menuIsOpen(els.modelMenu)) renderModelMenu();
+      if (els.harnessMenu && menuIsOpen(els.harnessMenu)) renderHarnessMenu();
       if (!botOwnShown()) return;
       // The form stays as it is while someone types in it.
       const list = els.settingsBody.querySelector(".bot-own-list");
@@ -241,7 +282,7 @@
   function botOwnSection(body) {
     if (!botOwn) return;
     body.appendChild(el("div", "settings-section-title", "Your models"));
-    body.appendChild(el("div", "set-blurb", "Run an open model on your own GPU account. It wakes when you write to it and sleeps when you stop. Pick it in the model menu of a Claude Code chat."));
+    body.appendChild(el("div", "set-blurb", "Run an open model on your own GPU account. It wakes when you write to it and sleeps when you stop. To use it, pick Pi where you pick the agent."));
     if (botOwn.models.length) body.appendChild(botOwnList());
     if (botOwnDraft) {
       const [key, from] = botOwnFocus;

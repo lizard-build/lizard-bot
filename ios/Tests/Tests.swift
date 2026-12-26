@@ -41,14 +41,14 @@ final class SignInTests: XCTestCase {
 }
 
 final class StorageTests: XCTestCase {
-    @MainActor func testKeepsValues() async throws {
+    @MainActor func testKeepsValues() {
         let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
         let one = Storage(folder: folder)
         one.apply(area: "local", values: ["a": ["x": 1], "b": NSNull(), "c": 2], removed: ["c"])
         one.apply(area: "session", values: ["s": "t"], removed: [])
         XCTAssertEqual(one.session["s"] as? String, "t")
         one.saveNow()
-        try await Task.sleep(for: .seconds(1))
+        Storage.queue.sync {} // the write is done
         let two = Storage(folder: folder)
         XCTAssertEqual((two.local["a"] as? [String: Int])?["x"], 1)
         XCTAssertNil(two.local["b"])

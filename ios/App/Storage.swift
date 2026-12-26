@@ -10,7 +10,7 @@ final class Storage {
     private let file: URL
     private var saving = false
     private static let secrets: Set<String> = ["studioCloudAuth", "lizardBotProxy"]
-    private nonisolated static let queue = DispatchQueue(label: "build.lizard.bot.storage", qos: .utility)
+    nonisolated static let queue = DispatchQueue(label: "build.lizard.bot.storage", qos: .utility)
 
     init(folder: URL = .applicationSupportDirectory) {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

@@ -42,7 +42,7 @@
 //   together  the phone and the Mac app's panel on one host at once: neither takes it from the
 //             other, both list the sandbox's past chats, an ask shows on both and leaves both when
 //             answered, and a Mac tool from the phone's chat runs on the Mac
-import { spawn, execFileSync } from "node:child_process";
+import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import net from "node:net";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync, existsSync, statSync } from "node:fs";
@@ -379,6 +379,8 @@ const pageScript = `
       // search.js: the find script, then the viewer's; anything else is the host's setup.
       const cmd = JSON.parse(opts?.body || "{}").cmd || [];
       if (cmd[3] === "search" && /-iname| rg |grep -rliF/.test(cmd[2])) window.shellSearch = true;
+      // Run for real, by the test itself (testPictures).
+      if (cmd[4]?.startsWith("/workspace/pictures/")) return json(await new Promise((r) => (window.shellAsks ??= []).push({ cmd, r })));
       if (media[cmd[4]]) {
         if (/dd if=/.test(cmd[2])) { window.usedExecChunk = true; return json({ exitCode: 1 }); }
         return json({ exitCode: 0, stdout: media[cmd[4]] });
@@ -707,6 +709,56 @@ async function testDocuments() {
   await waitFor('!!document.querySelector(".phone-viewer .md strong")');
   await click('.phone-viewer-back');
   await cdp("Page.setDownloadBehavior", { behavior: "default" });
+}
+
+// The viewer's own script in bash, on files that are there, without the file command: not every
+// sandbox has it, and without it every picture had "No preview".
+async function testPictures() {
+  const pictures = join(work, "pictures"), bin = join(tmp, "no-file");
+  mkdirSync(pictures);
+  mkdirSync(bin);
+  writeFileSync(join(bin, "file"), "#!/bin/sh\nexit 127\n", { mode: 0o755 });
+  let done = false;
+  const shell = (async () => {
+    while (!done) {
+      const cmds = JSON.parse(await evaluate("JSON.stringify((window.shellTaken = (window.shellAsks || []).splice(0)).map((a) => a.cmd))"));
+      const answers = cmds.map(([sh, c, script, name, path, ...args]) => {
+        const r = spawnSync(sh, [c, script, name, path.replace("/workspace", work), ...args], { encoding: "utf8", env: { ...process.env, PATH: bin + ":" + process.env.PATH } });
+        return { exitCode: r.status, stdout: r.stdout };
+      });
+      if (cmds.length) await evaluate(`${JSON.stringify(answers)}.forEach((a, i) => window.shellTaken[i].r(a))`);
+      await sleep(50);
+    }
+  })();
+  const open = (name) => evaluate(`window.__botSearch.view("/workspace/pictures/${name}", false, "")`);
+  const back = () => evaluate('document.querySelector(".phone-viewer-back").click()');
+  try {
+    const draw = (type, side) => evaluate(`(() => {
+      const c = Object.assign(document.createElement("canvas"), { width: ${side}, height: ${side} }), g = c.getContext("2d"), d = g.createImageData(${side}, ${side});
+      for (let i = 0; i < d.data.length; i++) d.data[i] = i % 4 === 3 ? 255 : Math.random() * 256;
+      g.putImageData(d, 0, 0);
+      return c.toDataURL("${type}").split(",")[1];
+    })()`);
+    for (const [name, type, side] of [["small.png", "image/png", 40], ["photo.JPG", "image/jpeg", 40], ["shot.webp", "image/webp", 40], ["no-ending", "image/png", 40], ["big.png", "image/png", 500]]) {
+      writeFileSync(join(pictures, name), Buffer.from(await draw(type, side), "base64"));
+      await open(name);
+      await waitFor(`document.querySelector(".phone-viewer-title b").textContent === "${name}" && document.querySelector(".phone-viewer-body img")?.naturalWidth === ${side}`);
+      if (name === "small.png") await screenshot("picture");
+      await back();
+    }
+    writeFileSync(join(pictures, "drawing.svg"), '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><path d="M0 0h40v40z"/></svg>');
+    await open("drawing.svg");
+    await waitFor('document.querySelector(".phone-viewer-body img")?.naturalWidth === 40');
+    await back();
+    writeFileSync(join(pictures, "broken.png"), Buffer.from("89504e470d0a1a0a00000000", "hex"));
+    await open("broken.png");
+    await waitFor('document.querySelector(".phone-viewer-body").innerText.includes("Could not show this file")');
+    await back();
+  } finally {
+    done = true;
+    await shell;
+    rmSync(pictures, { recursive: true });
+  }
 }
 
 async function testIncognito(mac) {
@@ -1857,7 +1909,10 @@ const scenarios = {
       if (left.length) throw Error("still running: " + left);
     });
   },
-  async documents() { await step("preview and download documents", testDocuments); },
+  async documents() {
+    await step("preview and download documents", testDocuments);
+    await step("preview pictures in a sandbox without the file command", testPictures);
+  },
   // New chat on the computer, with the Mac app's window on the same host: the list gets no row
   // for an empty chat, one row once its first prompt goes, and never two for one conversation.
   async newchat() {
@@ -2265,6 +2320,7 @@ const scenarios = {
       return await screenshot("opened");
     });
     await step("preview and download documents", testDocuments);
+    await step("preview pictures in a sandbox without the file command", testPictures);
     await step("the host gives its push key", async () => {
       await waitFor(`window.__botPush?.state.key?.length > 80`, 10000);
       return await evaluate(`window.__botPush.state.key.slice(0, 12) + "…"`);

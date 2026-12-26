@@ -233,9 +233,22 @@ true`;
   const VIEW = `p="$1"; case "$p" in "~/"*) p="$HOME/\${p:2}" ;; esac
 if [ -d "$p" ]; then echo "dir"; exit 0; fi
 [ -f "$p" ] || { echo "gone"; exit 0; }
-size=$(stat -Lc %s -- "$p"); mime=$(file -Lb --mime-type -- "$p" 2>/dev/null || echo application/octet-stream)
+size=$(stat -Lc %s -- "$p")
+# A picture goes by its first bytes: not every sandbox has the file command.
+case "$(head -c 16 -- "$p" | od -An -v -tx1 | tr -d ' \\n')" in
+  89504e470d0a1a0a*) mime=image/png ;;
+  ffd8ff*) mime=image/jpeg ;;
+  474946383[79]61*) mime=image/gif ;;
+  52494646????????57454250*) mime=image/webp ;;
+  ????????6674797061766966*|????????6674797061766973*) mime=image/avif ;;
+  ????????6674797068656963*|????????6674797068656978*|????????667479706d696631*) mime=image/heic ;;
+  00000100*) mime=image/x-icon ;;
+  255044462d*) mime=application/pdf ;;
+  *) mime=$(file -Lb --mime-type -- "$p" 2>/dev/null || echo application/octet-stream) ;;
+esac
 case "$p" in
   *.[pP][dD][fF]) mime=application/pdf ;;
+  *.[sS][vV][gG]) mime=image/svg+xml ;;
   *.md|*.markdown|*.txt|*.json|*.csv|*.tsv|*.log|*.yaml|*.yml) mime=text/plain ;;
 esac
 echo "file	$size	$mime	$([ ! -L "$p" ] && LC_ALL=C stat -c '%d:%i:%.9Z:%s' -- "$p")"
@@ -348,6 +361,20 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
     media.src = "/__preview/" + key;
   }
 
+  function showPicture(src, name, body, token) {
+    const img = document.createElement("img");
+    img.alt = name;
+    // A damaged file, or a kind this browser can't draw (HEIC in Chrome).
+    img.addEventListener("error", () => {
+      if (token.signal.aborted) return;
+      body.className = "phone-viewer-body note";
+      body.textContent = "Could not show this file. Download it to open it.";
+    }, { once: true });
+    img.src = src;
+    body.classList.add("image");
+    body.appendChild(img);
+  }
+
   async function loadPreview(path, size, type, body, token) {
     // In the middle of the viewer: a ring that fills, the share in it, what loads and how much.
     const note = document.createElement("div");
@@ -379,14 +406,7 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
     }
     if (type === "text/plain") return blob.text();
     const url = viewer._url = URL.createObjectURL(blob);
-    if (type.startsWith("image")) {
-      const img = document.createElement("img");
-      img.alt = path.split("/").pop();
-      img.src = url;
-      body.classList.add("image");
-      body.appendChild(img);
-      return;
-    }
+    if (type.startsWith("image")) { showPicture(url, path.split("/").pop(), body, token); return; }
     const media = document.createElement(type.startsWith("audio") ? "audio" : "video");
     media.controls = true;
     media.playsInline = true;
@@ -524,11 +544,7 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
       return;
     }
     if (mime.startsWith("image/") && rest) {
-      const img = document.createElement("img");
-      img.alt = name;
-      img.src = `data:${mime.startsWith("image/svg") ? "image/svg+xml" : mime};base64,${rest.trim()}`;
-      body.classList.add("image");
-      body.appendChild(img);
+      showPicture(`data:${mime.startsWith("image/svg") ? "image/svg+xml" : mime};base64,${rest.trim()}`, name, body, token);
       return;
     }
     if (!rest && Number(size) > 0) {

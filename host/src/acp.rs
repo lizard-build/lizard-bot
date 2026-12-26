@@ -544,16 +544,20 @@ async fn start(agent: &str, state: &Path, cwd: &Path, listing: bool) -> Result<(
 /// kill_on_drop doesn't run then, and a Gemini with MCP servers stays up after its input closes.
 /// The kernel watches the thread that starts the agent, not the process: only the runtime's own
 /// threads will do (tokio::spawn), as those of spawn_blocking end after ten idle seconds.
-fn end_with_host(cmd: &mut Command) {
-    let host = std::process::id() as libc::pid_t;
-    // SAFETY: prctl and getppid are async-signal-safe, and nothing here allocates.
-    unsafe {
-        cmd.pre_exec(move || {
-            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) != 0 { return Err(std::io::Error::last_os_error()); }
-            // The host went before the line above.
-            if libc::getppid() != host { return Err(std::io::ErrorKind::BrokenPipe.into()); }
-            Ok(())
-        });
+/// Linux only, as the sandbox is; on a Mac the host runs for tests.
+fn end_with_host(#[allow(unused_variables)] cmd: &mut Command) {
+    #[cfg(target_os = "linux")]
+    {
+        let host = std::process::id() as libc::pid_t;
+        // SAFETY: prctl and getppid are async-signal-safe, and nothing here allocates.
+        unsafe {
+            cmd.pre_exec(move || {
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) != 0 { return Err(std::io::Error::last_os_error()); }
+                // The host went before the line above.
+                if libc::getppid() != host { return Err(std::io::ErrorKind::BrokenPipe.into()); }
+                Ok(())
+            });
+        }
     }
 }
 
@@ -849,6 +853,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn an_agent_ends_with_its_host() {
         use std::os::unix::process::ExitStatusExt;

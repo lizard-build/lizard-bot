@@ -49,6 +49,8 @@ export function fakeAsks({ out, save, reply, sessionId, model, cwd, setMode }) {
       const result = { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "Todos have been modified successfully." }] };
       out({ type: "user", session_id: sessionId, message: result }); save({ type: "user", uuid: randomUUID(), message: result });
     }
+    // A file cut in half: the API refuses it, the CLI takes it out and goes on.
+    if (/\bbroken picture\b/.test(text)) told({ ...said([{ type: "text", text: "API Error: an image in the conversation could not be processed and was removed. Re-read the file with a different approach if you still need it." }]), model: "<synthetic>" }, { error: "invalid_request" });
     if (!/\bapi error\b/.test(text)) return false;
     n++;
     const words = 'API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}';

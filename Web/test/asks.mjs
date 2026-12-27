@@ -231,6 +231,16 @@ export default async function asks({ step, evaluate, waitFor, screenshot, sleep,
     await waitFor(idle, 15000);
     await screenshot("limit");
   });
+  await step("asks: a picture the API could not open is a line, not an error", async () => {
+    await fresh();
+    await send("read the broken picture");
+    await waitFor(`${chat}.innerText.includes("Skipped a picture that did not open")`, 15000);
+    await waitFor(idle, 15000);
+    await sleep(500);
+    await screenshot("left-out");
+    if (await evaluate(`!!${chat}.querySelector(".bot-trouble")`) || /API Error|Re-read/.test(await evaluate(`${chat}.innerText`))) throw new Error(await evaluate(`${chat}.innerText`));
+    return await evaluate(`${chat}.querySelector(".bot-left-out").textContent`);
+  });
   await step("asks: an error of the API is in words, and Try again sends once", async () => {
     await send("api error");
     await waitFor(`!!${button("Try again")}`, 15000);

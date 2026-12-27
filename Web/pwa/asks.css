@@ -109,6 +109,7 @@ body .md-list > .bot-task-item { list-style: none; }
 .bot-trouble-words { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .bot-trouble-title { color: var(--text-primary); font-size: 15px; font-weight: 500; line-height: 21px; }
 .bot-trouble-text { margin-top: 2px; color: var(--text-secondary); font-size: 13.5px; line-height: 19px; }
+.bot-left-out { color: var(--text-tertiary); font-size: 13px; line-height: 19px; }
 body .session-failure { border-color: #2e2e2e; border-radius: 14px; background: #1b1b1b; }
 body .session-failure-title { font-size: 15px; font-weight: 500; }
 body .session-failure-description { margin: 2px 0 12px; font-size: 13.5px; }
@@ -181,6 +182,7 @@ body:not(.bot-keys) .settings-modal :is(button, a):focus-visible { outline: none
 .lizard-phone .bot-trouble-words { flex-basis: calc(100% - 60px); }
 .lizard-phone .bot-trouble-title { font-size: var(--fs-body); line-height: 23px; }
 .lizard-phone .bot-trouble-text { font-size: var(--fs-sub); line-height: 21px; }
+.lizard-phone .bot-left-out { font-size: var(--fs-sub); line-height: 21px; }
 .lizard-phone .bot-trouble-act { flex: 1 0 100%; min-height: 44px; border-radius: 13px; font-size: 16px; }
 .lizard-phone .sys-note.bot-note { font-size: var(--fs-small); }
 .lizard-phone .harness-menu .branch-item-name { font-size: 16px; }

@@ -42,7 +42,7 @@
 	header @signin Cache-Control "no-store"
 	@icons path /icons/* /pwa/icons/*
 	header @icons Cache-Control "public, max-age=604800, stale-while-revalidate=31536000"
-	@pictures path /pwa/landing/assets/* /pwa/fonts/* /pwa/first-run/*.webp
+	@pictures path /pwa/landing/assets/* /pwa/fonts/*
 	header @pictures Cache-Control "public, max-age=86400, stale-while-revalidate=604800"
 
 	# A page from before the last release can ask for a file that is gone. In place of the scripts

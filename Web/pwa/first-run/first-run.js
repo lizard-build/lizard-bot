@@ -48,6 +48,33 @@
     // A sign-in that was open when the page loaded again.
     ui.ai = Object.entries(driver.state().logins || {}).find(([, l]) => ["open", "check", "error"].includes(l.phase))?.[0] || null;
     root.classList.add("fr");
+    const page = root.appendChild(document.createElement("div"));
+    page.className = "fr-page";
+
+    // The product page's waves behind every step: a picture (first-run.css), then the film that starts from it, never
+    // the shader. The film only gets a network nobody waits for: while it still loads, a press on a button drops it.
+    const net = navigator.connection;
+    const plays = !matchMedia("(prefers-reduced-motion: reduce)").matches && !net?.saveData && !/2g|3g/.test(net?.effectiveType || "");
+    let film = null, wait = 0;
+    function waves(on, idle) {
+      if (on && (idle ? film || wait || !plays : film?.classList.contains("is-on"))) return;
+      clearTimeout(wait);
+      wait = 0;
+      if (film) { film.removeAttribute("src"); film.load(); film.remove(); film = null; }
+      if (!on || !idle) return;
+      const start = () => { wait = setTimeout(() => {
+        wait = 0;
+        film = Object.assign(document.createElement("video"), { className: "fr-film", muted: true, loop: true, playsInline: true,
+          src: `/pwa/landing/assets/hero-waves-${innerWidth < innerHeight ? "tall" : "wide"}.mp4` });
+        const it = film;
+        it.setAttribute("aria-hidden", "true");
+        it.addEventListener("playing", () => it.classList.add("is-on"), { once: true });
+        root.prepend(it);
+        it.play().catch(() => {}); // iPhones in Low Power Mode refuse
+      }, 500); };
+      if (document.readyState === "complete") start();
+      else addEventListener("load", draw, { once: true });
+    }
 
     const day = (ms) => new Date(ms).toLocaleDateString("en-US", { month: "long", day: "numeric" });
     const daysLeft = (ms) => Math.max(0, Math.ceil((ms - Date.now()) / 86400000));
@@ -82,13 +109,13 @@
       const ways = s.providers || ["google", "github", "lizard"];
       const b = (id, cls) => `<button type="button" class="fr-btn ${cls}" data-act="signIn" data-provider="${id}"${s.busy ? " disabled" : ""}>
           <span class="fr-mark">${M[id]}</span>${id === "lizard" ? "Sign in with Lizard" : "Continue with " + PROVIDERS[id]}${s.lastProvider === id ? '<small>Last used</small>' : ""}${s.busy === id ? '<i class="fr-spin"></i>' : ""}</button>`;
-      const quick = [["google", "is-light"], ["github", "is-dark"]].filter(([id]) => ways.includes(id));
+      const quick = [["google", "is-dark"], ["github", "is-dark"]].filter(([id]) => ways.includes(id));
       return `<div class="fr-card is-narrow">
         ${head(s.returning ? "Welcome back" : `Set up Lizard Crew`, s.returning || quick.length ? "" : "New here? Signing in makes your Lizard account.")}
         ${problem(s.error)}
         ${quick.length ? `<div class="fr-stack">${quick.map(([id, cls]) => b(id, cls)).join("")}</div>
         <p class="fr-or"><span>${s.returning ? "or" : "Already have a Lizard account?"}</span></p>` : ""}
-        <div class="fr-stack">${b("lizard", quick.length ? "is-line" : "is-light")}</div>
+        <div class="fr-stack">${b("lizard", quick.length ? "is-line" : "is-dark")}</div>
       </div>`;
     }
 
@@ -249,7 +276,8 @@
       const s = driver.state();
       const id = screen(s);
       root.hidden = !id;
-      if (!id) { root.replaceChildren(); shown = drawn = ""; return; }
+      waves(!!id, id !== "loading" && !s.busy);
+      if (!id) { page.replaceChildren(); shown = drawn = ""; return; }
       if (id === "first" && ui.task != null && s.setup?.phase === "connected") {
         const text = ui.task >= 0 ? TASKS[ui.task][2] : "";
         ui.task = null;
@@ -264,7 +292,7 @@
       const typed = new Map([...root.querySelectorAll("input[id]")].map((i) => [i.id, i.value]));
       const focus = document.activeElement && root.contains(document.activeElement) ? focusKey(document.activeElement) : null;
       const top = root.scrollTop;
-      root.innerHTML = drawn = html;
+      page.innerHTML = drawn = html;
       for (const [k, v] of typed) { const i = document.getElementById(k); if (i) i.value = v; }
       if (id !== shown) {
         root.scrollTop = 0;

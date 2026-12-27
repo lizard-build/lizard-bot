@@ -71,7 +71,18 @@ enum OAuthLoopback {
                                   completion: .contentProcessed { _ in conn.cancel() })
                         return
                     }
-                    let body = "<!doctype html><meta charset=utf-8><title>Lizard Crew</title><body style=\"font:16px -apple-system;padding:48px;text-align:center\"><h2>Signed in</h2><p>You can close this tab and go back to Lizard Crew.</p>"
+                    // lizard.build's own sign-in look (Web/pwa/first-run); without the network only the picture is missing.
+                    let site = "https://lizard-bot-os711.onlizard.com"
+                    let body = """
+                    <!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Lizard Crew</title>
+                    <style>
+                    body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 14px/20px -apple-system, sans-serif; color: #858b94; background: linear-gradient(transparent 80%, #070707), url(\(site)/pwa/landing/assets/hero-waves-wide.webp) 50% 50%/cover no-repeat #070707; }
+                    main { box-sizing: border-box; width: min(420px, 100vw - 40px); min-height: 240px; display: grid; place-content: center; padding: 28px; border-radius: 12px; text-align: center; background: radial-gradient(70% 150px at 12% 0, rgba(16,185,129,.34), rgba(16,185,129,0)), radial-gradient(70% 150px at 90% 0, rgba(212,165,116,.24), rgba(212,165,116,0)), #101312; box-shadow: 0 0 0 1px rgba(255,255,255,.1), 0 30px 70px rgba(0,0,0,.55); }
+                    h1 { margin: 0 0 8px; font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -.03em; color: #e9edf4; }
+                    p { margin: 0; }
+                    </style>
+                    <main><h1>Signed in</h1><p>You can close this tab and go back to Lizard Crew.</p></main>
+                    """
                     let response = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n" + body
                     conn.send(content: Data(response.utf8), completion: .contentProcessed { _ in conn.cancel() })
                     if once.claim() { cont.resume(returning: target) }

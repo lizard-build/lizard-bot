@@ -234,8 +234,10 @@
     // ---- drawing --------------------------------------------------------------------------------
     function screen(s) {
       if (s.arriving) return "loading";
-      if (s.stage === "done") return "";
+      // Before "done": an account that is set up can be signed out too (its sign-in expired), and the
+      // page under this one is hidden then.
       if (!s.signedIn) return "signIn";
+      if (s.stage === "done") return "";
       if (s.stage === "ai") return s.setup?.phase === "chooseSize" ? "computer" : "ai";
       if (s.stage === "first") return s.setup?.phase === "chooseSize" ? "computer" : "first";
       if (!s.plan) return "loading";

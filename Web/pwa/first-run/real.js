@@ -265,7 +265,8 @@
     const s = driver.state();
     const show = s.arriving || !inside || s.stage !== "done";
     if (!view) {
-      if (!show) return;
+      // app.js may have hidden the panel for a step of another account's: nothing covers it here.
+      if (!show) { document.body.classList.remove("fr-open"); return; }
       root = document.createElement("div");
       root.id = "first-run";
       document.body.appendChild(root);

@@ -264,4 +264,32 @@ export default async function ({ step, evaluate, waitFor, screenshot, sleep, typ
     if (!await evaluate(`!!document.querySelector('[data-provider="google"]:not(:disabled)')`)) throw new Error("no buttons");
     return await screenshot("expired");
   });
+  // The page's storage as an earlier visit left it, before the app starts.
+  const leave = async (local) => {
+    await visit({ plan: "pro" }, ORIGIN + "/manifest.webmanifest");
+    await sleep(300);
+    await evaluate(`new Promise((resolve, reject) => {
+      const r = indexedDB.open("lizard-bot", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("local");
+      r.onerror = () => reject(r.error);
+      r.onsuccess = () => {
+        const tx = r.result.transaction("local", "readwrite");
+        for (const [k, v] of Object.entries(${JSON.stringify(local)})) tx.objectStore("local").put(v, k);
+        tx.oncomplete = () => { r.result.close(); resolve(true); };
+      };
+    })`);
+    await cdp("Page.navigate", { url: APP });
+  };
+  const computer = { mode: "cloud", workspaceId: "w1", projectId: "p1", sandboxId: "test-box", size: "medium" };
+  await step("a computer that is set up, with a sign-in that ended, asks for the sign-in", async () => {
+    await leave({ studioCloud: { ...computer, lastUserId: "u1" } });
+    await waitFor(says("Welcome back"), 15000);
+    if (!await evaluate(`!!document.querySelector('[data-provider="google"]:not(:disabled)')?.getClientRects().length`)) throw new Error("no buttons");
+    return await screenshot("signed-out");
+  });
+  await step("a step left by another account does not cover the chats", async () => {
+    await leave({ studioCloud: { ...computer, user: { id: "u1", username: "new-person" } }, lizardBotWelcome: { user: "u2", stage: "ai" },
+      studioCloudAuth: { accessToken: "t", refreshToken: "r", expiresAt: Date.now() + 3000000 } });
+    await waitFor(`!!window.__botWorker && !document.body.classList.contains("fr-open")`, 15000);
+  });
 }

@@ -288,8 +288,16 @@
     const wait = code >= 500 || code === 429 || title === BOT_API[503];
     return { title, text: [says && says.replace(/([^.!?])$/, "$1."), !says && wait ? "Try again in a minute." : "", code ? `Error ${code}.` : ""].filter(Boolean).join(" "), again: wait };
   }
+  // A picture or a PDF the API could not open. The CLI takes it out and the turn goes on, so it is a
+  // grey line among the steps and not an error card.
+  function botLeftOut(text, who) {
+    const m = /^API Error:?\s*(an? [\w ]{1,20}?) in the conversation could not be processed and was removed\b/i.exec(String(text || "").trim());
+    return m ? el("div", "bot-left-out", `${who} could not open ${/^an image$/i.test(m[1]) ? "a picture" : m[1]} and left it out.`) : null;
+  }
   // addText: the card in place of the text, or null. An old error (history) has nothing to press.
   function botErrorText(chat, text) {
+    const out = botLeftOut(text, harnessLabel(botFace(chat)) || "Claude");
+    if (out) return out;
     const e = botApiError(text);
     if (!e) return null;
     if (e.icon === "history" && !replayStamp && chat.botLimitCard?.isConnected) return el("span", "bot-said"); // said a line above, with the time

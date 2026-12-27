@@ -24,7 +24,14 @@
 /* ---------- The first run's page ---------- */
 .fr[hidden] { display: none !important; }
 .fr { position: fixed; inset: var(--fr-top, 0px) 0 0; z-index: 400; overflow: hidden auto; overscroll-behavior: contain; display: flex; flex-direction: column; background: #070707; color: var(--ink); font: 400 14px/21px Geist, system-ui, sans-serif; letter-spacing: normal; text-align: left; -webkit-font-smoothing: antialiased; user-select: text; }
-.fr::before { content: ""; position: fixed; inset: 0; pointer-events: none; background: linear-gradient(#070707, rgba(7,7,7,.35) 40%, rgba(7,7,7,.8)), url(/pwa/first-run/waves.webp) 50% 100%/cover no-repeat; }
+/* The waves: the picture, the film over it (first-run.js), then the grain and the fade at the bottom. */
+.fr::before, .fr::after, .fr-film { content: ""; position: fixed; inset: 0; pointer-events: none; }
+.fr::before { background: url(/pwa/landing/assets/hero-waves-wide.webp) 50% 50%/cover no-repeat; }
+.fr::after { background: linear-gradient(transparent 80%, #070707), url(/pwa/landing/assets/hero-grain.webp) 0 0/80px 80px; }
+.fr-film { width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .5s; }
+.fr-film.is-on { opacity: 1; }
+.fr-page { display: contents; }
+@media (orientation: portrait) { .fr::before { background-image: url(/pwa/landing/assets/hero-waves-tall.webp); } }
 .fr *, .fr *::before, .fr *::after { box-sizing: border-box; }
 .fr :is(h1, h2, p, ol, ul, dl, dd, fieldset, legend) { margin: 0; padding: 0; border: 0; min-width: 0; }
 .fr ol { list-style: none; }
@@ -53,15 +60,19 @@
 .fr-who:hover span { color: var(--ink); }
 
 .fr-main { position: relative; z-index: 1; flex: 1; display: grid; place-items: center; padding: 16px 20px max(36px, env(safe-area-inset-bottom)); }
-.fr-card { width: 100%; border-radius: 14px; background: var(--card); box-shadow: 0 0 0 1px rgba(255,255,255,.08), 0 30px 80px rgba(0,0,0,.55); }
-.fr-card.is-narrow { max-width: 440px; padding: 32px; }
+/* The card of lizard.build's own sign-in pages (lizard-client: src/components/entry/entry.css). */
+.fr-card { width: 100%; border-radius: 12px; background: radial-gradient(70% 150px at 12% 0, rgba(16,185,129,.34), rgba(16,185,129,0)), radial-gradient(70% 150px at 90% 0, rgba(212,165,116,.24), rgba(212,165,116,0)), var(--card); box-shadow: 0 0 0 1px rgba(255,255,255,.1), 0 30px 70px rgba(0,0,0,.55); }
+.fr-card.is-narrow { max-width: 420px; padding: 28px; }
 .fr-card.is-mid { max-width: 560px; padding: 24px; }
-.fr-card.is-wide { display: grid; grid-template-columns: minmax(0,1fr) 356px; max-width: 900px; overflow: hidden; }
+/* The price has a light of its own (.fr-bill): only the green one here. */
+.fr-card.is-wide { display: grid; grid-template-columns: minmax(0,1fr) 356px; max-width: 900px; overflow: hidden; background: radial-gradient(70% 150px at 12% 0, rgba(16,185,129,.34), rgba(16,185,129,0)), var(--card); }
 .fr-card.is-in { animation: fr-in .35s cubic-bezier(.16,1,.3,1); }
 @keyframes fr-in { from { opacity: 0; transform: translateY(10px); } }
 .fr-pick { display: grid; align-content: start; gap: 12px; padding: 28px; }
 .fr-head h1 { font-size: 26px; line-height: 31px; font-weight: 600; letter-spacing: -.035em; color: var(--ink); text-wrap: balance; }
 .fr-head p { margin-top: 8px; font-size: 14.5px; line-height: 22px; color: var(--mute); text-wrap: pretty; }
+.is-narrow .fr-head { text-align: center; }
+.is-narrow .fr-head h1 { font-size: 24px; line-height: 32px; letter-spacing: -.03em; }
 .fr-pick .fr-head { margin-bottom: 8px; }
 .fr-stack { display: grid; gap: 10px; margin-top: 22px; }
 .fr .fr-btn { position: relative; display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 44px; padding: 0 18px; border-radius: 8px; font-size: 14.5px; font-weight: 600; transition: background-color .15s, box-shadow .15s; }
@@ -72,8 +83,8 @@
 .fr .fr-btn.is-go:hover:enabled { background: #10b981; }
 .fr .fr-btn.is-light { background: #f1f5f3; color: #14201a; }
 .fr .fr-btn.is-light:hover:enabled { background: #fff; }
-.fr .fr-btn.is-dark { background: #2a302d; color: var(--ink); }
-.fr .fr-btn.is-dark:hover:enabled { background: #363d3a; }
+.fr .fr-btn.is-dark { background: #2e2e2e; color: var(--ink); }
+.fr .fr-btn.is-dark:hover:enabled { background: #3b3b3b; }
 .fr .fr-btn.is-line { box-shadow: inset 0 0 0 1px var(--field); color: var(--ink); }
 .fr .fr-btn.is-line:hover:enabled { box-shadow: inset 0 0 0 1px rgba(255,255,255,.28); }
 .fr .fr-btn:disabled { opacity: .7; }

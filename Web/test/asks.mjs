@@ -234,7 +234,7 @@ export default async function asks({ step, evaluate, waitFor, screenshot, sleep,
   await step("asks: a picture the API could not open is a line, not an error", async () => {
     await fresh();
     await send("read the broken picture");
-    await waitFor(`${chat}.innerText.includes("could not open a picture and left it out.")`, 15000);
+    await waitFor(`${chat}.innerText.includes("Skipped a picture that did not open")`, 15000);
     await waitFor(idle, 15000);
     await sleep(500);
     await screenshot("left-out");

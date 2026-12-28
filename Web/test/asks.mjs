@@ -72,9 +72,9 @@ export default async function asks({ step, evaluate, waitFor, screenshot, sleep,
     const secs = [...new Set(metas.map((m) => parseInt(m)))], tokens = metas.map((m) => +(/([\d,]+) tokens/.exec(m)?.[1].replace(/,/g, "") || 0));
     is(JSON.stringify([odd, secs.every((n, i) => !i || n === secs[i - 1] + 1), up(tokens), await evaluate("rolls > 0")]), "[[],true,true,true]", "The time and the tokens: " + metas.join(" | "));
     const all = await evaluate("window.steps"), tools = all.filter((s) => s !== "Thinking" && !s.startsWith("Starting"));
-    is(tools.join(" | "), ["Reading session.ts", "Running npm test", "Checking the format of the changed files and showing the ones that fail", "Using browser: open page", "Writing a file", "Writing notes.md", "Writing"].join(" | "), "The steps");
+    is(tools.join(" | "), ["Reading session.ts", "Running npm test", "Checking the format of the changed files", "Calling api.example.com", "Using browser: open page", "Writing a file", "Writing notes.md", "Writing"].join(" | "), "The steps");
     is(all[all.indexOf("Reading session.ts") - 1] + " | " + all[all.indexOf("Running npm test") - 1], "Thinking | Thinking", "Between the steps");
-    is(JSON.stringify(await evaluate("[...new Set(steps)].filter((s) => !s.startsWith('Starting')).map((s) => signs[s])")), JSON.stringify(["think", "read", "run", "run", "web", "write", "write", "write"]), "The signs");
+    is(JSON.stringify(await evaluate("[...new Set(steps)].filter((s) => !s.startsWith('Starting')).map((s) => signs[s])")), JSON.stringify(["think", "read", "run", "run", "run", "web", "write", "write", "write"]), "The signs");
   });
 
   await step("asks: a turn that is stopped leaves no check", async () => {

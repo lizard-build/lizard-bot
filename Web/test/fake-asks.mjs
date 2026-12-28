@@ -44,6 +44,7 @@ export function fakeAsks({ out, save, reply, sessionId, model, cwd, setMode }) {
     ["Read", { file_path: cwd() + "/src/auth/session.ts" }],
     ["Bash", { command: `cd ${cwd()} && npm test`, description: "Run the tests" }],
     ["Bash", { command: "for f in $(git diff --name-only main); do npx prettier --check \"$f\" || exit 1; done", description: "Check the format of the changed files and show the ones that fail" }],
+    ["Bash", { command: `export API_TOKEN=key_never_shown; cd /tmp && curl -s "https://api.example.com/v1/items?token=key_never_shown" | head -c 300` }],
     ["mcp__browser__browser_open_page", { url: "https://lizard.build/docs" }],
     ["Write", { file_path: cwd() + "/notes.md", content: "Notes" }],
   ];

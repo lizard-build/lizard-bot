@@ -238,28 +238,73 @@
   // it writes or thinks. Studio links to lizard.build there.
   // Agents say what a command is for in the imperative: "Run the tests" is "Running the tests"
   // here. A word that is a noun too turns at the start, or before "the" and the like.
-  const BOT_VERBS = "add|apply|check|compare|confirm|convert|create|delete|download|extract|fetch|find|generate|get|inspect|install|kill|list|locate|make|measure|merge|move|open|print|read|rebase|remove|render|restart|restore|run|save|search|see|send|show|take|try|verify|wait|write";
-  const BOT_NOUNS = "build|clean|commit|copy|count|deploy|fix|look|pull|push|query|review|set|start|stop|switch|test|update|view|watch";
+  const BOT_VERBS = "add|adjust|apply|capture|check|clone|collect|compare|confirm|convert|create|delete|download|draw|extract|fetch|find|finish|gather|generate|get|give|inspect|install|join|keep|kill|list|locate|make|measure|merge|move|open|pack|prepare|print|publish|put|read|rebase|rebuild|redraw|remove|rename|render|repeat|replace|rerun|resolve|restart|restore|retry|rewrite|run|save|search|see|send|show|take|try|verify|wait|write";
+  const BOT_NOUNS = "build|clean|close|commit|copy|correct|count|deploy|drop|fix|look|pull|push|query|record|review|set|split|start|stop|switch|test|turn|update|view|watch";
   const BOT_FIRST = new RegExp(`^(?:${BOT_VERBS}|${BOT_NOUNS})\\b`, "i");
   const BOT_NEXT = new RegExp(`(, (?:and |then )?| and | then )((?:${BOT_VERBS})\\b|(?:${BOT_NOUNS})(?= (?:an?|the|all|its?|them|their|my)\\b))`, "g");
-  const botIng = (verb) => (/(?:run|get|set|stop|commit)$/i.test(verb) ? verb + verb.slice(-1) : verb.replace(/([^e])e$/, "$1")) + "ing";
+  const botIng = (verb) => (/(?:run|get|set|put|split|drop|stop|commit)$/i.test(verb) ? verb + verb.slice(-1) : verb.replace(/([^e])e$/, "$1")) + "ing";
   const botGoes = (text) => (BOT_FIRST.test(text) ? text.replace(BOT_FIRST, botIng).replace(BOT_NEXT, (_, and, verb) => and + botIng(verb)) : text);
+  // The line has room for a few words. A longer text ends where its first thought does: "Check the
+  // format of the files and show the ones that fail" is "Checking the format of the files".
+  const BOT_ROOM = 40;
+  function botFits(text) {
+    const all = botGoes(text);
+    if (all.length <= BOT_ROOM) return all;
+    const next = [text.search(BOT_NEXT), text.search(/[.;] | [(–—-]|,? (?:after|before|but|so|then|while) /)].filter((i) => i > 8), part = botGoes(text.slice(0, next.length ? Math.min(...next) : text.length));
+    if (part.length <= BOT_ROOM) return part;
+    const room = part.slice(0, BOT_ROOM), list = Math.max(room.lastIndexOf(", "), room.lastIndexOf(" and "));
+    return room.slice(0, list > 16 ? list : room.search(/\s\S*$/) > 0 ? room.search(/\s\S*$/) : BOT_ROOM - 1).replace(/(?:[\s,;:]+(?:an?|and|as|at|by|for|from|in|its?|of|on|or|the|to|with))*[\s,;:]*$/, "") + "…";
+  }
+  // A command in a few words: "Running npm test", "Reading notes.md", "Calling api.github.com". Only
+  // names are read out of it, never its values, for a key can be among them ("export TOKEN=…; curl …").
+  const BOT_WORD = String.raw`(?:"(?:[^"\\]|\\.)*"|'[^']*'|\$\([^)]*\)|\\.|[^\s;&|"'\\])+`;
+  // What comes before the command itself: signs, comments, values, small steps, and words like sudo.
+  const BOT_BEFORE = new RegExp(String.raw`^(?:[\s;&|(){}!]+|#[^\n]*|(?:export\s+|local\s+)?\w+\+?=(?:${BOT_WORD})?(?=[\s;&|)]|$)` +
+    String.raw`|(?:cd|date|echo|export|mkdir|printf|pushd|rm|set|sleep|source|touch|true|unset|\.)(?=\s|$)(?:[ \t]+|${BOT_WORD})*` +
+    String.raw`|(?:bunx|command|env|exec|nice|nohup|npx|setsid|stdbuf|sudo|time|timeout|xargs)(?=\s)(?:[ \t]+(?:-\S+|\d+[smh]?)(?=\s))*)`);
+  const BOT_WORDS = new RegExp(String.raw`^(?:[ \t]*${BOT_WORD})*`);
+  const BOT_PARTS = /^(?:apt|apt-get|beam|brew|bun|cargo|deno|docker|gh|git|go|kubectl|lizard|make|npm|pip3?|pnpm|railway|stripe|systemctl|terraform|uv|yarn)$/;
+  function botCommand(command) {
+    let rest = String(command || "").slice(0, 4000).replace(/\\\n/g, " "), before;
+    while ((before = BOT_BEFORE.exec(rest)?.[0])) rest = rest.slice(before.length);
+    const words = BOT_WORDS.exec(rest)[0].match(new RegExp(BOT_WORD, "g")) || [], after = words.slice(1), plain = after.filter((w) => !w.startsWith("-"));
+    const name = /^[\w./~+-]+$/.test(words[0] || "") ? words[0].split("/").pop() : "", isFile = (w) => /^[\w./~@+-]*\w\.\w{1,5}$/.test(w || ""), file = (w) => w.split("/").pop();
+    if (!/^[a-z][\w.+-]{0,23}$/i.test(name)) return "Running a command";
+    if (/^(?:for|while|until|if|case|function)$/.test(name)) return "Running a script";
+    const into = after.findIndex((w) => /^>>?$/.test(w));
+    if (name === "cat" && into >= 0) return "Writing " + (isFile(after[into + 1]) ? file(after[into + 1]) : "a file");
+    if (/^(?:cat|head|less|sed|tail)$/.test(name)) return (name === "sed" && after.some((w) => /^-\w*i/.test(w)) ? "Editing " : "Reading ") + (plain.some(isFile) ? file(plain.find(isFile)) : "a file");
+    if (/^(?:ag|egrep|grep|rg)$/.test(name)) return "Searching the files";
+    if (/^(?:du|find|ls|tree)$/.test(name)) return "Looking through the files";
+    if (/^(?:curl|wget)$/.test(name)) { const to = /https?:\/\/(?:[^\s"'/@]*@)?([a-z\d-]+(?:\.[a-z\d-]+)+)/i.exec(after.join(" ")); return to ? "Calling " + to[1] : "Running " + name; }
+    if (/^(?:bash|node|osascript|perl|python[\d.]*|ruby|sh|tsx|zsh)$/.test(name)) return "Running " + (after[0] === "-m" && /^[\w.]+$/.test(after[1] || "") ? after[1] : isFile(plain[0]) ? file(plain[0]) : "a script");
+    if (!BOT_PARTS.test(name)) return "Running " + name;
+    const parts = [];
+    for (let i = 0; i < after.length && parts.length < (/^(?:compose|pr|run|sandbox)$/.test(parts[0]) ? 2 : 1); i++) {
+      if (/^(?:-C|-c|--prefix)$/.test(after[i])) i++;
+      else if (/^[a-z][a-z:-]{0,19}$/.test(after[i])) parts.push(after[i]);
+      else if (!after[i].startsWith("-")) break;
+    }
+    return ["Running", name, ...parts].join(" ");
+  }
   function botDoing(name, input) {
-    const line = (v) => String(v || "").replace(/\s+/g, " ").trim().slice(0, 160);
+    const text = botSaysDoing(name, input, (v) => String(v || "").replace(/\s+/g, " ").trim().slice(0, 160));
+    return botFits(text);
+  }
+  function botSaysDoing(name, input, line) {
     const file = line(input.file_path || input.notebook_path).split("/").pop() || "a file";
     switch (name) {
+      // A short command goes by its name, a long one, or one with no name to say, by what it is for.
       case "Bash": {
-        // "cd /workspace/app && npm test" runs npm test. A long one goes by what it is for.
-        const command = String(input.command || "").trim().replace(/^(?:cd\s+[^\n;&|]+(?:&&|;|\n)\s*)+/, "");
-        if (input.description && (command.length > 40 || command.includes("\n"))) return botGoes(line(input.description));
-        return "Running " + (line(command.split("\n")[0]) || "a command");
+        const runs = botCommand(input.command), long = String(input.command || "").trim().replace(/^(?:cd\s+[^\n;&|]+(?:&&|;|\n)\s*)+/, "").length > 40;
+        return input.description && (long || / a (?:command|file|script)$/.test(runs)) ? line(input.description) : runs;
       }
       case "Read": return "Reading " + file;
       case "Write": return "Writing " + file;
       case "Edit":
       case "NotebookEdit": return "Editing " + file;
       case "Glob": return "Looking through the files";
-      case "Grep": return "Searching for " + (line(input.pattern) || "text");
+      case "Grep": return /^[\w .:/-]{1,28}$/.test(input.pattern || "") ? "Searching for " + input.pattern : "Searching the files";
       case "WebSearch": return "Searching the web" + (input.query ? " for " + line(input.query) : "");
       case "WebFetch": return "Reading " + (/^https?:\/\/(?:www\.)?([^/?#]+)/.exec(input.url)?.[1] || "a page");
       case "Task":

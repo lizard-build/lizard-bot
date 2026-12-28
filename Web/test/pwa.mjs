@@ -35,6 +35,7 @@
 //           the background; a phone with --width 390
 //   drop    the connection to the host drops: in the middle of a turn, with a prompt lost on the
 //           way, and with a prompt the host got before its ack came back
+//   scroll    a sent message goes to the top and stays, also after a drop; the arrow to the end
 //   usage     the usage panel: its numbers, the last minute, and that it is drawn once; a phone with
 //             --width 390 (also at the end of chat)
 //   dots      a chat's dot is the same on the phone and the Mac: running, asking, unread, read,
@@ -3239,6 +3240,90 @@ const scenarios = {
         transcript: transcript("heard before the drop"), card: await evaluate(card) };
       if (state.bubbles !== 1 || state.replies !== 1 || state.transcript !== 1 || state.card) throw new Error(JSON.stringify(state));
       return JSON.stringify(state);
+    });
+    await scenarios.scroll(); // CI runs it with this one
+  },
+  // Scrolling as in the ChatGPT app: a sent message rises to the top and stays there, the answer
+  // does not pull the chat along, a round arrow goes to the end and follows it.
+  async scroll() {
+    const box = `document.querySelector(".chat-messages:not(.hidden)")`;
+    const place = () => evaluate(`(() => { const m = ${box}, u = [...m.querySelectorAll(".msg-user:not(.queued)")].pop();
+      const bar = [...document.querySelectorAll(".chat-subbar")].find((b) => b.offsetParent);
+      return Math.round(u.getBoundingClientRect().top - bar.getBoundingClientRect().bottom); })()`);
+    const gap = () => evaluate(`(() => { const m = ${box}; return Math.round(m.scrollHeight - m.clientHeight - m.scrollTop); })()`);
+    const top = () => evaluate(`${box}.scrollTop`);
+    const idle = () => waitFor(`!document.getElementById("send-btn").classList.contains("busy")`, 40000);
+    const arrow = `document.querySelector(".phone-end.on")`;
+    const say = async (text) => { await evaluate(`document.querySelector("textarea").focus()`); await type(text); await key("Enter");
+      await waitFor(`[...${box}.querySelectorAll(".msg-user:not(.queued)")].pop()?.textContent.includes(${JSON.stringify(text)})`, 20000); };
+    const pinned = async (what) => { const at = await place(); if (Math.abs(at - 16) > 4) throw new Error(what + ": the message is " + at + " px under the header"); return at; };
+    const swipe = async (y0, y1) => {
+      await front();
+      await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 200, y: y0 }] });
+      for (let i = 1; i <= 6; i++) { await cdp("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 200, y: y0 + ((y1 - y0) * i) / 6 }] }); await sleep(16); }
+      await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    };
+    await step("a chat with a few answers", async () => {
+      await waitFor(opened, 60000);
+      await say("stream 200 words one"); await waitFor(`${box}.textContent.includes("streamend")`, 30000); await idle();
+    });
+    await step("a sent message glides to the top, it does not jump", async () => {
+      await evaluate(`(() => { const m = ${box}; window.__tops = []; const look = () => { window.__tops.push(Math.round([...m.querySelectorAll(".msg-user:not(.queued)")].pop().getBoundingClientRect().top)); if (window.__tops.length < 240) requestAnimationFrame(look); }; look(); })()`);
+      await say("slow two");
+      await sleep(1200);
+      const at = await pinned("after the glide");
+      const seen = await evaluate(`[...new Set(window.__tops)]`), end = seen.at(-1), way = seen.filter((y) => y > end + 20).length;
+      await screenshot("scroll-pinned");
+      if (way < 5) throw new Error("only " + way + " places on the way: " + seen.join());
+      return at + " px under the header, " + way + " places on the way";
+    });
+    await step("a drop in the middle of the answer: the message stays at the top", async () => {
+      const before = await evaluate(`window.__bridges.length`);
+      await evaluate(`window.__bridges.at(-1).close()`);
+      await waitFor(`window.__bridges.length > ${before} && window.__bridges.at(-1).readyState === 1`, 30000);
+      await sleep(1500);
+      await screenshot("scroll-after-drop");
+      const at = await pinned("while it answers");
+      await idle(); await sleep(800);
+      return at + ", at the end " + await pinned("at the end");
+    });
+    await step("a long answer grows under the message and does not pull the chat", async () => {
+      await say("stream 900 words three");
+      await waitFor(`${box}.scrollHeight - ${box}.clientHeight - ${box}.scrollTop > 400`, 20000).catch(() => { throw new Error("the chat followed the answer"); });
+      await pinned("while it streams");
+      await waitFor(arrow, 2000);
+      await screenshot("scroll-arrow");
+      return "the arrow shows";
+    });
+    await step("the arrow goes to the end and follows the answer", async () => {
+      await tap(arrow);
+      await waitFor(`${box}.scrollHeight - ${box}.clientHeight - ${box}.scrollTop < 40`, 4000);
+      const a = await top(); await sleep(900); const b = await top();
+      if (b <= a) throw new Error("it stood at " + b);
+      if (await gap() > 60) throw new Error("it fell " + await gap() + " px behind");
+      if (await evaluate(`!!${arrow}`)) throw new Error("the arrow still shows");
+      return Math.round(b - a) + " px in 0.9 s";
+    });
+    await step("a small swipe up stops the following at once", async () => {
+      await swipe(400, 440);
+      await sleep(700);
+      const a = await top(); await sleep(900); const b = await top();
+      if (Math.abs(b - a) > 1) throw new Error("moved " + (b - a) + " px");
+      await waitFor(`${box}.textContent.split("streamend").length > 2`, 30000); await idle(); await sleep(500);
+      if (Math.abs(await top() - a) > 1) throw new Error("the end of the turn moved it " + (await top() - a) + " px");
+    });
+    await step("the arrow goes away at the end", async () => {
+      await evaluate(`${box}.scrollTop = 0`);
+      await waitFor(arrow, 2000);
+      await tap(arrow);
+      await waitFor(`${box}.scrollHeight - ${box}.clientHeight - ${box}.scrollTop < 3 && !${arrow}`, 4000);
+    });
+    await step("the keyboard lifts the end of the chat with it", async () => {
+      await evaluate(`document.documentElement.style.setProperty("--kb", "300px"); dispatchEvent(new Event("resize"))`);
+      await sleep(400);
+      const g = await gap();
+      await evaluate(`document.documentElement.style.setProperty("--kb", "0px"); dispatchEvent(new Event("resize"))`);
+      if (g > 3) throw new Error("the end is " + g + " px under it");
     });
   },
   // The host puts the computer to sleep with apps open (daemon.rs tick, connect.inc.js "asleep").

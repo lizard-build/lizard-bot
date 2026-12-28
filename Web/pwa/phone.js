@@ -253,7 +253,7 @@
     };
     tryOpen();
   }
-  window.__botPhone = { openChat, toast };
+  window.__botPhone = { openChat, toast, holds: (box) => holds(box), tail: (box) => tailOf(box) };
 
   // While Claude works the arrow turns into stop. Once there is something to send (a letter, a
   // picture, a file) it is the arrow again and sends, as the panel's Enter would (the message
@@ -285,8 +285,8 @@
       const end = box && box.scrollHeight - box.clientHeight - box.scrollTop < 4;
       root.style.setProperty("--composer-h", h + "px");
       if (!end) return;
-      fitTail();
-      box.scrollTop = box.scrollHeight;
+      fitTail(box);
+      if (!glide) box.scrollTop = box.scrollHeight;
     }).observe(c);
     new MutationObserver(markDraft).observe(c, { subtree: true, attributes: true, attributeFilter: ["class"], childList: true });
   });
@@ -327,7 +327,7 @@
     const t = e.touches[0];
     touch = null;
     if (!t || e.touches.length > 1 || !input || !/^(TEXTAREA|INPUT)$/.test(input.tagName)) return;
-    if (e.target.closest?.(".composer, .phone-sheet, .phone-search-bar, .phone-toast, input, textarea, select, [contenteditable]")) return;
+    if (e.target.closest?.(".composer, .phone-end, .phone-sheet, .phone-search-bar, .phone-toast, input, textarea, select, [contenteditable]")) return;
     touch = { x: t.clientX, y: t.clientY, input };
   }, { passive: true, capture: true });
   document.addEventListener("touchmove", (e) => {
@@ -351,42 +351,229 @@
     setTimeout(markDraft, 0);
   }, true);
 
-  // A sent message goes to the top of the screen, under the header, and Claude's answer starts
-  // right below it, as in the ChatGPT app. Until the answer fills the screen, room under it
-  // (--phone-tail on the spacer) keeps the message there; the room shrinks as the answer grows,
-  // so the panel's "follow the bottom" leaves the view where it is.
+  // Scrolling, as in the ChatGPT app. A sent message glides to the top of the screen, under the
+  // header, and Claude's answer starts right below it. Until the answer fills the screen, room
+  // under it (.phone-room) keeps the message there. A longer answer grows out of
+  // sight and does not pull the chat along; a round arrow over the composer goes to the end, and
+  // a reader at the end follows the answer until a finger moves the chat up.
+  // A chat's mode: "pinned" (the sent message at the top), "free" (the reader moved it), "follow"
+  // (the end). None: opened and not touched, the panel keeps it at its end.
   let sentAt = 0;
-  let pin = null; // { box, row }
+  const modes = new WeakMap(); // a chat's list -> its mode
+  const seen = new WeakMap(); // a chat's list -> { top, height, width, gap } when it last scrolled
+  const pins = new Set(); // { box, row, text, delta, room, tail }: the last message sent in each chat
+  let glide = null; // { box, to: "row" | "end", frame }: a scroll of ours on its way
+  let finger = false, moved = false; // on the glass now; the last scroll was the reader's
   let bars = [];
   whenPanel(() => { bars = [...document.querySelectorAll(".chat-subbar")]; });
+  const openBox = () => document.querySelector("#chat-stack > .chat-messages:not(.hidden)");
+  const gapOf = (box) => box.scrollHeight - box.clientHeight - box.scrollTop;
+  const wordsOf = (row) => (row.querySelector(".bubble") || row).textContent.replace(/\s+/g, " ").trim();
   function headerBottom(box) {
     const bar = bars.find((b) => b.offsetParent);
     const top = box.getBoundingClientRect().top;
     return Math.max(0, (bar ? bar.getBoundingClientRect().bottom : top) - top) + 16;
   }
-  function fitTail() {
-    if (!pin) return;
-    const { box, row } = pin;
-    if (!row.isConnected || !box.isConnected || box.classList.contains("hidden")) {
-      box.style.removeProperty("--phone-tail");
-      pin = null;
-      return;
+  // The chat's pin. A reconnect in the middle of an answer draws the chat again, with new rows and
+  // often a new list: the pin moves to the same message there. It used to be lost, and the message
+  // fell to the bottom of the screen.
+  function pinOf(box) {
+    for (const p of pins) if (p.box === box && p.row.isConnected) return p;
+    if (!pins.size || !box) return null;
+    const row = [...box.querySelectorAll(":scope > .msg-user:not(.queued)")].pop();
+    const words = row && wordsOf(row);
+    for (const p of pins) {
+      if (p.row.isConnected || p.box !== box && p.box.isConnected || p.text !== words) continue;
+      const mode = modes.get(p.box);
+      p.room?.remove();
+      Object.assign(p, { box, row });
+      if (mode) modes.set(box, mode);
+      const back = () => {
+        const want = fitTail(box);
+        if (want == null || p.row !== row || box.querySelector(":scope > .perm-card")) return;
+        if (mode === "pinned") box.scrollTop = want;
+        else if (mode === "free" && p.delta != null && row.offsetTop >= p.delta) box.scrollTop = row.offsetTop - p.delta;
+      };
+      back();
+      requestAnimationFrame(back); // the panel goes to the end once more, a frame after a replay
+      return p;
     }
-    const old = parseFloat(box.style.getPropertyValue("--phone-tail")) || 0;
-    const want = row.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - headerBottom(box);
+    return null;
+  }
+  function tailOf(box) {
+    for (const p of pins) if (p.box === box && p.room?.parentNode === box) return p.tail;
+    return 0;
+  }
+  // Sets the room under the answer; gives the scroll position that has the message at the top.
+  function fitTail(box = openBox()) {
+    const p = box?.clientHeight && pinOf(box);
+    if (!p) return;
+    const old = tailOf(box);
+    // offsetTop, not the drawn place: the row may still be rising (phone-in-user).
+    const want = Math.max(0, p.row.offsetTop - headerBottom(box));
     const tail = Math.max(0, Math.ceil(want - (box.scrollHeight - old - box.clientHeight)));
-    // Only a phone's list has the spacer (phone.css). On a computer the write did nothing but
-    // work out the style of every message again, for each streamed word.
-    if (!desk && tail !== old) box.style.setProperty("--phone-tail", tail + "px");
+    if (desk || tail === old) return want;
+    // An element of its own, drawn last (phone.css, order) but kept before the message, where no
+    // code of the panel looks. A variable read by the list's ::after did not work: once it was not
+    // inherited, Safari never gave ::after its new value; inherited, each change works out the
+    // style of every message again.
+    if (!p.room) {
+      p.room = document.createElement("div");
+      p.room.className = "phone-room";
+      p.room.setAttribute("aria-hidden", "true");
+    }
+    p.tail = tail;
+    p.room.style.height = tail + "px";
+    if (!tail) p.room.remove();
+    else if (p.room.nextSibling !== p.row) p.row.before(p.room);
     return want;
   }
-  function pinMessage(box, row) {
-    if (pin && pin.box !== box) pin.box.style.removeProperty("--phone-tail");
-    pin = { box, row, stay: true };
-    const want = fitTail();
-    box.scrollTop = want;
-    requestAnimationFrame(() => { if (pin?.row === row) box.scrollTop = fitTail(); });
+  // Our own steps, not scrollTo({ behavior: "smooth" }): Safari jumps when the list has just grown,
+  // and the end of a chat moves on while an answer is written.
+  function glideTo(box, to) {
+    moved = false;
+    if (glide) cancelAnimationFrame(glide.frame);
+    const target = () => (to === "end" ? box.scrollHeight - box.clientHeight : fitTail(box));
+    const land = () => {
+      glide = null;
+      const at = target();
+      if (at != null) box.scrollTop = at;
+      showArrow();
+    };
+    if (still.matches) { land(); return; }
+    const end = target(), far = 1.5 * box.clientHeight;
+    // From far away, only the last screens of the way.
+    const from = Math.max(box.scrollTop, end - far);
+    let start = 0;
+    const me = glide = { box, to, frame: 0 };
+    const next = (now) => {
+      if (glide !== me) return;
+      start ||= now;
+      const t = Math.min(1, (now - start) / 420), at = target();
+      if (t === 1 || at == null || !box.clientHeight) { land(); return; }
+      box.scrollTop = from + (at - from) * (1 - (1 - t) ** 3);
+      me.frame = requestAnimationFrame(next);
+    };
+    me.frame = requestAnimationFrame(next);
   }
+  function pinMessage(box, row) {
+    for (const p of pins) if (p.box === box || !p.box.isConnected) { p.room?.remove(); pins.delete(p); }
+    pins.add({ box, row, text: wordsOf(row) });
+    modes.set(box, "pinned");
+    const want = fitTail(box);
+    if (desk) {
+      box.scrollTop = want;
+      requestAnimationFrame(() => { if (modes.get(box) === "pinned" && row.isConnected) box.scrollTop = fitTail(box); });
+      return;
+    }
+    // Sent from further up the chat: the glide starts with the message over the composer.
+    const low = row.offsetTop + row.offsetHeight + 32 + (parseFloat(root.style.getPropertyValue("--composer-h")) || 120) - box.clientHeight;
+    if (box.scrollTop < low) box.scrollTop = Math.min(low, want);
+    glideTo(box, "row");
+  }
+  // After anything in the open chat changed, before the frame is drawn.
+  function keepPlace() {
+    const box = openBox();
+    if (!box) return;
+    const want = fitTail(box);
+    // While there is room under the answer the message's place is the end of the chat: a line that
+    // went away (the status, at the end of a turn) let the browser pull the chat down with it.
+    if (!desk && want != null && modes.get(box) === "pinned" && !finger && !glide && tailOf(box) > 0 && Math.abs(box.scrollTop - want) > 0.5) box.scrollTop = want;
+    if (!desk && modes.get(box) === "follow" && !finger && !glide && gapOf(box) > 0) box.scrollTop = box.scrollHeight;
+    showArrow();
+  }
+  // The panel asks before it follows an answer (build.sh).
+  const holds = (box) => !desk && (modes.has(box) || finger);
+
+  // The round arrow over the composer.
+  let arrow = null, arrowDue = false;
+  function showArrow() {
+    if (!arrow || arrowDue) return;
+    arrowDue = true;
+    requestAnimationFrame(() => {
+      arrowDue = false;
+      const box = openBox();
+      const on = !!box && glide?.to !== "end" && modes.get(box) !== "follow" && gapOf(box) > 80;
+      if (arrow.classList.contains("on") === on) return;
+      arrow.classList.toggle("on", on);
+      arrow.tabIndex = on ? 0 : -1;
+      arrow.setAttribute("aria-hidden", String(!on));
+    });
+  }
+  if (!desk) whenPanel(() => {
+    const stack = document.getElementById("chat-stack");
+    arrow = document.createElement("button");
+    arrow.type = "button";
+    arrow.className = "phone-end";
+    arrow.tabIndex = -1;
+    arrow.setAttribute("aria-hidden", "true");
+    arrow.setAttribute("aria-label", "Scroll to the end");
+    arrow.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>';
+    arrow.addEventListener("pointerdown", (e) => e.preventDefault()); // the keyboard stays as it is
+    arrow.addEventListener("click", () => {
+      const box = openBox();
+      if (!box) return;
+      modes.set(box, "follow");
+      glideTo(box, "end");
+      showArrow();
+    });
+    stack.after(arrow);
+    // The keyboard, up or down: the words over the composer stay over it. A sent message at the top
+    // stays at the top.
+    new ResizeObserver(() => {
+      const box = openBox(), was = box && seen.get(box);
+      if (!was || !box.clientHeight || was.height === box.clientHeight) return;
+      const want = fitTail(box);
+      if (glide?.box === box) { /* its next step goes to the new place */ }
+      else if (modes.get(box) === "pinned" && want != null && Math.abs(was.top - want) < 40) box.scrollTop = want;
+      else if (was.width !== box.clientWidth) { if (was.gap < 4) box.scrollTop = box.scrollHeight; }
+      else box.scrollTop = was.gap < 4 ? box.scrollHeight : was.top + was.height - box.clientHeight;
+      note(box);
+      showArrow();
+    }).observe(stack);
+  });
+  function note(box) {
+    const now = { top: box.scrollTop, height: box.clientHeight, width: box.clientWidth, gap: gapOf(box) };
+    seen.set(box, now);
+    return now;
+  }
+  document.addEventListener("scroll", (e) => {
+    const box = e.target;
+    if (desk || !box?.classList?.contains("chat-messages") || box.classList.contains("hidden")) return;
+    const was = seen.get(box);
+    // The list has a new height (the keyboard): the observer above needs the place from before it.
+    if (was && was.height !== box.clientHeight) return;
+    const now = note(box), mode = modes.get(box);
+    if (moved && !glide && (!was || Math.abs(now.top - was.top) > 0.5)) {
+      const tail = tailOf(box);
+      if (now.gap < 4) modes.set(box, tail ? "pinned" : "follow");
+      // Following, only a move up is the reader's: the answer may have grown since the last scroll.
+      else if (mode !== "follow" || was && now.top < was.top) modes.set(box, "free");
+    }
+    for (const p of pins) if (p.box === box && p.row.isConnected) p.delta = p.row.offsetTop - now.top;
+    showArrow();
+  }, { passive: true, capture: true });
+  const inChat = (e) => e.target?.closest?.(".chat-messages");
+  document.addEventListener("wheel", (e) => { if (inChat(e)) moved = true; }, { passive: true, capture: true });
+  document.addEventListener("touchstart", (e) => {
+    if (!inChat(e)) return;
+    finger = true;
+    glide = null; // a touch stops it where it is
+    // On the touched node itself: a paragraph that is still being written is drawn again under the
+    // finger, and the touches of a node that left the page do not reach the document.
+    const node = e.target;
+    const move = () => { moved = true; };
+    const up = (e) => {
+      if (e.touches.length) return;
+      node.removeEventListener("touchmove", move);
+      for (const type of ["touchend", "touchcancel"]) node.removeEventListener(type, up);
+      finger = false;
+      keepPlace();
+    };
+    node.addEventListener("touchmove", move, { passive: true });
+    for (const type of ["touchend", "touchcancel"]) node.addEventListener(type, up, { passive: true });
+  }, { passive: true, capture: true });
+  window.addEventListener("rk-chat-view", keepPlace);
   // Which user message to pin: one that went in at the end of the chat on its own, not a page
   // of history (that arrives as many nodes at once, above what is there). It is the user's when
   // they pressed send (a cloud that wakes up may take a while to take it) or when the chat had
@@ -413,17 +600,12 @@
     }
     // Now, before the frame is drawn: the panel may already have scrolled to the new bottom,
     // and a shorter tail pulls the view back to the message.
-    if (pin) fitTail();
+    keepPlace();
   }), { childList: true, subtree: true, characterData: true });
-  // The keyboard going down (or up) changes the chat's height: keep the message where it is
-  // until the reader scrolls the chat themselves.
-  addEventListener("resize", () => {
-    const want = fitTail();
-    if (pin?.stay && want != null) pin.box.scrollTop = want;
-  });
-  visualViewport?.addEventListener("resize", () => {
-    const want = fitTail();
-    if (pin?.stay && want != null) pin.box.scrollTop = want;
+  // A computer's window that changes its height: the message stays at the top.
+  if (desk) addEventListener("resize", () => {
+    const box = openBox(), want = fitTail(box);
+    if (want != null && modes.get(box) === "pinned") box.scrollTop = want;
   });
   // On a phone a reply's buttons always show, but not while its turn runs (phone.css): the replies
   // after the last sent message, while the status line spins, are marked here. The rule was a pair
@@ -448,7 +630,7 @@
     // A reply's buttons that come with the end of its turn take their height off the room under
     // it: without this the sent message sat that much too high until the next touch, which
     // moved the chat from under the finger.
-    if (pin && boxes.has(pin.box)) fitTail();
+    if (boxes.has(openBox())) keepPlace();
   }), { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
   // New things at the end of an open chat come in rather than appear: a sent message rises from
   // the composer, Claude's answer, a tool card or a permission card fades up a few pixels. Only
@@ -492,7 +674,7 @@
     img.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: "ease-out" });
   }, true);
 
-  document.addEventListener("touchmove", (e) => { if (pin && pin.box.contains(e.target)) pin.stay = false; }, { passive: true, capture: true });
+  if (desk) for (const type of ["touchmove", "wheel"]) document.addEventListener(type, (e) => { const box = inChat(e); if (box) modes.delete(box); }, { passive: true, capture: true });
   // The panel empties the composer in code, which sends no input event: look again after it.
   document.addEventListener("click", (e) => {
     if (e.target?.closest?.("#send-btn") && draft()) { sentAt = Date.now(); setTimeout(markDraft, 0); }
@@ -521,8 +703,8 @@
     if (!box || box.classList.contains("hidden")) return;
     // With a pinned message, the room under the answer shrinks first; while it lasts, the end is
     // where the pinned message stands at the top.
-    if (pin && pin.box === box) fitTail();
-    if (atEnd.get(box) !== false) box.scrollTop = box.scrollHeight;
+    fitTail(box);
+    if (!holds(box) && atEnd.get(box) !== false) box.scrollTop = box.scrollHeight;
   }, true);
 
   // On a touch screen Enter starts a new line, as in the ChatGPT app; the arrow sends. The panel

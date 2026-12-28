@@ -223,6 +223,17 @@ sedi '/^    chat.scrollTop = box.scrollTop;$/a\
 ' "$PANEL_JS"
 grep -qF '    botJoinPage(chat, nodes, msg);' "$PANEL_JS" && grep -qF '    setTimeout(() => botFillScreen(chat), 0);' "$PANEL_JS" || { echo "build.sh: the history page patch did not apply" >&2; exit 1; }
 
+# On a phone the chat follows an answer only when its reader is at the end by choice, as in the
+# ChatGPT app (phone.js, holds): Studio follows whenever the end is within 80 px. What it does on
+# its own (an ask, a chat being opened) still goes to the end.
+sedi 's/atBottom(chat)) scrollToBottom(chat);/atBottom(chat) \&\& !botHolds(chat)) scrollToBottom(chat);/
+s/^    if (stick \&\& chat.id === activeId) scrollToBottom(chat);$/    if (stick \&\& chat.id === activeId \&\& !botHolds(chat)) scrollToBottom(chat);/
+s/^    if (stick) scrollToBottom(chat);$/    if (stick \&\& !botHolds(chat)) scrollToBottom(chat);/
+/^  function scrollToBottom(chat) {$/i\
+  const botHolds = (chat) => !!globalThis.__botPhone?.holds?.(chat.messagesEl);
+' "$PANEL_JS"
+[ "$(grep -acF '!botHolds(chat)) scrollToBottom(chat);' "$PANEL_JS")" -ge 11 ] && grep -qF 'const botHolds =' "$PANEL_JS" && ! grep -aE '(atBottom\(chat\)|if \(stick)\) scrollToBottom' "$PANEL_JS" || { echo "build.sh: the follow patch did not apply" >&2; exit 1; }
+
 # Let users pick files while connecting and keep the draft until the upload finishes.
 sedi 's/^  async function stashFile(chat, file) {$/  async function stashFile(chat, file) { if (!hostReady || !connected || backgroundRestoring) return waitForFileHost(chat, file);/' "$PANEL_JS"
 sedi 's/^  async function sendPrompt() {$/  async function sendPrompt() { if (pendingFiles.size) return globalThis.__botPhone.toast("Wait for the attachment or cancel it to send.");/' "$PANEL_JS"

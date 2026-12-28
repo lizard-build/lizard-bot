@@ -58,6 +58,25 @@
     }
     e.preventDefault();
   }, { passive: false, capture: true });
+  // iOS moves the page up to show a field the keyboard would cover. fit() puts it back, and with
+  // that the header and the chat dropped by half a screen and rose again each time the keyboard
+  // came. A focus with preventScroll moves nothing, so a tap on the message box gives it one just
+  // before the browser would; the caret's place and the click stay the browser's. A focus from
+  // code (the panel's, when a chat opens) brings no keyboard: the tap then starts from none.
+  let tapped = false; // the message box has the focus of a tap
+  document.addEventListener("focusout", (e) => { if (e.target?.id === "composer-input") tapped = false; }, true);
+  document.addEventListener("touchend", (e) => {
+    const box = e.target, t = e.changedTouches[0];
+    if (desk || box?.id !== "composer-input" || !drag || !t) return;
+    // A drag scrolls the text, a long press picks some of it.
+    if (Date.now() - drag.at > 450 || Math.hypot(t.clientX - drag.x, t.clientY - drag.y) > 10) return;
+    if (document.activeElement === box) {
+      if (tapped || document.body.classList.contains("keyboard-open")) return;
+      box.blur();
+    }
+    box.focus({ preventScroll: true });
+    tapped = true;
+  }, { passive: true, capture: true });
   addEventListener("focusin", () => setTimeout(fit, 50));
   addEventListener("focusout", () => setTimeout(fit, 50));
   vv?.addEventListener("resize", fit);
@@ -284,10 +303,14 @@
       const box = !desk && document.querySelector(".chat-messages:not(.hidden)");
       const end = box && box.scrollHeight - box.clientHeight - box.scrollTop < 4;
       root.style.setProperty("--composer-h", h + "px");
-      if (!end) return;
-      fitTail(box);
-      if (!glide) box.scrollTop = box.scrollHeight;
-    }).observe(c);
+      if (end) {
+        fitTail(box);
+        if (!glide) box.scrollTop = box.scrollHeight;
+      }
+      // Where the words are now, unless the list has a new height too: the keyboard's observer
+      // needs their place from before it.
+      if (box && seen.get(box)?.height === box.clientHeight) note(box);
+    }).observe(c, { box: "border-box" }); // the keyboard takes the padding for the home bar away
     new MutationObserver(markDraft).observe(c, { subtree: true, attributes: true, attributeFilter: ["class"], childList: true });
   });
   window.addEventListener("rk-chat-view", markDraft); // another chat, with its own draft
@@ -360,7 +383,7 @@
   // (the end). None: opened and not touched, the panel keeps it at its end.
   let sentAt = 0;
   const modes = new WeakMap(); // a chat's list -> its mode
-  const seen = new WeakMap(); // a chat's list -> { top, height, width, gap } when it last scrolled
+  const seen = new WeakMap(); // a chat's list -> { top, height, room, width, gap } when it last scrolled
   const pins = new Set(); // { box, row, text, delta, room, tail }: the last message sent in each chat
   let glide = null; // { box, to: "row" | "end", frame }: a scroll of ours on its way
   let finger = false, moved = false; // on the glass now; the last scroll was the reader's
@@ -467,7 +490,7 @@
       return;
     }
     // Sent from further up the chat: the glide starts with the message over the composer.
-    const low = row.offsetTop + row.offsetHeight + 32 + (parseFloat(root.style.getPropertyValue("--composer-h")) || 120) - box.clientHeight;
+    const low = row.offsetTop + row.offsetHeight + 32 - roomOf(box);
     if (box.scrollTop < low) box.scrollTop = Math.min(low, want);
     glideTo(box, "row");
   }
@@ -493,7 +516,7 @@
     requestAnimationFrame(() => {
       arrowDue = false;
       const box = openBox();
-      const on = !!box && glide?.to !== "end" && modes.get(box) !== "follow" && gapOf(box) > 80;
+      const on = !!box && !glide && modes.get(box) !== "follow" && gapOf(box) > 80;
       if (arrow.classList.contains("on") === on) return;
       arrow.classList.toggle("on", on);
       arrow.tabIndex = on ? 0 : -1;
@@ -527,13 +550,16 @@
       if (glide?.box === box) { /* its next step goes to the new place */ }
       else if (modes.get(box) === "pinned" && want != null && Math.abs(was.top - want) < 40) box.scrollTop = want;
       else if (was.width !== box.clientWidth) { if (was.gap < 4) box.scrollTop = box.scrollHeight; }
-      else box.scrollTop = was.gap < 4 ? box.scrollHeight : was.top + was.height - box.clientHeight;
+      else box.scrollTop = was.gap < 4 ? box.scrollHeight : was.top + was.room - roomOf(box);
       note(box);
       showArrow();
     }).observe(stack);
   });
+  // What of the list is not under the composer.
+  const composerH = () => parseFloat(root.style.getPropertyValue("--composer-h")) || 120;
+  const roomOf = (box) => box.clientHeight - composerH();
   function note(box) {
-    const now = { top: box.scrollTop, height: box.clientHeight, width: box.clientWidth, gap: gapOf(box) };
+    const now = { top: box.scrollTop, height: box.clientHeight, room: roomOf(box), width: box.clientWidth, gap: gapOf(box) };
     seen.set(box, now);
     return now;
   }

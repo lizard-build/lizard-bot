@@ -3,7 +3,7 @@
   // ball while the agent thinks, and a sign for each thing it does (a lens, an eye, a pencil…). What
   // moves in a sign is the work. From one to the next the dots fly, each at its own pace.
   const botWork = (() => {
-    const { sin, cos, exp, abs, min, max, hypot, floor, sqrt, PI } = Math, TAU = PI * 2, SIZE = 26, N = 48;
+    const { sin, cos, exp, abs, min, max, hypot, floor, sqrt, PI } = Math, TAU = PI * 2, N = 48;
     const clamp = (v, a = 0, b = 1) => min(b, max(a, v)), ease = (v) => v * v * (3 - 2 * v), fr = (v) => ((v % 1) + 1) % 1;
     const wave = (v, p = 2) => (0.5 + 0.5 * sin(v)) ** p, near = (z) => clamp(z * 0.5 + 0.5);
     const still = matchMedia("(prefers-reduced-motion: reduce)");
@@ -139,21 +139,21 @@
       return list;
     }
     function draw(m) {
-      const { c, s } = m, dpr = min(3, devicePixelRatio || 1), R = SIZE * 0.45;
-      if (m.canvas.width !== Math.round(SIZE * dpr)) m.canvas.width = m.canvas.height = Math.round(SIZE * dpr);
+      const { c, s, size } = m, dpr = min(3, devicePixelRatio || 1), R = size * 0.45;
+      if (m.canvas.width !== Math.round(size * dpr)) m.canvas.width = m.canvas.height = Math.round(size * dpr);
       const all = Array.from({ length: N }, () => [0, 0, 0, 0, 0]);
       for (const name of NAMES) {
         if (max(s.fast[name], s.slow[name]) < 0.004) continue;
         dots(name, s).forEach((d, i) => { const k = s.fast[name] + (s.slow[name] - s.fast[name]) * ((i * 0.618) % 1); for (let j = 0; j < 5; j++) all[i][j] += d[j] * k; });
       }
       c.setTransform(dpr, 0, 0, dpr, 0, 0);
-      c.clearRect(0, 0, SIZE, SIZE);
+      c.clearRect(0, 0, size, size);
       for (const [x, y, z, light, shown] of all.filter((d) => d[4] > 0.03).sort((a, b) => a[2] - b[2])) {
         const d = near(z);
         c.globalAlpha = clamp(shown) * clamp((0.2 + 0.85 * d) * (0.5 + 0.5 * light));
         c.fillStyle = color(clamp(light * 1.2 - 0.3) * d);
         c.beginPath();
-        c.arc(SIZE / 2 + x * R, SIZE / 2 + y * R, SIZE * 0.047 * (0.62 + 0.52 * d) * (1 + 0.12 * clamp(light)), 0, TAU);
+        c.arc(size / 2 + x * R, size / 2 + y * R, size * 0.047 * (0.62 + 0.52 * d) * (1 + 0.12 * clamp(light)), 0, TAU);
         c.fill();
       }
     }
@@ -189,10 +189,10 @@
       for (const m of live.values()) if (m.seen) { frame = requestAnimationFrame(tick); return; }
     }
     return {
-      make() {
+      make() { // as big as asks.css has it: a computer's text is smaller
         const canvas = document.createElement("canvas"), only = () => Object.fromEntries(NAMES.map((name) => [name, name === "think" ? 1 : 0]));
         canvas.setAttribute("aria-hidden", "true");
-        return { canvas, c: canvas.getContext("2d"), sign: "think", seen: true, at: 0, s: { t: 0, a: 0, fast: only(), slow: only() } };
+        return { canvas, c: canvas.getContext("2d"), size: document.body.classList.contains("lizard-desk") ? 20 : 26, sign: "think", seen: true, at: 0, s: { t: 0, a: 0, fast: only(), slow: only() } };
       },
       show(m, sign) {
         const fresh = !live.has(m.canvas) || m.sign !== sign;

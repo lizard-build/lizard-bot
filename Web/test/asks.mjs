@@ -55,8 +55,8 @@ export default async function asks({ step, evaluate, waitFor, screenshot, sleep,
     await send("do it one by one");
     await waitFor(`window.steps.at(-1)?.startsWith("Checking the format")`, 20000);
     const box = await evaluate(`(() => { const line = ${chat}.querySelector(".turn-status.running"), [word, meta] = [line.querySelector(".ts-word"), line.querySelector(".ts-meta")].map((e) => e.getBoundingClientRect());
-      return { fits: line.scrollWidth <= line.clientWidth && meta.right <= innerWidth, oneLine: word.height < 30 && Math.abs(word.top - meta.top) < 4, link: !!line.querySelector("a"), tokens: /tokens/.test(line.textContent), drawn: ${drawn} }; })()`);
-    is(JSON.stringify(box), JSON.stringify({ fits: true, oneLine: true, link: false, tokens: !!desk, drawn: true }), "The line");
+      return { fits: line.scrollWidth <= line.clientWidth && meta.right <= innerWidth, oneLine: word.height < 30 && Math.abs(word.top - meta.top) < 4, link: !!line.querySelector("a"), tokens: /tokens/.test(line.textContent), drawn: ${drawn}, size: [getComputedStyle(line.querySelector(".ts-word")).fontSize, line.querySelector("canvas").offsetWidth, line.querySelector("canvas").width / devicePixelRatio].join() }; })()`);
+    is(JSON.stringify(box), JSON.stringify({ fits: true, oneLine: true, link: false, tokens: !!desk, drawn: true, size: desk ? "13px,20,20" : "15px,26,26" }), "The line");
     await screenshot("step");
     await waitFor(`window.steps.includes("Writing") && ${idle}`, 30000);
     // A check for a moment, then no line and no room for it.

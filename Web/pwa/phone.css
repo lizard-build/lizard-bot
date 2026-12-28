@@ -1422,6 +1422,7 @@ body .usage-menu { width: 342px; gap: 14px; padding: 16px; font-size: 12px; font
 .bot-use-head > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bot-use-dim, .bot-use-note { color: var(--text-secondary); }
 .bot-use-note { min-height: 15px; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-use-cell .bot-use-note { white-space: normal; }
 .bot-use-bar { height: 4px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
 .bot-use-bar > i { display: block; height: 100%; border-radius: 999px; background: var(--control-primary); transition: width 0.4s cubic-bezier(0.23, 1, 0.32, 1), background 0.2s; }
 .bot-use-bar > i.near { background: var(--other-yellow); }

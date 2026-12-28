@@ -25,14 +25,14 @@
     const model = rest.filter((r) => r !== "all models").join(" · ");
     return model ? { name: model, span: span.toLowerCase() } : { name: span };
   }
-  // A time for a reset within twelve hours, else the day as people count days.
   function botUseReset(at) {
-    const when = new Date(at * 1000), left = when - Date.now();
-    if (!Number.isFinite(left)) return "";
+    const when = new Date(at * 1000);
+    if (!Number.isFinite(when.getTime())) return "";
     const midnight = (d) => new Date(d).setHours(0, 0, 0, 0);
     const days = Math.round((midnight(when) - midnight(Date.now())) / 86400000);
-    if (days < 1 || left < 43200000) return "resets " + when.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-    return days === 1 ? "resets tomorrow" : "resets in " + days + " days";
+    const day = days < 1 ? "" : days === 1 ? "tomorrow at " : "in " + days + " days at ";
+    const time = when.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    return "resets " + day + time.replace(/\s/g, "\u00a0");
   }
 
   // What the panel says now: the cells on top and how many stand in a row, then the sandbox (null for a chat on this computer).

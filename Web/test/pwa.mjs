@@ -783,7 +783,7 @@ async function usageSteps() {
     await sleep(2600); // two readings make a line
     await screenshot("usage");
     const got = await evaluate(`${menu}.innerText.split(/\\n+/).map((t) => t.trim()).filter(Boolean)`);
-    const want = [/^Context$/, /^91%$/, /^182k of 200k$/, /^5 hours$/, /^78%$/, /^resets \d/, /^Week$/, /^94%$/, /^resets in 3 days$/, /^CPU$/, /^\d+%$/, /^\d+ vCPU$/, /^Memory$/, /^\d+%$/, /^[\d.]+ GB$/,
+    const want = [/^Context$/, /^91%$/, /^182k of 200k$/, /^5 hours$/, /^78%$/, /^resets (tomorrow at )?\d{1,2}:\d{2}/, /^Week$/, /^94%$/, /^resets in 3 days at \d{1,2}:\d{2}/, /^CPU$/, /^\d+%$/, /^\d+ vCPU$/, /^Memory$/, /^\d+%$/, /^[\d.]+ GB$/,
       /^1 min ago$/, /^now$/, /^Disk$/, /^[\d.]+ of [\d.]+ GB$/, /^\d+%$/];
     if (got.length !== want.length || want.some((w, i) => !w.test(got[i]))) throw new Error(got.join(" | "));
     const bars = await evaluate(`[...${menu}.querySelectorAll(".bot-use-cells .bot-use-bar i")].map((i) => i.className + " " + i.style.width).join()`);

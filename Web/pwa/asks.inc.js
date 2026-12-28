@@ -279,16 +279,25 @@
     const { type, name } = ev.content_block || {};
     chat.botStep = type === "text" ? "Writing" : type === "tool_use" && name === "Write" ? "Writing a file" : type === "tool_use" && name === "Edit" ? "Editing a file" : "";
   }
+  // The words now, and their sign (chat.botShown). Tools can be done in a blink: each one that starts
+  // stays for most of a second, and nothing goes by faster than it can be read.
   function botStep(chat) {
-    let now = "";
-    for (const { card, toggle } of chat.toolCards.values()) if (card.botDoing && toggle?.classList.contains("running")) now = card.botDoing;
-    return now || (chat.streamMsgId && chat.botStep) || "Thinking";
+    const at = Date.now(), ours = (step) => (step && step.at >= (chat.turnStartedAt || 0) ? step : null);
+    let next = null;
+    for (const { card, toggle } of chat.toolCards.values()) if (card.botDoing && toggle?.classList.contains("running")) next = { text: card.botDoing, sign: card.botSign };
+    if (!next && chat.streamMsgId && chat.botStep) next = { text: chat.botStep, sign: chat.botStep.startsWith("Editing") ? "edit" : "write" };
+    const last = ours(chat.botLast), shown = ours(chat.botShown);
+    next ||= last && at - last.at < 900 ? last : { text: "Thinking", sign: "think" };
+    if (shown?.text !== next.text && !(shown && at - shown.at < 500)) chat.botShown = { text: next.text, sign: next.sign, at };
+    return chat.botShown.text;
   }
 
   // A new card (noteToolStart). The newest plan of a run is open in it, the ones before it fold.
   function botDressTool(chat, block, card) {
     card.dataset.call = block.id;
     card.botDoing = botDoing(block.name, block.input || {});
+    card.botSign = botSign(block.name);
+    if (chat.turnRunning && !chat.historyPage && !sharedRendering && !backgroundRestoring) chat.botLast = { text: card.botDoing, sign: card.botSign, at: Date.now() };
     if (block.name === "TodoWrite" && botTodos(block.input)) {
       for (const c of card.parentElement?.querySelectorAll(":scope > .tool-card.bot-plan-open:not(.collapsed)") || []) openCardBody(c);
       card.classList.add("bot-plan-open");

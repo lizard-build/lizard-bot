@@ -262,8 +262,9 @@ body { margin: 0; }
 .lp-who button:hover { box-shadow: inset 0 0 0 1px rgba(255,255,255,.28); }
 .lp-who [aria-checked="true"] { background: var(--on); box-shadow: inset 0 0 0 1.5px var(--mint); }
 .lp-stage { position: relative; min-height: 748px; display: grid; }
-.lp-stage .fr { position: relative; inset: auto; z-index: 0; min-height: 748px; overflow: hidden; }
-.lp-stage .fr::before { position: absolute; }
+/* Here the first run is a part of the page: its waves stay inside it, and the wheel over it scrolls the page. */
+.lp-stage .fr { position: relative; inset: auto; z-index: 0; min-height: 748px; overflow: hidden; overscroll-behavior: auto; }
+.lp-stage .fr::before, .lp-stage .fr::after, .lp-stage .fr-film { position: absolute; }
 .lp-stage .fr-main { padding-bottom: 28px; }
 
 /* ---------- Questions, the last call, the foot ---------- */

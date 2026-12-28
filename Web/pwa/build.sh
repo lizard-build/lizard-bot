@@ -683,7 +683,7 @@ sedi 's/^      if (tokens > 0) meta.push(`↓ /      if (tokens > 0 \&\& !docume
   /^        if (!compacting) word.addEventListener("click", (e) => { e.preventDefault(); openExternal("https:\/\/lizard.build"); });$/d
   s/^        const cta = chat.statusWord \&\& .*$/        const cta = botStep(chat);/
   s/^          `<span class="ts-spark">${LIZARD .*$/          `<span class="ts-spark"><\/span>` +/
-  s/^      metaEl.textContent = `(${meta.join(" · ")})`;$/      metaEl.textContent = meta.join(" · "); botWorkLine(chat, node, word);/
+  s/^      metaEl.textContent = `(${meta.join(" · ")})`;$/      botWorkMeta(metaEl, secs, meta[1] ? tokens : 0); botWorkLine(chat, node, word);/
   s/^    const summary = chat.turnStatusText || "";$/    if (botWorkDone(chat)) return;\
 &/
   s/^    if (result) chat.turnStatusText = "";$/&\
@@ -691,7 +691,7 @@ sedi 's/^      if (tokens > 0) meta.push(`↓ /      if (tokens > 0 \&\& !docume
   s/^  function handleStreamEvent(chat, ev) {$/&\
     botStepHeard(chat, ev);/' "$PANEL_JS"
 for line in '      const wantTag = "SPAN";' '            : `<span class="ts-word"></span>`) +' '        const cta = botStep(chat);' '    botStepHeard(chat, ev);' '&& !document.body.classList.contains("lizard-phone")) meta.push(`${tokens' \
-    '          `<span class="ts-spark"></span>` +' '      metaEl.textContent = meta.join(" · "); botWorkLine(chat, node, word);' '    if (botWorkDone(chat)) return;' '    botWorkEnded(chat, result);'; do one "$line"; done
+    '          `<span class="ts-spark"></span>` +' '      botWorkMeta(metaEl, secs, meta[1] ? tokens : 0); botWorkLine(chat, node, word);' '    if (botWorkDone(chat)) return;' '    botWorkEnded(chat, result);'; do one "$line"; done
 [ "$(grep -acF 'label: botToolLabel(block.name) }' "$PANEL_JS")" = 2 ] || { echo "build.sh: the tool names patch did not apply" >&2; exit 1; }
 # "- [x] done" is a list of tasks.
 [ "$(grep -c '^        item.append(...content.childNodes);$' "$RENDER_JS")" = 1 ] || { echo "build.sh: the list item is not in render.js exactly once" >&2; exit 1; }

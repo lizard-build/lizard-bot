@@ -41,10 +41,47 @@ export default async function asks({ step, evaluate, waitFor, screenshot, sleep,
   const fresh = async () => { await evaluate(`document.getElementById("new-chat-btn").click()`); await sleep(600); };
   const ask = async (what) => { await send("ask " + what); await waitFor(`!!${card}`, 15000); await sleep(300); };
   const gone = async () => { await waitFor(`!${card}`, 5000); await waitFor(idle, 15000); };
+  // Dots on the line's canvas.
+  const drawn = `(() => { const c = ${chat}.querySelector(".turn-status canvas"); return !!c?.width && c.getContext("2d").getImageData(0, 0, c.width, c.height).data.some((v) => v > 0); })()`;
   const plans = `document.getElementById("mode-btn").getAttribute("aria-pressed") === "true"`;
   // The user wants a plan first: without it the host says yes to a plan as well.
   const wantPlan = async () => { if (!await evaluate(plans)) await evaluate(`document.getElementById("mode-btn").click()`); await waitFor(plans, 3000); };
   const lines = `[...${chat}.querySelectorAll(".tool-group-summary")].filter((e) => e.getClientRects().length).map((e) => e.textContent.trim()).join(" | ")`;
+
+  await step("asks: the line under a reply says what the agent does now", async () => {
+    await fresh();
+    // Every word the line had, in order, and the sign beside it.
+    await evaluate(`(() => { window.steps = []; window.signs = {}; clearInterval(window.stepsTimer); window.stepsTimer = setInterval(() => { const line = ${chat}?.querySelector(".turn-status.running"), w = line?.querySelector(".ts-word")?.textContent; if (w && w !== steps.at(-1)) { steps.push(w); signs[w] = line.querySelector("canvas").dataset.sign; } }, 40); })()`);
+    await send("do it one by one");
+    await waitFor(`window.steps.at(-1)?.startsWith("Checking the format")`, 20000);
+    const box = await evaluate(`(() => { const line = ${chat}.querySelector(".turn-status.running"), [word, meta] = [line.querySelector(".ts-word"), line.querySelector(".ts-meta")].map((e) => e.getBoundingClientRect());
+      return { fits: line.scrollWidth <= line.clientWidth && meta.right <= innerWidth, oneLine: word.height < 30 && Math.abs(word.top - meta.top) < 4, link: !!line.querySelector("a"), tokens: /tokens/.test(line.textContent), drawn: ${drawn} }; })()`);
+    is(JSON.stringify(box), JSON.stringify({ fits: true, oneLine: true, link: false, tokens: !!desk, drawn: true }), "The line");
+    await screenshot("step");
+    await waitFor(`window.steps.includes("Writing") && ${idle}`, 30000);
+    // A check for a moment, then no line and no room for it.
+    await waitFor(`${chat}.querySelector(".turn-status.bot-done canvas")?.dataset.sign === "done"`, 1000);
+    is(await evaluate(`${chat}.querySelector(".turn-status .ts-word").textContent + (${chat}.querySelector(".turn-status.running") ? ", running" : "")`), "Done", "The end");
+    await sleep(700);
+    await screenshot("step-done");
+    await waitFor(`!${chat}.querySelector(".turn-status")`, 4000);
+    await evaluate("clearInterval(window.stepsTimer)");
+    const all = await evaluate("window.steps"), tools = all.filter((s) => s !== "Thinking" && !s.startsWith("Starting"));
+    is(tools.join(" | "), ["Reading session.ts", "Running npm test", "Checking the format of the changed files and showing the ones that fail", "Using browser: open page", "Writing a file", "Writing notes.md", "Writing"].join(" | "), "The steps");
+    is(all[all.indexOf("Reading session.ts") - 1] + " | " + all[all.indexOf("Running npm test") - 1], "Thinking | Thinking", "Between the steps");
+    is(JSON.stringify(await evaluate("[...new Set(steps)].filter((s) => !s.startsWith('Starting')).map((s) => signs[s])")), JSON.stringify(["think", "read", "run", "run", "web", "write", "write", "write"]), "The signs");
+  });
+
+  await step("asks: a turn that is stopped leaves no check", async () => {
+    await fresh();
+    await send("do it one by one");
+    await waitFor(`${chat}.querySelector(".turn-status.running .ts-word")?.textContent.startsWith("Running")`, 20000);
+    await evaluate(`window.checks = 0; window.checksTimer = setInterval(() => { if (${chat}?.querySelector(".turn-status.bot-done")) checks++; }, 20)`);
+    await evaluate(`document.getElementById("send-btn").click()`);
+    await waitFor(`${idle} && !${chat}.querySelector(".turn-status")`, 10000);
+    await sleep(400);
+    is(await evaluate("clearInterval(checksTimer), checks"), 0, "Checks after a stop");
+  });
 
   await step("asks: a tool claude asks about needs no yes; its row says what it did", async () => {
     await fresh();

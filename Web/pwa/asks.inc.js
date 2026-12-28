@@ -233,9 +233,71 @@
     }
     return list;
   }
+  // ---- what it does now -----------------------------------------------------------------------
+  // The line under a reply while the agent works (renderTurnStatus): the tool that runs, or that
+  // it writes or thinks. Studio links to lizard.build there.
+  // Agents say what a command is for in the imperative: "Run the tests" is "Running the tests"
+  // here. A word that is a noun too turns at the start, or before "the" and the like.
+  const BOT_VERBS = "add|apply|check|compare|confirm|convert|create|delete|download|extract|fetch|find|generate|get|inspect|install|kill|list|locate|make|measure|merge|move|open|print|read|rebase|remove|render|restart|restore|run|save|search|see|send|show|take|try|verify|wait|write";
+  const BOT_NOUNS = "build|clean|commit|copy|count|deploy|fix|look|pull|push|query|review|set|start|stop|switch|test|update|view|watch";
+  const BOT_FIRST = new RegExp(`^(?:${BOT_VERBS}|${BOT_NOUNS})\\b`, "i");
+  const BOT_NEXT = new RegExp(`(, (?:and |then )?| and | then )((?:${BOT_VERBS})\\b|(?:${BOT_NOUNS})(?= (?:an?|the|all|its?|them|their|my)\\b))`, "g");
+  const botIng = (verb) => (/(?:run|get|set|stop|commit)$/i.test(verb) ? verb + verb.slice(-1) : verb.replace(/([^e])e$/, "$1")) + "ing";
+  const botGoes = (text) => (BOT_FIRST.test(text) ? text.replace(BOT_FIRST, botIng).replace(BOT_NEXT, (_, and, verb) => and + botIng(verb)) : text);
+  function botDoing(name, input) {
+    const line = (v) => String(v || "").replace(/\s+/g, " ").trim().slice(0, 160);
+    const file = line(input.file_path || input.notebook_path).split("/").pop() || "a file";
+    switch (name) {
+      case "Bash": {
+        // "cd /workspace/app && npm test" runs npm test. A long one goes by what it is for.
+        const command = String(input.command || "").trim().replace(/^(?:cd\s+[^\n;&|]+(?:&&|;|\n)\s*)+/, "");
+        if (input.description && (command.length > 40 || command.includes("\n"))) return botGoes(line(input.description));
+        return "Running " + (line(command.split("\n")[0]) || "a command");
+      }
+      case "Read": return "Reading " + file;
+      case "Write": return "Writing " + file;
+      case "Edit":
+      case "NotebookEdit": return "Editing " + file;
+      case "Glob": return "Looking through the files";
+      case "Grep": return "Searching for " + (line(input.pattern) || "text");
+      case "WebSearch": return "Searching the web" + (input.query ? " for " + line(input.query) : "");
+      case "WebFetch": return "Reading " + (/^https?:\/\/(?:www\.)?([^/?#]+)/.exec(input.url)?.[1] || "a page");
+      case "Task":
+      case "Agent": return "Running an agent" + (input.description ? ": " + line(input.description) : "");
+      case "TodoWrite": return "Updating the plan";
+      case "ExitPlanMode": return "Writing a plan";
+      case "Skill": return `Using the ${line(input.skill) || "right"} skill`;
+      case "ToolSearch": return "Looking for a tool";
+    }
+    const m = /^mcp__(.+?)__(.+)$/.exec(name || "");
+    return "Using " + (m ? botServer(m[1]) + ": " + botVerb(m[1], m[2]) : TOOL_META[name]?.label || name || "a tool");
+  }
+  // handleStreamEvent: what comes in. A tool's input can take a minute, a whole file say.
+  function botStepHeard(chat, ev) {
+    if (ev?.type === "message_start" || ev?.type === "content_block_stop") chat.botStep = "";
+    if (ev?.type !== "content_block_start") return;
+    const { type, name } = ev.content_block || {};
+    chat.botStep = type === "text" ? "Writing" : type === "tool_use" && name === "Write" ? "Writing a file" : type === "tool_use" && name === "Edit" ? "Editing a file" : "";
+  }
+  // The words now, and their sign (chat.botShown). Tools can be done in a blink: each one that starts
+  // stays for most of a second, and nothing goes by faster than it can be read.
+  function botStep(chat) {
+    const at = Date.now(), ours = (step) => (step && step.at >= (chat.turnStartedAt || 0) ? step : null);
+    let next = null;
+    for (const { card, toggle } of chat.toolCards.values()) if (card.botDoing && toggle?.classList.contains("running")) next = { text: card.botDoing, sign: card.botSign };
+    if (!next && chat.streamMsgId && chat.botStep) next = { text: chat.botStep, sign: chat.botStep.startsWith("Editing") ? "edit" : "write" };
+    const last = ours(chat.botLast), shown = ours(chat.botShown);
+    next ||= last && at - last.at < 900 ? last : { text: "Thinking", sign: "think" };
+    if (shown?.text !== next.text && !(shown && at - shown.at < 500)) chat.botShown = { text: next.text, sign: next.sign, at };
+    return chat.botShown.text;
+  }
+
   // A new card (noteToolStart). The newest plan of a run is open in it, the ones before it fold.
   function botDressTool(chat, block, card) {
     card.dataset.call = block.id;
+    card.botDoing = botDoing(block.name, block.input || {});
+    card.botSign = botSign(block.name);
+    if (chat.turnRunning && !chat.historyPage && !sharedRendering && !backgroundRestoring) chat.botLast = { text: card.botDoing, sign: card.botSign, at: Date.now() };
     if (block.name === "TodoWrite" && botTodos(block.input)) {
       for (const c of card.parentElement?.querySelectorAll(":scope > .tool-card.bot-plan-open:not(.collapsed)") || []) openCardBody(c);
       card.classList.add("bot-plan-open");

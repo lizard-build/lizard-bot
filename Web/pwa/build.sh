@@ -62,7 +62,7 @@ done
 # start. head and tail copy it as it is.
 at=$(grep -an '^  function chatMenuEntries() {$' "$PANEL_JS" | cut -d: -f1)
 [ "$(printf '%s\n' "$at" | wc -l | tr -d ' ')" = 1 ] || { echo "build.sh: chatMenuEntries() is not in chat.js exactly once" >&2; exit 1; }
-{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/incognito.inc.js" "$WEB/pwa/own-models.inc.js" "$WEB/pwa/levels.inc.js" "$WEB/pwa/first-run/welcome.inc.js" "$WEB/pwa/settings.inc.js" "$WEB/pwa/asks.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
+{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/incognito.inc.js" "$WEB/pwa/own-models.inc.js" "$WEB/pwa/levels.inc.js" "$WEB/pwa/first-run/welcome.inc.js" "$WEB/pwa/settings.inc.js" "$WEB/pwa/asks.inc.js" "$WEB/pwa/working-line.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
 sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => renderChatMenuList(); function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; } function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
 
 # Add the Bot host's ACP agents while leaving the pinned Studio source untouched.
@@ -660,6 +660,27 @@ sedi '/^  function showPermission(chat, msg) {$/,/^  }$/s/^    append(chat, card
 for line in '    botDressPerm(chat, msg, entry);' '    g.summaryEl.textContent = botSummary(g, ' '    botResult(chat, entry, text, isError);' '      botDressQuestion(chat, msg, entry, {' 'for (const n of botRan(g)) {' '    botDressAsked(chat, block.id, card);' '    botDressTool(chat, block, card);' '    const own = botToolDetail(name, input);' 'const s = botToolSays(name, input);' \
     '    Agent: { icon: "robot", label: "Agent" },' 'botErrorText(chat, text) || R.markdown(text)' 'if (!botLimit(chat, d.rate_limit_info)) systemNote(' \
     '    botConfigWhere(sec, meta);'; do one "$line"; done
+# The line under a reply says what the agent does now, where Studio has a link to lizard.build, with a
+# sign for it (Web/pwa/working-line.inc.js) in place of the lizard, and a check when the turn ends well.
+# On a phone it has the time after it, no tokens: they took half the line.
+for line in '      const wantTag = compacting ? "SPAN" : "A";' '            : `<a class="ts-word" href="https://lizard.build" target="_blank" rel="noopener"></a>`) +' '        if (!compacting) word.addEventListener("click", (e) => { e.preventDefault(); openExternal("https://lizard.build"); });' \
+    '        const cta = chat.statusWord && chat.statusWord !== "Compacting" ? chat.statusWord : "Deploy on Lizard";' '  function handleStreamEvent(chat, ev) {' '      if (tokens > 0) meta.push(`↓ ${tokens.toLocaleString()} tokens`);' \
+    '          `<span class="ts-spark">${LIZARD ? LIZARD(15) : ""}</span>` +' '      metaEl.textContent = `(${meta.join(" · ")})`;' '    const summary = chat.turnStatusText || "";' '    if (result) chat.turnStatusText = "";'; do one "$line"; done
+sedi 's/^      if (tokens > 0) meta.push(`↓ /      if (tokens > 0 \&\& !document.body.classList.contains("lizard-phone")) meta.push(`/
+  s/^      const wantTag = compacting ? "SPAN" : "A";$/      const wantTag = "SPAN";/
+  s/^            : `<a class="ts-word" href="https:.*<\/a>`) +$/            : `<span class="ts-word"><\/span>`) +/
+  /^        if (!compacting) word.addEventListener("click", (e) => { e.preventDefault(); openExternal("https:\/\/lizard.build"); });$/d
+  s/^        const cta = chat.statusWord \&\& .*$/        const cta = botStep(chat);/
+  s/^          `<span class="ts-spark">${LIZARD .*$/          `<span class="ts-spark"><\/span>` +/
+  s/^      metaEl.textContent = `(${meta.join(" · ")})`;$/      metaEl.textContent = meta.join(" · "); botWorkLine(chat, node, word);/
+  s/^    const summary = chat.turnStatusText || "";$/    if (botWorkDone(chat)) return;\
+&/
+  s/^    if (result) chat.turnStatusText = "";$/&\
+    botWorkEnded(chat, result);/
+  s/^  function handleStreamEvent(chat, ev) {$/&\
+    botStepHeard(chat, ev);/' "$PANEL_JS"
+for line in '      const wantTag = "SPAN";' '            : `<span class="ts-word"></span>`) +' '        const cta = botStep(chat);' '    botStepHeard(chat, ev);' '&& !document.body.classList.contains("lizard-phone")) meta.push(`${tokens' \
+    '          `<span class="ts-spark"></span>` +' '      metaEl.textContent = meta.join(" · "); botWorkLine(chat, node, word);' '    if (botWorkDone(chat)) return;' '    botWorkEnded(chat, result);'; do one "$line"; done
 [ "$(grep -acF 'label: botToolLabel(block.name) }' "$PANEL_JS")" = 2 ] || { echo "build.sh: the tool names patch did not apply" >&2; exit 1; }
 # "- [x] done" is a list of tasks.
 [ "$(grep -c '^        item.append(...content.childNodes);$' "$RENDER_JS")" = 1 ] || { echo "build.sh: the list item is not in render.js exactly once" >&2; exit 1; }

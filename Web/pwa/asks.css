@@ -92,6 +92,19 @@ body .tool-card:is([data-tool="TodoWrite"], [data-tool="ExitPlanMode"], [data-to
 .bot-todo.now .bot-todo-mark { border-color: var(--control-primary); }
 .bot-todo.done .bot-todo-mark { border-color: var(--control-primary); background: var(--control-primary); }
 
+/* The line under a reply: a sign for what the agent does now (working-line.inc.js), the words and the
+   time, on one line. A light goes over the words while it works. */
+body .turn-status:is(.running, .bot-done) { display: flex; align-items: center; gap: 10px; min-height: 26px; line-height: 20px; overflow: hidden; }
+.lizard-desk .turn-status:is(.running, .bot-done) { font-size: 14px; }
+body .turn-status .ts-spark { flex: none; width: 26px; height: 26px; animation: none; }
+body .turn-status .ts-spark canvas { display: block; width: 26px; height: 26px; }
+body .turn-status .ts-word { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); cursor: default; }
+body .turn-status .ts-meta { flex: none; margin-left: 8px; color: var(--text-secondary); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (prefers-reduced-motion: no-preference) {
+  body .turn-status.running .ts-word { color: transparent; background: linear-gradient(100deg, #8d939c 38%, #fff 50%, #8d939c 62%) 100% 0 / 250% 100%; -webkit-background-clip: text; background-clip: text; animation: bot-work-light 2.2s linear infinite; }
+}
+@keyframes bot-work-light { from { background-position: 100% 0; } to { background-position: -25% 0; } }
+
 /* A tool's input, a line for each value. */
 .bot-input { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 10px 14px; border-radius: 10px; background: rgba(255, 255, 255, 0.045); font-size: 13px; line-height: 20px; }
 .bot-input-row { display: flex; gap: 12px; }

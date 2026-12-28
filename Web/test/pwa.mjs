@@ -3318,12 +3318,41 @@ const scenarios = {
       await tap(arrow);
       await waitFor(`${box}.scrollHeight - ${box}.clientHeight - ${box}.scrollTop < 3 && !${arrow}`, 4000);
     });
-    await step("the keyboard lifts the end of the chat with it", async () => {
-      await evaluate(`document.documentElement.style.setProperty("--kb", "300px"); dispatchEvent(new Event("resize"))`);
-      await sleep(400);
-      const g = await gap();
-      await evaluate(`document.documentElement.style.setProperty("--kb", "0px"); dispatchEvent(new Event("resize"))`);
-      if (g > 3) throw new Error("the end is " + g + " px under it");
+    // The keyboard as phone.js sets it (headless Chrome has none): its height, and no room for the home bar.
+    const words = () => evaluate(`(() => { const m = ${box}, c = document.querySelector(".composer"), r = c.querySelector(".composer-box").getBoundingClientRect(), last = [...m.children].filter((e) => e.getClientRects().length && !e.classList.contains("phone-room")).pop();
+      return { over: Math.round(r.top - last.getBoundingClientRect().bottom), list: m.clientHeight, off: Math.ceil(c.getBoundingClientRect().height) - parseFloat(document.documentElement.style.getPropertyValue("--composer-h")) }; })()`);
+    for (const [name, up] of [["the keyboard lifts the end of the chat with it", 0], ["and the words in the middle of it", 900]]) await step(name, async () => {
+      await evaluate(`${box}.scrollTop = ${box}.scrollHeight - ${box}.clientHeight - ${up}`); await sleep(300);
+      const a = await words();
+      await evaluate(`document.documentElement.style.setProperty("--kb", "300px"); document.body.classList.add("keyboard-open")`); await sleep(400);
+      const b = await words();
+      await evaluate(`document.documentElement.style.setProperty("--kb", "0px"); document.body.classList.remove("keyboard-open")`); await sleep(400);
+      const c = await words(), all = JSON.stringify([a, b, c]);
+      if (a.list - b.list !== 300 || c.list !== a.list) throw new Error("the list did not follow the keyboard: " + all);
+      if (Math.abs(a.over - b.over) > 3 || Math.abs(a.over - c.over) > 3 || b.off || c.off) throw new Error("the words moved against the composer: " + all);
+      return all;
+    });
+    // iOS moves the page for the browser's own focus; headless Chrome has no keyboard to show it.
+    await step("a tap on the message box gives it a focus that does not move the page", async () => {
+      await evaluate(`(() => { const i = document.getElementById("composer-input"), own = HTMLElement.prototype.focus; window.__focus = [];
+        i.focus = function (o) { window.__focus.push(o?.preventScroll === true); own.call(this, o); }; i.blur(); own.call(i); })()`);
+      const at = await evaluate(`(() => { const r = document.getElementById("composer-input").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+      const touch = async (dy) => {
+        await evaluate(`window.__focus.length = 0`);
+        await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] });
+        if (dy) for (const y of [dy / 2, dy]) await cdp("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: at.x, y: at.y + y }] });
+        await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        await sleep(150);
+        return evaluate(`[window.__focus.join(), document.activeElement?.id].join(" ")`);
+      };
+      const first = await touch(0), again = await touch(0);
+      await evaluate(`document.activeElement.blur()`);
+      const drag = await touch(-60), tap = await touch(0);
+      await evaluate(`(delete document.getElementById("composer-input").focus, document.activeElement.blur())`);
+      const all = JSON.stringify({ first, again, drag, tap });
+      // first: the box had the focus of code, which brings no keyboard. again: it is in use.
+      if (first !== "true composer-input" || again !== " composer-input" || drag.startsWith("true") || tap !== "true composer-input") throw new Error(all);
+      return all;
     });
   },
   // The host puts the computer to sleep with apps open (daemon.rs tick, connect.inc.js "asleep").

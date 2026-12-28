@@ -80,6 +80,22 @@ export default async function ({ step, evaluate, waitFor, screenshot, sleep, typ
   const saved = () => evaluate(`chrome.storage.local.get("studioCloud").then(({ studioCloud: s }) => s.workspaceName + "/" + s.projectName)`);
   const receipt = () => evaluate(`document.querySelector(".fr-bill").innerText`);
 
+  // The set-up to try is the app's own first run, which covers a whole window: on the product page it stays in its box.
+  await step("the product page scrolls past the set-up to try, and nothing of it covers the page", async () => {
+    await visit({ plan: "none" }, ORIGIN + "/");
+    await waitFor(`!!document.querySelector(".lp-stage")`);
+    await screenshot("landing-top"); // brings the tab to the front: one in the background never draws the set-up
+    await evaluate(`document.documentElement.style.scrollBehavior = "auto"; document.querySelector(".lp-stage").scrollIntoView({ block: "center" })`);
+    await waitFor(`!!document.querySelector(".lp-stage .fr-film")`, 20000);
+    const loose = await evaluate(`[...document.querySelectorAll(".lp-stage, .lp-stage *")].flatMap((e) => ["", "::before", "::after"].filter((p) => { const c = getComputedStyle(e, p || null); return c.position === "fixed" && (!p || c.content !== "none"); }).map((p) => "." + e.className + p)).join(" ")`);
+    if (loose) throw new Error("fixed to the window: " + loose);
+    const from = await evaluate(`document.querySelector(".lp-stage").scrollIntoView({ block: "center" }), scrollY`);
+    const at = await evaluate(`({ x: innerWidth / 2, y: innerHeight / 2, on: !!document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest(".lp-stage") })`);
+    if (!at.on) throw new Error("the wheel is not over the set-up");
+    await cdp("Input.dispatchMouseEvent", { type: "mouseWheel", x: at.x, y: at.y, deltaX: 0, deltaY: 300 });
+    await waitFor(`scrollY > ${from} + 200`, 4000).catch(() => { throw new Error("the wheel over the set-up does not scroll the page"); });
+    return await screenshot("landing-set-up");
+  });
   await step("the product page leads to the app", async () => {
     await visit({ plan: "none" }, ORIGIN + "/");
     await waitFor(`!!document.querySelector(".lp-btn.is-go")`);

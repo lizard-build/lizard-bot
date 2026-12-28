@@ -99,6 +99,11 @@ body .turn-status .ts-spark { flex: none; width: 26px; height: 26px; animation: 
 body .turn-status .ts-spark canvas { display: block; width: 26px; height: 26px; }
 body .turn-status .ts-word { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); cursor: default; }
 body .turn-status .ts-meta { flex: none; margin-left: 8px; color: var(--text-secondary); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* The time, a box for each character (botRoll). data-old is the digit that goes, over the new one. */
+.bot-digit { display: inline-grid; height: 20px; overflow: hidden; vertical-align: top; white-space: pre; }
+.bot-digit > span, .bot-digit::before { grid-area: 1 / 1; }
+.bot-digit[data-old] { -webkit-mask-image: linear-gradient(transparent 4%, #000 28%, #000 72%, transparent 96%); mask-image: linear-gradient(transparent 4%, #000 28%, #000 72%, transparent 96%); }
+.bot-digit[data-old]::before { content: attr(data-old); opacity: 0; }
 /* On a computer as big as "Read a file, ran 2 commands" above it. */
 body.lizard-desk .turn-status:is(.running, .bot-done) { gap: 8px; min-height: 20px; font-size: 13px; }
 body.lizard-desk .turn-status :is(.ts-spark, .ts-spark canvas) { width: 20px; height: 20px; }

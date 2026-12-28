@@ -51,7 +51,8 @@ export default async function asks({ step, evaluate, waitFor, screenshot, sleep,
   await step("asks: the line under a reply says what the agent does now", async () => {
     await fresh();
     // Every word the line had, in order, and the sign beside it.
-    await evaluate(`(() => { window.steps = []; window.signs = {}; clearInterval(window.stepsTimer); window.stepsTimer = setInterval(() => { const line = ${chat}?.querySelector(".turn-status.running"), w = line?.querySelector(".ts-word")?.textContent; if (w && w !== steps.at(-1)) { steps.push(w); signs[w] = line.querySelector("canvas").dataset.sign; } }, 40); })()`);
+    await evaluate(`(() => { window.steps = []; window.signs = {}; clearInterval(window.stepsTimer); window.stepsTimer = setInterval(() => { const line = ${chat}?.querySelector(".turn-status.running"), w = line?.querySelector(".ts-word")?.textContent; if (w && w !== steps.at(-1)) { steps.push(w); signs[w] = line.querySelector("canvas").dataset.sign; }
+      const meta = line?.querySelector(".ts-meta")?.textContent; if (meta && meta !== metas.at(-1)) metas.push(meta); if (line?.querySelector("[data-old]")) rolls++; }, 40); window.metas = []; window.rolls = 0; })()`);
     await send("do it one by one");
     await waitFor(`window.steps.at(-1)?.startsWith("Checking the format")`, 20000);
     const box = await evaluate(`(() => { const line = ${chat}.querySelector(".turn-status.running"), [word, meta] = [line.querySelector(".ts-word"), line.querySelector(".ts-meta")].map((e) => e.getBoundingClientRect());
@@ -66,6 +67,10 @@ export default async function asks({ step, evaluate, waitFor, screenshot, sleep,
     await screenshot("step-done");
     await waitFor(`!${chat}.querySelector(".turn-status")`, 4000);
     await evaluate("clearInterval(window.stepsTimer)");
+    // The time goes up a second at a time and its digits roll; the tokens only go up.
+    const metas = await evaluate("window.metas"), odd = metas.filter((m) => !/^\d+s( · [\d,]+ tokens)?$/.test(m)), up = (list) => list.every((n, i) => !i || n >= list[i - 1]);
+    const secs = [...new Set(metas.map((m) => parseInt(m)))], tokens = metas.map((m) => +(/([\d,]+) tokens/.exec(m)?.[1].replace(/,/g, "") || 0));
+    is(JSON.stringify([odd, secs.every((n, i) => !i || n === secs[i - 1] + 1), up(tokens), await evaluate("rolls > 0")]), "[[],true,true,true]", "The time and the tokens: " + metas.join(" | "));
     const all = await evaluate("window.steps"), tools = all.filter((s) => s !== "Thinking" && !s.startsWith("Starting"));
     is(tools.join(" | "), ["Reading session.ts", "Running npm test", "Checking the format of the changed files and showing the ones that fail", "Using browser: open page", "Writing a file", "Writing notes.md", "Writing"].join(" | "), "The steps");
     is(all[all.indexOf("Reading session.ts") - 1] + " | " + all[all.indexOf("Running npm test") - 1], "Thinking | Thinking", "Between the steps");
@@ -76,6 +81,11 @@ export default async function asks({ step, evaluate, waitFor, screenshot, sleep,
     await fresh();
     await send("do it one by one");
     await waitFor(`${chat}.querySelector(".turn-status.running .ts-word")?.textContent.startsWith("Running")`, 20000);
+    // Past a minute the seconds keep two digits.
+    const time = `${chat}.querySelector(".turn-status.running .bot-time")`;
+    await evaluate(`Date.now = ((now) => () => now() + 65000 - parseInt(${time}.textContent) * 1000)(window.realNow = Date.now)`);
+    await waitFor(`/^1m 0[5-9]s$/.test(${time}?.textContent) && !${time}.querySelector("[data-old]")`, 3000);
+    await evaluate("Date.now = realNow");
     await evaluate(`window.checks = 0; window.checksTimer = setInterval(() => { if (${chat}?.querySelector(".turn-status.bot-done")) checks++; }, 20)`);
     await evaluate(`document.getElementById("send-btn").click()`);
     await waitFor(`${idle} && !${chat}.querySelector(".turn-status")`, 10000);

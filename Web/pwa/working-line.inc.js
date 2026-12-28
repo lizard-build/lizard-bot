@@ -229,6 +229,59 @@
     node.botSaid = word.textContent;
   }
 
+  // The time and the tokens. Of the time only the digit that changes moves: it rolls up and the next
+  // one comes from below. The tokens count up to where they are.
+  const BOT_ROLL = { duration: 440, easing: "cubic-bezier(.3,.7,.2,1)" };
+  function botWorkMeta(node, secs, tokens) {
+    const m = node.botMeta ||= { time: el("span", "bot-time"), tokens: el("span"), secs: -9, shown: 0, to: 0, at: 0, frame: 0 };
+    if (m.time.parentNode !== node) node.replaceChildren(m.time, m.tokens);
+    // Out of sight nothing moves, and neither does a time that jumps: a new turn, a chat opened again.
+    const moves = node.isConnected && !document.hidden && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (secs !== m.secs) botRoll(m.time, formatElapsed(secs).replace(/ (?=\d[hms])/g, " 0"), moves && secs > m.secs && secs - m.secs < 3);
+    m.secs = secs;
+    m.to = tokens;
+    if (!moves || !m.shown || tokens < m.shown) botTokens(m, tokens);
+    else if (tokens !== m.shown && !m.frame) { m.at = performance.now(); m.frame = requestAnimationFrame((now) => botCount(m, now)); }
+  }
+  // Each character has its place, counted from the end: 9s to 10s adds one on the left.
+  function botRoll(time, text, rolls) {
+    const chars = [...text].reverse(), cells = [...time.children].reverse();
+    while (cells.length > chars.length) cells.pop().remove();
+    chars.forEach((ch, i) => {
+      let cell = cells[i];
+      if (!cell) {
+        cell = el("span", "bot-digit");
+        cell.append(el("span", "", ch));
+        time.prepend(cell);
+        if (rolls) cell.animate([{ width: "0", opacity: 0 }, { width: cell.offsetWidth + "px", opacity: 1 }], { duration: 320, easing: "ease-out" });
+        return;
+      }
+      const now = cell.firstChild, old = now.textContent;
+      if (old === ch) return;
+      for (const a of cell.getAnimations({ subtree: true })) a.cancel();
+      delete cell.dataset.old;
+      now.textContent = ch;
+      if (!rolls) return;
+      cell.dataset.old = old; // asks.css draws it, so the line's text is only what is true now
+      cell.animate([{ opacity: 1, transform: "none" }, { opacity: 1, transform: "translateY(-88%)" }], { ...BOT_ROLL, pseudoElement: "::before" });
+      now.animate([{ transform: "translateY(88%)" }, { transform: "none" }], BOT_ROLL).onfinish = () => { delete cell.dataset.old; };
+    });
+  }
+  function botTokens(m, n) {
+    m.shown = n;
+    const text = n ? ` · ${Math.round(n).toLocaleString()} tokens` : "";
+    if (m.tokens.textContent !== text) m.tokens.textContent = text;
+  }
+  function botCount(m, now) {
+    m.frame = 0;
+    if (now - m.at >= 70) {
+      const next = m.to - (m.to - m.shown) * Math.exp(-Math.min(200, now - m.at) / 130);
+      m.at = now;
+      botTokens(m, !m.tokens.isConnected || m.to - next < 1 ? m.to : next);
+    }
+    if (m.shown !== m.to) m.frame = requestAnimationFrame((at) => botCount(m, at));
+  }
+
   // A turn that ended well leaves a check for a moment. One that was stopped, or failed, leaves
   // nothing: the chat says why on its own.
   const BOT_DONE_MS = 1800;

@@ -142,7 +142,8 @@
   function botFillScreen(chat) {
     if (!chat || chat.id !== activeId || chat.historyRequest || !chat.historyLoaded || !chat.historyCursor || chat.botKept) return;
     const box = chat.messagesEl;
-    if (box.clientHeight && box.scrollTop < 160) requestHistoryPage(chat);
+    // The room under a message that stands at the top (phone.js) is not words.
+    if (box.clientHeight && box.scrollTop - (globalThis.__botPhone?.tail?.(box) || 0) < 160) requestHistoryPage(chat);
   }
   window.addEventListener("rk-chat-view", () => setTimeout(() => botFillScreen(chats.get(activeId)), 0));
   function botRequestHistory(chat, request, frame) {

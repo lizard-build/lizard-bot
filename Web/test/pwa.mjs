@@ -3241,6 +3241,7 @@ const scenarios = {
       if (state.bubbles !== 1 || state.replies !== 1 || state.transcript !== 1 || state.card) throw new Error(JSON.stringify(state));
       return JSON.stringify(state);
     });
+    await scenarios.scroll(); // CI runs it with this one
   },
   // Scrolling as in the ChatGPT app: a sent message rises to the top and stays there, the answer
   // does not pull the chat along, a round arrow goes to the end and follows it.

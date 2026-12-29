@@ -1,14 +1,16 @@
 
 /* ---- asks, tool rows, errors, Settings on a computer (asks.inc.js) ----------------------------
-   build.sh adds this to phone.css. panel.css loads later, so rules over its own start at `body`. */
+   build.sh adds this to phone.css. panel.css loads later, so rules over its own start at `body`.
+   Text in the chat has no size of its own here: --fs-body for what is asked, answered or pressed,
+   --fs-sub for what explains it, --fs-small for a label (phone.css sets them for both screens). */
 body .bot-waits { display: none; }
 
-/* One button for asks and errors: 36 px on a computer, 48 px and the whole width on a phone. */
+/* One button for asks and errors: 34 px on a computer, 48 px and the whole width on a phone. */
 body .bot-btn {
   display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
-  width: auto; min-height: 36px; padding: 0 15px; box-sizing: border-box;
+  width: auto; min-height: 34px; padding: 0 14px; box-sizing: border-box;
   border: 1px solid #3a3a3a; border-radius: 10px; background: transparent;
-  color: var(--text-primary); font: 500 14px/1.25 var(--font-family); text-align: center; cursor: pointer;
+  color: var(--text-primary); font: 500 var(--fs-body)/1.25 var(--font-family); text-align: center; cursor: pointer;
   transition: background-color 0.12s ease, border-color 0.12s ease, transform 0.12s ease;
 }
 body .bot-btn.main { border-color: #f2f2f2; background: #f2f2f2; color: #141414; }
@@ -23,72 +25,71 @@ body.bot-keys .bot-btn:focus-visible, body.bot-keys .bot-ask:focus .bot-btn.sele
 body:not(.bot-keys) .bot-btn:focus-visible { outline: none; }
 
 /* An ask. */
-body .bot-ask, body .bot-ask:focus { padding: 18px 20px; border: 1px solid #2e2e2e; border-radius: 18px; background: #1b1b1b; box-shadow: none; }
-body .bot-ask .perm-title { align-items: flex-start; gap: 10px; font-size: 15px; line-height: 22px; }
+body .bot-ask, body .bot-ask:focus { padding: 14px 16px 16px; border: 1px solid #2e2e2e; border-radius: 16px; background: #1b1b1b; box-shadow: none; }
+body .bot-ask .perm-title { align-items: flex-start; gap: 10px; font-size: var(--fs-body); line-height: var(--lh-body); }
 body .bot-ask .perm-title > span:nth-child(2) { min-width: 0; overflow-wrap: anywhere; }
-body .bot-ask .perm-title-ic { flex: 0 0 auto; height: 22px; align-items: center; }
+body .bot-ask .perm-title-ic { flex: 0 0 auto; height: var(--lh-body); align-items: center; }
 body .bot-ask .perm-title-ic svg { width: 17px; height: 17px; }
-body .bot-ask :is(.perm-sub, .perm-title ~ .perm-desc) { margin: 3px 0 0 27px; padding: 0; font-size: 14px; line-height: 20px; color: var(--text-secondary); word-break: normal; overflow-wrap: anywhere; }
+body .bot-ask :is(.perm-sub, .perm-title ~ .perm-desc) { margin: 3px 0 0 27px; padding: 0; font-size: var(--fs-sub); line-height: var(--lh-sub); color: var(--text-secondary); word-break: normal; overflow-wrap: anywhere; }
 body .bot-ask .perm-detail { margin-top: 14px; max-height: min(46vh, 420px); overflow-y: auto; overscroll-behavior: contain; }
-body .bot-ask .perm-detail > .perm-desc { font-size: 14px; line-height: 20px; }
+body .bot-ask .perm-detail > .perm-desc { font-size: var(--fs-sub); line-height: var(--lh-sub); }
 body .bot-ask .perm-plan { max-height: none; overflow: visible; }
 body .bot-ask .bot-plan { max-height: min(48vh, 460px); overscroll-behavior: contain; }
 body .bot-ask .bot-plan > .md > :first-child { margin-top: 0; }
 body .bot-ask .bot-plan > .md > :last-child { margin-bottom: 0; }
-body .bot-ask .perm-opts:has(> .bot-btn), body .bot-ask-bar { display: flex; flex-flow: row wrap; gap: 8px; margin: 16px 0 0; }
+body .bot-ask .perm-opts:has(> .bot-btn), body .bot-ask-bar { display: flex; flex-flow: row wrap; gap: 8px; margin: 14px 0 0; }
 
 /* A question: the answers as rows to pick from, the free one always there. */
-body .bot-ask-q .perm-title { font-size: 13px; font-weight: 500; line-height: 20px; color: var(--text-secondary); }
+body .bot-ask-q .perm-title { font-size: var(--fs-small); font-weight: 500; line-height: var(--lh-small); color: var(--text-secondary); }
 body .bot-ask-q .perm-title-ic { display: none; }
-body .bot-ask-q .ask-step { font-size: 13px; }
+body .bot-ask-q .ask-step { font-size: var(--fs-small); }
 body .bot-ask-q :is(.ask-dismiss, .ask-tag, .bot-other-row) { display: none; }
 body .bot-ask-q .ask-hint:empty { display: none; }
-body .bot-ask-q .ask-hint { margin-top: 12px; font-size: 13px; color: var(--text-secondary); }
+body .bot-ask-q .ask-hint { margin-top: 12px; font-size: var(--fs-small); color: var(--text-secondary); }
 body .bot-ask-q .ask-hint[role="alert"] { color: #f87171; }
-body .bot-ask-q .ask-question { margin: 6px 0 14px; font-size: 17px; font-weight: 600; line-height: 24px; }
-body .bot-ask-q .perm-opts { gap: 8px; margin: 0; }
-body .bot-ask-q .ask-opt { align-items: flex-start; gap: 12px; padding: 11px 14px; border: 1px solid #2e2e2e; border-radius: 12px; background: transparent; transition: border-color 0.12s ease, background-color 0.12s ease; }
+body .bot-ask-q .ask-question { margin: 4px 0 12px; font-size: var(--fs-body); font-weight: 600; line-height: var(--lh-body); }
+body .bot-ask-q .perm-opts { gap: 6px; margin: 0; }
+body .bot-ask-q .ask-opt { align-items: flex-start; gap: 10px; padding: 8px 12px; border: 1px solid #2e2e2e; border-radius: 10px; background: transparent; transition: border-color 0.12s ease, background-color 0.12s ease; }
 body .bot-ask-q .ask-opt:has(> .bot-pick:not(.many)).selected, body .bot-ask-q .ask-opt.checked { border-color: #767676; background: rgba(255, 255, 255, 0.04); }
 @media (hover: hover) { body .bot-ask-q .ask-opt:hover { border-color: #4d4d4d; } }
 body.bot-keys .bot-ask-q:focus .ask-opt.selected { outline: 2px solid rgba(255, 255, 255, 0.55); outline-offset: 1px; }
 body.bot-keys .bot-ask-q:focus .perm-opts:has(> .bot-other-row.selected) + .bot-other .ask-other-input { border-color: #767676; }
 body:not(.bot-keys) .bot-ask-q .ask-opt:focus-visible { outline: none; }
-.bot-pick { flex: 0 0 auto; display: grid; place-items: center; width: 16px; height: 16px; margin-top: 2px; box-sizing: border-box; border: 1.5px solid #6b7078; border-radius: 50%; color: transparent; transition: border-width 0.12s ease; }
+.bot-pick { flex: 0 0 auto; display: grid; place-items: center; width: 16px; height: 16px; margin-top: calc((var(--lh-body) - 16px) / 2); box-sizing: border-box; border: 1.5px solid #6b7078; border-radius: 50%; color: transparent; transition: border-width 0.12s ease; }
 .selected > .bot-pick:not(.many) { border: 5px solid #f2f2f2; }
 .bot-pick.many { border-radius: 5px; }
 .checked > .bot-pick.many { border-color: #f2f2f2; background: #f2f2f2; color: #141414; }
 body .bot-ask-q .perm-opt-label { min-width: 0; overflow-wrap: anywhere; }
-body .bot-ask-q .ask-opt-title { font-size: 15px; font-weight: 500; line-height: 20px; color: var(--text-primary); }
-body .bot-ask-q :is(.ask-opt, .ask-opt.selected) .ask-opt-desc { margin-top: 2px; font-size: 13.5px; line-height: 19px; color: var(--text-secondary); }
-.bot-best { display: inline-block; margin-left: 8px; padding: 0 7px; border-radius: 6px; background: rgba(255, 255, 255, 0.08); color: var(--text-secondary); font-size: 12px; line-height: 20px; }
-body .bot-ask-q .bot-other { display: block; margin-top: 8px; }
-body .bot-ask-q .bot-other .ask-other-input { height: 44px; padding: 0 14px; border: 1px solid #2e2e2e; border-radius: 12px; background: transparent; font-size: 15px; }
+body .bot-ask-q .ask-opt-title { font-size: var(--fs-body); font-weight: 500; line-height: var(--lh-body); color: var(--text-primary); }
+body .bot-ask-q :is(.ask-opt, .ask-opt.selected) .ask-opt-desc { margin-top: 1px; font-size: var(--fs-sub); line-height: var(--lh-sub); color: var(--text-secondary); }
+.bot-best { display: inline-block; margin-left: 8px; padding: 0 7px; border-radius: 6px; background: rgba(255, 255, 255, 0.08); color: var(--text-secondary); font-size: var(--fs-small); line-height: calc(var(--lh-small) + 2px); }
+body .bot-ask-q .bot-other { display: block; margin-top: 6px; }
+body .bot-ask-q .bot-other .ask-other-input { height: 38px; padding: 0 12px; border: 1px solid #2e2e2e; border-radius: 10px; background: transparent; font-size: var(--fs-body); }
 body .bot-ask-q .bot-other .ask-other-input:focus { border-color: #767676; box-shadow: none; }
 
 /* The record of a question in the chat, in the chat's own sizes. */
 body .ask-block { padding: 14px 16px; border-radius: 14px; }
-body .ask-block-head { font-size: 13px; }
+body .ask-block-head { font-size: var(--fs-sub); }
 body .ask-block-item { padding-left: 21px; }
 body .ask-block .ask-tag { display: none; }
-body :is(.ask-answer, .ask-dismissed) { font-size: 14px; line-height: 20px; }
-body .ask-answer-ic { margin-top: 4px; }
+body :is(.ask-answer, .ask-dismissed) { font-size: var(--fs-sub); line-height: var(--lh-sub); }
+body .ask-answer-ic { margin-top: 3px; }
 
 /* What the agent did. A chevron opens a row; whether it went well is said in a word. */
 body :is(.tool-toggle.done, .tool-toggle.err, .tool-group.err .tool-group-toggle) { color: var(--text-tertiary); }
 body .tool-head { align-items: center; }
 body .tool-icon { display: inline-flex; align-items: center; }
 body .tool-head > .tool-toggle { order: 2; }
-body .tool-head:has(> .tool-toggle.err)::after { content: "Failed"; order: 1; flex: 0 0 auto; color: #f87171; font-size: 12px; }
+body .tool-head:has(> .tool-toggle.err)::after { content: "Failed"; order: 1; flex: 0 0 auto; color: #f87171; font-size: var(--fs-small); }
 body .tool-card.bot-refused > .tool-head::after { content: "Not allowed"; color: var(--text-tertiary); }
-body.lizard-desk .tool-group-summary { font-size: 13px; }
-body.lizard-desk .tool-name { font-size: 13px; font-weight: 500; }
-body.lizard-desk .tool-summary { font-size: 12.5px; }
+body.lizard-desk :is(.tool-group-summary, .tool-name, .tool-summary) { font-size: var(--fs-sub); }
+body.lizard-desk .tool-name { font-weight: 500; }
 body .tool-card[data-tool="TodoWrite"] .tool-result:not(.err) { display: none; }
 body .tool-card:is([data-tool="TodoWrite"], [data-tool="ExitPlanMode"], [data-tool="Skill"], [data-tool="Agent"], [data-tool="Task"]) .tool-summary { font-family: var(--font-family); }
-.bot-todos { display: flex; flex-direction: column; gap: 7px; margin: 2px 0 6px; padding: 0; list-style: none; font-size: 14px; line-height: 20px; }
+.bot-todos { display: flex; flex-direction: column; gap: 7px; margin: 2px 0 6px; padding: 0; list-style: none; font-size: var(--fs-sub); line-height: var(--lh-sub); }
 .bot-todo { display: flex; align-items: flex-start; gap: 10px; color: var(--text-secondary); }
 .bot-todo.now { color: var(--text-primary); }
-.bot-todo-mark { flex: 0 0 auto; display: grid; place-items: center; width: 15px; height: 15px; margin-top: 2.5px; box-sizing: border-box; border: 1.5px solid #6b7078; border-radius: 50%; color: #141414; }
+.bot-todo-mark { flex: 0 0 auto; display: grid; place-items: center; width: 15px; height: 15px; margin-top: calc((var(--lh-sub) - 15px) / 2); box-sizing: border-box; border: 1.5px solid #6b7078; border-radius: 50%; color: #141414; }
 .bot-todo.now .bot-todo-mark { border-color: var(--control-primary); }
 .bot-todo.done .bot-todo-mark { border-color: var(--control-primary); background: var(--control-primary); }
 
@@ -128,13 +129,13 @@ body .md-list > .bot-task-item { list-style: none; }
 .bot-trouble { display: flex; align-items: center; gap: 13px; width: 100%; padding: 13px 16px; box-sizing: border-box; border: 1px solid #2e2e2e; border-radius: 14px; background: #1b1b1b; }
 .bot-trouble-ic { flex: 0 0 auto; display: inline-flex; color: #f5b83d; }
 .bot-trouble-words { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.bot-trouble-title { color: var(--text-primary); font-size: 15px; font-weight: 500; line-height: 21px; }
-.bot-trouble-text { margin-top: 2px; color: var(--text-secondary); font-size: 13.5px; line-height: 19px; }
-.bot-left-out { color: var(--text-tertiary); font-size: 13px; line-height: 19px; }
+.bot-trouble-title { color: var(--text-primary); font-size: var(--fs-body); font-weight: 500; line-height: var(--lh-body); }
+.bot-trouble-text { margin-top: 2px; color: var(--text-secondary); font-size: var(--fs-sub); line-height: var(--lh-sub); }
+.bot-left-out { color: var(--text-tertiary); font-size: var(--fs-sub); line-height: var(--lh-sub); }
 body .session-failure { border-color: #2e2e2e; border-radius: 14px; background: #1b1b1b; }
-body .session-failure-title { font-size: 15px; font-weight: 500; }
-body .session-failure-description { margin: 2px 0 12px; font-size: 13.5px; }
-body .session-failure-action, body .session-failure-action:is(:hover, :active):not(:disabled) { height: 34px; padding: 0 14px; border: 0; border-radius: 10px; background: #f2f2f2; color: #141414; font-size: 14px; font-weight: 500; }
+body .session-failure-title { font-size: var(--fs-body); font-weight: 500; line-height: var(--lh-body); }
+body .session-failure-description { margin: 2px 0 12px; font-size: var(--fs-sub); line-height: var(--lh-sub); }
+body .session-failure-action, body .session-failure-action:is(:hover, :active):not(:disabled) { height: 34px; padding: 0 14px; border: 0; border-radius: 10px; background: #f2f2f2; color: #141414; font-size: var(--fs-body); font-weight: 500; }
 body .session-failure-action:hover:not(:disabled) { background: #fff; }
 body .sys-note.bot-note { padding: 8px 8px 8px 14px; border-radius: 10px; font-size: 13px; line-height: 18px; text-align: left; }
 
@@ -182,29 +183,20 @@ body:not(.bot-keys) .settings-modal :is(button, a):focus-visible { outline: none
 
 /* ---- the phone ------------------------------------------------------------------------------ */
 .lizard-phone .bot-ask, .lizard-phone .bot-ask:focus { padding: 18px 16px 14px; border-radius: 22px; }
-.lizard-phone .bot-ask .perm-title { font-size: var(--fs-body); }
-.lizard-phone .bot-ask :is(.perm-sub, .perm-title ~ .perm-desc, .perm-detail > .perm-desc) { font-size: var(--fs-sub); }
 .lizard-phone .bot-ask .code-copy { display: none; } /* always shown there, over the command's end */
 .lizard-phone .bot-ask .perm-opts:has(> .bot-btn), .lizard-phone .bot-ask-bar { flex-direction: column; flex-wrap: nowrap; }
-.lizard-phone .bot-ask .bot-btn { width: 100%; min-height: 48px; padding: 8px 14px; border-radius: 14px; font-size: 16px; }
+.lizard-phone .bot-ask .bot-btn { width: 100%; min-height: 48px; padding: 8px 14px; border-radius: 14px; }
 .lizard-phone .bot-ask .bot-btn.quiet { min-height: 44px; }
-.lizard-phone .bot-ask-q .perm-title { font-size: var(--fs-small); }
-.lizard-phone .bot-ask-q .ask-opt { min-height: 48px; padding: 12px 14px; border-radius: 14px; }
-.lizard-phone .bot-ask-q .ask-opt-title { font-size: 16px; }
-.lizard-phone .bot-ask-q :is(.ask-opt, .ask-opt.selected) .ask-opt-desc { font-size: 14px; }
-.lizard-phone .bot-ask-q .bot-other .ask-other-input { height: 48px; border-radius: 14px; font-size: 16px; }
-.lizard-phone .bot-pick { width: 18px; height: 18px; margin-top: 1px; }
+.lizard-phone .bot-ask-q .ask-question { margin-bottom: 14px; }
+.lizard-phone .bot-ask-q .ask-opt { min-height: 48px; gap: 12px; padding: 10px 14px; border-radius: 14px; }
+.lizard-phone .bot-ask-q .bot-other .ask-other-input { height: 48px; padding: 0 14px; border-radius: 14px; }
+.lizard-phone .bot-pick { width: 18px; height: 18px; margin-top: calc((var(--lh-body) - 18px) / 2); }
 .lizard-phone .bot-input { font-size: var(--fs-small); line-height: 21px; }
-.lizard-phone .bot-todos { font-size: var(--fs-sub); line-height: 22px; }
-.lizard-phone .tool-head:has(> .tool-toggle.err)::after { font-size: var(--fs-small); }
 .lizard-phone .session-failure { border-radius: 18px; }
-.lizard-phone .session-failure-action.session-failure-action { width: 100%; height: 48px; border-radius: 14px; font-size: 16px; }
+.lizard-phone .session-failure-action.session-failure-action { width: 100%; height: 48px; border-radius: 14px; }
 .lizard-phone .bot-trouble { flex-wrap: wrap; border-radius: 18px; }
 .lizard-phone .bot-trouble-words { flex-basis: calc(100% - 60px); }
-.lizard-phone .bot-trouble-title { font-size: var(--fs-body); line-height: 23px; }
-.lizard-phone .bot-trouble-text { font-size: var(--fs-sub); line-height: 21px; }
-.lizard-phone .bot-left-out { font-size: var(--fs-sub); line-height: 21px; }
-.lizard-phone .bot-trouble-act { flex: 1 0 100%; min-height: 44px; border-radius: 13px; font-size: 16px; }
+.lizard-phone .bot-trouble-act { flex: 1 0 100%; min-height: 44px; border-radius: 13px; }
 .lizard-phone .sys-note.bot-note { font-size: var(--fs-small); }
 .lizard-phone .harness-menu .branch-item-name { font-size: 16px; }
 /* The chat runs under the floating buttons: it fades there, so its words and theirs do not mix. */

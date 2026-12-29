@@ -67,6 +67,7 @@
       chat.emittedToolIds.clear();
       chat.currentAssistantId = null;
       chat.currentAssistantBody = null;
+      chat.botLate = null;
       chat.turnStatusText = "";
       chat.streamBlocks.clear();
       chat.streamedMsgIds.clear();
@@ -138,6 +139,90 @@
     const body = last.querySelector(":scope > .assistant-body");
     body?.querySelector(":scope > .msg-footer")?.remove();
     if (body) delete body.dataset.footered;
+  }
+  // A turn joined halfway. An app that connects or opens a chat while a reply is being written has
+  // its start from the history and the rest live, in whichever order they come. Drawn apart they
+  // read as two replies ("Used a skill, ran 2 commands", a wide gap, "Ran 4 commands"), and a
+  // command in the history whose result came live ran for ever. So until the host's page is in,
+  // live steps stay out of the rows it replaces (botLiveBody) and it leaves out what they show
+  // (botNotLive); then the two become one reply (botJoinLive). ChatGPT's page has no live turn.
+  const botPageDue = (chat) => !chat.historyPage && chat.harness !== "codex" && (!chat.replayed || !!chat.botKept || !!chat.historyRequest?.initial);
+  const botGoing = (chat, row) => !!row && (!!chat.botKept?.nodes.includes(row) || !!chat.botPrevious?.has(row));
+  function botLiveBody(chat, body) {
+    return body && chat.harness !== "codex" && botGoing(chat, body.parentElement) ? null : body;
+  }
+  // A live row that comes on screen. After a prompt sent meanwhile it is a turn of its own.
+  function botLiveShown(chat, row) {
+    if (!row.botLive) return;
+    const before = row.previousElementSibling;
+    if (before?.classList.contains("msg-user") && !botGoing(chat, before)) row.botLive = false;
+    else if (!botPageDue(chat)) botJoinLive(chat);
+    else if (before?.classList.contains("msg-assistant")) row.classList.add("bot-joined");
+  }
+  const botLiveRows = (chat) => [...chat.messagesEl.children].filter((n) => n.botLive && !chat.botPrevious?.has(n));
+  function botNotLive(chat, events) {
+    const rows = botLiveRows(chat);
+    // Its first words may still wait for a frame to be shown.
+    if (!rows.length && !chat.currentAssistantBody?.parentElement?.botLive) return events;
+    const calls = new Set(), words = new Set();
+    for (const row of rows) {
+      for (const n of row.querySelectorAll("[data-call]")) calls.add(n.dataset.call);
+      for (const n of row.firstElementChild.children) if (n.botWords) words.add(n.botWords);
+    }
+    return events.map((ev) => {
+      const m = ev?.type === "assistant" && ev.message;
+      if (!Array.isArray(m?.content)) return ev;
+      const content = m.content.filter((b) => b?.type === "tool_use" ? !calls.has(b.id)
+        : b?.type !== "text" || !chat.streamedMsgIds.has(m.id) && !words.has(m.id + "\n" + b.text));
+      return content.length === m.content.length ? ev : { ...ev, message: { ...m, content } };
+    });
+  }
+  // A result for a call that only the page on its way has.
+  function botLateResult(chat, id, content, isError) {
+    if (id && botPageDue(chat)) (chat.botLate ||= new Map()).set(id, [content, isError]);
+  }
+  function botJoinLive(chat, page) {
+    if (chat.harness === "codex" || botPageDue(chat)) return;
+    const box = chat.messagesEl, rows = botLiveRows(chat), row = rows[0], late = chat.botLate;
+    for (const n of rows) n.botLive = false;
+    chat.botLate = null;
+    const old = row ? row.previousElementSibling : transcriptTail(chat);
+    const start = old?.classList.contains("msg-assistant") ? old.querySelector(":scope > .assistant-body") : null;
+    if (page) for (const id of page.emittedToolIds) chat.emittedToolIds.add(id);
+    if (page && start) for (const [id, entry] of page.toolCards) {
+      if (chat.toolCards.has(id) || !start.contains(entry.card) || !chat.turnRunning && !late?.has(id)) continue;
+      chat.toolCards.set(id, entry);
+      if (late?.has(id)) fillToolResult(chat, id, ...late.get(id));
+    }
+    if (!start) return;
+    if (!row) {
+      // The next step goes on in the line the history ended with.
+      const group = page?.toolGroup;
+      if (chat.turnRunning && !chat.toolGroup && group && !group.closed && group.host === start) chat.toolGroup = group;
+      return;
+    }
+    // The live row stays: the reply being written holds on to it.
+    const body = row.firstElementChild, first = body.firstElementChild;
+    const follow = atBottom(chat) && !botHolds(chat);
+    const above = !follow && first && old.getBoundingClientRect().top < box.getBoundingClientRect().top ? first.getBoundingClientRect().top : null;
+    start.querySelector(":scope > .msg-footer")?.remove();
+    const had = start.lastElementChild?.botGroup, now = first?.botGroup;
+    if (had && now) {
+      now.listEl.prepend(...had.listEl.children);
+      now.names.unshift(...had.names);
+      if (had.el.classList.contains("err")) now.el.classList.add("err");
+      if (!had.el.classList.contains("collapsed")) now.el.classList.remove("collapsed");
+      had.el.remove();
+      updateToolGroupSummary(now);
+    }
+    body.prepend(...start.children);
+    for (const name of ["bot-joined", "bot-continues"]) row.classList.toggle(name, old.classList.contains(name));
+    old.remove();
+    if (first) botRowWaits(first);
+    finalizeAssistant(chat, body, Date.now());
+    if (chat.id !== activeId) return;
+    if (follow) scrollToBottom(chat);
+    else if (above != null) box.scrollTop += first.getBoundingClientRect().top - above;
   }
   function botFillScreen(chat) {
     if (!chat || chat.id !== activeId || chat.historyRequest || !chat.historyLoaded || !chat.historyCursor || chat.botKept) return;

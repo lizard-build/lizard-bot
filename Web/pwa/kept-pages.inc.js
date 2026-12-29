@@ -173,7 +173,7 @@
         return true;
       }
     }
-    if (fresh.length) botAppend(chat, kept, fresh);
+    const page = fresh.length ? botAppend(chat, kept, fresh) : kept.page;
     if (Number.isInteger(msg.totalTurns) && chat.harness !== "codex") {
       chat.turnIndexCounter = live.length ? Math.max(chat.turnIndexCounter, msg.totalTurns) : msg.totalTurns;
     }
@@ -181,6 +181,7 @@
     // what its older page repeats, historySeen leaves out.
     if (chat.harness === "codex") chat.historyCursor = msg.nextCursor || null;
     historyNav(chat);
+    botJoinLive(chat, page);
     const edit = chat.botEdit;
     chat.botEdit = null;
     if (edit) resendEdited(chat, ...edit);
@@ -208,9 +209,9 @@
       page = makeChat({ id: "history-" + chat.id, where: chat.where, harness: chat.harness, model: chat.model, cwd: chat.cwd });
       page.historyPage = true;
       page.historyOwner = chat;
-      replayTranscript(page, events);
+      replayTranscript(page, botNotLive(chat, events));
       if (!whole) page.messagesEl.querySelector(":scope > .msg-user")?.remove();
-    } else replayTranscript(page, events);
+    } else replayTranscript(page, botNotLive(chat, events));
     trayFinishedTurns(page, chat.turnRunning);
     if (page.ctxTokens && chat.harness !== "codex") { chat.ctxBase = page.ctxBase; chat.ctxTokens = page.ctxTokens; }
     for (const ev of fresh) if (ev.historyItemId) chat.historySeen.add(ev.historyItemId);
@@ -219,9 +220,10 @@
     const fragment = document.createDocumentFragment();
     fragment.append(...page.messagesEl.childNodes);
     box.insertBefore(fragment, end);
-    if (chat.id !== activeId) return;
+    if (chat.id !== activeId) return page;
     if (follow) scrollToBottom(chat); else box.scrollTop = top;
     rememberScroll(chat);
+    return page;
   }
 
   // An edit sent on a page no host confirmed: its turn number may be an old one, and a rewind to

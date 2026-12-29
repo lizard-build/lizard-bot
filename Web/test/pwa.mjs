@@ -447,6 +447,17 @@ const pageScript = `
       if (u.hostname === "test-box-8790.local") url = "ws://127.0.0.1:${GATE_PORT}" + u.pathname + u.search;
       super(url, protocols);
       (window.__bridges ??= []).push(this);
+      // "drop": a page of history the host read at once and the line brings late.
+      if (${scenario === "drop"}) this.addEventListener("message", (e) => {
+        if (!window.__lateHistory || typeof e.data !== "string") return;
+        const lines = e.data.split("\\n"), page = lines.filter((l) => l.startsWith('{') && JSON.parse(l).type === "transcript");
+        if (!page.length) return;
+        const ms = window.__lateHistory; window.__lateHistory = 0;
+        e.stopImmediatePropagation();
+        const rest = lines.filter((l) => !page.includes(l));
+        if (rest.length) this.dispatchEvent(new MessageEvent("message", { data: rest.join("\\n") }));
+        setTimeout(() => this.dispatchEvent(new MessageEvent("message", { data: page.join("\\n") })), ms);
+      });
     }
     send(data) {
       const m = JSON.parse(data);
@@ -462,6 +473,8 @@ const pageScript = `
       (window.__sentTypes ??= []).push(m.type);
       if (m.type === "runtimeAttach") window.attachedChat = m.activeId;
       if (m.type === "loadTranscript") (window.__historyAsks ??= []).push({ cursor: m.cursor ?? null, pageBytes: m.pageBytes, sessionId: m.sessionId, ifRevision: m.ifRevision, bg: String(m.requestId).startsWith("bot-read-") });
+      // "drop": the host's answer about the past comes after what the turn does now.
+      if (m.type === "loadTranscript" && window.__holdHistory) { const ms = window.__holdHistory; window.__holdHistory = 0; setTimeout(() => super.send(data), ms); return; }
       if (m.type === "rewind") (window.__rewinds ??= []).push(m);
       // A host from before ifRevision never sees it.
       if (m.ifRevision && sessionStorage.oldHost) { delete m.ifRevision; data = JSON.stringify(m); }
@@ -3210,6 +3223,32 @@ const scenarios = {
       const replies = await count(".msg-assistant", "ends with the word done");
       if (replies !== 1) throw new Error(replies + " replies");
       return "reconnected; one reply, no card";
+    });
+    // The app connects in the middle of a turn whose steps have no words between them. What the turn
+    // does now comes after the page with its start, or before it: read late, or read at once and
+    // late on the line; after the turn's end too.
+    // Each drop in a row waits longer to connect again (1, 2, 4, 7 s), so the turn does too.
+    for (const [when, how, ms, wait] of [["comes first", "", 0, 2500], ["is late on the line", "__lateHistory", 2500, 3500], ["is read late", "__holdHistory", 1800, 5500], ["comes after the end", "__lateHistory", 6000, 8500]]) await step(`a turn joined halfway is one reply: the history ${when}`, async () => {
+      await evaluate(`document.querySelector("textarea").focus()`);
+      await type(`quiet turn ${wait}, history ${when}`);
+      await key("Enter");
+      const turn = `[...${chat}.children].slice([...${chat}.children].findLastIndex((n) => n.matches(".msg-user:not(.queued)")) + 1).filter((n) => n.matches(".msg-assistant"))`;
+      await waitFor(`${turn}.some((r) => /ran 2 commands/i.test(r.textContent))`, 15000);
+      const before = await evaluate(`window.__bridges.length`);
+      await evaluate(`${how ? `window.${how} = ${ms};` : ""} window.__bridges.at(-1).close()`);
+      await waitFor(`window.__bridges.length > ${before} && window.__bridges.at(-1).readyState === 1`, 30000);
+      const look = () => evaluate(`(() => { const rows = ${turn}, times = (re) => (rows.map((r) => r.textContent).join(" ").match(re) || []).length;
+        return { rows: rows.length, start: times(/First the names/g), end: times(/The steps are finished/g), prompts: [...${chat}.querySelectorAll(".msg-user")].filter((n) => n.textContent.includes("history ${when}")).length,
+          steps: rows.flatMap((r) => [...r.querySelectorAll(".tool-group")]).map((g) => [g.querySelector(".tool-group-summary").textContent, g.querySelectorAll(".tool-card").length + " cards", g.querySelectorAll(".tool-toggle.running").length + " running"].join(", ")) }; })()`);
+      const film = [];
+      const watch = async (until) => { for (const t = Date.now(); Date.now() - t < until;) { const now = JSON.stringify(await look()); if (now !== film.at(-1)) film.push(now); await sleep(80); } };
+      await watch(4500);
+      await screenshot("drop-halfway");
+      await waitFor(`${turn}.some((r) => r.textContent.includes("The steps are finished."))`, 20000);
+      await waitFor(`!document.getElementById("send-btn").classList.contains("busy")`, 10000);
+      await watch(ms > 5000 ? 4000 : 500);
+      if (film.at(-1) !== JSON.stringify({ rows: 1, start: 1, end: 1, prompts: 1, steps: ["Used a skill, ran 5 commands, 6 cards, 0 running"] })) throw new Error(film.join("\n"));
+      return film.length + " states";
     });
     await step("a prompt lost in a drop goes again, once", async () => {
       const before = await evaluate(`window.__bridges.length`);

@@ -200,6 +200,40 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     for (let i = 0; i < 400; i++) event({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "still writing " } });
     return;
   }
+  // "quiet turn N": a turn in several messages with nothing said between the tool calls, for an app
+  // that opens the chat in the middle of it: its third call takes N ms.
+  const quiet = /\bquiet turn (\d+)\b/i.exec(text);
+  if (quiet) {
+    const event = (e) => out({ type: "stream_event", session_id: sessionId, parent_tool_use_id: null, uuid: randomUUID(), event: e });
+    const turn = ++n, wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const part = (k, blocks) => {
+      const id = `msg_steps_${turn}_${k}`;
+      event({ type: "message_start", message: { id, type: "message", role: "assistant", model, content: [], usage: { input_tokens: 10, output_tokens: 0 } } });
+      blocks.forEach((block, index) => {
+        event({ type: "content_block_start", index, content_block: block.type === "text" ? { type: "text", text: "" } : { ...block, input: {} } });
+        if (block.type === "text") event({ type: "content_block_delta", index, delta: { type: "text_delta", text: block.text } });
+        const message = { id, type: "message", role: "assistant", model, content: [block] };
+        out({ type: "assistant", session_id: sessionId, message }); save({ type: "assistant", uuid: randomUUID(), message });
+        event({ type: "content_block_stop", index });
+      });
+      event({ type: "message_stop" });
+    };
+    const did = (id) => {
+      const message = { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "done " + id }] };
+      out({ type: "user", session_id: sessionId, message }); save({ type: "user", uuid: randomUUID(), message });
+    };
+    const call = (k, name = "Bash") => ({ type: "tool_use", id: `toolu_steps_${turn}_${k}`, name, input: name === "Skill" ? { skill: "names" } : { command: "echo " + k, description: "Step " + k } });
+    (async () => {
+      part(1, [{ type: "text", text: "First the names, then the numbers." }, call(1, "Skill"), call(2), call(3)]);
+      did(call(1).id); did(call(2).id);
+      await wait(Number(quiet[1]));
+      did(call(3).id);
+      for (const k of [4, 5, 6]) { part(k, [call(k)]); await wait(700); did(call(k).id); }
+      await wait(1500);
+      reply("The steps are finished.");
+    })();
+    return;
+  }
   if (/\bslow\b/i.test(text)) { reply("This slow reply arrives one word at a time and ends with the word done.", 400); return; }
   reply(`You said: ${text.slice(0, 200)}. This is a test reply from the fake Claude.`);
 });

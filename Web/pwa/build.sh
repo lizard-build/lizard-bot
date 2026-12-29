@@ -223,6 +223,30 @@ sedi '/^    chat.scrollTop = box.scrollTop;$/a\
 ' "$PANEL_JS"
 grep -qF '    botJoinPage(chat, nodes, msg);' "$PANEL_JS" && grep -qF '    setTimeout(() => botFillScreen(chat), 0);' "$PANEL_JS" || { echo "build.sh: the history page patch did not apply" >&2; exit 1; }
 
+# A turn joined halfway (Web/pwa/chat-sync.inc.js botJoinLive): its start from the history and the
+# steps that come live are one reply.
+for line in '    const prev = chat.currentAssistantBody || lastTailAssistantBody(chat);' '    const row = el("div", "msg msg-assistant");' '    if (row && !row.parentNode) append(chat, row);' \
+    '    return node;' '    replayTranscript(page, events);' '    if (!entry) return;' '    setTimeout(() => botFillScreen(chat), 0);'; do
+  [ "$(grep -acF -- "$line" "$PANEL_JS")" -ge 1 ] || { echo "build.sh: '$line' is not in chat.js" >&2; exit 1; }
+done
+sedi '/^  function ensureAssistantBody(chat, messageId) {$/,/^  }$/{
+  s/^    const prev = chat.currentAssistantBody || lastTailAssistantBody(chat);$/    const prev = botLiveBody(chat, chat.currentAssistantBody || lastTailAssistantBody(chat));/
+  s/^    const row = el("div", "msg msg-assistant");$/& row.botLive = botPageDue(chat);/
+}
+/^  function attachAssistantRow(chat, body) {$/,/^  }$/s/^    if (row \&\& !row.parentNode) append(chat, row);$/    if (row \&\& !row.parentNode) { append(chat, row); botLiveShown(chat, row); }/
+/^  function addText(chat, body, text) {$/,/^  }$/s/^    return node;$/    node.botWords = chat.currentAssistantId + "\\n" + text;\
+&/
+/^  function fillToolResult(chat, toolUseId, content, isError) {$/,/^  }$/s/^    if (!entry) return;$/    if (!entry) return botLateResult(chat, toolUseId, content, isError);/
+/^  function receiveHistoryPage(chat, msg) {$/,/^  }$/{
+  s/^    replayTranscript(page, events);$/    replayTranscript(page, request.initial ? botNotLive(chat, events) : events);/
+  s/^    setTimeout(() => botFillScreen(chat), 0);$/    if (request.initial) { botJoinLive(chat, page); chat.scrollTop = box.scrollTop; }\
+&/
+}' "$PANEL_JS"
+for line in 'botLiveBody(chat, chat.currentAssistantBody ||' 'row.botLive = botPageDue(chat);' 'append(chat, row); botLiveShown(chat, row);' 'node.botWords = chat.currentAssistantId + "\n" + text;' \
+    'return botLateResult(chat, toolUseId, content, isError);' 'request.initial ? botNotLive(chat, events) : events' 'if (request.initial) { botJoinLive(chat, page);'; do
+  [ "$(grep -acF -- "$line" "$PANEL_JS")" = 1 ] || { echo "build.sh: the patch '$line' did not apply" >&2; exit 1; }
+done
+
 # On a phone the chat follows an answer only when its reader is at the end by choice, as in the
 # ChatGPT app (phone.js, holds): Studio follows whenever the end is within 80 px. What it does on
 # its own (an ask, a chat being opened) still goes to the end.

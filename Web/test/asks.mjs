@@ -46,6 +46,12 @@ export default async function asks({ step, evaluate, waitFor, screenshot, sleep,
   const plans = `document.getElementById("mode-btn").getAttribute("aria-pressed") === "true"`;
   // The user wants a plan first: without it the host says yes to a plan as well.
   const wantPlan = async () => { if (!await evaluate(plans)) await evaluate(`document.getElementById("mode-btn").click()`); await waitFor(plans, 3000); };
+  // Text in a card is as big as the chat's: the three sizes of phone.css, by what the text is.
+  const SIZE = desk ? { body: "14px", sub: "13px", small: "12px" } : { body: "17px", sub: "15px", small: "13px" };
+  const sized = async (what, want) => {
+    const got = await evaluate(`Object.fromEntries(${JSON.stringify(Object.keys(want))}.map((s) => { const e = [...${chat}.querySelectorAll(s)].find((e) => e.getClientRects().length); return [s, e ? getComputedStyle(e).fontSize : "not there"]; }))`);
+    is(JSON.stringify(got), JSON.stringify(Object.fromEntries(Object.entries(want).map(([s, role]) => [s, SIZE[role]]))), "The sizes of " + what);
+  };
   const lines = `[...${chat}.querySelectorAll(".tool-group-summary")].filter((e) => e.getClientRects().length).map((e) => e.textContent.trim()).join(" | ")`;
 
   await step("asks: the line under a reply says what the agent does now", async () => {
@@ -129,6 +135,7 @@ export default async function asks({ step, evaluate, waitFor, screenshot, sleep,
     const at = await evaluate(`(() => { const r = ${button("Change it")}.getBoundingClientRect(); return r.bottom <= document.querySelector(".composer").getBoundingClientRect().top + 1; })()`);
     if (!at) throw new Error("the answers are under the composer");
     await screenshot("plan");
+    await sized("a plan", { ".md p": "body", ".perm-title": "body", ".bot-plan .md": "body", ".bot-btn": "body" });
     await press(button("Approve plan"));
     await gone();
     await says("Heard yes with mode bypassPermissions.");
@@ -150,6 +157,7 @@ export default async function asks({ step, evaluate, waitFor, screenshot, sleep,
     is(await evaluate(`${chat}.innerText.split("Which database should the app use?").length - 1`), 1, "Times the question shows");
     is(await evaluate(buttons), "Next / Dismiss", "The answers");
     await screenshot("question");
+    await sized("a question", { ".md p": "body", ".bot-ask-q .perm-title": "small", ".ask-step": "small", ".ask-question": "body", ".ask-opt-title": "body", ".ask-opt-desc": "sub", ".bot-best": "small", ".ask-other-input": "body", ".bot-btn": "body" });
     await press(button("Redis", ".ask-opt"));
     is(await evaluate(chosen), "Redis", "Chosen after a press");
     if (!await evaluate(`${card}.innerText.includes("Which database")`)) throw new Error("a press on an answer sent it");
@@ -165,6 +173,7 @@ export default async function asks({ step, evaluate, waitFor, screenshot, sleep,
     await says("Heard yes: Redis / us-east-1, eu-west-1.");
     is(await evaluate(`${chat}.innerText.split("Which database should the app use?").length - 1`), 1, "Times the question shows after the answer");
     await screenshot("question-answered");
+    await sized("its record", { ".ask-block-head": "sub", ".ask-block-q": "body", ".ask-answer": "sub" });
   });
   await step("asks: an answer of your own goes in the field under the others", async () => {
     await ask("question");
@@ -267,6 +276,7 @@ export default async function asks({ step, evaluate, waitFor, screenshot, sleep,
     is(await evaluate(`[...${chat}.querySelectorAll(".bot-todo")].map((e) => e.className.replace("bot-todo", "").trim() + ":" + e.textContent).join(" / ")`), "done:Find why sessions end / now:Renewing the cookie / :Run the tests", "The plan");
     is(await evaluate(`${chat}.querySelector(".tool-card .tool-summary").textContent`), "1 of 3 done", "Its line");
     await screenshot("todo");
+    await sized("the list", { ".tool-group-summary": "sub", ".tool-name": "sub", ".tool-summary": "sub", ".bot-todos": "sub" });
   });
   await step("asks: a limit says which one and when it ends", async () => {
     await fresh();
@@ -295,6 +305,7 @@ export default async function asks({ step, evaluate, waitFor, screenshot, sleep,
     if (/overloaded_error|API Error/.test(await evaluate(`${chat}.innerText`))) throw new Error("the raw error shows");
     await sleep(700);
     await screenshot("api-error");
+    await sized("an error", { ".bot-trouble-title": "body", ".bot-trouble-text": "sub", ".bot-trouble-act": "body" });
     await press(button("Try again"));
     await waitFor(`${chat}.innerText.includes("You said: Try again")`, 15000);
     is(await evaluate(`${chat}.querySelectorAll(".bot-trouble-act").length`), 0, "Buttons left after the next prompt");

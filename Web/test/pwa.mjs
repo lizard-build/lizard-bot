@@ -3389,6 +3389,32 @@ const scenarios = {
       if (Math.abs(a.over - b.over) > 3 || Math.abs(a.over - c.over) > 3 || b.off || c.off) throw new Error("the words moved against the composer: " + all);
       return all;
     });
+    // On its way: every frame, the message box's bottom and the words over it.
+    const ride = (code, ms = 560) => evaluate(`new Promise((done) => { const m = ${box}, b = document.querySelector(".composer-box"), last = [...m.children].filter((e) => e.getClientRects().length && !e.classList.contains("phone-room")).pop(), rows = [], t0 = performance.now(); let went = false;
+      const look = () => { const r = b.getBoundingClientRect(); rows.push([Math.round(performance.now() - t0), Math.round(r.bottom * 10) / 10, Math.round((r.top - last.getBoundingClientRect().bottom) * 10) / 10]); if (performance.now() - t0 > ${ms}) return done(rows); requestAnimationFrame(look); if (!went) { went = true; ${code}; } }; requestAnimationFrame(look); })`);
+    const smooth = (rows, way, what) => {
+      const ys = rows.map((r) => r[1]), d = ys.slice(1).map((y, i) => (y - ys[i]) * way), all = what + ": " + rows.map((r) => r.join("/")).join(" ");
+      if (new Set(ys).size < 8) throw new Error("it jumped, " + all);
+      if (Math.min(...d) < -9) throw new Error("it went back, " + all);
+      if (Math.abs(ys.at(-1) - ys.at(-6)) > 0.5) throw new Error("it did not come to rest, " + all);
+      return all;
+    };
+    const focus = `document.getElementById("composer-input").focus({ preventScroll: true })`;
+    for (const [name, up] of [["the end of the chat rides on the keyboard, up and down", 0], ["and so does the middle", 900]]) await step(name, async () => {
+      await evaluate(`${box}.scrollTop = ${box}.scrollHeight - ${box}.clientHeight - ${up}`); await sleep(300);
+      const top = await evaluate(`${box}.scrollTop`), a = await ride(`${focus}; window.__botKeyboard(300, Date.now())`), b = await ride(`window.__botKeyboard(0, Date.now())`);
+      smooth(a, -1, "up"); smooth(b, 1, "down");
+      const gaps = [...a, ...b].map((r) => r[2]);
+      if (Math.max(...gaps) - Math.min(...gaps) > 2) throw new Error("the words moved against the composer: " + Math.min(...gaps) + " to " + Math.max(...gaps) + " " + smooth(a, -1, "up"));
+      if (Math.abs(await evaluate(`${box}.scrollTop`) - top) > 1) throw new Error("the chat is not where it was");
+      return `${new Set(a.map((r) => r[1])).size} places up, ${new Set(b.map((r) => r[1])).size} down, the words within ${(Math.max(...gaps) - Math.min(...gaps)).toFixed(1)} px`;
+    });
+    await step("a keyboard that turns round half way does not jump", async () => {
+      const r = await ride(`${focus}; window.__botKeyboard(300, Date.now()); setTimeout(() => window.__botKeyboard(0, Date.now()), 90)`, 700);
+      const jump = Math.max(...r.slice(1).map((x, i) => Math.abs(x[1] - r[i][1]) / Math.max(1, (x[0] - r[i][0]) / 16.7)));
+      if (jump > 75 || Math.abs(r[0][1] - r.at(-1)[1]) > 0.5 || Math.min(...r.map((x) => x[1])) > r[0][1] - 60) throw new Error(jump + " " + JSON.stringify(r));
+      return `at most ${Math.round(jump)} px a frame`;
+    });
     // iOS moves the page for the browser's own focus; headless Chrome has no keyboard to show it.
     await step("a tap on the message box gives it a focus that does not move the page", async () => {
       await evaluate(`(() => { const i = document.getElementById("composer-input"), own = HTMLElement.prototype.focus; window.__focus = [];
@@ -3409,6 +3435,17 @@ const scenarios = {
       const all = JSON.stringify({ first, again, drag, tap });
       // first: the box had the focus of code, which brings no keyboard. again: it is in use.
       if (first !== "true composer-input" || again !== " composer-input" || drag.startsWith("true") || tap !== "true composer-input") throw new Error(all);
+      return all;
+    });
+    await step("in a browser the tap starts the move; no keyboard brings it back, once", async () => {
+      await evaluate(`localStorage.setItem("lizardBot.keyboard", JSON.stringify({ portrait: 300 }))`);
+      await cdp("Page.reload", {}); await sleep(1000); await waitFor(`${opened} && !!${box}?.textContent.includes("streamend")`, 20000); await sleep(1500);
+      const at = await evaluate(`(() => { const r = document.getElementById("composer-input").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+      const bottom = () => evaluate(`Math.round(document.querySelector(".composer-box").getBoundingClientRect().bottom)`);
+      const press = async () => { await evaluate(`document.activeElement?.blur()`); await sleep(100); await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] }); await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); };
+      const down = await bottom(); await press(); await sleep(600); const up = await bottom(); await sleep(1000); const back = await bottom();
+      await press(); await sleep(400); const again = await bottom(), all = JSON.stringify({ down, up, back, again });
+      if (down - up < 250 || back !== down || again !== down) throw new Error(all);
       return all;
     });
   },

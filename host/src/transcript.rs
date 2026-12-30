@@ -1103,16 +1103,22 @@ fn has_messages(data: &[u8]) -> bool {
 
 const PAST_MAX: usize = 300;
 const HEAD_BYTES: usize = 64 * 1024;
+/// The longest line read whole: a prompt holds its pictures, and Claude takes 32 MB in one go.
+const LINE_MAX: usize = 48 * 1024 * 1024;
 
-/// The lines in the file's head, read as they are asked for: most say it all in the first few.
+/// The lines that start in the file's head, read as they are asked for: most say it all in the
+/// first few. The one that crosses the head's end is read whole: a first prompt with a screenshot
+/// has its words after the picture, and cut there the chat had no title, so no list showed it.
 fn head_lines(file: File) -> impl Iterator<Item = Vec<u8>> {
-    let mut reader = BufReader::new(file.take(HEAD_BYTES as u64));
-    let mut left = HEAD_BYTES;
+    let mut reader = BufReader::new(file);
+    let mut read = 0;
     std::iter::from_fn(move || {
+        if read >= HEAD_BYTES { return None; }
         let mut line = Vec::new();
-        left -= reader.read_until(b'\n', &mut line).ok().filter(|n| *n > 0)?;
-        // A line cut at the head's end is not JSON: drop it.
-        if line.last() == Some(&b'\n') { line.pop(); } else if left == 0 { return None; }
+        let n = reader.by_ref().take(LINE_MAX as u64).read_until(b'\n', &mut line).ok().filter(|n| *n > 0)?;
+        read += n;
+        // A line cut at the limit is not JSON: drop it.
+        if line.last() == Some(&b'\n') { line.pop(); } else if n == LINE_MAX { return None; }
         Some(line)
     })
 }
@@ -1177,7 +1183,7 @@ static PAST: std::sync::LazyLock<Mutex<ChatCache>> = std::sync::LazyLock::new(De
 static PAST_FILE: OnceLock<PathBuf> = OnceLock::new();
 const PAST_CACHE_MAX: usize = 2048;
 /// Changes with what a chat's line holds, or how it is found.
-const PAST_VERSION: u64 = 2;
+const PAST_VERSION: u64 = 3;
 
 fn load_past(cache: &mut ChatCache, file: &Path) {
     let mut saved = crate::util::read_json(file);
@@ -2183,6 +2189,10 @@ mod tests {
         std::fs::write(proj.join("s1.jsonl"), concat!(
             r#"{"type":"user","isMeta":true,"cwd":"/workspace/app","message":{"content":"meta"}}"#, "\n",
             r#"{"type":"user","cwd":"/workspace/app","message":{"content":[{"type":"text","text":"build the phone app"}]}}"#, "\n")).unwrap();
+        // A screenshot goes ahead of the words, and is longer than the head.
+        let shot = json!([{ "type": "image", "source": { "type": "base64", "data": "A".repeat(3 * HEAD_BYTES) } }, { "type": "text", "text": "fix this" }]);
+        std::fs::write(proj.join("shot.jsonl"), json!({ "type": "user", "cwd": "/workspace/app", "message": { "content": shot } }).to_string() + "\n"
+            + r#"{"type":"user","cwd":"/workspace/app","message":{"content":"a later prompt"}}"# + "\n").unwrap();
         std::fs::write(proj.join("side.jsonl"), r#"{"type":"user","isSidechain":true,"cwd":"/w","message":{"content":"x"}}"#).unwrap();
         std::fs::write(proj.join("empty.jsonl"), "").unwrap();
         std::fs::write(proj.join("tool.jsonl"), r#"{"type":"user","entrypoint":"lizard-tool","cwd":"/w","message":{"content":"a run of its own"}}"#).unwrap();
@@ -2190,6 +2200,8 @@ mod tests {
         message_chats(&dir.join("projects"), "claude", &mut out);
         let own = out.iter().position(is_own_run).unwrap();
         assert_eq!(out.remove(own), json!({ "agent": "claude", "sessionId": "tool", "own": true }));
+        let shot = out.iter().position(|c| c["sessionId"] == "shot").expect("a chat that starts with a picture");
+        assert_eq!(out.remove(shot)["title"], "fix this");
         assert_eq!(out.len(), 1);
         assert_eq!(out[0]["sessionId"], "s1");
         assert_eq!(out[0]["title"], "build the phone app");

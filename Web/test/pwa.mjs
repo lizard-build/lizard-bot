@@ -3437,6 +3437,16 @@ const scenarios = {
       if (first !== "true composer-input" || again !== " composer-input" || drag.startsWith("true") || tap !== "true composer-input") throw new Error(all);
       return all;
     });
+    await step("the message box swells under a quick tap and settles", async () => {
+      await evaluate(`document.activeElement?.blur()`); await sleep(500);
+      const at = await evaluate(`(() => { const r = document.getElementById("composer-input").getBoundingClientRect(); return { x: r.x + r.width / 3, y: r.y + r.height / 2 }; })()`);
+      const rows = evaluate(`new Promise((done) => { const b = document.querySelector(".composer-box"), rows = [], t0 = performance.now(); const look = () => { const r = b.getBoundingClientRect(); rows.push([Math.round(performance.now() - t0), Math.round(r.width * 10) / 10, Math.round(r.height * 10) / 10]); performance.now() - t0 > 900 ? done(rows) : requestAnimationFrame(look); }; look(); })`);
+      await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] }); await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      const r = await rows, w = r.map((x) => x[1]), top = Math.max(...w), i = w.indexOf(top), all = r.map((x) => x.join("/")).join(" ");
+      const rough = w.slice(1).some((v, k) => (k < i ? v < w[k] - 0.2 : v > w[k] + 0.2));
+      if (Math.abs(top - w[0] - 16) > 1.5 || Math.abs(w.at(-1) - w[0]) > 0.1 || rough || new Set(w).size < 8) throw new Error(all);
+      return `${w[0]} to ${top} px and back, ${new Set(w).size} sizes on the way`;
+    });
     await step("in a browser the tap starts the move; no keyboard brings it back, once", async () => {
       await evaluate(`localStorage.setItem("lizardBot.keyboard", JSON.stringify({ portrait: 300 }))`);
       await cdp("Page.reload", {}); await sleep(1000); await waitFor(`${opened} && !!${box}?.textContent.includes("streamend")`, 20000); await sleep(1500);

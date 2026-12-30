@@ -111,6 +111,9 @@
 :is(.bot-side, .bot-dialog) .bot-set-btn.main:hover:not(:disabled) { background: #e4e4e4; }
 :is(.bot-side, .bot-dialog) .bot-set-btn.main:disabled { opacity: 0.35; }
 .bot-field { box-sizing: border-box; width: 100%; min-width: 0; min-height: 36px; margin: 0; padding: 8px 11px; border: 1px solid rgba(255, 255, 255, 0.09); border-radius: 10px; outline: none; background: #252525; color: var(--text-primary); color-scheme: dark; font: 400 14px/1.45 var(--font-family); resize: none; }
+/* An iPhone draws a time field at a size of its own, wider than its box, unless told not to. */
+.bot-field:is([type="time"], [type="datetime-local"]) { appearance: none; -webkit-appearance: none; }
+.bot-field::-webkit-date-and-time-value { margin: 0; text-align: left; }
 .bot-field.mono { font-family: var(--font-mono, ui-monospace, monospace); font-size: 13px; }
 .bot-field::placeholder { color: #7d838c; }
 .bot-field:focus { border-color: rgba(255, 255, 255, 0.3); }
@@ -135,13 +138,15 @@ select.bot-field { padding-right: 34px; appearance: none; cursor: pointer; backg
 /* ---- windows: a bot, a group, a question ---- */
 .bot-dialog { box-sizing: border-box; width: min(560px, calc(100vw - 32px)); max-height: min(780px, calc(100dvh - 48px)); margin: auto; padding: 0; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 18px; background: #1f1f1f; color: var(--text-primary); font: 400 14px/1.5 var(--font-family); overflow: hidden; }
 .bot-dialog[open] { display: flex; flex-direction: column; }
+.bot-dialog:focus { outline: none; }
 .bot-dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 .bot-dialog-head { flex: none; display: flex; align-items: center; height: 54px; padding: 0 12px 0 20px; }
 .bot-dialog-head h2 { flex: 1; min-width: 0; margin: 0; overflow: hidden; font: 600 16px/22px var(--font-family); white-space: nowrap; text-overflow: ellipsis; }
 .bot-dialog-x { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 9px; background: none; color: #969ca5; cursor: pointer; }
 .bot-dialog-x:hover { background: rgba(255, 255, 255, 0.07); color: var(--text-primary); }
 .bot-dialog-x svg { width: 18px; height: 18px; }
-.bot-dialog-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 14px; padding: 4px 20px 6px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #4a4a4a transparent; }
+/* Not `flex: 1`: in Safari a body with no height of its own makes the window as low as its buttons. */
+.bot-dialog-body { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 14px; padding: 4px 20px 6px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #4a4a4a transparent; }
 .bot-dialog-body > * { flex: none; }
 .bot-dialog-body h3 { margin: 4px 0 -4px; color: var(--text-secondary); font: 500 13px/18px var(--font-family); }
 .bot-dialog-body p { margin: 0; color: var(--text-secondary); }
@@ -238,8 +243,10 @@ select.bot-field { padding-right: 34px; appearance: none; cursor: pointer; backg
 .lizard-phone .bot-days button { height: 42px; font-size: 13px; }
 .lizard-phone .bot-sample { height: 38px; padding: 0 14px; border-radius: 19px; font-size: 15px; }
 .lizard-phone .bot-side-acts .bot-set-btn, .lizard-phone .bot-dialog-acts .bot-set-btn { flex: 1; height: 46px; border-radius: 13px; font-size: 16px; }
-.lizard-phone .bot-dialog:not(.bot-sure) { width: 100vw; max-width: none; height: fit-content; max-height: calc(100dvh - var(--phone-top) - 12px); margin: auto 0 0; border-width: 1px 0 0; border-radius: 26px 26px 0 0; background: #141414; }
+/* Over the keyboard, whose height is --kb (phone.js). */
+.lizard-phone .bot-dialog:not(.bot-sure) { width: 100vw; max-width: none; height: fit-content; max-height: calc(100dvh - var(--phone-top) - 12px - var(--kb, 0px)); margin: auto 0 var(--kb, 0px); border-width: 1px 0 0; border-radius: 26px 26px 0 0; background: #141414; }
 .lizard-phone .bot-dialog:not(.bot-sure) .bot-dialog-acts { padding-bottom: max(var(--phone-bottom), 18px); }
+.lizard-phone.keyboard-open .bot-dialog:not(.bot-sure) .bot-dialog-acts { padding-bottom: 12px; }
 .lizard-phone .bot-dialog-head h2 { font-size: 18px; }
 .lizard-phone .bot-dialog-x { width: 44px; height: 44px; }
 .lizard-phone .bot-dialog-body h3 { font-size: 15px; }
@@ -252,8 +259,9 @@ select.bot-field { padding-right: 34px; appearance: none; cursor: pointer; backg
 .lizard-phone :is(.bot-said .md, .bot-said-top b, .bot-room-field) { font-size: 16px; }
 .lizard-phone .bot-said.mine .bubble { background: var(--phone-bubble); }
 .lizard-phone .bot-room-foot { width: calc(100% - 20px); padding-bottom: max(10px, var(--phone-bottom)); }
+.lizard-phone.keyboard-open .bot-room-foot { padding-bottom: 8px; }
 .lizard-phone .bot-room-box { background: var(--phone-raised); }
-.lizard-phone .bot-room-field { height: 28px; line-height: 22px; }
+.lizard-phone .bot-room-field { height: 30px; margin-bottom: 2px; line-height: 22px; }
 .lizard-phone .bot-room-send { width: 34px; height: 34px; }
 .lizard-phone .bot-turn-line { font-size: 14px; padding-block: 8px; }
 @media (prefers-reduced-motion: reduce) { .bot-wait::after, .bot-room-busy i { animation: none; } }

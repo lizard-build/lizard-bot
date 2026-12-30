@@ -28,14 +28,18 @@
     if (!typing() || h > full[side]) full[side] = h;
     const kb = typing() ? Math.max(0, Math.round(full[side] - h)) : 0;
     root.style.setProperty("--kb", (kb > 80 ? kb : 0) + "px");
+    const was = document.body.classList.contains("keyboard-open");
     document.body.classList.toggle("keyboard-open", kb > 80);
+    // A window or a form got shorter: the field being typed in stays in sight.
+    if (kb > 80 && !was) inSight(document.activeElement);
   }
+  function inSight(field) { if (field.closest?.(".bot-dialog-body, .bot-side-body")) field.scrollIntoView({ block: "nearest" }); }
   // With the keyboard up, iOS lets a drag move the whole page (the part behind the keyboard is
   // still page): past the end of the chat, on the header or the composer. fit() then puts the page
   // back at once, and the screen jerks. So such a drag is stopped: a scroller that can still
   // scroll that way takes it, anything else does not move. A long press in the composer (picking
   // text) is left alone.
-  const SCROLLERS = ".chat-messages, .chat-menu-list, .bot-roster, .bot-col-list, .bot-task-text, .phone-sheet, .phone-viewer-body, .phone-search-list, .phone-viewer-text, .phone-toast span, .slash-menu, .model-menu, .effort-menu, .usage-menu, .mode-menu, textarea";
+  const SCROLLERS = ".chat-messages, .chat-menu-list, .bot-roster, .bot-room-list, .bot-side-body, .bot-dialog-body, .bot-col-list, .bot-task-text, .phone-sheet, .phone-viewer-body, .phone-search-list, .phone-viewer-text, .phone-toast span, .slash-menu, .model-menu, .effort-menu, .usage-menu, .mode-menu, textarea";
   let drag = null;
   document.addEventListener("touchstart", (e) => {
     const t = e.touches[0];
@@ -63,11 +67,13 @@
   // came. A focus with preventScroll moves nothing, so a tap on the message box gives it one just
   // before the browser would; the caret's place and the click stay the browser's. A focus from
   // code (the panel's, when a chat opens) brings no keyboard: the tap then starts from none.
+  // A chat's box and a group's, and the fields of the bots' windows and pages.
+  const BOX = "#composer-input, .bot-room-field, .bot-task-text, :is(.bot-dialog-body, .bot-side-body) :is(textarea, input:not([type]), input[type=text], input[type=password], input[type=url])";
   let tapped = false; // the message box has the focus of a tap
-  document.addEventListener("focusout", (e) => { if (e.target?.id === "composer-input") tapped = false; }, true);
+  document.addEventListener("focusout", (e) => { if (e.target?.matches?.(BOX)) tapped = false; }, true);
   document.addEventListener("touchend", (e) => {
     const box = e.target, t = e.changedTouches[0];
-    if (desk || box?.id !== "composer-input" || !drag || !t) return;
+    if (desk || !box?.matches?.(BOX) || !drag || !t) return;
     // A drag scrolls the text, a long press picks some of it.
     if (Date.now() - drag.at > 450 || Math.hypot(t.clientX - drag.x, t.clientY - drag.y) > 10) return;
     if (document.activeElement === box) {
@@ -76,6 +82,7 @@
     }
     box.focus({ preventScroll: true });
     tapped = true;
+    if (document.body.classList.contains("keyboard-open")) inSight(box);
   }, { passive: true, capture: true });
   addEventListener("focusin", () => setTimeout(fit, 50));
   addEventListener("focusout", () => setTimeout(fit, 50));
@@ -83,6 +90,17 @@
   vv?.addEventListener("scroll", fit);
   addEventListener("resize", fit);
   fit();
+
+  // Safari before 26.2 has no `scrollend`, and the panel takes the list as closed only when it hears
+  // one: the first tap on the chat then went to the list's cover. Said here once the list stands
+  // still with no finger on it.
+  if (!desk && !("onscrollend" in window)) {
+    let timer = 0, fingers = 0;
+    const count = (e) => { fingers = e.touches.length; };
+    for (const kind of ["touchstart", "touchend", "touchcancel"]) addEventListener(kind, count, { passive: true, capture: true });
+    const still = (el, x) => { timer = setTimeout(() => { if (fingers || el.scrollLeft !== x) return still(el, el.scrollLeft); el.dispatchEvent(new Event("scrollend")); }, 90); };
+    addEventListener("scroll", (e) => { if (!e.target.matches?.(".chat-menu-viewport")) return; clearTimeout(timer); still(e.target, e.target.scrollLeft); }, { passive: true, capture: true });
+  }
 
   // The panel's parts arrive together, in one task after load. What watches them starts then and
   // watches only them: these used to watch the whole page, so every streamed word and every row
@@ -362,13 +380,14 @@
   // One tap on the chat (or anywhere off the composer) puts the keyboard away, as in the ChatGPT
   // app; iOS keeps it up for a tap on text that is not a field. A tap, not a scroll: the finger
   // comes up where it went down (under 10 px), so the chat scrolls with the keyboard up.
+  // Not a button that stands over the keyboard: it would move away before its click.
   let touch = null;
   document.addEventListener("touchstart", (e) => {
     const input = document.activeElement;
     const t = e.touches[0];
     touch = null;
     if (!t || e.touches.length > 1 || !input || !/^(TEXTAREA|INPUT)$/.test(input.tagName)) return;
-    if (e.target.closest?.(".composer, .bot-task, .phone-end, .phone-sheet, .phone-search-bar, .phone-toast, input, textarea, select, [contenteditable]")) return;
+    if (e.target.closest?.(".composer, .bot-task, .bot-room-foot, .bot-dialog button, .bot-side button, .phone-end, .phone-sheet, .phone-search-bar, .phone-toast, input, textarea, select, [contenteditable]")) return;
     touch = { x: t.clientX, y: t.clientY, input };
   }, { passive: true, capture: true });
   document.addEventListener("touchmove", (e) => {

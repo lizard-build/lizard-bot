@@ -25,6 +25,13 @@
     document.body.append(box);
     return { box, head, body };
   }
+  // On a phone no field takes the focus by itself: it would bring the keyboard up. Nor does ✕, which
+  // Safari would draw a ring around.
+  function botShow(box, first) {
+    box.tabIndex = -1;
+    box.showModal();
+    (document.body.classList.contains("lizard-desk") ? first : box).focus();
+  }
   // A question with a yes, for what can't be taken back.
   function botSure(title, text, yes, danger = true) {
     return new Promise((done) => {
@@ -35,8 +42,7 @@
       body.append(el("p", "", text));
       box.append(acts);
       box.addEventListener("close", () => done(said));
-      box.showModal();
-      go.focus();
+      botShow(box, go);
     });
   }
   const botSays = (error) => globalThis.__botPhone.toast(error, "error");
@@ -244,8 +250,7 @@
     }
     name.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); send(); } });
     job.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.isComposing) { e.preventDefault(); send(); } });
-    box.showModal();
-    if (document.body.classList.contains("lizard-desk")) name.focus(); else name.blur();
+    botShow(box, name);
   }
   // The bot in the host's next list: it comes right after the answer.
   function botKnown(id) {

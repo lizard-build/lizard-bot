@@ -15,6 +15,7 @@
     const send = el("button", "bot-room-send");
     send.type = "submit";
     send.setAttribute("aria-label", "Send");
+    send.addEventListener("mousedown", (e) => e.preventDefault()); // the field keeps the focus, a phone its keyboard
     send.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5.500 11.500 12 5l6.500 6.500"/></svg>';
     box.append(field, send);
     foot.append(names, busy, box);
@@ -191,6 +192,5 @@
     body.append(name, el("h3", "", "Two to six bots"), rows);
     box.append(acts);
     ready();
-    box.showModal();
-    if (document.body.classList.contains("lizard-desk")) name.focus(); else name.blur();
+    botShow(box, name);
   }

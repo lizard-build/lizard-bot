@@ -207,11 +207,21 @@ export default async function bots({ step, evaluate, waitFor, screenshot, sleep,
     await press(by(".bot-dialog-acts button", "Create"));
     await waitFor(`document.body.dataset.page === "room"`, 8000);
     if (!desk) await sleep(500);
+    const field = await evaluate(`(() => { const f = document.querySelector(".bot-room-field"); return { hint: f.placeholder, h: f.clientHeight, on: document.activeElement === f }; })()`);
+    must(/Scout/.test(field.hint) && field.h >= 20 && field.on === desk, field);
     await fill(`document.querySelector(".bot-room-field")`, "@Wri");
     await screenshot("group-names");
     await press(by(".bot-room-names button", "Writer"));
     await type("SAY Hello from the group.");
-    await press(`document.querySelector(".bot-room-send")`);
+    if (desk) await press(`document.querySelector(".bot-room-send")`);
+    else {
+      // A finger on Send: the keyboard stays, or the button would move from under it before its click.
+      const at = await evaluate(`(() => { const r = document.querySelector(".bot-room-send").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+      await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] });
+      await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await sleep(200);
+      must(await evaluate(`document.activeElement === document.querySelector(".bot-room-field")`), "Send took the keyboard away");
+    }
     await waitFor(`[...document.querySelectorAll(".bot-said:not(.mine)")].some((r) => r.innerText.includes("Hello from the group."))`, 20000);
     await sleep(400);
     await screenshot("group");

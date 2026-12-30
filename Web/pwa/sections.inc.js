@@ -40,10 +40,15 @@
   // #chat-shell. Without a name the chat shows again.
   function botPage(name) {
     if (name) document.body.dataset.page = name; else delete document.body.dataset.page;
+    botShowPage();
+  }
+  // At once, so what opens a page can measure and focus what is on it.
+  function botShowPage() {
+    for (const node of document.querySelectorAll(".bot-page")) node.hidden = node.dataset.page !== document.body.dataset.page;
   }
   new MutationObserver(() => {
     const page = document.body.dataset.page;
-    for (const node of document.querySelectorAll(".bot-page")) node.hidden = node.dataset.page !== page;
+    botShowPage();
     // What came in the chat meanwhile is on screen now.
     const chat = !page && mounted && chats.get(activeId);
     if (chat) { chat.unseen = false; updateTabDots(); }

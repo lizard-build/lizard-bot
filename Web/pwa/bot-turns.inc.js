@@ -84,9 +84,9 @@
   };
 
   // ---- times ----------------------------------------------------------------------------------
-  const botClock = (at) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const botHour = (at) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const botDay = (at) => {
     const day = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), n = Math.round((day(new Date(at)) - day(new Date())) / 864e5);
     return n === 0 ? "Today" : n === 1 ? "Tomorrow" : n === -1 ? "Yesterday" : new Date(at).toLocaleDateString("en-US", { weekday: n > 0 && n < 7 ? "short" : undefined, month: "short", day: "numeric" });
   };
-  const botWhenWas = (at) => (botDay(at) === "Today" ? "" : botDay(at) + ", ") + botClock(at);
+  const botWhenWas = (at) => (botDay(at) === "Today" ? "" : botDay(at) + ", ") + botHour(at);

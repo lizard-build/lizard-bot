@@ -197,7 +197,7 @@
       const d = (t.days || []).slice().sort((a, b) => a - b), all = !d.length || d.length === 7, days = all ? "Every day" : d.join() === "1,2,3,4,5" ? "Weekdays" : d.join() === "6,7" ? "Weekends" : d.map((n) => BOT_DAYS[n - 1]).join(", ");
       return days + " at " + t.at;
     }
-    if (t.kind === "once") return botDay(t.at) + " at " + botClock(t.at);
+    if (t.kind === "once") return botDay(t.at) + " at " + botHour(t.at);
     if (t.kind === "webhook") return "When a service calls";
     if (t.kind === "watch") return `When ${t.url ? t.url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "") : "a command's output"} changes`;
     return t.expr || "";
@@ -387,7 +387,7 @@
     await botDo({ type: "hookMake" });
   }
   function botRunsPart(bot, r) {
-    if (!r.runs?.length) return botPart("Runs", null, botNote(r.on && r.nextAt ? "Next: " + botDay(r.nextAt) + " at " + botClock(r.nextAt) : "None yet."));
+    if (!r.runs?.length) return botPart("Runs", null, botNote(r.on && r.nextAt ? "Next: " + botDay(r.nextAt) + " at " + botHour(r.nextAt) : "None yet."));
     const rows = r.runs.map((run) => {
       const sub = run.status === "failed" || run.status === "missed" ? run.note : run.status === "ok" ? run.note : "";
       const row = botSetRow(botWhenWas(run.at), { sub: sub || "", side: botRunSays[run.status] || run.status, open: () => { botOpenBot(!r.fresh ? bot.chat : run.sid ? bot.chat + "-s" + botShort(run.sid) : bot.chat + "-r" + r.id); if (botOnPhone()) botSideToggle(false); } });
@@ -395,7 +395,7 @@
       row.dataset.status = run.status;
       return row;
     });
-    return botPart("Runs", null, r.on && r.nextAt ? botNote("Next: " + botDay(r.nextAt) + " at " + botClock(r.nextAt)) : null, botListOf(...rows));
+    return botPart("Runs", null, r.on && r.nextAt ? botNote("Next: " + botDay(r.nextAt) + " at " + botHour(r.nextAt)) : null, botListOf(...rows));
   }
 
   // ---- Memory ------------------------------------------------------------------------------------

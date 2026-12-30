@@ -20,6 +20,7 @@ const AGENTS = {
   grok: ["Grok", "@xai-official/grok"],
   gemini: ["Gemini", "@google/gemini-cli"],
   pi: ["Pi", "@earendil-works/pi-coding-agent"],
+  lizard: ["Lizard CLI", "@lizard-build/cli"],
 };
 const args = process.argv.slice(2), at = args.indexOf("--list"), FILE = at >= 0 ? args.splice(at, 2)[1] : null;
 const [step, ...rest] = args, DAY = 86_400_000;
@@ -40,7 +41,7 @@ function writeList(list, files = []) {
   console.log(text);
   if (FILE) return writeFileSync(FILE, text);
   if (!released()) run("gh", ["release", "create", "agents", "--prerelease", "--latest=false", "--title", "Agent versions",
-    "--notes", "The versions of Claude Code, Codex, Grok, Gemini and Pi that passed Lizard Crew's tests. Every sandbox reads `agents.json` and installs from it. Written by the Agents workflow."]);
+    "--notes", "The versions of Claude Code, Codex, Grok, Gemini, Pi and Lizard CLI that passed Lizard Crew's tests. Every sandbox reads `agents.json` and installs from it. Written by the Agents workflow."]);
   const out = join(mkdtempSync(join(tmpdir(), "agents-")), "agents.json");
   writeFileSync(out, text);
   if (files.length) run("gh", ["release", "upload", "agents", ...files, "--clobber"]); // the list names them, so it goes last

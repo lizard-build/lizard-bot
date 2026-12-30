@@ -1,8 +1,8 @@
-//! The agents' own CLIs (Claude Code, Codex, Grok, Gemini, Pi), kept at the newest version that
-//! passed our tests. `.github/workflows/agents.yml` tries every new release with the real host
-//! and puts it on a list, `agents.json` in the release `agents`. A host reads the list at start
-//! and every few hours. The new version goes in beside the old one: what runs ends on the old
-//! one, what starts next takes the new.
+//! The agents' own CLIs (Claude Code, Codex, Grok, Gemini, Pi) and Lizard CLI, which they build
+//! with, kept at the newest version that passed our tests. `.github/workflows/agents.yml` tries
+//! every new release with the real host and puts it on a list, `agents.json` in the release
+//! `agents`. A host reads the list at start and every few hours. The new version goes in beside the
+//! old one: what runs ends on the old one, what starts next takes the new.
 //!
 //!   {"claude":{"version":"2.1.358","not":["2.1.359"]},"codex":{…},…}
 //!
@@ -33,6 +33,8 @@ fn package(agent: &str) -> Option<(&'static str, &'static str)> {
         _ => return None,
     })
 }
+
+const LIZARD: &str = "@lizard-build/cli";
 
 type Version = (u64, u64, u64);
 fn parse(v: &str) -> Option<Version> {
@@ -143,6 +145,35 @@ async fn claude(version: &str) -> Result<()> {
     Ok(())
 }
 
+/// Lizard CLI, in the place npm gave it: the image's `/usr/local`, or `~/.local`. `lizard upgrade`
+/// writes there too (the lizard skill has agents run it), and npm refuses to when the link in `bin`
+/// is not its own.
+async fn lizard(version: &str) -> Result<()> {
+    let bin = find("lizard").unwrap_or_else(|| home().join(".local/bin/lizard"));
+    let prefix = bin.parent().and_then(Path::parent).context("no place for it")?;
+    // Beside the old one first: commands of a chat go on meanwhile, and one that does not run here
+    // never takes its place.
+    let part = prefix.join("lib/.lizard-cli.part");
+    let _ = std::fs::remove_dir_all(&part);
+    std::fs::create_dir_all(&part)?;
+    let done = async {
+        output(Command::new("nice").args(["npm", "install", "-g", "--no-audit", "--no-fund", "--prefix"]).arg(&part)
+            .arg(format!("{LIZARD}@{version}")), 300).await?;
+        ensure!(version_of(&part.join("bin/lizard")).await.as_deref() == Some(version), "it does not run here");
+        let package = Path::new("lib/node_modules").join(LIZARD);
+        let (new, dir) = (part.join(&package), prefix.join(&package));
+        std::fs::create_dir_all(dir.parent().context("no folder for it")?)?;
+        std::fs::create_dir_all(prefix.join("bin"))?;
+        // Removed, not moved aside: a sandbox's disk (overlayfs) can't move a folder of the image.
+        if dir.exists() { std::fs::remove_dir_all(&dir)?; }
+        std::fs::rename(new, &dir)?;
+        std::fs::rename(part.join("bin/lizard"), &bin)?; // npm's link: relative, so it fits here as well
+        Ok(())
+    }.await;
+    let _ = std::fs::remove_dir_all(&part);
+    done
+}
+
 /// Versions nobody runs any more, a day after they came. The npm folder is where hosts before
 /// this one put Codex, Grok and Gemini.
 fn clean() {
@@ -191,13 +222,13 @@ async fn update(state: &Path, list: &str, came: &(dyn Fn(&str) + Send + Sync)) -
     let news = fetch(list, list.rsplit('/').next().unwrap_or(list)).await.context("the list")?;
     ensure!(news.is_object(), "the list is not one");
     write_private(&state.join("agents.json"), news.to_string().as_bytes())?;
-    for agent in ["claude", "codex", "grok", "gemini", "pi"] {
+    for agent in ["claude", "codex", "grok", "gemini", "pi", "lizard"] {
         // Its first chat brings Grok, Gemini or Pi; Claude Code comes with the setup.
         let have = match agent {
             "pi" => crate::pi::current(state),
             _ => match find(agent) { Some(p) => version_of(&p).await, None => None },
         };
-        if have.is_none() && agent != "codex" { continue; }
+        if have.is_none() && !matches!(agent, "codex" | "lizard") { continue; }
         let Some(version) = next(&news[agent], have.as_deref()) else { continue };
         if crate::cloud_files::fs_space(&home()).is_some_and(|s| s.avail < ROOM) {
             log!("agents: {agent} {version} waits, the disk is almost full");
@@ -206,6 +237,7 @@ async fn update(state: &Path, list: &str, came: &(dyn Fn(&str) + Send + Sync)) -
         let _turn = TURN.lock().await;
         let done = match agent {
             "claude" => claude(version).await,
+            "lizard" => lizard(version).await,
             // The host carries the files of its own version.
             "pi" if version == crate::pi::VERSION => crate::pi::update(state, version, None).await,
             "pi" => match fetch(list, &format!("pi-{version}.json")).await {
@@ -246,7 +278,7 @@ mod tests {
 
     #[test]
     fn versions_read_from_what_the_agents_print() {
-        for (text, v) in [("2.1.358 (Claude Code)", "2.1.358"), ("codex-cli 0.180.0\n", "0.180.0"), ("grok 1.0.112 (87734434fd21)", "1.0.112"), ("0.74.1", "0.74.1")] {
+        for (text, v) in [("2.1.358 (Claude Code)", "2.1.358"), ("codex-cli 0.180.0\n", "0.180.0"), ("grok 1.0.112 (87734434fd21)", "1.0.112"), ("0.74.1", "0.74.1"), ("4.0.163\n", "4.0.163")] {
             assert_eq!(version_in(text).as_deref(), Some(v));
         }
         for text in ["", "codex 1.2", "1.2.3-beta.1", "1.2.3.4", "+1.2.3"] { assert_eq!(version_in(text), None, "{text}"); }

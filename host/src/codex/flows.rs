@@ -44,6 +44,22 @@ fn exit_quiet(id: &str) -> Value {
     json!({ "type": "exit", "agent": "codex", "id": id, "code": 1, "quiet": true })
 }
 
+/// Codex no longer has this chat's thread loaded: nothing more comes for its turn, so the turn
+/// ends rather than spin for ever. The thread's id stays, for a resume.
+pub(super) fn thread_gone(st: &mut State, id: &str) {
+    let Some(s) = st.sessions.get_mut(id) else { return };
+    let Some(thread) = s.thread_id.clone() else { return };
+    s.resume_id = Some(thread.clone());
+    if s.running || s.turn_id.is_some() {
+        end_turn(&mut io!(st), s, true, "ChatGPT no longer has this chat loaded. Send a message to resume its saved history.");
+    }
+    s.thread_id = None;
+    s.started = false;
+    s.opening = false;
+    st.by_thread.remove(&thread);
+    st.out.send(exit_quiet(id));
+}
+
 /// Answers a prompt that carried a promptRequestId.
 struct Ack {
     out: Out,
@@ -247,11 +263,17 @@ impl Inner {
                 st.out.send(json!({ "type": "needsFolder", "id": id, "message": "Choose a project folder to start a session." }));
                 return;
             };
+            // The same thread opened again keeps its relay name: Codex may answer the resume with
+            // the thread it has loaded, whose tools still carry that name.
+            let browser = st.sessions.get(&id).filter(|s| resume.is_some() && s.resume_id == resume).map(|s| s.browser_session.clone());
             self.close_locked(st, &id, true);
             st.opened_cwds.insert(cwd.clone());
             let serial = st.next_serial;
             st.next_serial += 1;
             let mut s = Session::new(serial, &id, &cwd);
+            if let Some(browser) = browser {
+                s.browser_session = browser;
+            }
             s.resume_id = resume.clone();
             s.has_submitted_turn = resume.is_some();
             // A custom model brings its own provider, declared inline on thread/start.
@@ -363,7 +385,7 @@ impl Inner {
                     return;
                 }
                 Ok(thread_id) if !current => {
-                    self.fire(st, "thread/unsubscribe", json!({ "threadId": thread_id }), 8000);
+                    self.leave_thread(st, &thread_id);
                     return;
                 }
                 Ok(thread_id) => {
@@ -506,7 +528,11 @@ impl Inner {
                 let st = &mut *g;
                 st.out.send(json!({ "type": "error", "id": id, "message": e }));
                 if let Some(s) = st.sessions.get_mut(&id).filter(|s| s.serial == serial) {
+                    let gone = s.thread_id.as_deref().map(|t| is_thread_not_found(&e, t)).unwrap_or(false);
                     end_turn(&mut io!(st), s, true, &e);
+                    if gone {
+                        thread_gone(st, &id);
+                    }
                 }
             }
         }
@@ -524,6 +550,11 @@ impl Inner {
             let st = &mut *g;
             let s = st.sessions.get(&id).filter(|s| s.serial == serial);
             let moved_on = s.map(|s| s.running && s.turn_id.as_deref() != Some(expected.as_str())).unwrap_or(false);
+            if !moved_on && s.and_then(|s| s.thread_id.as_deref()).map(|t| is_thread_not_found(&e, t)).unwrap_or(false) {
+                ack.send(false, Some("ChatGPT had closed this chat."), false);
+                thread_gone(st, &id);
+                return;
+            }
             // The completion can reach us after the rejection. Only a definite "no active turn"
             // permits a new turn; an uncertain failure must not send the prompt twice.
             if s.is_none() || !is_no_active_turn(&e) || moved_on {
@@ -576,15 +607,7 @@ impl Inner {
                 }
                 Err(e) if is_thread_not_found(&e, &thread) => {
                     log!("codex: interrupt failed: {e}");
-                    // The server no longer has this thread. Keep its id for a resume, but don't
-                    // leave the panel waiting on a turn that cannot send events.
-                    s.resume_id = Some(thread.clone());
-                    end_turn(&mut io!(st), s, true, "ChatGPT no longer has this chat loaded. Send a message to resume its saved history.");
-                    s.thread_id = None;
-                    s.started = false;
-                    s.opening = false;
-                    st.by_thread.remove(&thread);
-                    st.out.send(exit_quiet(&id));
+                    thread_gone(st, &id);
                 }
                 Err(e) => {
                     log!("codex: interrupt failed: {e}");
@@ -611,10 +634,24 @@ impl Inner {
         turns::cancel_asks(&st.out, &st.app, &mut s, "session closed");
         if let Some(thread) = &s.thread_id {
             st.by_thread.remove(thread);
-            self.fire(st, "thread/unsubscribe", json!({ "threadId": thread }), 8000);
+            self.leave_thread(st, thread);
+        } else if let Some(thread) = s.resume_id.as_ref().filter(|_| s.opening) {
+            // Its resume may be on the way. Codex answers one thread's requests in order, so this
+            // lands after that resume and before the next one, which then takes its own settings.
+            self.leave_thread(st, thread);
         }
         if !quiet {
             st.out.send(json!({ "type": "exit", "id": id, "code": 0 }));
+        }
+    }
+
+    /// Stops hearing a thread, unless a chat is on it. The app-server knows one subscription per
+    /// connection, all chats' together: dropping it for a session that is over would leave the
+    /// one that took its place deaf, and Codex unloads a thread nobody hears.
+    fn leave_thread(self: &Arc<Self>, st: &mut State, thread: &str) {
+        let on_it = |s: &Session| s.thread_id.as_deref() == Some(thread) || (s.opening && s.resume_id.as_deref() == Some(thread));
+        if !st.sessions.values().any(on_it) {
+            self.fire(st, "thread/unsubscribe", json!({ "threadId": thread }), 8000);
         }
     }
 

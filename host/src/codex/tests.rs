@@ -372,6 +372,80 @@ async fn history_pages_and_resume() {
     assert_eq!(exit, json!({ "type": "exit", "agent": "codex", "id": "gone", "code": 1, "quiet": true }));
 }
 
+/// The phone and the Mac open one chat at once: two starts, the second before the first one's
+/// thread is there. The first used to drop the connection's only subscription on its way out,
+/// and the turn ran with nobody listening.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_starts_at_once_still_hear_the_turn() {
+    if node_missing() {
+        return;
+    }
+    let mut h = Harness::new("twice");
+    let cwd = h.cwd.clone();
+    // The app-server is up, so the first resume is on its way before the second start.
+    h.open("warm").await;
+    h.send(json!({ "type": "start", "id": "c", "agent": "codex", "cwd": cwd, "permissionMode": "default", "resume": "slow-old" }));
+    h.drain(100).await;
+    h.send(json!({ "type": "start", "id": "c", "agent": "codex", "cwd": cwd, "permissionMode": "full-access", "resume": "slow-old" }));
+    h.next("init", |f| f["id"] == "c" && f["data"]["subtype"] == "init").await;
+    // Whatever the first start still had to say to Codex is said by now.
+    h.drain(200).await;
+    h.send(json!({ "type": "prompt", "id": "c", "text": "hi" }));
+    let result = h.next("result", event("c", "result")).await;
+    assert_eq!(result["data"]["subtype"], "success");
+    assert!(!h.codex.running());
+
+    // The thread was opened again for the second start, and its tools belong to the chat.
+    let loaded: Vec<Value> = h.received().into_iter().filter(|m| m["loaded"]["threadId"] == "slow-old").collect();
+    assert_eq!(loaded.len(), 2);
+    for l in &loaded {
+        assert_eq!(h.codex.browser_owner(l["loaded"]["session"].as_str().unwrap()).as_deref(), Some("c"));
+    }
+}
+
+/// Codex unloads a thread in the middle of a turn: the turn ends, and the chat can go on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_thread_codex_dropped_ends_its_turn() {
+    if node_missing() {
+        return;
+    }
+    let mut h = Harness::new("dropped");
+    let cwd = h.cwd.clone();
+    let start = json!({ "type": "start", "id": "d", "agent": "codex", "cwd": cwd, "resume": "thr-old" });
+    let quiet_exit = json!({ "type": "exit", "agent": "codex", "id": "d", "code": 1, "quiet": true });
+
+    // It says so.
+    h.send(start.clone());
+    h.next("init", |f| f["data"]["subtype"] == "init").await;
+    h.send(json!({ "type": "prompt", "id": "d", "text": "close it" }));
+    let result = h.next("result", event("d", "result")).await;
+    assert_eq!(result["data"]["is_error"], true);
+    assert!(result["data"]["result"].as_str().unwrap().starts_with("ChatGPT no longer has this chat loaded."));
+    assert_eq!(h.next("exit", ty("exit")).await, quiet_exit);
+    assert!(!h.codex.running());
+
+    // It doesn't, and the next message finds out.
+    h.send(start.clone());
+    h.next("init", |f| f["data"]["subtype"] == "init").await;
+    h.send(json!({ "type": "prompt", "id": "d", "text": "lose it" }));
+    h.next("turnStarted", ty("turnStarted")).await;
+    h.drain(100).await;
+    assert!(h.codex.running());
+    h.send(json!({ "type": "prompt", "id": "d", "text": "well?", "promptRequestId": "s1" }));
+    let ack = h.next("promptResult", ty("promptResult")).await;
+    assert_eq!(ack["ok"], false);
+    assert_eq!(ack["error"], "ChatGPT had closed this chat.");
+    h.next("result", event("d", "result")).await;
+    assert_eq!(h.next("exit", ty("exit")).await, quiet_exit);
+    assert!(!h.codex.running());
+
+    // The chat goes on from its saved history.
+    h.send(start);
+    h.next("init", |f| f["data"]["subtype"] == "init").await;
+    h.send(json!({ "type": "prompt", "id": "d", "text": "hi" }));
+    assert_eq!(h.next("result", event("d", "result")).await["data"]["subtype"], "success");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rewind_edits_a_sent_message() {
     if node_missing() {

@@ -197,20 +197,24 @@ true`;
     });
     field.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); field.blur(); } });
     clear.addEventListener("click", () => { field.value = ""; field.dispatchEvent(new Event("input")); field.focus(); });
-    screen.querySelector(".phone-search-close").addEventListener("click", close);
+    screen.querySelector(".phone-search-close").addEventListener("click", () => close());
     tabsEl.addEventListener("click", (e) => { const t = e.target.closest("[data-tab]"); if (t) { tab = t.dataset.tab; render(); } });
   }
   function open() {
     if (!screen) build();
+    window.__botPhone.stay(screen);
     screen.hidden = false;
     tab = "all";
     if (window.__botSupports("searchIndex")) window.__botRead({ type: "cloudSearch", query: "" });
     search(query.trim());
     setTimeout(() => field.focus(), 60);
   }
-  function close() {
+  function close(way = "fade", ms) {
     ++serial;
-    if (screen) { screen.hidden = true; field.blur(); }
+    if (!screen || screen.hidden) return;
+    screen.hidden = true;
+    window.__botPhone.leave(screen, way, null, ms);
+    field.blur();
   }
 
   // ---- the viewer: a file (text with what was found marked, or an image) or a folder ----------
@@ -446,7 +450,10 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
       else if (prev) view(prev.path, prev.dir, prev.q, prev);
       else if (!page) {
         own.hidden = true;
-        releasePreview(own);
+        own._token?.abort();
+        // Its picture is there until it is out of sight, unless another file opened in it.
+        window.__botPhone.leave(own, "aside", () => { if (own.hidden) releasePreview(own); }, own._ms);
+        own._ms = 0;
       } else if (here) view(ROOT, true, "");
     });
     if (!page) { document.body.appendChild(own); return own; }
@@ -506,6 +513,7 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
     if (!viewer) viewer = floating = makeViewer();
     if (viewer.hidden || !viewer._stack) viewer._stack = [];
     viewer._stack.push(entry);
+    window.__botPhone.stay(viewer);
     viewer.hidden = false;
     const heading = viewer.querySelector(".phone-viewer-title");
     if (heading) {
@@ -749,6 +757,70 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
     if (shown(viewer) && viewer !== filesPage) { if (!viewer.contains(e.target)) { viewer._stack = []; viewer.querySelector(".phone-viewer-back").click(); e.preventDefault(); } }
     else if (shown(screen) && !screen.contains(e.target)) { close(); e.preventDefault(); }
   }, true);
+
+  // A finger to the right takes the file or search away, from anywhere on the screen, as in
+  // Telegram. A file that was opened from a folder goes back to it.
+  let swipe = null; // { x, y, at, el, part, on, dx, past }
+  const sideways = (el, end) => {
+    for (; el && el !== end; el = el.parentElement) {
+      if (el.matches("input[type=range], video, audio")) return true;
+      if (el.scrollLeft > 0 && /auto|scroll/.test(getComputedStyle(el).overflowX)) return true;
+    }
+    return false;
+  };
+  document.addEventListener("touchstart", (e) => {
+    if (swipe?.on) settle(false);
+    swipe = null;
+    const t = e.touches[0], el = shown(floating) ? floating : shown(screen) ? screen : null;
+    if (!el || e.touches.length > 1 || !el.contains(e.target) || document.body.classList.contains("lizard-desk")) return;
+    if (el === floating && el.querySelector(".files-menu, dialog[open]")) return;
+    if (t.clientX > 28 && sideways(e.target, el)) return;
+    // In a folder's file only the page under the bar goes.
+    const part = el === floating && el._stack?.length > 1 ? el.querySelector(".phone-viewer-body") : el;
+    swipe = { x: t.clientX, y: t.clientY, at: Date.now(), el, part, on: false, dx: 0, past: [] };
+  }, { passive: true, capture: true });
+  document.addEventListener("touchmove", (e) => {
+    if (!swipe) return;
+    const t = e.touches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y;
+    if (!swipe.on) {
+      if (Math.hypot(dx, dy) < 3) return;
+      // The first move says which way it goes; a finger that rested first picks text.
+      if (dx < Math.abs(dy) * 1.2 || !e.cancelable || Date.now() - swipe.at > 400 || e.touches.length > 1) { swipe = null; return; }
+      e.preventDefault();
+      if (dx < 8) return;
+      swipe.on = true;
+      swipe.x += 8;
+      if (swipe.el === screen) field.blur();
+      swipe.part.classList.add("phone-swiped");
+    }
+    e.preventDefault();
+    swipe.dx = Math.max(0, t.clientX - swipe.x);
+    swipe.past.push([performance.now(), swipe.dx]);
+    swipe.part.style.transform = `translateX(${swipe.dx}px)`;
+  }, { passive: false, capture: true });
+  function settle(lifted) {
+    const { el, part, dx, past } = swipe, now = performance.now();
+    swipe = null;
+    part.classList.remove("phone-swiped");
+    const from = past.find(([at]) => now - at < 90), wide = innerWidth;
+    const speed = lifted && from ? (dx - from[1]) / Math.max(8, now - from[0]) : 0; // px a ms
+    if (lifted && (speed > 0.35 || dx > wide * 0.4 && speed > -0.2)) {
+      const ms = Math.round(Math.min(260, Math.max(120, (wide - dx) / Math.max(speed, 1.2))));
+      if (el === screen) return close("aside", ms);
+      if (part === el) { el._ms = ms; el._stack.length = Math.min(1, el._stack.length); }
+      const back = () => el.querySelector(".phone-viewer-back").click();
+      if (part === el) return back();
+      window.__botPhone.leave(part, "aside", back, ms);
+      return;
+    }
+    part.style.transform = "";
+    part.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: 220, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
+  }
+  for (const kind of ["touchend", "touchcancel"]) document.addEventListener(kind, (e) => {
+    if (!swipe?.on) { swipe = null; return; }
+    if (e.cancelable) e.preventDefault(); // no click where the finger lifts
+    settle(kind === "touchend");
+  }, { passive: false, capture: true });
 
   const watch = new MutationObserver(() => { if (button()) watch.disconnect(); });
   watch.observe(document.body, { childList: true, subtree: true });

@@ -346,10 +346,8 @@
     if (!desk && document.getElementById("chat-menu")?.getAttribute("aria-hidden") === "false") document.getElementById("menu-btn")?.click();
   }
 
-  // The list's name: the section it belongs to.
-  function headName(title) {
-    if (title && !title.querySelector(".in-bots")) title.innerHTML = '<span class="in-chats">Chats</span><span class="in-bots">Bots</span>';
-  }
+  // The list's name: the section it belongs to; on a phone it opens the sections (app.js).
+  const headName = window.__botSectionsHead;
   function newChatRow() {
     const foot = document.querySelector(".chat-menu-foot");
     if (!foot || document.querySelector(".phone-new-chat")) return;

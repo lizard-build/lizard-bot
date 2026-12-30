@@ -195,12 +195,12 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
 }
 .lizard-phone .chat-menu-search-input { }
 /* The list's foot, as ChatGPT's: a white "New chat" pill, then a round button for
-   incognito. The sections and Settings (#rail) are the row under it. */
+   incognito. The sections and Settings (#rail) open from the list's name. */
 .lizard-phone .chat-menu-foot {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 14px 6px;
+  padding: 10px 14px max(14px, var(--phone-bottom));
   border-top: 0;
 }
 .lizard-phone .chat-menu-foot #settings-btn { display: none; }

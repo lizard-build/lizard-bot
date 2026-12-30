@@ -517,6 +517,8 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   background: linear-gradient(transparent, rgba(0, 0, 0, 0.8) 34px, #000 52px);
   pointer-events: none;
 }
+/* On its way with the keyboard (phone.js) no words show between the two. */
+.lizard-phone.keyboard-moves .bot-pocket::before { bottom: -60vh; }
 /* Under it the chat is out of sight: a press there is not for what lies beneath. */
 .lizard-phone .bot-pocket::after { content: ""; position: absolute; inset: 100% -10px calc(-1 * max(10px, var(--phone-bottom))); }
 .lizard-phone .git-status-bar:not(.hidden) ~ .bot-pocket::before {

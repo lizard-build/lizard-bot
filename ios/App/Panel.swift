@@ -57,6 +57,7 @@ final class Panel: UIViewController {
         #endif
         webView.hideKeyboardBar()
         fill(with: webView)
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoves), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
 
         let title = UILabel(), text = UILabel()
         title.text = "No connection"
@@ -87,6 +88,15 @@ final class Panel: UIViewController {
         ])
     }
 
+    /// The keyboard starts to move: the page's composer goes with it (phone.js). A page hears of the
+    /// keyboard from WebKit too late for that.
+    @objc private func keyboardMoves(_ note: Notification) {
+        guard loaded, let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect, let window = view.window else { return }
+        let frame = view.convert(window.convert(end, from: window.screen.coordinateSpace), from: window)
+        let height = max(0, view.bounds.maxY - frame.minY)
+        js("window.__botKeyboard?.(\(Double(height)), \(Date().timeIntervalSince1970 * 1000))")
+    }
+
     private func load() {
         retry?.cancel()
         loaded = false
@@ -105,6 +115,7 @@ final class Panel: UIViewController {
             version: \(Storage.json(version)),
             oauthPort: \(SignIn.port),
             providers: true,
+            keyboard: true,
             storage: { local: \(Storage.json(storage.local)), session: \(Storage.json(storage.session)) },
             call(op, payload) { return window.webkit.messageHandlers.bot.postMessage({ op, payload: payload === undefined ? null : payload }); },
           }) });

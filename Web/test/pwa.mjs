@@ -3140,7 +3140,9 @@ const scenarios = {
     await step("a chat that answered here gives up its rows too, and looks the same when it is opened again", async () => {
       const row = (c) => `[...document.querySelectorAll(".chat-menu-item")].find((r) => new RegExp("^small ${c} ").test(r.querySelector(".chat-menu-row-title").textContent))`;
       const show = async (c) => { await evaluate(`${row(c)}.click()`); await waitFor(`${box}.textContent.includes("small ${c} answer 2")`); };
-      const look = `[...${box}.children].filter((n) => n.offsetHeight).map((n) => [n.classList.contains("msg-user") ? "user" : "reply", n.offsetHeight, n.textContent.trim().replace(/\\s+/g, " ")].join(" | "))`;
+      // The copy button and the time come late here: a live reply of the fake claude has none, its transcript has.
+      const look = `[...${box}.children].filter((n) => n.offsetHeight).map((n) => { const foot = n.querySelector(".msg-footer"), copy = n.cloneNode(true); copy.querySelector(".msg-footer")?.remove();
+        return [n.classList.contains("msg-user") ? "user" : "reply", foot ? Math.round((foot.previousElementSibling || n).getBoundingClientRect().bottom - n.getBoundingClientRect().top) : n.offsetHeight, copy.textContent.trim().replace(/\\s+/g, " ")].join(" | "); })`;
       await show(8);
       await evaluate(`document.getElementById("composer-input").focus()`); await type("tell me more"); await key("Enter");
       await waitFor(`${box}.textContent.includes("You said: tell me more") && !document.getElementById("send-btn").classList.contains("busy")`, 20000);

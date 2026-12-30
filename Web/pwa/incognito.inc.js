@@ -83,7 +83,7 @@
     botIncEnds.delete(chat.id);
     if (chat.incognito.used) botInc.end(chat.id);
     chat.incognito.over = true;
-    if (activeId === chat.id) botNewChat();
+    if (activeId === chat.id) botInPlace(botNewChat);
     botIncSend("close", chat.id);
     chat.started = false; // closeChat has nothing left to say
     closeChat(chat.id);
@@ -98,7 +98,7 @@
     // What waited to be sent waits no more, unless Undo.
     botIncHeld.set(id, { queue: chat.queue, timer: setTimeout(() => { const c = chats.get(id); if (c?.incognito?.over) botIncForget(c); }, BOT_INC_UNDO_MS) });
     chat.queue = [];
-    if (activeId === id) botNewChat();
+    if (activeId === id) botInPlace(botNewChat);
     if (botIncSaid(chat)) botIncSend("incognitoEnd", id);
     renderTabs();
     savePrefs();
@@ -321,5 +321,5 @@
     if (!connected || !hostReady || !botIncSend("incognitoSave", id)) globalThis.__botPhone?.toast("Connect first, then save the chat.");
   }
   // The buttons in the header, in the list and in a row's menu (Web/pwa/phone.js, desk-lists.js).
-  globalThis.__botIncognitoChat = { make: () => botIncNew(), toggle: botIncToggle, end: (id) => botIncEnd(chats.get(id)), save: botIncSave };
+  globalThis.__botIncognitoChat = { make: () => { botGo("chats", { chat: false }); return botIncNew(); }, toggle: botIncToggle, end: (id) => botIncEnd(chats.get(id)), save: botIncSave };
 

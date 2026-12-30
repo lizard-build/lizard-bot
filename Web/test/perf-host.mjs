@@ -33,7 +33,7 @@ const port = await new Promise((r) => { const s = net.createServer().listen(0, "
 
 async function start(state) {
   if (DROP) { execFileSync("sync"); writeFileSync("/proc/sys/vm/drop_caches", "3"); }
-  const h = host = spawn(HOST, ["serve", "--port", String(port), "--state", state], { stdio: "ignore", env: { ...process.env, HOME: home, LIZARD_BOT_ROOT: work, PATH: join(ROOT, "Web/test/bin") + ":" + process.env.PATH } });
+  const h = host = spawn(HOST, ["serve", "--port", String(port), "--state", state], { stdio: "ignore", env: { ...process.env, HOME: home, LIZARD_BOT_ROOT: work, LIZARD_BOTS_DIR: join(T, "bots"), PATH: join(ROOT, "Web/test/bin") + ":" + process.env.PATH } });
   const born = performance.now();
   let ws;
   for (;;) {

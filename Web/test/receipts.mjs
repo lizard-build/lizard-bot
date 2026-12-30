@@ -23,7 +23,7 @@ async function run(check) {
   server.close();
   const host = spawn(process.argv[2] || "host/target/debug/lizard-bot-host",
     ["serve", "--port", String(port), "--state", state],
-    { env: { ...process.env, HOME: state, LIZARD_BOT_ROOT: state }, stdio: "inherit" });
+    { env: { ...process.env, HOME: state, LIZARD_BOT_ROOT: state, LIZARD_BOTS_DIR: join(state, "bots") }, stdio: "inherit" });
   try {
     for (let i = 0; i < 100; i++) {
       if (await fetch(`http://127.0.0.1:${port}/health`).then((r) => r.ok, () => false)) break;

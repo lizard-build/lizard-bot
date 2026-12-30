@@ -105,7 +105,8 @@ true`;
           const sid = path.split("/").pop().replace(/\.jsonl$/, "");
           const t = sessions.get(sid);
           const id = t?.id || "cloud-" + sid;
-          if (!t || seenChat.has(id)) continue;
+          // A bot's chats are found in Bots.
+          if (!t || seenChat.has(id) || window.__botIsBot(id)) continue;
           seenChat.add(id);
           found.chats.push({ id, title: t.title || "Chat", where: "Said in the chat" });
         } else if (!seenFile.has(path)) {
@@ -153,7 +154,7 @@ true`;
       const name = f.path.split("/").pop();
       const icon = f.dir ? ICON.folder : isImage(name) ? ICON.image : ICON.file;
       const where = rel(f.path.slice(0, -name.length - 1)) || "workspace";
-      list.appendChild(row(icon, mark(name, q), esc((f.dir ? "Folder" : f.byName ? "File" : "Found inside") + " · " + where), () => view(f.path, f.dir, q)));
+      list.appendChild(row(icon, mark(name, q), esc((f.dir ? "Folder" : f.byName ? "File" : "Found inside") + " · " + where), () => { if (viewer && viewer === filesPage) close(); view(f.path, f.dir, q); }));
     }
     if (found.pending) for (let i = 0; i < 4; i++) {
       const s = document.createElement("div");
@@ -213,7 +214,9 @@ true`;
   }
 
   // ---- the viewer: a file (text with what was found marked, or an image) or a folder ----------
-  let viewer = null;
+  // Two of them: a window over the page, for a path in a chat or a search result, and the Files
+  // section's own page, which starts at the workspace and never closes. `viewer` is the one in use.
+  let viewer = null, floating = null, filesPage = null;
   const currentScope = () => JSON.stringify([window.__botView.viewScope(), globalThis.__botNative.storage.local.studioCloud?.sandboxId]);
   let owner = currentScope();
   chrome.storage.onChanged.addListener((changes, area) => {
@@ -224,10 +227,15 @@ true`;
     if (field) field.value = "";
     found = { chats: [], files: [], pending: false, error: "" };
     list?.replaceChildren();
-    if (viewer && !viewer.hidden) {
-      viewer.hidden = true;
-      viewer._stack = [];
-      releasePreview();
+    if (floating && !floating.hidden) {
+      floating.hidden = true;
+      floating._stack = [];
+      releasePreview(floating);
+    }
+    if (filesPage) {
+      filesPage._stack = [];
+      releasePreview(filesPage);
+      if (viewer === filesPage && window.__botView.viewScope()) view(ROOT, true, "");
     }
   });
   const VIEW = `p="$1"; case "$p" in "~/"*) p="$HOME/\${p:2}" ;; esac
@@ -405,7 +413,7 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
       return;
     }
     if (type === "text/plain") return blob.text();
-    const url = viewer._url = URL.createObjectURL(blob);
+    const url = body.parentElement._url = URL.createObjectURL(blob);
     if (type.startsWith("image")) { showPicture(url, path.split("/").pop(), body, token); return; }
     const media = document.createElement(type.startsWith("audio") ? "audio" : "video");
     media.controls = true;
@@ -417,38 +425,93 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
     body.appendChild(media);
   }
 
-  function releasePreview() {
-    viewer._token?.abort();
-    if (viewer._url) URL.revokeObjectURL(viewer._url);
-    viewer._url = null;
-    viewer.querySelector(".phone-viewer-actions").replaceChildren();
-    viewer.querySelector(".phone-viewer-body").replaceChildren();
+  function releasePreview(own = viewer) {
+    own._token?.abort();
+    if (own._url) URL.revokeObjectURL(own._url);
+    own._url = own._leave = null;
+    own.querySelector(".phone-viewer-actions").replaceChildren();
+    own.querySelector(".phone-viewer-body").replaceChildren();
+  }
+
+  function makeViewer(page) {
+    const own = document.createElement("div");
+    own.className = "phone-viewer";
+    own.innerHTML = `<div class="phone-viewer-bar"><button type="button" class="phone-viewer-back" aria-label="Back">${ICON.back}</button>
+        <span class="phone-viewer-title"><b></b><span></span></span>
+        <div class="phone-viewer-actions"></div></div><div class="phone-viewer-body"></div>`;
+    own.querySelector(".phone-viewer-back").addEventListener("click", () => {
+      const stack = own._stack || [];
+      const here = stack.pop(), prev = stack.pop();
+      if (page && own !== viewer) releasePreview(own);
+      else if (prev) view(prev.path, prev.dir, prev.q, prev);
+      else if (!page) {
+        own.hidden = true;
+        releasePreview(own);
+      } else if (here) view(ROOT, true, "");
+    });
+    if (!page) { document.body.appendChild(own); return own; }
+    own.classList.add("bot-page", "files-page");
+    own.dataset.page = "files";
+    // Where it is: Files / folder / file, each a way back. On a phone the list's button first.
+    const menu = document.createElement("button");
+    menu.type = "button";
+    menu.className = "bot-page-menu";
+    menu.setAttribute("aria-label", "Chats");
+    menu.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 9h16"/><path d="M4 15h10"/></svg>';
+    menu.addEventListener("click", () => document.getElementById("menu-btn").click());
+    const crumbs = document.createElement("nav");
+    crumbs.className = "files-crumbs";
+    crumbs.setAttribute("aria-label", "Location");
+    own.querySelector(".phone-viewer-title").replaceWith(crumbs);
+    own.firstElementChild.prepend(menu);
+    document.getElementById("chat-shell").appendChild(own);
+    return own;
+  }
+  function showCrumbs(path, go) {
+    const inside = path === ROOT || path.startsWith(ROOT + "/");
+    const parts = inside ? path.slice(ROOT.length).split("/").filter(Boolean) : [path];
+    const row = [["Files", ROOT], ...parts.map((name, i) => [name, inside ? [ROOT, ...parts.slice(0, i + 1)].join("/") : path])];
+    const crumbs = viewer.querySelector(".files-crumbs");
+    crumbs.replaceChildren(...row.map(([name, to], i) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = name;
+      if (i === row.length - 1) { b.disabled = true; b.setAttribute("aria-current", "page"); }
+      b.addEventListener("click", () => { viewer._leave?.(); go(to, true); });
+      return b;
+    }));
+    crumbs.scrollLeft = crumbs.scrollWidth;
+    viewer.classList.toggle("files-root", path === ROOT);
+  }
+  // sections.inc.js: the user goes into Files, or out of it. The folder or file that was open
+  // there stays open.
+  function page(on) {
+    if (on === (!!viewer && viewer === filesPage)) return;
+    close();
+    if (floating && !floating.hidden) { floating._stack = []; floating.querySelector(".phone-viewer-back").click(); }
+    if (on) filesPage ||= makeViewer(true);
+    viewer = on ? filesPage : floating;
+    if (!on) {
+      filesPage._leave?.();
+      for (const media of filesPage.querySelectorAll("video, audio")) media.pause();
+      return;
+    }
+    filesPage.hidden = false;
+    const at = filesPage._stack?.at(-1);
+    if (!at) view(ROOT, true, "");
+    else if (at.dir) { filesPage._stack.pop(); view(at.path, true, at.q, at); } // what changed since
   }
 
   function openViewer(title, subtitle, entry) {
-    if (!viewer) {
-      viewer = document.createElement("div");
-      viewer.className = "phone-viewer";
-      viewer.innerHTML = `<div class="phone-viewer-bar"><button type="button" class="phone-viewer-back" aria-label="Back">${ICON.back}</button>
-        <span class="phone-viewer-title"><b></b><span></span></span>
-        <div class="phone-viewer-actions"></div></div><div class="phone-viewer-body"></div>`;
-      document.body.appendChild(viewer);
-      viewer.querySelector(".phone-viewer-back").addEventListener("click", () => {
-        const stack = viewer._stack || [];
-        stack.pop();
-        const prev = stack.pop();
-        if (prev) view(prev.path, prev.dir, prev.q, prev);
-        else {
-          viewer.hidden = true;
-          releasePreview();
-        }
-      });
-    }
+    if (!viewer) viewer = floating = makeViewer();
     if (viewer.hidden || !viewer._stack) viewer._stack = [];
     viewer._stack.push(entry);
     viewer.hidden = false;
-    viewer.querySelector(".phone-viewer-title b").textContent = title;
-    viewer.querySelector(".phone-viewer-title span").textContent = subtitle;
+    const heading = viewer.querySelector(".phone-viewer-title");
+    if (heading) {
+      heading.querySelector("b").textContent = title;
+      heading.querySelector("span").textContent = subtitle;
+    }
     releasePreview();
     const actions = viewer.querySelector(".phone-viewer-actions");
     const token = viewer._token = new AbortController();
@@ -472,6 +535,7 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
       }
       return view(child, folder, q);
     };
+    if (viewer === filesPage) showCrumbs(path, go);
     let out, files;
     try {
       const [{ fileTools }] = await Promise.all([import("./files.js"), path === ROOT && globalThis.StudioCloud.ready]);
@@ -642,7 +706,7 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
     if (e.type === "click" && window.getSelection()?.toString().trim()) return;
     e.preventDefault();
     e.stopPropagation();
-    if (viewer) viewer._stack = [];
+    if (viewer && viewer !== filesPage) viewer._stack = [];
     view(link.dataset.path, false, "");
   }
   document.addEventListener("click", openChatPath, true);
@@ -669,7 +733,12 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || !document.body.classList.contains("lizard-desk") || e.target.closest?.(".phone-toast")) return;
     if (shown(viewer) && viewer.querySelector(".files-menu, dialog[open]")) return;
-    if (shown(viewer)) viewer.querySelector(".phone-viewer-back").click();
+    // In Files Escape goes up to the first folder and stays there; search is over that page.
+    if (viewer && viewer === filesPage) {
+      if (shown(screen)) close();
+      else if (e.target.matches?.("input") && e.target.value || viewer._stack.length < 2 || !document.querySelector("#settings-overlay.hidden")) return;
+      else viewer.querySelector(".phone-viewer-back").click();
+    } else if (shown(viewer)) viewer.querySelector(".phone-viewer-back").click();
     else if (shown(screen)) close();
     else return;
     e.preventDefault();
@@ -677,11 +746,11 @@ dd if="$p" bs=65536 skip="$2" count="$3" status=none | base64 -w0`;
   document.addEventListener("pointerdown", (e) => {
     if (!document.body.classList.contains("lizard-desk") || e.target.closest?.(".phone-toast")) return;
     if (shown(viewer) && viewer.querySelector(".files-menu, dialog[open]")) return;
-    if (shown(viewer)) { if (!viewer.contains(e.target)) { viewer._stack = []; viewer.querySelector(".phone-viewer-back").click(); e.preventDefault(); } }
+    if (shown(viewer) && viewer !== filesPage) { if (!viewer.contains(e.target)) { viewer._stack = []; viewer.querySelector(".phone-viewer-back").click(); e.preventDefault(); } }
     else if (shown(screen) && !screen.contains(e.target)) { close(); e.preventDefault(); }
   }, true);
 
   const watch = new MutationObserver(() => { if (button()) watch.disconnect(); });
   watch.observe(document.body, { childList: true, subtree: true });
-  window.__botSearch = { open, close, view, bytes };
+  window.__botSearch = { open, close, view, bytes, page };
 })();

@@ -1,0 +1,26 @@
+#!/usr/bin/env node
+// Grok, and Gemini (a link to this file) over ACP, as far as the bots need it.
+import { createInterface } from "node:readline";
+import { act, log } from "./act.mjs";
+const agent = process.argv.includes("--acp") ? "gemini" : "grok", cwd = process.cwd();
+if (process.argv.includes("--version")) { console.log("9.9.9"); process.exit(0); }
+const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\n");
+const models = [{ modelId: "main", name: "Main", _meta: { supportsReasoningEffort: false, reasoningEfforts: [], totalContextTokens: 256000 } }];
+let sid;
+createInterface({ input: process.stdin }).on("line", async (l) => {
+  const { id, method, params } = JSON.parse(l);
+  if (id == null) return;
+  if (method === "initialize") return send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, _meta: { modelState: { currentModelId: "main", availableModels: models } } } });
+  if (method === "session/new" || method === "session/load") {
+    sid = params.sessionId || crypto.randomUUID();
+    log({ agent, cwd, sid: `${agent}-${sid}`, opened: method, meta: params._meta, servers: params.mcpServers });
+    return send({ id, result: { sessionId: sid, configOptions: [], models: { currentModelId: "main", availableModels: models } } });
+  }
+  if (method !== "session/prompt") return send({ id, result: {} });
+  const text = params.prompt.map((p) => p.text || "").join("\n");
+  log({ agent, cwd, sid: `${agent}-${sid}`, prompt: text });
+  const { words, failed } = await act(text, cwd);
+  if (failed) return send({ id, error: { code: -32603, message: words } });
+  send({ method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: words } } } });
+  send({ id, result: { stopReason: "end_turn" } });
+}).on("close", () => process.exit(0));

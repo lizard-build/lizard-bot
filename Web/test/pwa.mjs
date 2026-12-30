@@ -31,6 +31,10 @@
 //   connect  a dead line, a restart, a sleeping or moved sandbox, prompts without a connection
 //   incognito  a chat that is not saved (incognito.mjs), with the Mac on the same host; a phone
 //              with --width 390
+//   sections  the rail, Kanban, Files as a page, and Bots beside Chats (sections.mjs); a phone with
+//             --width 390
+//   bots    a bot from its window to its routines, memory, skills, groups and past (bots-page.mjs);
+//           a phone with --width 390
 //   bar     the line over the composer (bar.mjs): the branch, the changes, agents and commands in
 //           the background; a phone with --width 390
 //   drop    the connection to the host drops: in the middle of a turn, with a prompt lost on the
@@ -214,10 +218,12 @@ if (scenario === "sleep") {
   mkdirSync(join(home, "bin"));
   writeFileSync(join(home, "bin/curl"), '#!/bin/sh\nfor last; do :; done\ncat > /dev/null\necho "$last" >> "$HOME/curl.log"\ncase "$last" in */pause) [ ! -e "$HOME/no-pause" ] || exit 22;; esac\n', { mode: 0o755 });
 }
+// A computer from before the app asked for a Lizard key: the bots' addresses need one.
+if (scenario === "bots") writeFileSync(join(state, "config.json"), JSON.stringify({ sandboxId: "test-box", projectId: "p1", api: "https://lizard.invalid" }));
 let hostLog = "";
 const startHost = async () => {
 const host = spawn(HOST_BIN, ["serve", "--port", String(HOST_PORT), "--state", state], {
-  env: { ...process.env, ...agentEnv, HOME: home, LIZARD_BOT_ROOT: work, CLAUDE_CODE_TMPDIR: tmp, FAKE_CLAUDE_LOG: join(state, "claude.log"), PATH: (scenario === "sleep" ? join(home, "bin") + ":" : "") + (LIVE ? "" : join(ROOT, "Web/test/bin") + ":") + process.env.PATH },
+  env: { ...process.env, ...agentEnv, HOME: home, LIZARD_BOT_ROOT: work, LIZARD_BOTS_DIR: join(tmp, "bots"), CLAUDE_CODE_TMPDIR: tmp, FAKE_CLAUDE_LOG: join(state, "claude.log"), PATH: (scenario === "bots" ? join(ROOT, "Web/test/bots-bin") + ":" : "") + (scenario === "sleep" ? join(home, "bin") + ":" : "") + (LIVE ? "" : join(ROOT, "Web/test/bin") + ":") + process.env.PATH },
   stdio: ["ignore", "pipe", "pipe"],
 });
 host.stdout.on("data", (d) => { hostLog += d; });
@@ -251,6 +257,7 @@ net.createServer((c) => {
 // ---- Lizard's API, and the signed-in start ----------------------------------------------------
 const { seed } = await import("./mock.mjs");
 const { mock: firstRunMock } = await import("./first-run.mjs");
+const sections = await import("./sections.mjs");
 const signedIn = !["signin", "site", "newaccount", "firstrun"].includes(scenario);
 const folderItems = [
   { name: "demo-app", dir: true },
@@ -504,6 +511,7 @@ ws.onmessage = (e) => {
   if (m.method === "Runtime.consoleAPICalled") log.push(`[${m.params.type}] ` + m.params.args.map((a) => a.value ?? a.description ?? "").join(" "));
   if (m.method === "Log.entryAdded") log.push(`[${m.params.entry.source}:${m.params.entry.level}] ${m.params.entry.text}${m.params.entry.source === "network" ? " " + (m.params.entry.url || "") : ""}`);
   if (m.method === "Runtime.exceptionThrown") log.push("[exception] " + (m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text));
+  if (m.method === "Input.dragIntercepted") sections.drags.shift()?.(m.params.data);
   // Lizard's sign-in page: it signs the user in at once and sends them back with a code.
   if (m.method === "Fetch.requestPaused") {
     const u = new URL(m.params.request.url);
@@ -520,7 +528,7 @@ await new Promise((r) => (ws.onopen = r));
 await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Log.enable");
 // An iPhone 15/16 Pro with the app's opaque status bar: the page starts under it (852 - 54 pt).
 // "desktop": a computer's browser window, with a mouse and no notch.
-const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat", "incognito", "bar", "own", "ownmodal", "usage", "settings", "asks"].includes(scenario) || scenario === "firstrun" && !!flag("--width")) && Number(flag("--width", 1440)) >= 900;
+const DESK = scenario === "desktop" || (["startup", "files", "sync", "ranges", "harness", "pages", "kept", "newchat", "incognito", "bar", "own", "ownmodal", "usage", "settings", "asks", "sections", "bots"].includes(scenario) || scenario === "firstrun" && !!flag("--width")) && Number(flag("--width", 1440)) >= 900;
 const W = Number(flag("--width", DESK ? 1440 : 390)), H = Number(flag("--height", DESK ? 900 : 844));
 if (DESK) {
   await cdp("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
@@ -836,6 +844,16 @@ const scenarios = {
     await step("opens on the chat", async () => { await waitFor(opened, 20000); await waitFor("window.__botConnected()", 20000); await sleep(800); });
     await (await import("./asks.mjs")).default({ step, evaluate, waitFor, screenshot, sleep, type, cdp, front, work, desk: DESK, reload });
   },
+  async sections() {
+    const reload = async () => { await cdp("Page.reload", {}); await sleep(1000); await waitFor(opened, 20000); };
+    await step("opens on the chat", async () => { await waitFor(opened, 20000); });
+    await sections.default({ step, evaluate, waitFor, screenshot, sleep, type, cdp, front, desk: DESK, reload, opened });
+  },
+  async bots() {
+    const reload = async () => { await cdp("Page.reload", {}); await sleep(1000); await waitFor(opened, 20000); };
+    await step("opens on the chat", async () => { await waitFor(opened, 20000); });
+    await (await import("./bots-page.mjs")).default({ step, evaluate, waitFor, screenshot, sleep, type, cdp, front, desk: DESK, reload, dir: join(tmp, "bots"), state });
+  },
   async bar() {
     const reload = async () => { await cdp("Page.reload", {}); await sleep(1000); await waitFor(opened, 20000); };
     await step("opens on the chat", async () => { await waitFor(opened, 20000); });
@@ -968,8 +986,8 @@ const scenarios = {
           await waitFor('document.getElementById("first-draft")?.offsetHeight && performance.getEntriesByName("first-contentful-paint").length', 5000);
           if (await evaluate(`!!window.__botNative || !!document.querySelector(".phone-mark, .panel-startup-spinner") ||
               !!document.querySelector("#first-side").offsetWidth !== ${DESK}`)) throw Error("Unexpected startup screen");
-          const tools = await evaluate('[...document.querySelectorAll("#first-side [data-desk-tool]")].filter(b => b.offsetWidth).map(b => b.textContent).join("/")');
-          if (tools !== (DESK ? "Files" : "")) throw Error("Initial tools " + tools);
+          const tools = await evaluate('[...document.querySelectorAll("#rail button")].filter(b => b.offsetWidth).map(b => b.getAttribute("aria-label")).join("/")');
+          if (tools !== (DESK ? "Bots/Chats/Kanban/Files/Settings" : "")) throw Error("Initial sections " + tools);
           await screenshot("first-frame");
         } finally { releaseApp(); }
       });
@@ -992,7 +1010,7 @@ const scenarios = {
           await evaluate('document.getElementById("first-draft").focus()');
           await type(" + early");
           await screenshot("local-chat");
-          if (DESK) await tap('document.querySelector("#first-side [data-desk-tool=files]")');
+          if (DESK) await tap('document.querySelector("#rail [data-go=files]")');
         } finally { releasePanel(); }
         await waitFor(opened);
         await waitFor(`${local}.rkChatV2.tabs.some(t => t.draft === "unsent new chat")`);
@@ -1001,21 +1019,21 @@ const scenarios = {
     }
     if (staged && DESK) {
       await step("Files opens the workspace from an early click and navigates folders", async () => {
-        await waitFor('document.querySelector(".phone-viewer-body")?.innerText.includes("demo-app")');
-        if (await evaluate('document.querySelector(".phone-viewer-body").innerText.includes(".lizard-bot")')) throw Error("Internal files in workspace");
-        await tap('document.querySelector(".phone-viewer-body .phone-search-row")');
-        await waitFor('document.querySelector(".phone-viewer-body").innerText.includes("report.pdf")');
-        await tap('document.querySelector(".phone-viewer-back")');
-        await waitFor('document.querySelector(".phone-viewer-title b").textContent === "Files"');
-        await tap('document.querySelector(".phone-viewer-back")');
+        await waitFor('document.querySelector(".files-page .files-rows")?.innerText.includes("demo-app")');
+        if (await evaluate('document.querySelector(".files-page").innerText.includes(".lizard-bot")')) throw Error("Internal files in workspace");
+        await tap('document.querySelector(".files-page .files-open")');
+        await waitFor('document.querySelector(".files-page .files-rows")?.innerText.includes("report.pdf")');
+        await tap('document.querySelector(".files-crumbs button")');
+        await waitFor('document.querySelector(".files-crumbs").textContent === "Files" && document.querySelector(".files-page .files-rows")?.innerText.includes("demo-app")');
+        await tap('document.querySelector("#rail [data-go=chats]")');
         await screenshot("sidebar");
       });
       await step("reopen Files while its refresh is pending", async () => {
         await evaluate(`window.releaseList = null; window.holdList = true;
-          document.querySelector(".desk-nav [data-desk-tool=files]").click()`);
-        await waitFor('!!window.releaseList && document.querySelector(".phone-viewer:not([hidden]) .phone-viewer-body")?.innerText.includes("demo-app")');
-        await evaluate('window.holdList = false; window.releaseList(); document.querySelector(".phone-viewer-back").click()');
-        await waitFor('document.querySelector(".phone-viewer").hidden');
+          document.querySelector("#rail [data-go=files]").click()`);
+        await waitFor('!!window.releaseList && document.querySelector(".files-page:not([hidden]) .files-rows")?.innerText.includes("demo-app")');
+        await evaluate('window.holdList = false; window.releaseList(); document.querySelector("#rail [data-go=chats]").click()');
+        await waitFor('document.querySelector(".files-page").hidden');
         if (await evaluate('document.getElementById("composer-input").value !== "draft + early"')) throw Error("Lost chat draft");
       });
     }
@@ -1104,11 +1122,11 @@ const scenarios = {
         list.scrollTop = list.scrollHeight;
         return list.scrollTop > 0 && list.querySelectorAll(".chat-menu-item").length >= 100;
       })()`);
-      const buttons = await evaluate(`[...document.querySelectorAll(".desk-nav-item")].filter(b => {
+      const buttons = await evaluate(`[...document.querySelectorAll("#rail button, .desk-nav-item")].filter(b => {
         const r = b.getBoundingClientRect();
         return !b.disabled && b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
-      }).map(b => b.textContent).join("/")`);
-      if (buttons !== "Files/New chat") throw Error("Clickable buttons: " + buttons);
+      }).map(b => b.getAttribute("aria-label") || b.textContent).join("/")`);
+      if (buttons !== "Bots/Chats/Kanban/Files/Settings/New chat") throw Error("Clickable buttons: " + buttons);
       await screenshot("long-history");
     });
     await step("overlap previous volume reads with a fresh check of both workspaces", async () => {
@@ -1148,8 +1166,8 @@ const scenarios = {
     })()`);
     await step("Files shows metadata and keeps actions behind More", async () => {
       await waitFor(opened);
-      if (DESK) await click(".desk-nav [data-desk-tool=files]");
-      else await evaluate('window.__botSearch.view("/workspace", true, "")');
+      // The window, as a folder's link in a chat opens it. The section is in sections.mjs.
+      await evaluate('window.__botSearch.view("/workspace", true, "")');
       await waitFor(`${count} === ${folderItems.length}`);
       await sleep(330);
       if (await evaluate('!!document.querySelector(".files-menu, .files-bin, .phone-viewer-download, .files-name draft") || document.querySelector(".files-rows").scrollWidth > document.querySelector(".files-rows").clientWidth')) throw Error("Unexpected layout");
@@ -2166,12 +2184,12 @@ const scenarios = {
         const bubble = [...document.querySelectorAll(".chat-messages:not(.hidden) .msg-user .bubble")].pop().getBoundingClientRect();
         const reply = [...document.querySelectorAll(".chat-messages:not(.hidden) .msg-assistant")].pop().getBoundingClientRect();
         return { groups: [...document.querySelectorAll(".chat-menu-group")].filter((g) => g.offsetParent).length,
-          nav: [...document.querySelectorAll(".desk-nav-item")].map((b) => b.textContent).join("/"),
+          nav: [...document.querySelectorAll(".desk-nav-item")].filter((b) => b.offsetWidth).map((b) => b.textContent).join("/"),
           phone: document.body.classList.contains("lizard-phone"), menu: Math.round(menu.width), box: Math.round(box.width),
           mid: Math.round((box.left + box.right) / 2 - (menu.right + innerWidth) / 2), bubbleRight: Math.round(box.right - bubble.right),
           replyLeft: Math.round(reply.left - box.left), bubbleW: Math.round(bubble.width) };
       })()`);
-      if (m.groups || m.nav !== "Files/New chat" || m.phone || m.menu < 200 || m.box > 800 || Math.abs(m.mid) > 2 || m.bubbleRight > 2 || Math.abs(m.replyLeft) > 2 || m.bubbleW > 400) throw new Error(JSON.stringify(m));
+      if (m.groups || m.nav !== "New chat" || m.phone || m.menu < 200 || m.box > 800 || Math.abs(m.mid) > 2 || m.bubbleRight > 2 || Math.abs(m.replyLeft) > 2 || m.bubbleW > 400) throw new Error(JSON.stringify(m));
       return JSON.stringify(m);
     });
     await step("a cloud that stops answering keeps the chats on screen, and comes back", async () => {
@@ -2274,7 +2292,7 @@ const scenarios = {
       await evaluate(`document.querySelector(".chat-subbar .desk-open").click()`);
       await sleep(300);
       const back = await evaluate(`document.getElementById("chat-menu").offsetWidth`);
-      if (shut.menu || !shut.open || Math.abs(shut.box - W / 2) > 2 || back < 200) throw new Error(JSON.stringify({ shut, back }));
+      if (shut.menu || !shut.open || Math.abs(shut.box - (W + 52) / 2) > 2 || back < 200) throw new Error(JSON.stringify({ shut, back }));
       return JSON.stringify({ shut, back });
     });
     await step("search opens as a window over the page; Escape closes it", async () => {

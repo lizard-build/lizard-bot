@@ -17,7 +17,9 @@
     return host ? host.waiting : tabDotWaiting(c);
   }
   function botDotUnseen(c) {
-    return tabDotUnseen(c) || !!botHostState(c)?.unread && (c.id !== activeId || globalThis.__botHidden());
+    // The chat on screen is read, unless a page of another section covers it.
+    const here = c.id === activeId && !document.body.dataset.page && !globalThis.__botHidden();
+    return !here && (workerUnread.has(c.id) || !!botHostState(c)?.unread);
   }
   // Past chats' rows; updateTabDots does the open ones.
   function botPaintPastDots() {

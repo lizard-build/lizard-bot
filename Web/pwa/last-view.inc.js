@@ -7,6 +7,8 @@
     const matches = (a, b) => a?.where === "cloud" && a.id === b.id &&
       (a.sessionId || "") === (b.sessionId || "") && (!b.harness || a.harness === b.harness);
     const { selected, edits, cursor, newRow } = first;
+    // A bot's chat opens with its first look, not with the app.
+    for (const { id } of [...edits.keys(), selected?.bot && selected.chat].filter(Boolean)) if (globalThis.__botIsBot(id)) botOpenBot(id, { activate: false });
     for (const [tab, draft] of edits) {
       if (tab === newRow) continue;
       const chat = chats.get(tab.id);

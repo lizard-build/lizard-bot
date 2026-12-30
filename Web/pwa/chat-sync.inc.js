@@ -362,7 +362,7 @@
   // unseen "New chat" tab behind, and every other app listed them all. Another app's chat open
   // here is left to that app.
   function botNewChat() {
-    const blank = [...chats.values()].filter((c) => globalThis.__botBlankChat?.(c) && !c.incognito && !c.sessionObserver && !c.backgroundDeferred);
+    const blank = [...chats.values()].filter((c) => globalThis.__botBlankChat?.(c) && !c.incognito && !c.sessionObserver && !c.backgroundDeferred && !botIsBot(c.id));
     const keep = blank.find((c) => c.id === activeId) || blank.at(-1);
     for (const c of blank) if (c !== keep && c.id !== activeId) botDropTab(c);
     if (!keep) return createChat({ where: defaultWhere(), cwd: defaultCwd() });
@@ -379,7 +379,8 @@
     target.titleEdited = !!e.titleEdited;
     return true;
   }
-  globalThis.__botApplyChatBook = () => {
+  globalThis.__botApplyChatBook = () => botInPlace(botApplyChatBook);
+  function botApplyChatBook() {
     const book = globalThis.__botChatBook;
     if (!book || !mounted) return;
     if (book.removed.size || book.moved.size) forgetViews(v => book.removed.has(v.sessionId) || book.moved.has(v.sessionId));
@@ -443,7 +444,7 @@
       botDropTab(go);
       changed = true;
     }
-    for (const c of chats.values()) if (c.sessionId && botTitle(c, book.chats.get(c.sessionId))) changed = true;
+    for (const c of chats.values()) if (c.sessionId && !botIsBot(c.id) && botTitle(c, book.chats.get(c.sessionId))) changed = true;
     // The settings the host runs the chat with (another app may have switched them).
     for (const c of chats.values()) {
       const e = c.sessionId && book.chats.get(c.sessionId);
@@ -488,7 +489,7 @@
     if (!changed) return;
     renderTabs();
     savePrefs();
-  };
+  }
 
   // A prompt another app sent in a chat open here (the host's promptElsewhere, through
   // Web/bot/worker.js): shown as Studio shows a prompt from another panel (sharedPrompt), so the

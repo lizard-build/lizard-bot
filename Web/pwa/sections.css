@@ -1,0 +1,117 @@
+
+/* ---- the sections (sections.inc.js) ----------------------------------------------------------
+   The rail's own styles, and which list the column shows, are in panel.html with the first frame. */
+.lizard-desk .views { margin-left: var(--rail-w); }
+.bot-page { position: absolute; inset: 0; z-index: 8; display: flex; flex-direction: column; min-width: 0; background: var(--bg-primary); }
+.bot-page[hidden] { display: none; }
+/* The chat under a page stays as it is, out of sight and out of reach. */
+body[data-page] #chat-shell > :not(.bot-page) { visibility: hidden; }
+.lizard-desk:is([data-section="kanban"], [data-section="files"]) :is(.chat-menu, .chat-menu-resize) { display: none !important; }
+.lizard-desk:is([data-section="kanban"], [data-section="files"]) .chat-shell.pushed { border-left: 0 !important; }
+
+.bot-page-head { flex: none; display: flex; align-items: center; gap: 10px; height: 56px; padding: 0 14px 0 20px; }
+.bot-page-head h1 { flex: 1; min-width: 0; margin: 0; color: var(--text-primary); font: 500 15px/20px var(--font-family); }
+.bot-page-menu { display: none; }
+.lizard-phone .bot-page-head { height: calc(var(--phone-top) + 60px); padding: var(--phone-top) 14px 0; gap: 14px; }
+.lizard-phone .bot-page-head h1 { font-size: 17px; font-weight: 600; }
+.lizard-phone .bot-page-menu {
+  display: grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0;
+  border: 1px solid var(--phone-raised-line); border-radius: 22px; background: var(--phone-raised); color: var(--text-primary);
+}
+.bot-page-menu svg { width: 22px; height: 22px; }
+.lizard-phone .bot-page-head .desk-side-btn {
+  width: 44px; height: 44px; border: 1px solid var(--phone-raised-line); border-radius: 22px; background: var(--phone-raised); color: var(--text-primary);
+}
+.lizard-phone .bot-page-head .desk-side-btn svg { width: 22px; height: 22px; }
+
+/* ---- Kanban ---- */
+.bot-board { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; padding: 6px 20px 20px; }
+.bot-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-radius: 14px; background: #1b1b1b; transition: box-shadow 0.12s; }
+.bot-col.over { box-shadow: inset 0 0 0 1.5px rgba(251, 191, 36, 0.7); }
+.bot-col-head { flex: none; display: flex; align-items: center; gap: 8px; height: 28px; margin: 0; padding: 8px 14px; box-sizing: content-box; color: var(--text-primary); font: 500 13px/18px var(--font-family); }
+.bot-col-head i { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.bot-col[data-col="todo"] .bot-col-head i { box-shadow: inset 0 0 0 1.5px #969ca5; }
+.bot-col[data-col="run"] .bot-col-head i { background: #fbbf24; }
+.bot-col[data-col="wait"] .bot-col-head i { background: #3b82f6; }
+.bot-col[data-col="done"] .bot-col-head i { background: #10b981; }
+.bot-col-count { color: var(--text-secondary); font-weight: 400; }
+.bot-col-list { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 0 8px 8px; overflow-y: auto; overscroll-behavior-y: contain; scrollbar-width: thin; scrollbar-color: #4a4a4a transparent; }
+.bot-card {
+  flex: none; display: flex; flex-direction: column; gap: 6px; padding: 11px 12px; border-radius: 11px;
+  background: #2d2d2d; color: var(--text-primary); font: 400 14px/1.4 var(--font-family); cursor: pointer; transition: background 0.15s, opacity 0.15s;
+}
+.bot-card:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.45); outline-offset: -2px; }
+.bot-card.dragging { opacity: 0.4; }
+.bot-card.starting { opacity: 0.55; pointer-events: none; }
+.bot-card-title { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.bot-card-title > span:not(.bot-tile) { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere; white-space: pre-line; }
+.bot-card-title .bot-tile { width: 20px; height: 20px; border-radius: 6px; }
+.bot-card-title i { flex: none; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: #10b981; }
+.bot-card-note { overflow: hidden; color: #a3a8b0; font-size: 13px; white-space: nowrap; text-overflow: ellipsis; }
+.bot-card-meta { position: relative; display: flex; align-items: center; gap: 8px; min-height: 17px; color: var(--text-secondary); font-size: 12px; line-height: 17px; }
+.bot-card-by { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* Start: in the place of the time under the mouse, always there under a finger. */
+.bot-card-start {
+  position: absolute; top: 50%; right: -4px; transform: translateY(-50%); display: grid; place-items: center; width: 26px; height: 26px; padding: 0;
+  border: 0; border-radius: 50%; background: #fff; color: #181818; cursor: pointer;
+}
+.bot-card-start svg { width: 15px; height: 15px; }
+.bot-card-start:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.45); outline-offset: 2px; }
+@media (hover: hover) {
+  .bot-card:hover { background: #363636; }
+  .bot-card-start { opacity: 0; }
+  .bot-card:is(:hover, :focus-visible) .bot-card-start, .bot-card-start:focus-visible { opacity: 1; }
+  .bot-card:is(:hover, :focus-visible, :has(.bot-card-start:focus-visible)):has(.bot-card-start) .bot-card-side { visibility: hidden; }
+}
+@media (hover: none) {
+  .bot-card-start { position: static; transform: none; width: 32px; height: 32px; margin: -2px -2px -2px 2px; }
+}
+
+/* A task, open for its text and its agent. */
+.bot-task, .bot-task:hover { gap: 8px; padding: 10px; background: #303030; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12); cursor: default; }
+.bot-task-text { box-sizing: border-box; width: 100%; min-height: 44px; padding: 2px; border: 0; outline: none; resize: none; background: none; color: var(--text-primary); font: inherit; }
+.bot-task-text::placeholder { color: var(--text-secondary); }
+.bot-task-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.bot-task-picks { display: flex; gap: 6px; min-width: 0; max-width: 100%; }
+.bot-task-picks .bot-choice { flex: 0 1 auto; }
+/* A long model name is cut before the agent's. */
+.bot-task-picks .bot-choice:first-child { flex-shrink: 0.2; }
+.bot-task-acts { flex: none; display: flex; gap: 6px; margin-left: auto; }
+.bot-choice { position: relative; display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; height: 28px; padding: 0 8px; border-radius: 14px; background: rgba(255, 255, 255, 0.07); color: #c6cbd4; font-size: 12.5px; cursor: pointer; }
+.bot-choice[hidden] { display: none; }
+.bot-choice:hover { background: rgba(255, 255, 255, 0.11); }
+.bot-choice:has(select:focus-visible) { outline: 2px solid rgba(255, 255, 255, 0.45); outline-offset: -2px; }
+.bot-choice select { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; font-size: 16px; }
+.bot-choice select :is(option, optgroup) { background: #2b2b2b; color: #e9edf4; font-size: 14px; }
+.bot-choice-icon { flex: none; display: inline-flex; }
+.bot-choice-icon:empty { display: none; }
+.bot-choice-icon .bot-tile { width: 16px; height: 16px; border-radius: 5px; }
+.bot-choice-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.bot-choice-arrow { flex: none; display: inline-flex; margin-right: -2px; color: var(--text-secondary); }
+.bot-choice-arrow svg { width: 14px; height: 14px; }
+.bot-task-remove { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text-secondary); cursor: pointer; }
+.bot-task-remove:hover { background: rgba(255, 255, 255, 0.08); color: var(--text-primary); }
+.bot-task-remove svg { width: 16px; height: 16px; }
+.bot-task-save { height: 28px; padding: 0 13px; border: 0; border-radius: 14px; background: #fff; color: #181818; font: 500 12.5px var(--font-family); cursor: pointer; }
+.bot-task-save:disabled { opacity: 0.35; cursor: default; }
+:is(.bot-task-remove, .bot-task-save):focus-visible { outline: 2px solid rgba(255, 255, 255, 0.45); outline-offset: 2px; }
+
+/* On a phone each column is nearly the screen, and the next one looks in from the side. */
+.lizard-phone .bot-board {
+  display: flex; gap: 10px; padding: 4px 14px max(14px, var(--phone-bottom)); overflow-x: auto; overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory; scroll-padding: 0 14px; scrollbar-width: none;
+}
+.lizard-phone .bot-board::-webkit-scrollbar { display: none; }
+.lizard-phone .bot-col { flex: 0 0 min(84%, 340px); scroll-snap-align: start; background: #111; border-radius: 18px; }
+.lizard-phone .bot-col-head { font-size: 15px; }
+.lizard-phone .bot-card { padding: 12px 14px; border-radius: 14px; background: #1c1c1e; font-size: 16px; }
+.lizard-phone .bot-card-note { font-size: 14px; }
+.lizard-phone .bot-card-meta { font-size: 13px; }
+.lizard-phone .bot-task { background: #1c1c1e; }
+.lizard-phone .bot-choice { height: 34px; padding: 0 11px; border-radius: 17px; font-size: 14px; }
+.lizard-phone .bot-task-remove { width: 34px; height: 34px; }
+.lizard-phone .bot-task-save { height: 34px; padding: 0 16px; border-radius: 17px; font-size: 14px; }
+@media (min-width: 900px) and (max-width: 1080px) {
+  .lizard-desk .bot-board { gap: 8px; padding-inline: 12px; }
+}
+@media (prefers-reduced-motion: reduce) { .bot-card, .bot-col { transition: none; } }

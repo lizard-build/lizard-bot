@@ -3,11 +3,14 @@
 //!   lizard-bot-host serve [--port 8790] [--state /workspace/.lizard-bot/state]
 //!   lizard-bot-host mcp --toolset mac|browser --session <chat id> --socket <path>
 //!   lizard-bot-host pi <claude's arguments>
+//!   lizard-bot-host bot --id <bot> [--port N] [--state DIR] -- <words>   (`./bot` in a bot's folder)
+//!   lizard-bot-host hook --id <bot> [--port N] [--state DIR] -- <routine>
 //!   lizard-bot-host version
 
 mod accounts;
 mod acp;
 mod agents;
+mod bots;
 mod briefing;
 mod claude_config;
 mod cloud_browser;
@@ -59,6 +62,18 @@ async fn main() -> anyhow::Result<()> {
                 token: std::env::var("LIZARD_BOT_RELAY_TOKEN").unwrap_or_default(),
             })
             .await
+        }
+        Some(kind @ ("bot" | "hook")) => {
+            // What follows `--` is the bot's own, flags and all.
+            let cut = args.iter().position(|a| a == "--").unwrap_or(args.len());
+            let (own, words) = (&args[..cut], args.get(cut + 1..).unwrap_or_default().to_vec());
+            let options = bots::cli::Options {
+                id: flag(own, "--id").unwrap_or_default(),
+                port: flag(own, "--port").and_then(|p| p.parse().ok()).unwrap_or(8790),
+                state: flag(own, "--state").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/workspace/.lizard-bot/state")),
+                args: words,
+            };
+            std::process::exit(if kind == "bot" { bots::cli::run(options) } else { bots::cli::hook(options) })
         }
         Some("pi") => pi::run(args[1..].to_vec()).await,
         Some("version") | Some("--version") => {

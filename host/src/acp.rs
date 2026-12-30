@@ -233,6 +233,8 @@ impl Client {
                 // Grok's per-session switches, sent both ways: a fresh process may load a
                 // session that last ran always-approve.
                 params["_meta"] = json!({"yoloMode": opts.mode == WORK, "autoMode": false});
+                // AGENTS.md alone leaves it calling itself Grok.
+                if let Some(who) = crate::bots::who(&cwd) { params["_meta"]["rules"] = json!(who); }
             }
             let (id, opened) = if let Some(sid) = &opts.resume {
                 ensure!(matches_agent(&opts.agent, sid), "This session belongs to another agent.");

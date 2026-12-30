@@ -46,7 +46,7 @@ for (const d of [home, state, join(work, "demo-app")]) mkdirSync(d, { recursive:
 const KEY = "test-key-123";
 writeFileSync(join(state, "key"), KEY);
 const host = spawn(HOST_BIN, ["serve", "--port", String(HOST_PORT), "--state", state], {
-  env: { ...process.env, HOME: home, LIZARD_BOT_ROOT: work, PATH: join(ROOT, "Web/test/bin") + ":" + process.env.PATH },
+  env: { ...process.env, HOME: home, LIZARD_BOT_ROOT: work, LIZARD_BOTS_DIR: join(tmp, "bots"), PATH: join(ROOT, "Web/test/bin") + ":" + process.env.PATH },
   stdio: ["ignore", "pipe", "pipe"],
 });
 let hostLog = "";

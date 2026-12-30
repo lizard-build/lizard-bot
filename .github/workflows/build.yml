@@ -95,6 +95,15 @@ jobs:
           node Web/test/warm.mjs
           node Web/test/stream-render.mjs
 
+      # Bots, Kanban and Files (docs/bots.md): the host with stand-ins for the agents, then the screens.
+      - name: Bots test
+        run: |
+          node Web/test/bots.mjs
+          node Web/test/pwa.mjs bots --out dist/pwa-bots
+          node Web/test/pwa.mjs bots --width 390 --out dist/pwa-bots-phone
+          node Web/test/pwa.mjs sections --out dist/pwa-sections
+          node Web/test/pwa.mjs sections --width 390 --out dist/pwa-sections-phone
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:

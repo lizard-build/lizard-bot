@@ -28,14 +28,18 @@
     if (!typing() || h > full[side]) full[side] = h;
     const kb = typing() ? Math.max(0, Math.round(full[side] - h)) : 0;
     root.style.setProperty("--kb", (kb > 80 ? kb : 0) + "px");
+    const was = document.body.classList.contains("keyboard-open");
     document.body.classList.toggle("keyboard-open", kb > 80);
+    // A window or a form got shorter: the field being typed in stays in sight.
+    if (kb > 80 && !was) inSight(document.activeElement);
   }
+  function inSight(field) { if (field.closest?.(".bot-dialog-body, .bot-side-body")) field.scrollIntoView({ block: "nearest" }); }
   // With the keyboard up, iOS lets a drag move the whole page (the part behind the keyboard is
   // still page): past the end of the chat, on the header or the composer. fit() then puts the page
   // back at once, and the screen jerks. So such a drag is stopped: a scroller that can still
   // scroll that way takes it, anything else does not move. A long press in the composer (picking
   // text) is left alone.
-  const SCROLLERS = ".chat-messages, .chat-menu-list, .phone-sheet, .phone-viewer-body, .phone-search-list, .phone-viewer-text, .phone-toast span, .slash-menu, .model-menu, .effort-menu, .usage-menu, .mode-menu, textarea";
+  const SCROLLERS = ".chat-messages, .chat-menu-list, .bot-roster, .bot-room-list, .bot-side-body, .bot-dialog-body, .bot-col-list, .bot-task-text, .phone-sheet, .phone-viewer-body, .phone-search-list, .phone-viewer-text, .phone-toast span, .slash-menu, .model-menu, .effort-menu, .usage-menu, .mode-menu, textarea";
   let drag = null;
   document.addEventListener("touchstart", (e) => {
     const t = e.touches[0];
@@ -63,11 +67,13 @@
   // came. A focus with preventScroll moves nothing, so a tap on the message box gives it one just
   // before the browser would; the caret's place and the click stay the browser's. A focus from
   // code (the panel's, when a chat opens) brings no keyboard: the tap then starts from none.
+  // A chat's box and a group's, and the fields of the bots' windows and pages.
+  const BOX = "#composer-input, .bot-room-field, .bot-task-text, :is(.bot-dialog-body, .bot-side-body) :is(textarea, input:not([type]), input[type=text], input[type=password], input[type=url])";
   let tapped = false; // the message box has the focus of a tap
-  document.addEventListener("focusout", (e) => { if (e.target?.id === "composer-input") tapped = false; }, true);
+  document.addEventListener("focusout", (e) => { if (e.target?.matches?.(BOX)) tapped = false; }, true);
   document.addEventListener("touchend", (e) => {
     const box = e.target, t = e.changedTouches[0];
-    if (desk || box?.id !== "composer-input" || !drag || !t) return;
+    if (desk || !box?.matches?.(BOX) || !drag || !t) return;
     // A drag scrolls the text, a long press picks some of it.
     if (Date.now() - drag.at > 450 || Math.hypot(t.clientX - drag.x, t.clientY - drag.y) > 10) return;
     if (document.activeElement === box) {
@@ -76,6 +82,7 @@
     }
     box.focus({ preventScroll: true });
     tapped = true;
+    if (document.body.classList.contains("keyboard-open")) inSight(box);
   }, { passive: true, capture: true });
   addEventListener("focusin", () => setTimeout(fit, 50));
   addEventListener("focusout", () => setTimeout(fit, 50));
@@ -83,6 +90,17 @@
   vv?.addEventListener("scroll", fit);
   addEventListener("resize", fit);
   fit();
+
+  // Safari before 26.2 has no `scrollend`, and the panel takes the list as closed only when it hears
+  // one: the first tap on the chat then went to the list's cover. Said here once the list stands
+  // still with no finger on it.
+  if (!desk && !("onscrollend" in window)) {
+    let timer = 0, fingers = 0;
+    const count = (e) => { fingers = e.touches.length; };
+    for (const kind of ["touchstart", "touchend", "touchcancel"]) addEventListener(kind, count, { passive: true, capture: true });
+    const still = (el, x) => { timer = setTimeout(() => { if (fingers || el.scrollLeft !== x) return still(el, el.scrollLeft); el.dispatchEvent(new Event("scrollend")); }, 90); };
+    addEventListener("scroll", (e) => { if (!e.target.matches?.(".chat-menu-viewport")) return; clearTimeout(timer); still(e.target, e.target.scrollLeft); }, { passive: true, capture: true });
+  }
 
   // The panel's parts arrive together, in one task after load. What watches them starts then and
   // watches only them: these used to watch the whole page, so every streamed word and every row
@@ -98,6 +116,7 @@
 
   const ICON = {
     menu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 9h16"/><path d="M4 15h10"/></svg>',
+    group: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="22" height="22" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
     plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
     compose: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/><path d="M17.6 3.4a2 2 0 0 1 2.9 2.9L12 14.8l-3.8.9.9-3.8z"/></svg>',
     bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="18" height="18" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10.3 20a2 2 0 0 0 3.4 0"/></svg>',
@@ -174,21 +193,38 @@
     if (!desk && document.getElementById("chat-menu")?.getAttribute("aria-hidden") === "false") document.getElementById("menu-btn")?.click();
   }
 
+  // The list's name: the section it belongs to.
+  function headName(title) {
+    if (title && !title.querySelector(".in-bots")) title.innerHTML = '<span class="in-chats">Chats</span><span class="in-bots">Bots</span>';
+  }
   function newChatRow() {
     const foot = document.querySelector(".chat-menu-foot");
     if (!foot || document.querySelector(".phone-new-chat")) return;
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "phone-new-chat";
+    btn.className = "phone-new-chat in-chats";
     btn.innerHTML = ICON.compose + "<span>New chat</span>";
     btn.addEventListener("click", () => { closeMenu(); setTimeout(() => document.getElementById("new-chat-btn")?.click(), 50); });
     const hat = document.createElement("button");
     hat.type = "button";
-    hat.className = "phone-new-hat";
+    hat.className = "phone-new-hat in-chats";
     hat.setAttribute("aria-label", "New incognito chat");
     hat.innerHTML = window.__botIncognito.HAT;
     hat.addEventListener("click", () => { closeMenu(); setTimeout(() => globalThis.__botIncognitoChat?.make(), 50); });
-    foot.prepend(btn, hat);
+    const bot = document.createElement("button");
+    bot.type = "button";
+    bot.className = "phone-new-chat phone-new-bot in-bots";
+    bot.innerHTML = ICON.plus + "<span>New bot</span>";
+    bot.addEventListener("click", () => globalThis.__botBots?.create());
+    const group = document.createElement("button");
+    group.type = "button";
+    group.className = "phone-new-hat bot-new-group in-bots";
+    group.hidden = true;
+    group.setAttribute("aria-label", "New group");
+    group.innerHTML = ICON.group;
+    group.addEventListener("click", () => globalThis.__botBots?.group());
+    foot.prepend(btn, hat, bot, group);
+    headName(document.querySelector(".chat-menu-title"));
   }
 
   // The hat on an empty chat makes it an incognito one, and back (incognito.inc.js): in the
@@ -264,11 +300,11 @@
 
   function openChat(id) {
     if (!id) return;
+    // Its section opens with it (sections.inc.js), once the panel is there.
     const until = Date.now() + 15000;
     const tryOpen = () => {
-      const item = [...document.querySelectorAll(".chat-menu-item[data-chat-id]")].find((e) => e.dataset.chatId === id);
-      if (item) { item.click(); closeMenu(); return; }
-      if (Date.now() < until) setTimeout(tryOpen, 300);
+      if (window.__botSections) window.__botSections.open(id);
+      else if (Date.now() < until) setTimeout(tryOpen, 300);
     };
     tryOpen();
   }
@@ -344,13 +380,14 @@
   // One tap on the chat (or anywhere off the composer) puts the keyboard away, as in the ChatGPT
   // app; iOS keeps it up for a tap on text that is not a field. A tap, not a scroll: the finger
   // comes up where it went down (under 10 px), so the chat scrolls with the keyboard up.
+  // Not a button that stands over the keyboard: it would move away before its click.
   let touch = null;
   document.addEventListener("touchstart", (e) => {
     const input = document.activeElement;
     const t = e.touches[0];
     touch = null;
     if (!t || e.touches.length > 1 || !input || !/^(TEXTAREA|INPUT)$/.test(input.tagName)) return;
-    if (e.target.closest?.(".composer, .phone-end, .phone-sheet, .phone-search-bar, .phone-toast, input, textarea, select, [contenteditable]")) return;
+    if (e.target.closest?.(".composer, .bot-task, .bot-room-foot, .bot-dialog button, .bot-side button, .phone-end, .phone-sheet, .phone-search-bar, .phone-toast, input, textarea, select, [contenteditable]")) return;
     touch = { x: t.clientX, y: t.clientY, input };
   }, { passive: true, capture: true });
   document.addEventListener("touchmove", (e) => {
@@ -1045,18 +1082,16 @@
 
   // chat.js builds the panel after load: dress it once its parts are there.
   const watch = new MutationObserver(() => dress());
-  // On a computer the list's top reads as ChatGPT's: the name with search (search.js's window)
-  // and close on its right. desk-lists.js moves the shortcuts here from the first frame.
+  // On a computer the list's top has the section's name with search (search.js's window) and
+  // close on its right. desk-lists.js moves the shortcuts here from the first frame.
   const SEARCH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
   function deskNav() {
     const head = document.querySelector(".chat-menu-head");
     if (!head) return false;
-    const title = head.querySelector(".chat-menu-title");
-    const name = "Lizard Crew";
-    if (title && title.textContent !== name) title.textContent = name;
+    headName(head.querySelector(".chat-menu-title"));
     if (document.querySelector(".desk-nav")) return true;
     const nav = document.createElement("div");
-    nav.className = "desk-nav";
+    nav.className = "desk-nav in-chats";
     head.after(nav);
     // Close the list (the button on its top right, or Ctrl/⌘ ⇧ S, as ChatGPT); the chat's top
     // bar then has open and new chat on its left. Remembered in this browser.

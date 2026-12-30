@@ -194,15 +194,16 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   background: var(--phone-raised);
 }
 .lizard-phone .chat-menu-search-input { }
-/* The list's foot, as ChatGPT's: a white "New chat" pill, then round buttons for
-   notifications and settings. */
+/* The list's foot, as ChatGPT's: a white "New chat" pill, then a round button for
+   incognito. The sections and Settings (#rail) are the row under it. */
 .lizard-phone .chat-menu-foot {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 14px max(12px, var(--phone-bottom));
+  padding: 10px 14px 6px;
   border-top: 0;
 }
+.lizard-phone .chat-menu-foot #settings-btn { display: none; }
 .lizard-phone .phone-new-chat {
   display: inline-flex;
   align-items: center;
@@ -1667,13 +1668,14 @@ body.lizard-desk.chat-menu-docked .chat-shell.pushed { box-shadow: none; border-
 body.lizard-desk.chat-menu-docked .view { --chat-menu-w: 260px; }
 
 /* The workspace shortcuts and New chat stay above the scrollable list. */
-.lizard-desk .chat-menu-head { padding: 14px 18px 12px; }
+.lizard-desk .chat-menu-head { box-sizing: border-box; gap: 0; height: 56px; padding: 0 12px 0 18px; }
+.lizard-desk .chat-menu-head .chat-menu-mark { display: none; }
 .lizard-desk .chat-menu-title { font-size: 17px; font-weight: 600; }
 .lizard-desk .chat-menu-head #new-chat-btn,
 .lizard-desk .chat-menu-head .phone-search-btn,
 .lizard-desk .chat-menu-search { display: none; }
 /* A long chat history scrolls in its own list without shrinking the shortcuts. */
-.desk-nav { flex: none; display: flex; flex-direction: column; padding: 0 8px 14px; max-height: 55%; overflow-y: auto; scrollbar-width: thin; }
+.desk-nav { flex: none; display: flex; flex-direction: column; padding: 0 8px 10px; max-height: 55%; overflow-y: auto; scrollbar-width: thin; }
 .desk-nav-item {
   display: flex;
   flex: none;
@@ -1694,13 +1696,6 @@ body.lizard-desk.chat-menu-docked .view { --chat-menu-w: 260px; }
 .lizard-desk .chat-menu-list { padding: 0 8px; }
 /* The list keeps its scroll offset when rows change above (chat.js used to put it back itself). */
 .chat-menu-list { overflow-anchor: none; }
-.lizard-desk .chat-menu-list::before {
-  content: "Chats";
-  display: block;
-  padding: 6px 10px 6px;
-  color: var(--text-secondary);
-  font-size: 13px;
-}
 /* A row is its title: no bookmark, no time, a dot only for a chat that runs, waits or has news
    (at the end, as ChatGPT's). Rename and delete show under the mouse. */
 .lizard-desk .chat-menu-item {
@@ -1730,14 +1725,15 @@ body.lizard-desk.chat-menu-docked .view { --chat-menu-w: 260px; }
 /* Rename and Delete are in the row's right-click menu (phone.js), not on the row. */
 .lizard-desk .chat-menu-item .chat-menu-rename,
 .lizard-desk .chat-menu-item .chat-menu-del { display: none !important; }
-.lizard-desk .chat-menu-foot { border-top: 0; padding: 8px; }
+/* Settings is on the rail. */
+.lizard-desk .chat-menu-foot { display: none; }
 
 /* The chat's top bar: its title on the left, as ChatGPT's (the panel hides its tab bar beside a
    docked list; here it shows the open chat's tab alone, as a title). */
 body.lizard-desk.chat-menu-docked .chat-subbar {
   display: flex;
   align-items: center;
-  min-height: 52px;
+  min-height: 56px;
   padding: 0 16px;
   background: #212121;
   box-shadow: none;
@@ -1787,7 +1783,6 @@ body.lizard-desk.chat-menu-docked .chat-subbar {
 .lizard-desk .slash-ghost { padding: 2px 6px 10px; }
 .lizard-desk .bash-pill { top: 2px; }
 .lizard-desk .chat-menu-list .chat-menu-item .chat-menu-row-title { font-size: 14px; font-weight: 400; color: var(--text-primary); }
-.lizard-desk .chat-menu-foot .chat-menu-foot-btn { font-size: 14px; border-radius: 10px; }
 
 /* ---- the computer's list closes (phone.js's desk-side-btn) ----------------------------------- */
 .desk-side-btn {
@@ -1806,7 +1801,6 @@ body.lizard-desk.chat-menu-docked .chat-subbar {
 .desk-side-btn:hover { background: rgba(255, 255, 255, 0.07); color: var(--text-primary); }
 .desk-side-btn svg { width: 20px; height: 20px; }
 .lizard-desk .chat-menu-head .desk-search { margin-left: auto; }
-.lizard-desk .chat-menu-head .desk-close { margin-left: 2px; }
 .lizard-desk .chat-subbar .desk-open,
 .lizard-desk .chat-subbar .desk-new { display: none; }
 body.lizard-desk.desk-collapsed .chat-subbar .desk-open,
@@ -2052,7 +2046,7 @@ body { --inc-hat: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/s
 .bot-inc-rule-line { height: 1px; margin: 5px 12px; background: rgba(255, 255, 255, 0.12); }
 .lizard-phone .bot-inc-item { height: 46px; font-size: 16px; }
 
-/* Its row: above the others and, on a computer, above their heading. */
+/* Its row: above the others. */
 .lizard-desk .chat-menu-list { display: flex; flex-direction: column; }
 .lizard-desk .chat-menu-list > * { flex: none; }
 .chat-menu-item.bot-inc { box-sizing: border-box; margin-bottom: 8px; border: var(--inc-dash); }

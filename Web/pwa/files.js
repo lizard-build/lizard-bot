@@ -14,6 +14,11 @@ const icons = {
   video: svg('<rect x="1.5" y="4" width="21" height="16" rx="3" fill="#6567cb" stroke="#b7bcff"/><path fill="white" stroke="none" d="m9 8 7 4-7 4z"/>'),
   audio: svg('<circle cx="12" cy="12" r="10" stroke="none" fill="#ef5a81"/><path d="M10 15V8l6-1v7" stroke="white"/><path d="M9 15H8m7-1h-1" stroke="white" stroke-width="3"/>'),
 };
+// The Files page has one plain folder and one plain sheet.
+const plain = {
+  folder: svg('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
+  file: svg('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>'),
+};
 const paper = (detail) => svg('<path fill="#e4e8ec" stroke="none" d="M5 1h9l6 6v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2Z"/><path d="M14 1v6h6" fill="#9ea8b6" stroke="none"/>' + detail);
 icons.file = paper('<path stroke="#929ead" stroke-width="1.4" d="M7 11h9m-9 3h9m-9 3h6"/>');
 icons.code = paper('<path stroke="#4886d0" d="m9 10-4 4 4 4m5-8 4 4-4 4"/>');
@@ -28,6 +33,16 @@ for (const [ext, kind, icon] of [
   ["js jsx ts tsx html css py rs go sh swift json yaml yml", "Source code", "code"], ["csv xlsx xls", "Spreadsheet", "file"],
 ]) for (const key of ext.split(" ")) types.set(key, [kind, icon]);
 const dateFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const day = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+const dayYear = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
+// Today, 13:20 · Yesterday, 18:41 · Dec 26, 16:05 · Mar 4, 2025
+function when(at) {
+  const date = new Date(at), midnight = new Date().setHours(0, 0, 0, 0);
+  if (date.getFullYear() !== new Date().getFullYear()) return dayYear.format(date);
+  const name = at >= midnight + 86400000 ? day.format(date) : at >= midnight ? "Today" : at >= new Date(midnight - 1).setHours(0, 0, 0, 0) ? "Yesterday" : day.format(date);
+  return name + ", " + clock.format(date);
+}
 const names = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 const sizeFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
 function sizeLabel(n) {
@@ -65,7 +80,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     k === "user" ? st.oldValue?.user?.id !== st.newValue?.user?.id : st.oldValue?.[k] !== st.newValue?.[k]))) forgetFolders();
 });
 export function fileTools({ viewer, body, actions, entry, go, run, signal, mark }) {
-  const { path } = entry;
+  const { path } = entry, page = viewer.classList.contains("files-page");
   const back = viewer.querySelector(".phone-viewer-back");
   const scope = () => {
     const local = globalThis.__botNative.storage.local, st = local.studioCloud;
@@ -104,7 +119,7 @@ export function fileTools({ viewer, body, actions, entry, go, run, signal, mark 
     chrome.storage.onChanged.removeListener(checkScope);
     dismiss();
     viewer.removeAttribute("aria-busy");
-    viewer.querySelector(".phone-viewer-title").removeAttribute("title");
+    viewer.querySelector(".phone-viewer-title")?.removeAttribute("title");
     viewer.classList.remove("files-window");
     viewer.querySelector(".files-footer")?.remove();
     viewer.querySelector(".files-confirm")?.remove();
@@ -223,8 +238,9 @@ export function fileTools({ viewer, body, actions, entry, go, run, signal, mark 
 
   let rows, header, counter, filter, total = 0;
   let sort = "name", direction = 1;
+  const keepPlace = () => { entry.position = { scroll: rows.scrollTop, count: items.length, query: filter.value, sort, direction }; };
   function navigate(child, folder) {
-    entry.position = { scroll: rows.scrollTop, count: items.length, query: filter.value, sort, direction };
+    keepPlace();
     go(child, folder);
   }
   function render() {
@@ -233,6 +249,7 @@ export function fileTools({ viewer, body, actions, entry, go, run, signal, mark 
     const shown = items.filter(item => item.name.toLocaleLowerCase().includes(query));
     shown.sort((a, b) => {
       if (sort === "size" && !!a.dir !== !!b.dir) return a.dir ? 1 : -1;
+      if (page && sort === "name" && !!a.dir !== !!b.dir) return a.dir ? -1 : 1;
       const order = sort === "size" || sort === "modified" ? a[sort] - b[sort] : names.compare(a[sort], b[sort]);
       return order * direction || names.compare(a.name, b.name);
     });
@@ -240,10 +257,11 @@ export function fileTools({ viewer, body, actions, entry, go, run, signal, mark 
     for (const item of shown) {
       const line = el("div", "phone-viewer-entry files-entry");
       const open = button("phone-search-row files-open", item.name, item.icon, () => navigate(item.path, item.dir));
+      if (page) open.innerHTML = item.dir ? plain.folder : plain.file;
       open.title = item.name;
       const name = el("span", "files-name");
       name.innerHTML = mark(item.name, query || entry.q);
-      const date = el("span", "files-date", dateFormat.format(item.modified));
+      const date = el("span", "files-date", page ? when(item.modified) : dateFormat.format(item.modified));
       const size = el("span", "files-size", item.dir ? "—" : sizeLabel(item.size));
       const kind = el("span", "files-kind", item.kind);
       open.append(name, date, size, kind);
@@ -254,7 +272,7 @@ export function fileTools({ viewer, body, actions, entry, go, run, signal, mark 
     if (!shown.length && items.length >= total) fragment.appendChild(el("div", "files-empty", query ? "No matches" : "Empty folder"));
     if (items.length < total) fragment.appendChild(button("files-next", "Load more", null, loadPage));
     rows.replaceChildren(fragment);
-    counter.textContent = query || items.length < total ? shown.length + " of " + total : total + (total === 1 ? " item" : " items");
+    if (counter) counter.textContent = query || items.length < total ? shown.length + " of " + total : total + (total === 1 ? " item" : " items");
     for (const column of header.children) {
       if (column.dataset.key === sort) column.setAttribute("aria-sort", direction > 0 ? "ascending" : "descending");
       else column.removeAttribute("aria-sort");
@@ -307,7 +325,8 @@ export function fileTools({ viewer, body, actions, entry, go, run, signal, mark 
 
   async function folder() {
     const title = viewer.querySelector(".phone-viewer-title");
-    viewer.classList.add("files-window");
+    if (!page) viewer.classList.add("files-window");
+    viewer._leave = keepPlace;
     body.className = "phone-viewer-body files-body";
     const modes = el("div", "files-modes");
     const setGrid = value => {
@@ -318,20 +337,21 @@ export function fileTools({ viewer, body, actions, entry, go, run, signal, mark 
       modes.lastChild.setAttribute("aria-pressed", String(grid));
     };
     modes.append(button("", "List view", "list", () => setGrid(false)), button("", "Icon view", "grid", () => setGrid(true)));
-    setGrid(grid);
+    if (!page) setGrid(grid);
     const search = el("label", "files-filter");
     search.innerHTML = icons.search;
     filter = el("input", "");
     filter.type = "search";
-    filter.placeholder = "Search";
-    filter.setAttribute("aria-label", "Search this folder");
+    filter.placeholder = page ? "Filter" : "Search";
+    filter.setAttribute("aria-label", page ? "Filter this folder" : "Search this folder");
     filter.oninput = render;
     search.appendChild(filter);
-    actions.append(modes, search);
+    if (!page) actions.append(modes);
+    actions.append(search);
 
     header = el("div", "files-columns");
     header.setAttribute("role", "row");
-    for (const [key, label] of [["name", "Name"], ["modified", "Date Modified"], ["size", "Size"], ["kind", "Kind"]]) {
+    for (const [key, label] of [["name", "Name"], ["modified", page ? "Date modified" : "Date Modified"], ["size", "Size"], ["kind", "Kind"]]) {
       const col = el("div", "files-" + (key === "modified" ? "date" : key));
       col.dataset.key = key;
       col.setAttribute("role", "columnheader");
@@ -345,25 +365,8 @@ export function fileTools({ viewer, body, actions, entry, go, run, signal, mark 
     }
     rows = el("div", "files-rows");
     body.append(header, rows);
-    const footer = el("div", "files-footer");
-    const crumbs = el("nav", "files-path");
-    crumbs.setAttribute("aria-label", "Location");
-    if (workspace) {
-      const parts = path.split("/").filter(Boolean);
-      for (const [i, part] of parts.entries()) {
-        const ancestor = "/" + parts.slice(0, i + 1).join("/");
-        const crumb = button("", part, null, () => navigate(ancestor, true));
-        crumb.title = ancestor;
-        if (ancestor === path) crumb.disabled = true;
-        crumbs.appendChild(crumb);
-      }
-    } else crumbs.textContent = path;
-    counter = el("span", "files-count");
-    counter.setAttribute("role", "status");
-    footer.append(crumbs, counter);
-    viewer.appendChild(footer);
-    crumbs.scrollLeft = crumbs.scrollWidth;
-    title.title = path;
+    if (!page) footer();
+    if (!page) title.title = path;
     const position = entry.position;
     if (position) {
       ({ sort, direction } = position);
@@ -385,6 +388,27 @@ export function fileTools({ viewer, body, actions, entry, go, run, signal, mark 
       refresh = false;
     } while (!signal.aborted && items.length > previous && items.length < total && items.length < position?.count);
     if (position && !signal.aborted) rows.scrollTop = position.scroll;
+  }
+  // The window's foot: the way to this folder and how much is in it.
+  function footer() {
+    const foot = el("div", "files-footer");
+    const crumbs = el("nav", "files-path");
+    crumbs.setAttribute("aria-label", "Location");
+    if (workspace) {
+      const parts = path.split("/").filter(Boolean);
+      for (const [i, part] of parts.entries()) {
+        const ancestor = "/" + parts.slice(0, i + 1).join("/");
+        const crumb = button("", part, null, () => navigate(ancestor, true));
+        crumb.title = ancestor;
+        if (ancestor === path) crumb.disabled = true;
+        crumbs.appendChild(crumb);
+      }
+    } else crumbs.textContent = path;
+    counter = el("span", "files-count");
+    counter.setAttribute("role", "status");
+    foot.append(crumbs, counter);
+    viewer.appendChild(foot);
+    crumbs.scrollLeft = crumbs.scrollWidth;
   }
 
   return { folder, preview };

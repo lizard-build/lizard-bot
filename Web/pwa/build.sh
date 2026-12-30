@@ -35,7 +35,7 @@ for f in boot.js heal.js app.js phone.js desk-lists.js search.js pdf-viewer.js p
   printf '`;\n'
   cat "$WEB/pwa/files.js"
 } > "$OUT/pwa/files.js"
-cat "$WEB/pwa/files.css" "$WEB/pwa/asks.css" >> "$OUT/pwa/phone.css"
+cat "$WEB/pwa/files.css" "$WEB/pwa/asks.css" "$WEB/pwa/sections.css" "$WEB/pwa/bots.css" >> "$OUT/pwa/phone.css"
 cp -R "$WEB/pwa/icons" "$OUT/pwa/icons"
 # Mozilla pdfjs-dist 5.7.284, legacy/build/*.min.mjs served as JS modules on older WebKit.
 cp -R "$WEB/pwa/pdfjs" "$OUT/pwa/pdfjs"
@@ -62,7 +62,7 @@ done
 # start. head and tail copy it as it is.
 at=$(grep -an '^  function chatMenuEntries() {$' "$PANEL_JS" | cut -d: -f1)
 [ "$(printf '%s\n' "$at" | wc -l | tr -d ' ')" = 1 ] || { echo "build.sh: chatMenuEntries() is not in chat.js exactly once" >&2; exit 1; }
-{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/incognito.inc.js" "$WEB/pwa/own-models.inc.js" "$WEB/pwa/levels.inc.js" "$WEB/pwa/first-run/welcome.inc.js" "$WEB/pwa/settings.inc.js" "$WEB/pwa/asks.inc.js" "$WEB/pwa/working-line.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
+{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/sections.inc.js" "$WEB/pwa/bots.inc.js" "$WEB/pwa/bot-turns.inc.js" "$WEB/pwa/bot-make.inc.js" "$WEB/pwa/bot-side.inc.js" "$WEB/pwa/bot-rooms.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/incognito.inc.js" "$WEB/pwa/own-models.inc.js" "$WEB/pwa/levels.inc.js" "$WEB/pwa/first-run/welcome.inc.js" "$WEB/pwa/settings.inc.js" "$WEB/pwa/asks.inc.js" "$WEB/pwa/working-line.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
 sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => renderChatMenuList(); function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; } function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
 
 # Add the Bot host's ACP agents while leaving the pinned Studio source untouched.
@@ -271,7 +271,23 @@ done
 sedi 's/return !!chat.unseen || workerUnread.has(chat.id)/return workerUnread.has(chat.id)/' "$PANEL_JS"
 sedi 's/return !document.hidden \&\& connected \&\& !backgroundRestoring/return !globalThis.__botHidden() \&\& connected \&\& !backgroundRestoring/' "$PANEL_JS"
 grep -qF 'return !globalThis.__botHidden()' "$PANEL_JS"
+# Kanban, Files or a page of Bots over the chat (Web/pwa/sections.inc.js): nobody sees the chat.
+sedi 's/return !globalThis.__botHidden() \&\& connected/return !globalThis.__botHidden() \&\& !document.body.dataset.page \&\& connected/' "$PANEL_JS"
+grep -qF '!document.body.dataset.page && connected' "$PANEL_JS"
 grep -qF 'return workerUnread.has(chat.id)' "$PANEL_JS"
+
+# A bot's chat (Web/pwa/bot-turns.inc.js, bots.inc.js): a routine's run or another bot's message is a
+# gray line, not the user's words; a model or an effort picked there is the bot's own.
+sedi '/^  function userBubble(chat, text, attachments, opts) {$/a\
+    const botRow = botTurnRow(chat, text, opts);\
+    if (botRow) return botRow;\
+    text = botNoNote(text);
+' "$PANEL_JS"
+sedi 's/^  function scheduleSessionRestart(chat) {$/  function scheduleSessionRestart(chat) {\
+    if (botKeepChoice(chat)) return;/' "$PANEL_JS"
+sedi 's/"Write a message to queue" : PLACEHOLDER_NORMAL;/"Write a message to queue" : botPlaceholder(chat) || PLACEHOLDER_NORMAL;/' "$PANEL_JS"
+grep -qF 'botPlaceholder(chat) || PLACEHOLDER_NORMAL' "$PANEL_JS"
+[ "$(grep -acE '^    (const botRow = botTurnRow\(chat, text, opts\);|text = botNoNote\(text\);|if \(botKeepChoice\(chat\)\) return;)$' "$PANEL_JS")" = 3 ] || { echo "build.sh: the bots' patch did not apply" >&2; exit 1; }
 
 # The dots go by the host's word (Web/pwa/dots.inc.js), on past chats' rows too.
 for fn in paintTabDot renderTabs; do
@@ -561,8 +577,26 @@ STARTUP="$OUT/src/panel/startup.js"
 # mounted its own chats, then restore any input before the host connects.
 sedi 's/^    shellReady() {$/    shellReady() { if (screen.querySelector("#first-chat")) return;/' "$STARTUP"
 grep -qF 'if (screen.querySelector("#first-chat")) return;' "$STARTUP"
-sedi 's/^          els.root.inert = false;$/          els.root.inert = false; restoreFirstView();/' "$PANEL_JS"
-grep -qF 'els.root.inert = false; restoreFirstView();' "$PANEL_JS"
+sedi 's/^          els.root.inert = false;$/          els.root.inert = false; restoreFirstView(); botSectionsStart();/' "$PANEL_JS"
+grep -qF 'els.root.inert = false; restoreFirstView(); botSectionsStart();' "$PANEL_JS"
+# The sections (Web/pwa/sections.inc.js): each knows its last open chat, a chat opened from
+# elsewhere brings its section, and what the panel closes or swaps by itself does not. The next
+# new chat goes by the last one of the user's own, not by a bot's agent.
+sedi '/^  function setActive(id) {$/,/^  }$/{
+  s/^    activeId = id;$/    activeId = id; botSawActive(id);/
+  s/^    if (chat.harness) lastHarness = chat.harness;$/    if (chat.harness \&\& !botIsBot(id)) lastHarness = chat.harness;/
+}
+s/^  function closeChat(id) {$/  function closeChat(id) { return botInPlace(() => closeChatNow(id)); }\
+  function closeChatNow(id) {/
+s/^      setActive(order\[order.length - 1\]);$/      botNextChat(chat);/
+s/^  function applySharedPrefs(prefs) {$/  function applySharedPrefs(prefs) { return botInPlace(() => applySharedPrefsNow(prefs)); }\
+  function applySharedPrefsNow(prefs) {/' "$PANEL_JS"
+for line in 'activeId = id; botSawActive(id);' 'if (chat.harness && !botIsBot(id)) lastHarness' 'botInPlace(() => closeChatNow(id))' '      botNextChat(chat);' 'botInPlace(() => applySharedPrefsNow(prefs))'; do
+  [ "$(grep -caF -- "$line" "$PANEL_JS")" = 1 ] || { echo "build.sh: the sections patch '$line' did not apply once" >&2; exit 1; }
+done
+# Of two functions with one name in this scope the later one wins, without a word.
+twice=$(grep -aoE '^  (async )?function [A-Za-z0-9_$]+' "$PANEL_JS" | awk '{ print $NF }' | sort | uniq -d)
+[ -z "$twice" ] || { echo "build.sh: chat.js has two functions named $twice" >&2; exit 1; }
 sedi 's/"activity.js", "..\/prefs-sync.js", "cloud-panel.js"/"activity.js", "cloud-panel.js"/' "$STARTUP"
 grep -qF '"activity.js", "cloud-panel.js"' "$STARTUP"
 

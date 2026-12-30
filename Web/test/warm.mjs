@@ -28,7 +28,7 @@ class Host {
     for (const d of ["state", "home", "w", "w2"]) mkdirSync(join(this.dir, d)); writeFileSync(join(this.dir, "state/key"), "k"); this.w = join(this.dir, "w"); this.w2 = join(this.dir, "w2"); }
   async start() { this.port = await port();
     this.child = spawn(BIN, ["serve", "--port", String(this.port), "--state", join(this.dir, "state")], { stdio: "ignore", env: { ...process.env, ...this.env, HOME: join(this.dir, "home"),
-      LIZARD_BOT_ROOT: this.dir, FAKE_CLAUDE_LOG: this.log, PATH: join(ROOT, "Web/test/bin") + ":" + process.env.PATH } });
+      LIZARD_BOT_ROOT: this.dir, LIZARD_BOTS_DIR: join(this.dir, "bots"), FAKE_CLAUDE_LOG: this.log, PATH: join(ROOT, "Web/test/bin") + ":" + process.env.PATH } });
     for (let i = 0; i < 300; i++) { try { if ((await fetch(`http://127.0.0.1:${this.port}/health`)).ok) return this; } catch {} await sleep(10); } throw new Error("no host"); }
   async end(signal = "SIGTERM") { const gone = new Promise((r) => this.child.once("exit", r)); this.child.kill(signal); await gone; }
   async app(client = "phone") { const ws = new WebSocket(`ws://127.0.0.1:${this.port}/bot?k=k&client=${client}`), app = { ws, got: [], send: (m) => ws.send(JSON.stringify(m)) };

@@ -2607,6 +2607,44 @@ const scenarios = {
       await tap(`document.querySelector(".phone-search-close")`);
       return rows;
     });
+    // Closed to the code at once; its picture goes over several frames, and then it is gone.
+    const goes = (sel, code, ms = 700) => evaluate(`new Promise((done) => { const el = document.querySelector(${JSON.stringify(sel)}), seen = [], t0 = performance.now(); ${code};
+      const look = () => { const on = el.isConnected && el.getClientRects().length; if (on) { const s = getComputedStyle(el); seen.push(Math.round(el.getBoundingClientRect().left) + "/" + (+s.opacity).toFixed(2)); } performance.now() - t0 > ${ms} ? done({ steps: new Set(seen).size, end: !on, hidden: el.hidden || !el.isConnected || el.classList.contains("hidden"), seen: [...new Set(seen)].join(" ") }) : requestAnimationFrame(look); }; look(); })`);
+    const went = (r, what) => { if (r.steps < 5 || !r.end || !r.hidden) throw new Error(what + ": " + JSON.stringify(r)); return what + " " + r.steps; };
+    await step("search, ⋯ and settings go away over a few frames", async () => {
+      const out = [];
+      await tap(`document.querySelector(".phone-search-btn")`); await sleep(500);
+      out.push(went(await goes(".phone-search", `document.querySelector(".phone-search-close").click()`), "search"));
+      await tap(`document.querySelector(".phone-search-btn")`); await sleep(400);
+      await evaluate(`(document.querySelector(".phone-search-close").click(), document.querySelector(".phone-search-btn").click())`); await sleep(500);
+      if (await evaluate(`document.querySelector(".phone-search").hidden || getComputedStyle(document.querySelector(".phone-search")).opacity !== "1"`)) throw new Error("opened again at once, search is not there");
+      await evaluate(`document.querySelector(".phone-search-close").click()`); await sleep(300);
+      await evaluate(`document.querySelector(".phone-more").click()`); await sleep(400);
+      out.push(went(await goes(".phone-sheet", `document.querySelector(".phone-more").click()`), "⋯"));
+      await evaluate(`document.getElementById("settings-overlay").classList.remove("hidden")`); await sleep(400);
+      out.push(went(await goes("#settings-overlay", `document.getElementById("settings-overlay").classList.add("hidden")`), "settings"));
+      return out.join(", ") + " frames";
+    });
+    await step("a finger to the right takes a file and search away; a short or a downward one does not", async () => {
+      const pan = async (x0, y0, x1, y1, wait = 14) => {
+        await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x0, y: y0 }] });
+        for (let i = 1; i <= 10; i++) { await cdp("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x0 + ((x1 - x0) * i) / 10, y: y0 + ((y1 - y0) * i) / 10 }] }); await sleep(wait); }
+      };
+      const lift = () => cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      const left = (sel) => evaluate(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); return e.hidden ? "closed" : Math.round(e.getBoundingClientRect().left); })()`);
+      await tap(`document.querySelector(".phone-search-btn")`); await sleep(500);
+      await evaluate(`window.__botSearch.view("/workspace/demo-app/notes.txt", false, "")`);
+      await waitFor(`document.querySelector(".phone-viewer:not(.files-page):not([hidden]) .phone-viewer-text")`, 10000); await sleep(400);
+      const file = ".phone-viewer:not(.files-page)";
+      await pan(150, 400, 215, 402, 40); await sleep(150); const held = await left(file); await lift(); await sleep(400); const short = await left(file);
+      await pan(150, 300, 160, 500); await lift(); await sleep(300); const down = await left(file);
+      await pan(60, 400, 330, 405); await lift(); await sleep(50); const gone = await left(file); await sleep(450);
+      const shown = await evaluate(`document.querySelector(${JSON.stringify(file)}).getClientRects().length`), under = await left(".phone-search");
+      await pan(60, 400, 330, 405); await lift(); await sleep(500); const search = await left(".phone-search");
+      const all = JSON.stringify({ held, short, down, gone, shown, under, search });
+      if (Math.abs(held - 57) > 2 || short !== 0 || down !== 0 || gone !== "closed" || shown || under !== 0 || search !== "closed") throw new Error(all);
+      return all;
+    });
     await step("a path in a reply opens the file; a video plays", async () => {
       if (await evaluate(`document.body.classList.contains("chat-menu-open")`)) await tap(`document.getElementById("menu-btn")`);
       await sleep(400);
@@ -3446,6 +3484,29 @@ const scenarios = {
       const rough = w.slice(1).some((v, k) => (k < i ? v < w[k] - 0.2 : v > w[k] + 0.2));
       if (Math.abs(top - w[0] - 16) > 1.5 || Math.abs(w.at(-1) - w[0]) > 0.1 || rough || new Set(w).size < 8) throw new Error(all);
       return `${w[0]} to ${top} px and back, ${new Set(w).size} sizes on the way`;
+    });
+    await step("a finger over the composer's edge takes the keyboard down; one that stays above does not", async () => {
+      const field = `document.activeElement?.id === "composer-input"`;
+      const drag = async (y0, y1) => { await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 200, y: y0 }] }); for (let i = 1; i <= 8; i++) { await cdp("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 200, y: y0 + ((y1 - y0) * i) / 8 }] }); await sleep(16); } const on = await evaluate(field); await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await sleep(500); return on; };
+      const up = async () => { await evaluate(`(${focus}, 1)`); await sleep(120); await evaluate(`(window.__botKeyboard(300, Date.now()), 1)`); await sleep(500); };
+      await up(); const above = await drag(250, 400), over = await drag(300, 520);
+      await sleep(300); // phone.js looks at the keyboard once more 0.7 s after a blur, and Chrome has none
+      await up(); const own = await drag(505, 580);
+      await evaluate(`window.__botKeyboard(0, Date.now())`); await sleep(500);
+      if (!above || over || own) throw new Error(JSON.stringify({ above, over, own }));
+    });
+    await step("the arrow counts what came below, until it was seen", async () => {
+      const badge = () => evaluate(`(() => { const b = document.querySelector(".phone-end-new"); return (b.classList.contains("on") ? "on " : "off ") + b.textContent; })()`);
+      await evaluate(`${box}.scrollTop = ${box}.scrollHeight - ${box}.clientHeight - 900`); await sleep(300);
+      const before = await badge();
+      const add = (n) => evaluate(`(() => { const d = document.createElement("div"); d.className = "msg msg-assistant phone-test"; d.innerHTML = '<div class="assistant-body"><div class="md"><p style="height:300px">new ${n}</p></div></div>'; ${box}.appendChild(d); })()`);
+      await add(1); await sleep(100); await add(2); await sleep(200); const two = await badge(); await screenshot("arrow-count");
+      const first = await evaluate(`(() => { const r = document.querySelector(".phone-test"); ${box}.scrollTop += r.getBoundingClientRect().top - 500; return r.getBoundingClientRect().top; })()`); await sleep(300); const one = await badge();
+      await tap(`document.querySelector(".phone-end")`); await sleep(900);
+      await evaluate(`(document.querySelectorAll(".phone-test").forEach((e) => e.remove()), 1)`); await swipe(250, 600); await waitFor(arrow, 3000); await sleep(200); const after = await badge();
+      const all = JSON.stringify({ before, two, one, after });
+      if (before !== "off " || two !== "on 2" || one !== "on 1" || after !== "off ") throw new Error(all);
+      return all;
     });
     await step("in a browser the tap starts the move; no keyboard brings it back, once", async () => {
       await evaluate(`localStorage.setItem("lizardBot.keyboard", JSON.stringify({ portrait: 300 }))`);

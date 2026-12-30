@@ -1,5 +1,5 @@
-# Keeps the agents (Claude Code, Codex, Grok, Gemini, Pi) current in every sandbox. Every three hours:
-# is there a new version on npm? Then the released host gets it the way a sandbox does and works
+# Keeps the agents (Claude Code, Codex, Grok, Gemini, Pi) and Lizard CLI current in every sandbox.
+# Every three hours: is there a new version on npm? Then the released host gets it the way a sandbox does and works
 # with it (Web/test/agents.mjs). What passes goes on the list in the release `agents`, which every
 # host reads (host/src/agents.rs). What fails stays off it, and Slack hears why.
 #
@@ -15,7 +15,7 @@ on:
       drop:
         description: "A version to take back, e.g. claude@2.1.359. Empty: look for new ones."
         default: ""
-  # A change to any of this: all five at their newest, with the host built from the change.
+  # A change to any of this: all six at their newest, with the host built from the change.
   push:
     paths:
       - .github/workflows/agents.yml
@@ -24,6 +24,7 @@ on:
       - host/src/agents.rs
       - host/src/acp.rs
       - host/src/codex/**
+      - host/src/hints/lizard-work.txt
       - host/src/pi/**
 
 permissions:

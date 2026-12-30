@@ -195,12 +195,17 @@ export default async function sections({ step, evaluate, waitFor, screenshot, sl
     await screenshot("bots-none");
     must(await evaluate(`${at}.page === "bots" && ${shown(`document.querySelector(".bot-none-new")`)}`), "no page for no bots");
     await press(`document.querySelector(".bot-none-new")`);
+    await waitFor(`!!document.querySelector("dialog.bot-edit[open]")`, 3000);
+    await evaluate(`document.querySelector(".bot-edit-name").focus()`); // a phone waits for the tap
+    await type("Scout");
+    await sleep(150);
+    await press(`[...document.querySelectorAll(".bot-dialog-acts button")].find((b) => b.innerText.trim() === "Create")`);
     await waitFor(`window.__botHub.bots().length === 1 && !${at}.page`, 8000);
     scout = await evaluate(`window.__botHub.bots()[0].id`);
     must(await evaluate(`document.body.classList.contains("bot-own-chat")`), "its chat is not open");
-    const r = await evaluate(`Promise.all([window.__botHub.send({ type: "botSave", bot: { id: ${JSON.stringify(scout)}, name: "Scout" } }), window.__botHub.send({ type: "botSave", bot: { name: "Writer", agent: "claude", look: { color: "#3b82f6" } } })])`);
-    must(r.every((x) => x.ok), r);
-    writer = r[1].id;
+    const r = await evaluate(`window.__botHub.send({ type: "botSave", bot: { name: "Writer", agent: "claude", look: { color: "#3b82f6" } } })`);
+    must(r.ok, r);
+    writer = r.id;
     await waitFor(`document.querySelectorAll(".bot-roster .bot-row").length === 2`, 5000);
     await drawer();
     await screenshot("bots");

@@ -56,9 +56,10 @@
   function botSawActive(id) {
     const kind = botKind(id), last = globalThis.__botLastChats();
     document.body.classList.toggle("bot-own-chat", kind === "bots");
-    // Before the sections are up, and for a chat put in place of another under a group, the one the
-    // user left the section on stays.
-    if (last[kind] !== id && !(last[kind] && (!botSectionsUp || botPlaced && document.body.dataset.page === "room"))) try { localStorage.setItem("lizardBot.sectionChats", JSON.stringify({ ...last, [kind]: id })); } catch (_) {}
+    // A group the user left Bots on stays the last one while the app starts and while a chat is put
+    // in place of another under it.
+    const group = /^room-/.test(last[kind] || "") && (!botSectionsUp || botPlaced && document.body.dataset.page === "room");
+    if (last[kind] !== id && !group) try { localStorage.setItem("lizardBot.sectionChats", JSON.stringify({ ...last, [kind]: id })); } catch (_) {}
     if (!botSectionsUp || botPlaced) return;
     if (botSection() !== kind) { globalThis.__botSetSection(kind); queueMicrotask(botSectionTold); }
     else if (document.body.dataset.page) botPage(null);

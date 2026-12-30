@@ -8,12 +8,18 @@
 //   "hang ..."  starts streaming and waits for turn/interrupt
 //   "fail ..."  the turn fails
 //   "crash ..." the process exits with code 3
+//   "close ..." the thread is unloaded in the middle of the turn, and Codex says so
+//   "lose ..."  the same, without a word
 //   anything else: a short streamed reply, "Hello!", of which the deltas carry only "Hello"
 // Every message it receives is appended to $FAKE_CODEX_LOG, one JSON object per line, after a
 // { started: { keys } } line naming the LZS_KEY_* variables it was started with.
 // thread/resume of "missing" fails as Codex does for a thread with no rollout; any other
 // unknown thread is created with $FAKE_CODEX_SEED (default 7) finished turns. A thread whose id
 // ends in "-old" is on its disk: its history can be read before it is resumed, as Codex's can.
+// As in Codex: requests about one thread are answered in order; the connection has one
+// subscription to a thread, and nobody hears a turn without it; a resume of a thread that is
+// loaded and subscribed ignores the new config. Resuming "slow..." takes 300 ms. The log gets
+// { loaded: { threadId, session } } with the browser session a thread's tools really carry.
 
 import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -39,7 +45,10 @@ const active = new Map(); // threadId -> { turn, onInterrupt }
 const waiting = new Map(); // our request id -> resolve
 
 const write = (obj) => process.stdout.write(JSON.stringify(obj) + "\n");
-const note = (method, params) => write({ method, params });
+const note = (method, params) => {
+  if (params.threadId && method !== "thread/closed" && !threads.get(params.threadId)?.subscribed) return;
+  write({ method, params });
+};
 const reply = (id, result) => write({ id, result });
 const fail = (id, message) => write({ id, error: { code: -32600, message } });
 const ask = (method, params) => new Promise((resolve) => {
@@ -60,6 +69,14 @@ function thread(id) {
     threads.set(id, { id, turns });
   }
   return threads.get(id);
+}
+
+function load(t, config) {
+  if (!t.subscribed) {
+    t.session = config?.mcp_servers?.browser?.args?.[4];
+    if (LOG) appendFileSync(LOG, JSON.stringify({ loaded: { threadId: t.id, session: t.session } }) + "\n");
+  }
+  t.subscribed = true;
 }
 
 const known = (id) => (String(id).endsWith("-old") ? thread(id) : threads.get(id));
@@ -85,6 +102,12 @@ async function playTurn(t, turn, text) {
   };
   if (text.startsWith("crash")) {
     process.exit(3);
+  }
+  if (text.startsWith("close") || text.startsWith("lose")) {
+    active.delete(threadId);
+    threads.delete(threadId);
+    if (text.startsWith("close")) note("thread/closed", { threadId });
+    return;
   }
   if (text.startsWith("fail")) return done("failed", { message: "boom" });
   if (text.startsWith("hang")) {
@@ -134,6 +157,24 @@ async function playTurn(t, turn, text) {
   note("account/rateLimits/updated", { rateLimits: { ...LIMITS, primary: { ...LIMITS.primary, usedPercent: 13 } } });
 }
 
+const busy = new Map(); // threadId -> the requests that wait for a slow resume of it
+
+function receive(msg) {
+  const tid = msg.method && msg.params?.threadId;
+  if (tid && busy.has(tid)) return busy.get(tid).push(msg);
+  if (msg.method === "thread/resume" && String(tid).startsWith("slow")) {
+    busy.set(tid, []);
+    setTimeout(() => {
+      const rest = busy.get(tid);
+      busy.delete(tid);
+      handle(msg);
+      rest.forEach(receive);
+    }, 300);
+    return;
+  }
+  handle(msg);
+}
+
 function handle(msg) {
   if (LOG) appendFileSync(LOG, JSON.stringify(msg) + "\n");
   if (msg.id != null && !msg.method) {
@@ -161,12 +202,16 @@ function handle(msg) {
     case "thread/start": {
       const tid = `thr-${nextThread++}`;
       threads.set(tid, { id: tid, turns: [] });
+      load(threads.get(tid), params.config);
       return reply(id, { thread: { id: tid } });
     }
     case "thread/resume":
       if (params.threadId === "missing") return fail(id, "no rollout found for thread id missing");
-      return reply(id, { thread: { id: thread(params.threadId).id } });
-    case "thread/unsubscribe": return reply(id, {});
+      load(thread(params.threadId), params.config);
+      return reply(id, { thread: { id: params.threadId } });
+    case "thread/unsubscribe":
+      if (threads.has(params.threadId)) threads.get(params.threadId).subscribed = false;
+      return reply(id, {});
     case "thread/turns/list": {
       const t = known(params.threadId);
       if (!t) return fail(id, "thread not found: " + params.threadId);
@@ -200,6 +245,7 @@ function handle(msg) {
     }
     case "turn/steer": {
       const a = active.get(params.threadId);
+      if (!threads.has(params.threadId)) return fail(id, "thread not found: " + params.threadId);
       if (!a || a.turn.id !== params.expectedTurnId) return fail(id, "no active turn to steer");
       return reply(id, { turnId: a.turn.id });
     }
@@ -219,6 +265,6 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (!line.trim()) return;
   let msg;
   try { msg = JSON.parse(line); } catch { return; }
-  handle(msg);
+  receive(msg);
 });
 process.stdin.on("end", () => process.exit(0));

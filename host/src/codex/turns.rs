@@ -185,6 +185,12 @@ pub(super) fn notification(st: &mut State, method: &str, params: &Value) {
     match method {
         "account/rateLimits/updated" => publish_plan_usage(st, params, false),
         "account/login/completed" => login_completed(st, params),
+        "thread/closed" => {
+            if let Some(id) = sid {
+                log!("codex: the server closed the thread of {id}");
+                super::flows::thread_gone(st, &id);
+            }
+        }
         "error" => {
             // `willRetry` says whether this is a failure yet; a hiccup Codex retries is not.
             let err = params.get("error").cloned().unwrap_or(Value::Null);

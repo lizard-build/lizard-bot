@@ -222,6 +222,13 @@ sedi '/^    chat.scrollTop = box.scrollTop;$/a\
     setTimeout(() => botFillScreen(chat), 0);
 ' "$PANEL_JS"
 grep -qF '    botJoinPage(chat, nodes, msg);' "$PANEL_JS" && grep -qF '    setTimeout(() => botFillScreen(chat), 0);' "$PANEL_JS" || { echo "build.sh: the history page patch did not apply" >&2; exit 1; }
+# The page before comes while the reader is still screens away from it, and goes in when they pause.
+sedi 's/^      if (chat.messagesEl.scrollTop < 160 \&\& chat.historyCursor) requestHistoryPage(chat);$/      if (chat.historyCursor \&\& botNearTop(chat.messagesEl)) requestHistoryPage(chat);/
+/^  function receiveHistoryPage(chat, msg) {$/,/^  }$/s/^    clearTimeout(request.timer);$/    if (botHoldPage(chat, msg)) return;\
+&/' "$PANEL_JS"
+for line in 'if (chat.historyCursor && botNearTop(chat.messagesEl)) requestHistoryPage(chat);' '    if (botHoldPage(chat, msg)) return;'; do
+  [ "$(grep -acF -- "$line" "$PANEL_JS")" = 1 ] || { echo "build.sh: the patch '$line' did not apply" >&2; exit 1; }
+done
 
 # A turn joined halfway (Web/pwa/chat-sync.inc.js botJoinLive): its start from the history and the
 # steps that come live are one reply.

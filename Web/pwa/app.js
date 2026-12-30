@@ -224,11 +224,11 @@
     const key = viewKey(chat);
     return key && recentViews().find(saved => saved.key === key);
   }
-  // The newest page of the chats at the top of the list, as the host sent it (its events, never
-  // HTML), so a chat opens with its real words before any answer (kept-pages.inc.js). A database
-  // of its own, in the Mac app too: its storage bridge writes one whole file per change. Pages
-  // stay in memory as text, so a click never waits for the disk.
-  const PAGES_MAX = 40, PAGES_BYTES = 10e6, PAGE_MAX_BYTES = 1e6;
+  // The newest page of the chats at the top of the list, and of those the list was scrolled to, as
+  // the host sent it (its events, never HTML), so a chat opens with its real words before any answer
+  // (kept-pages.inc.js). A database of its own, in the Mac app too: its storage bridge writes one
+  // whole file per change. Pages stay in memory as text, so a click never waits for the disk.
+  const PAGES_MAX = 120, PAGES_BYTES = 16e6, PAGE_MAX_BYTES = 1e6;
   window.__botPages = (() => {
     const pages = new Map(); // viewKey -> { key, scope, sessionId, revision, time, used, checked, size, text }
     let db = null, wipes = 0;

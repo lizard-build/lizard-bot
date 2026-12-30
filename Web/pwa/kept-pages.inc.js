@@ -290,9 +290,9 @@
   }
   // The chats at the top of the list that this device has no page of, or that moved since: a few
   // at a time, while the page is idle and nothing the user asked for is on its way.
-  const BOT_FILL = 40, BOT_FILL_AT_ONCE = 2;
+  const BOT_FILL = 40, BOT_FILL_AT_ONCE = 2, BOT_SEEN_AT_ONCE = 5;
   const botAsked = new Map(); // viewKey -> the list's time it was last read at, on this connection
-  let botFillTimer = 0, botFillAt = 0, botFilling = 0, botInputAt = 0;
+  let botFillTimer = 0, botFillAt = 0, botFilling = 0, botInputAt = 0, botListAt = 0;
   for (const type of ["pointerdown", "keydown", "wheel"]) window.addEventListener(type, () => { botInputAt = Date.now(); }, { capture: true, passive: true });
   // The soonest call wins: chats that keep moving must not put it off for ever.
   function botFillSoon(ms = 3000) {
@@ -305,19 +305,36 @@
   globalThis.__botFillPages = () => botFillSoon();
   function botFill() {
     if (!mounted || !connected || !hostReady || !globalThis.__botConnected()) return; // the next connection starts it again
-    if (backgroundRestoring || chats.get(activeId)?.historyRequest || botWarm.size || Date.now() - botInputAt < 700) { botFillSoon(500); return; }
+    // Whoever scrolls the list is about to pick from it: no long wait after that.
+    const listing = botListAt > botInputAt - 100;
+    if (backgroundRestoring || chats.get(activeId)?.historyRequest || botWarm.size || Date.now() - botInputAt < (listing ? 150 : 700)) { botFillSoon(listing ? 100 : 500); return; }
     const saving = !!navigator.connection?.saveData;
-    const next = chatMenuEntries().slice(0, saving ? 8 : BOT_FILL).map((row) => row.chat || row.item).filter((target) => {
+    // The rows on screen first, wherever the list is scrolled to: one of them is clicked next.
+    const targets = chatMenuEntries().map((row) => row.chat || row.item), seen = saving ? new Set() : botSeenRows(targets);
+    const next = [...targets.filter((target) => seen.has(target)), ...targets.slice(0, saving ? 8 : BOT_FILL)].filter((target, i, all) => {
+      if (all.indexOf(target) !== i) return false;
       const key = viewKey(target);
       if (!key || target.turnRunning || target.bashHistory?.length || target.harness === "codex" && !harnessReady.codex) return false;
       const time = botListTime(target.sessionId), page = botPages.info(key);
       return !(botAsked.get(key) >= time) && !(page && time && page.time >= time);
     });
-    for (const target of next.slice(0, Math.max(0, (saving ? 1 : BOT_FILL_AT_ONCE) - botFilling))) {
-      botAsked.set(viewKey(target), botListTime(target.sessionId));
+    const most = saving ? 1 : seen.has(next[0]) ? BOT_SEEN_AT_ONCE : BOT_FILL_AT_ONCE;
+    for (const target of next.slice(0, Math.max(0, most - botFilling))) {
+      const key = viewKey(target);
+      botAsked.set(key, botListTime(target.sessionId));
       botFilling++;
-      botReadPage(target, 20000).finally(() => { botFilling--; botFillSoon(saving ? 1000 : 60); });
+      botReadPage(target, 20000).then(() => { if (seen.has(target)) botPages.touch(key, { used: true }); }).finally(() => { botFilling--; botFillSoon(saving ? 1000 : 60); });
     }
   }
+  function botSeenRows(targets) {
+    const list = els.chatMenuList, seen = new Set(), at = list?.getBoundingClientRect();
+    if (!at?.height) return seen;
+    for (const target of targets) {
+      const row = botRows.get(target)?.row?.getBoundingClientRect();
+      if (row?.height && row.bottom > at.top && row.top < at.bottom) seen.add(target);
+    }
+    return seen;
+  }
+  document.addEventListener("scroll", (e) => { if (e.target === els.chatMenuList) { botListAt = Date.now(); botFillSoon(150); } }, { capture: true, passive: true });
   window.addEventListener("bot-socket", () => { botSocketAt = Date.now(); botAsked.clear(); });
 

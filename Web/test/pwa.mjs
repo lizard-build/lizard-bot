@@ -27,7 +27,7 @@
 //   chat    the Mac app's chat scenario (scenarios.mjs), on the phone
 //   site    a deployed site (--origin https://…): the service worker keeps the build, no CSP errors
 //   pages   a chat whose last turn is long opens on its newest steps, fills the screen from the
-//           pages before, and reads as one reply
+//           pages before, and reads as one reply; a long chat reads back without a stop
 //   connect  a dead line, a restart, a sleeping or moved sandbox, prompts without a connection
 //   incognito  a chat that is not saved (incognito.mjs), with the Mac on the same host; a phone
 //              with --width 390
@@ -119,6 +119,17 @@ if (scenario === "pages") {
   }
   lines.push({ type: "assistant", message: { id: "m31", role: "assistant", content: [{ type: "text", text: "All 30 steps are done." }] }, timestamp: t(70) });
   writeFileSync(join(home, ".claude/projects/-workspace-demo-app", "long-turn.jsonl"), lines.map((l) => JSON.stringify({ ...l, sessionId: "long-turn", cwd: "/workspace/demo-app" })).join("\n") + "\n");
+  // Turns with little to read for their size, as an agent's are: a page of them is a few screens.
+  const back = [];
+  for (let k = 1; k <= 60; k++) {
+    const say = (id, block) => back.push({ type: "assistant", message: { id, role: "assistant", content: [block] }, timestamp: t(k) });
+    back.push({ type: "user", message: { role: "user", content: "question " + k }, timestamp: t(k) });
+    say("b" + k, { type: "thinking", thinking: "t".repeat(4000), signature: "s".repeat(1000) });
+    say("b" + k, { type: "tool_use", id: "back" + k, name: "Bash", input: { command: "echo " + k } });
+    back.push({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "back" + k, content: "z".repeat(6000) }] }, timestamp: t(k) });
+    say("c" + k, { type: "text", text: "answer " + k + " " + "words of it ".repeat(60) });
+  }
+  writeFileSync(join(home, ".claude/projects/-workspace-demo-app", "read-back.jsonl"), back.map((l) => JSON.stringify({ ...l, sessionId: "read-back", cwd: "/workspace/demo-app" })).join("\n") + "\n");
 }
 if (scenario === "sync") {
   for (const id of ["alpha", "beta"]) {
@@ -310,7 +321,8 @@ const pageScript = `
   }
   if (${scenario === "pages"}) {
     window.__botTestSeed.rkChatV2 = { activeId: "long", history: [], tabs: [{ id: "long", sessionId: "long-turn", where: "cloud",
-      harness: "claude", title: "Long turn", cwd: ${JSON.stringify(join(work, "demo-app"))} }] };
+      harness: "claude", title: "Long turn", cwd: ${JSON.stringify(join(work, "demo-app"))} },
+      { id: "back", sessionId: "read-back", where: "cloud", harness: "claude", title: "Read back", cwd: ${JSON.stringify(join(work, "demo-app"))} }] };
   }
   // Someone who picked a folder while there was a menu for it: it is saved, and an empty chat is in it.
   if (${scenario === "newchat"}) {
@@ -2955,6 +2967,22 @@ const scenarios = {
       if (state.steps !== "1".repeat(30) || state.prompts !== 1 || state.cards !== 30 || state.joined < 1 || state.stray || /^[1-9].*,/.test(state.footers) || (state.gap !== null && state.gap > 9))
         throw new Error(JSON.stringify(state));
       return JSON.stringify(state);
+    });
+    // Three screens above the reader are there before a scroll, and a scroll up never waits at the top.
+    await step("earlier turns are there before the reader gets to them", async () => {
+      await evaluate(`document.querySelector('.chat-menu-item[data-chat-id="back"]').click()`);
+      await waitFor(`${box}?.textContent.includes("answer 60 ")`, 20000);
+      const room = `(() => { const b = ${box}; return { above: b.scrollTop / b.clientHeight, end: b.scrollHeight - b.scrollTop - b.clientHeight }; })()`;
+      await waitFor(`(${room}).above >= 3`, 5000);
+      const opened = await evaluate(room);
+      if (opened.end > 4) throw new Error("the chat left its end: " + JSON.stringify(opened));
+      const pages = await evaluate(`window.__historyAsks.filter((m) => m.sessionId === "read-back" && m.cursor).length`);
+      const read = await evaluate(`new Promise((done) => { const b = ${box}, more = () => !b.querySelector(".history-more")?.hidden, out = { stops: 0, frames: 0 }; let shown = null;
+        const t = () => { window.__holdHistory = 200; out.frames++; if (b.scrollTop <= 1) { if (more()) out.stops++; else return done(out); } if (out.frames > 1500) return done({ ...out, late: true });
+          b.scrollTop -= 60; requestAnimationFrame(t); }; requestAnimationFrame(t); }).finally(() => { window.__holdHistory = 0; })`);
+      const turns = await evaluate(`[...${box}.querySelectorAll(":scope > .msg-user")].map((m) => m.textContent.match(/question (\\d+)/)?.[1]).join()`);
+      if (read.stops || read.late || turns !== Array.from({ length: 60 }, (_, i) => i + 1).join()) throw new Error(JSON.stringify({ read, turns }));
+      return `${opened.above.toFixed(1)} screens after ${pages} pages; ${read.frames} frames to the top, no stop`;
     });
   },
   async connect() {

@@ -224,11 +224,36 @@
     if (follow) scrollToBottom(chat);
     else if (above != null) box.scrollTop += first.getBoundingClientRect().top - above;
   }
-  function botFillScreen(chat) {
+  // The page before is asked for while the reader is still BOT_AHEAD screens from it, so a scroll up
+  // does not end at a wall and wait for the network (Telegram's clients: 1.5 to 4 screens).
+  const BOT_AHEAD = 3, BOT_AHEAD_MS = 350;
+  let botAheadTimer = 0, botScrolledAt = 0;
+  // The room under a message that stands at the top (phone.js) is not words.
+  const botAbove = (box) => box.scrollTop - (globalThis.__botPhone?.tail?.(box) || 0);
+  const botNearTop = (box) => botAbove(box) < Math.max(160, navigator.connection?.saveData ? 0 : box.clientHeight * BOT_AHEAD);
+  function botFillScreen(chat, settled) {
     if (!chat || chat.id !== activeId || chat.historyRequest || !chat.historyLoaded || !chat.historyCursor || chat.botKept) return;
     const box = chat.messagesEl;
-    // The room under a message that stands at the top (phone.js) is not words.
-    if (box.clientHeight && box.scrollTop - (globalThis.__botPhone?.tail?.(box) || 0) < 160) requestHistoryPage(chat);
+    if (!box.clientHeight || !botNearTop(box)) return;
+    // A short screen fills at once. The rest waits a moment: a chat only passed by asks for nothing more.
+    if (settled || botAbove(box) < 160 || botScrolling()) { requestHistoryPage(chat); return; }
+    clearTimeout(botAheadTimer);
+    botAheadTimer = setTimeout(() => botFillScreen(chats.get(activeId), true), BOT_AHEAD_MS);
+  }
+  const botScrolling = () => performance.now() - botScrolledAt < 120;
+  document.addEventListener("scroll", (e) => { if (e.target === chats.get(activeId)?.messagesEl) botScrolledAt = performance.now(); }, { capture: true, passive: true });
+  // A page that came while the chat scrolls goes in when it pauses, or a screen before the reader
+  // needs it: drawing it costs frames, and on an iPhone moving the scroll ends the flick. A reply
+  // that streams scrolls the chat for minutes, so BOT_HOLD_MS at most.
+  const BOT_HOLD_MS = 4000;
+  function botHoldPage(chat, msg) {
+    const request = chat.historyRequest, box = chat.messagesEl;
+    if (!request || request.initial || msg.error || chat.id !== activeId || !botScrolling() || botAbove(box) < box.clientHeight * 1.25) return false;
+    request.heldAt ??= performance.now();
+    if (performance.now() - request.heldAt > BOT_HOLD_MS) return false;
+    clearTimeout(request.timer);
+    request.timer = setTimeout(() => { if (chat.historyRequest === request) receiveHistoryPage(chat, msg); }, 30);
+    return true;
   }
   window.addEventListener("rk-chat-view", () => setTimeout(() => botFillScreen(chats.get(activeId)), 0));
   function botRequestHistory(chat, request, frame) {

@@ -217,7 +217,7 @@ if (scenario === "sleep") {
 let hostLog = "";
 const startHost = async () => {
 const host = spawn(HOST_BIN, ["serve", "--port", String(HOST_PORT), "--state", state], {
-  env: { ...process.env, ...agentEnv, HOME: home, LIZARD_BOT_ROOT: work, FAKE_CLAUDE_LOG: join(state, "claude.log"), PATH: (scenario === "sleep" ? join(home, "bin") + ":" : "") + (LIVE ? "" : join(ROOT, "Web/test/bin") + ":") + process.env.PATH },
+  env: { ...process.env, ...agentEnv, HOME: home, LIZARD_BOT_ROOT: work, CLAUDE_CODE_TMPDIR: tmp, FAKE_CLAUDE_LOG: join(state, "claude.log"), PATH: (scenario === "sleep" ? join(home, "bin") + ":" : "") + (LIVE ? "" : join(ROOT, "Web/test/bin") + ":") + process.env.PATH },
   stdio: ["ignore", "pipe", "pipe"],
 });
 host.stdout.on("data", (d) => { hostLog += d; });

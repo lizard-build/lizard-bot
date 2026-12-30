@@ -3,18 +3,23 @@
 //! task_updated, task_notification); its session file gets a `<task-notification>` for each end.
 //!
 //!   chatTasks {id, sessionId, ids}          → chatTasks {id, live, jobs, ended}
+//!   taskNews {id, sessionId, tasks}         → taskNews {id, now, cores, tasks}: what commands print and use (shells.rs)
 //!   taskTranscript {id, sessionId, taskId}  → taskTranscript {id, taskId, events, cut}
 //!   stopTask {id, sessionId, taskId}        → taskStopped {id, taskId, ok, error}, only when it could not
 
 use crate::transcript;
 use crate::util::{ms_of_iso, now_ms, str_of};
 use serde_json::{json, Map, Value};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 /// The last steps of an agent an app gets, and how much of one result.
 const MAX_EVENTS: usize = 400;
 const MAX_TEXT: usize = 20_000;
+/// The end of a command's output an app gets: so much of the file, so many lines, so long each.
+const TAIL_BYTES: u64 = 48 * 1024;
+const TAIL_LINES: usize = 200;
+const TAIL_LINE: usize = 1_000;
 
 /// The jobs that run now, oldest first.
 #[derive(Default)]
@@ -113,10 +118,84 @@ fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     Some(text[from..to].trim())
 }
 
+/// An id that is one plain file name.
+fn plain(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 /// An agent's own file, beside its chat's.
 fn agent_file(session: &Path, task: &str) -> Option<PathBuf> {
-    let plain = !task.is_empty() && task.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-    plain.then(|| session.with_extension("").join("subagents").join(format!("agent-{task}.jsonl")))
+    plain(task).then(|| session.with_extension("").join("subagents").join(format!("agent-{task}.jsonl")))
+}
+
+/// Where claude writes what a chat's background commands print: `<tmp>/claude-<uid>/<folder>/<session>/tasks`.
+/// By the session alone: a chat that goes to another folder keeps the one it started with.
+pub fn outputs(session: &str) -> Option<PathBuf> {
+    let tmp = [std::env::var_os("CLAUDE_CODE_TMPDIR").map(PathBuf::from), Some("/tmp".into()), Some(std::env::temp_dir())];
+    tmp.into_iter().flatten().find_map(|dir| outputs_under(&dir, session))
+}
+
+fn outputs_under(tmp: &Path, session: &str) -> Option<PathBuf> {
+    if !plain(session) { return None; }
+    let dirs = |at: &Path| std::fs::read_dir(at).into_iter().flatten().flatten().map(|e| e.path());
+    dirs(tmp).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("claude-")))
+        .flat_map(|user| dirs(&user).collect::<Vec<_>>())
+        .map(|folder| folder.join(session).join("tasks"))
+        .find(|p| p.is_dir())
+}
+
+/// One command's output in there.
+pub fn output_file(outputs: &Path, task: &str) -> Option<PathBuf> {
+    plain(task).then(|| outputs.join(format!("{task}.output"))).filter(|p| p.is_file())
+}
+
+/// The end of a command's output: its lines as a terminal would leave them, whether there are more
+/// before them, and when it last printed. None until it prints something.
+pub fn tail(file: &Path) -> Option<(Vec<String>, bool, u64)> {
+    let mut f = std::fs::File::open(file).ok()?;
+    let meta = f.metadata().ok()?;
+    let at = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64;
+    let from = meta.len().saturating_sub(TAIL_BYTES);
+    f.seek(SeekFrom::Start(from)).ok()?;
+    let mut raw = Vec::new();
+    f.take(TAIL_BYTES).read_to_end(&mut raw).ok()?;
+    // Not from the middle of a line, unless it is all one line.
+    let start = if from > 0 { raw.iter().position(|b| *b == b'\n').map_or(0, |i| i + 1) } else { 0 };
+    let mut lines: Vec<String> = String::from_utf8_lossy(&raw[start..]).split('\n').map(printed).collect();
+    let blank = |l: &String| l.trim().is_empty();
+    while lines.last().is_some_and(blank) { lines.pop(); }
+    // claude's own last word; the app has the status and the code.
+    if lines.last().is_some_and(|l| l == "[killed]" || l.strip_prefix("[exited with code ").and_then(|c| c.strip_suffix(']')).is_some_and(|c| c.parse::<i32>().is_ok())) {
+        lines.pop();
+        while lines.last().is_some_and(blank) { lines.pop(); }
+    }
+    let more = lines.len().saturating_sub(TAIL_LINES);
+    lines.drain(..more);
+    (!lines.is_empty()).then_some((lines, from > 0 || more > 0, at))
+}
+
+/// One line without colors and cursor moves. Of a progress line, drawn over with \r, the last state.
+fn printed(line: &str) -> String {
+    let line = line.trim_end_matches('\r');
+    let mut chars = line.rsplit('\r').next().unwrap_or("").chars().peekable();
+    let (mut out, mut n) = (String::new(), 0);
+    while let Some(c) = chars.next() {
+        match c {
+            '\u{1b}' => match chars.next() {
+                Some('[') => while chars.next().is_some_and(|c| !('@'..='~').contains(&c)) {},
+                // A title or a link: up to BEL or ESC \.
+                Some(']') => while let Some(c) = chars.next() {
+                    if c == '\u{7}' { break; }
+                    if c == '\u{1b}' { chars.next(); break; }
+                },
+                _ => {}
+            },
+            c if c.is_control() && c != '\t' => {}
+            _ if n == TAIL_LINE => { out.push('…'); break; }
+            c => { out.push(c); n += 1; }
+        }
+    }
+    out
 }
 
 /// `taskTranscript`: what an agent wrote and ran, newest last, without its thinking and pictures.
@@ -130,7 +209,7 @@ pub fn agent_steps(session: &Path, task: &str) -> (Vec<Value>, bool) {
         for block in message.get_mut("content").and_then(Value::as_array_mut).into_iter().flatten() {
             shorten(block);
         }
-        events.push(json!({ "type": o["type"], "message": message }));
+        events.push(json!({ "type": o["type"], "message": message, "at": str_of(&o, "timestamp").and_then(ms_of_iso) }));
     }
     let cut = events.len() > MAX_EVENTS;
     if cut { events.drain(..events.len() - MAX_EVENTS); }
@@ -203,6 +282,32 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_end_of_what_a_command_printed() {
+        let tmp = std::env::temp_dir().join(format!("lizard-bot-tail-{}", std::process::id()));
+        let tasks = tmp.join("claude-0/-workspace/s-1/tasks");
+        std::fs::create_dir_all(&tasks).unwrap();
+        let read = |text: &str| { std::fs::write(tasks.join("b1.output"), text).unwrap(); tail(&output_file(&outputs_under(&tmp, "s-1").unwrap(), "b1").unwrap()).map(|(lines, more, _)| (lines, more)) };
+        let some = |lines: &[&str]| Some((lines.iter().map(|l| (*l).to_owned()).collect::<Vec<_>>(), false));
+        assert_eq!(read(""), None);
+        assert_eq!(read("one\n\ntwo\n\n"), some(&["one", "", "two"]));
+        assert_eq!(read("two\n\n[exited with code 144]\n"), some(&["two"]));
+        assert_eq!(read("\n[killed]\n"), None);
+        assert_eq!(read("[exited with code of conduct]"), some(&["[exited with code of conduct]"]));
+        assert_eq!(read("\u{1b}[32m✓\u{1b}[0m ok\r\n 10%\r 50%\r100%\n\u{1b}]8;;http://a\u{1b}\\link\u{1b}]8;;\u{7}\u{8}"), some(&["✓ ok", "100%", "link"]));
+        let (lines, more) = read(&(0..9000).map(|i| format!("line {i}\n")).collect::<String>()).unwrap();
+        assert_eq!((lines.len(), lines[0].as_str(), lines[TAIL_LINES - 1].as_str(), more), (TAIL_LINES, "line 8800", "line 8999", true));
+        let (lines, more) = read(&"x".repeat(TAIL_BYTES as usize * 2)).unwrap();
+        assert_eq!((lines.len(), lines[0].chars().count(), more), (1, TAIL_LINE + 1, true));
+        // Only a task of that chat, by plain names.
+        assert_eq!(outputs_under(&tmp, "s-1"), Some(tasks.clone()));
+        assert_eq!(outputs_under(&tmp, "s-2"), None);
+        assert_eq!(outputs_under(&tmp, "../-workspace/s-1"), None);
+        assert_eq!(output_file(&tasks, "b2"), None);
+        assert_eq!(output_file(&tasks, "../tasks/b1"), None);
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
     fn reads_how_jobs_ended_from_the_session_file() {
         let dir = std::env::temp_dir().join(format!("lizard-bot-jobs-{}", std::process::id()));
         let session = dir.join("s1.jsonl");
@@ -224,13 +329,14 @@ mod tests {
         assert_eq!(got.as_object().unwrap().len(), 3, "{got}");
 
         std::fs::write(dir.join("s1/subagents/agent-a1.jsonl"), [
-            json!({ "type": "user", "isSidechain": true, "message": { "role": "user", "content": "Count the lines" } }),
+            json!({ "type": "user", "isSidechain": true, "timestamp": "2026-12-25T13:04:57.735Z", "message": { "role": "user", "content": "Count the lines" } }),
             json!({ "type": "api-request", "message": { "role": "user", "content": "no" } }),
             json!({ "type": "assistant", "message": { "role": "assistant", "content": [{ "type": "thinking", "thinking": "hm", "signature": "s" }, { "type": "tool_use", "id": "x", "name": "Bash", "input": {} }] } }),
             json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "x", "content": "ü".repeat(MAX_TEXT) }] } }),
         ].iter().map(|l| l.to_string() + "\n").collect::<String>()).unwrap();
         let (steps, cut) = agent_steps(&session, "a1");
         assert_eq!((steps.len(), cut), (3, false));
+        assert_eq!(steps[0]["at"], 1798203897735u64);
         assert_eq!(steps[1]["message"]["content"][0], json!({ "type": "thinking" }));
         assert!(steps[2]["message"]["content"][0]["content"].as_str().unwrap().len() < MAX_TEXT + 10);
         assert!(agent_steps(&session, "../s1").0.is_empty());

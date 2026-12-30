@@ -517,6 +517,31 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   background: linear-gradient(transparent, rgba(0, 0, 0, 0.8) 34px, #000 52px);
   pointer-events: none;
 }
+/* Under a finger the message box swells a little and lights up at the touch, then settles: iOS's
+   glass, with the sizes and times of a film of Telegram on an iPhone (phone.js sets --swell-*). */
+.lizard-phone :is(.composer-box, .bot-room-box, .bot-inc-edge) {
+  transition: transform 0.2s cubic-bezier(0.4, 0, 0.3, 1), border-color 0.15s, box-shadow 0.15s;
+}
+.lizard-phone .box-pressed > :is(.composer-box, .bot-room-box, .bot-inc-edge) {
+  transform: scale(var(--swell-x, 1), var(--swell-y, 1));
+  transition-duration: 0.13s, 0.15s, 0.15s;
+}
+.lizard-phone .bot-room-box { position: relative; isolation: isolate; }
+.lizard-phone :is(.composer-box, .bot-room-box)::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(circle 190px at var(--touch-x, 50%) var(--touch-y, 50%), rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.045));
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.42s ease-out;
+}
+.lizard-phone .box-pressed > :is(.composer-box, .bot-room-box)::before { opacity: 1; transition-duration: 0.1s; }
+@media (prefers-reduced-motion: reduce) { .lizard-phone .box-pressed > :is(.composer-box, .bot-room-box, .bot-inc-edge) { transform: none; } }
+/* On its way with the keyboard (phone.js) no words show between the two. */
+.lizard-phone.keyboard-moves .bot-pocket::before { bottom: -60vh; }
 /* Under it the chat is out of sight: a press there is not for what lies beneath. */
 .lizard-phone .bot-pocket::after { content: ""; position: absolute; inset: 100% -10px calc(-1 * max(10px, var(--phone-bottom))); }
 .lizard-phone .git-status-bar:not(.hidden) ~ .bot-pocket::before {

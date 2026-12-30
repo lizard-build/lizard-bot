@@ -2,7 +2,7 @@
 // Lizard Crew on a phone: what phone.css can't do alone.
 //   - The keyboard: iOS keeps the page's height and slides it up under the keyboard. The page's
 //     bottom edge moves up by the keyboard's height instead (--kb), so the header stays put and
-//     the composer sits on the keyboard, as in the ChatGPT app.
+//     the composer and the chat ride on the keyboard, up and down, as in Telegram.
 //   - ChatGPT's controls: a two-line menu button, a pencil for a new chat, and at the foot of
 //     the chat list a white "New chat" pill and a round settings button. Push notifications
 //     (app.js's push) are a switch in Settings → General.
@@ -20,18 +20,142 @@
   // report it apart from the visible height with no keyboard at all.
   const full = { portrait: 0, landscape: 0 };
   const typing = () => { const e = document.activeElement; return !!e && (/^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName) || e.isContentEditable); };
+  const sideOf = () => (innerWidth > innerHeight ? "landscape" : "portrait");
+  // iOS tells the page of the keyboard late: the composer stood still behind it on its way up, and
+  // dropped to the foot of the screen before it on its way down. So the move starts with the tap,
+  // to the height the keyboard had last time, and with the field's blur. The iPhone app knows more:
+  // it says where the keyboard goes in the moment it starts (Panel.swift, __botKeyboard).
+  const told = !!window.__botIOS?.keyboard;
+  const KEPT = "lizardBot.keyboard";
+  let kept = {}; // orientation -> the keyboard's height
+  try { kept = JSON.parse(localStorage.getItem(KEPT)) || {}; } catch {}
+  function keep(side, h) {
+    if (kept[side] === h) return;
+    if (h) kept[side] = h; else delete kept[side];
+    try { localStorage.setItem(KEPT, JSON.stringify(kept)); } catch {}
+  }
+  let guess = 0; // the timer of a move that iOS has not confirmed yet
+  let left = 0; // when the last field lost the focus
   function fit() {
     if (desk) return;
     if (scrollY || vv?.offsetTop) scrollTo(0, 0);
-    const side = innerWidth > innerHeight ? "landscape" : "portrait";
-    const h = vv ? vv.height : innerHeight;
-    if (!typing() || h > full[side]) full[side] = h;
+    const side = sideOf(), h = vv ? vv.height : innerHeight;
+    // Just after a blur the keyboard is still there: that height is not the full one.
+    if (h > full[side] || !typing() && Date.now() - left > 600) full[side] = h;
+    if (told) return;
     const kb = typing() ? Math.max(0, Math.round(full[side] - h)) : 0;
-    root.style.setProperty("--kb", (kb > 80 ? kb : 0) + "px");
-    const was = document.body.classList.contains("keyboard-open");
-    document.body.classList.toggle("keyboard-open", kb > 80);
+    if (kb > 80) {
+      clearTimeout(guess);
+      guess = 0;
+      keep(side, kb);
+      keyboardTo(kb);
+    } else if (!guess) keyboardTo(0);
+  }
+  function expectKeyboard() {
+    const side = sideOf();
+    if (told || !kept[side] || goal) return;
+    clearTimeout(guess);
+    // None came (a keyboard on Bluetooth): back down, and no guess the next time.
+    guess = setTimeout(() => { guess = 0; keep(side, 0); fit(); }, 900);
+    keyboardTo(kept[side]);
+  }
+  window.__botKeyboard = (h, at) => {
+    if (desk) return;
+    const go = () => keyboardTo(typing() && h > 80 ? Math.round(h) : 0, at);
+    clearTimeout(pressed?.timer);
+    if (pressed) Object.assign(pressed, { go, timer: setTimeout(clicked, 80) }); else go();
+  };
+  // A tap's click comes after its touchend, at the same place on the screen. With the message box
+  // gone from there it lands on what is under it, and that takes the focus and the keyboard away: so
+  // the move waits for the click.
+  let pressed = null; // { go, timer }: a tap on a field whose click is not here yet
+  function clicked() {
+    const { go, timer } = pressed || {};
+    clearTimeout(timer);
+    pressed = null;
+    go?.();
+  }
+  document.addEventListener("click", (e) => { if (pressed && e.target?.matches?.(BOX)) setTimeout(clicked); }, true);
+
+  // The keyboard's own curve, measured on a film of Telegram on an iPhone: within 1% on every frame.
+  const UP = { duration: 400, easing: "cubic-bezier(0.266, 0.99, 0.316, 0.994)" };
+  const DOWN = { duration: 350, easing: "cubic-bezier(0.256, 0.61, 0.181, 1.027)" };
+  // What rides on it: [what moves, what of it is measured].
+  const RIDERS = [
+    ["#chat-stack > .chat-messages:not(.hidden)"], [".chat-shell .composer", ".composer-box"], [".phone-end.on"], [".bot-inc-empty"],
+    [".bot-room-list"], [".bot-room-foot", ".bot-room-box"], [".phone-search-bar"], [".bot-dialog[open]"],
+  ];
+  const LISTS = ".chat-messages, .bot-room-list";
+  let goal = 0; // the keyboard's height at the end of the move
+  let laid = 0; // the one the page is laid out for
+  let ride = null; // { moves, timer }: a move on its way
+  // Where a rider is drawn now; of a list, where its words are.
+  function placeOf([el, part]) {
+    const r = part.getBoundingClientRect();
+    return el.matches(LISTS) ? r.top - el.scrollTop : r.bottom;
+  }
+  function lay(kb) {
+    if (kb === laid) return;
+    const list = openBox(), room = document.querySelector(".bot-room-list");
+    // Its place from before the new height (place() reads it).
+    if (list && (seen.get(list)?.height ?? list.clientHeight) === list.clientHeight) note(list);
+    const end = room?.clientHeight && gapOf(room) < 4, was = laid;
+    laid = kb;
+    root.style.setProperty("--kb", kb + "px");
+    document.body.classList.toggle("keyboard-open", kb > 0);
+    sizeComposer();
+    if (list) place(list);
+    if (end) room.scrollTop = room.scrollHeight;
     // A window or a form got shorter: the field being typed in stays in sight.
-    if (kb > 80 && !was) inSight(document.activeElement);
+    if (kb && !was) inSight(document.activeElement);
+  }
+  // The page is laid out once, and what moves is only drawn elsewhere on the way, by the
+  // compositor: no layout in any frame. On the way it has the taller layout of the two (up: the one
+  // from before, down: the new one), so nothing is missing at an edge.
+  function keyboardTo(kb, at = Date.now()) {
+    if (kb === goal) return;
+    const { duration, easing } = kb > goal ? UP : DOWN;
+    const up = kb > laid;
+    goal = kb;
+    const riders = RIDERS.map(([what, part]) => {
+      const el = [...document.querySelectorAll(what)].find((e) => e.getClientRects().length);
+      return el && [el, part && el.querySelector(part) || el];
+    }).filter(Boolean);
+    const from = riders.map(placeOf);
+    stopRide();
+    const low = Math.min(laid, kb), list = openBox(), top = list?.scrollTop;
+    let to;
+    if (up) {
+      lay(kb);
+      to = riders.map(placeOf);
+      lay(low);
+      if (list && list.scrollTop !== top) { list.scrollTop = top; note(list); }
+    } else lay(kb);
+    const base = riders.map(placeOf);
+    to ||= base;
+    document.body.classList.add("keyboard-moves");
+    // The app's word took a moment to get here: the keyboard is already on its way. One time for all:
+    // a millisecond between the chat and the composer is 2 px.
+    const late = Math.min(100, Math.max(0, Date.now() - at));
+    const moves = [];
+    riders.forEach(([el], i) => {
+      const a = from[i] - base[i], b = to[i] - base[i];
+      if (Math.abs(a - b) < 0.5) return;
+      const move = el.animate([{ transform: `translateY(${a}px)` }, { transform: `translateY(${b}px)` }], { duration, easing, fill: "both" });
+      move.currentTime = late;
+      moves.push(move);
+    });
+    const me = ride = { moves, timer: 0 };
+    const land = () => { if (ride !== me) return; stopRide(); lay(goal); };
+    if (moves.length) moves[0].onfinish = land;
+    me.timer = setTimeout(land, duration + (moves.length ? 150 : 0)); // a page in the background draws no frames
+  }
+  function stopRide() {
+    if (!ride) return;
+    clearTimeout(ride.timer);
+    for (const m of ride.moves) m.cancel();
+    ride = null;
+    document.body.classList.remove("keyboard-moves");
   }
   function inSight(field) { if (field.closest?.(".bot-dialog-body, .bot-side-body")) field.scrollIntoView({ block: "nearest" }); }
   // With the keyboard up, iOS lets a drag move the whole page (the part behind the keyboard is
@@ -82,10 +206,39 @@
     }
     box.focus({ preventScroll: true });
     tapped = true;
+    clearTimeout(pressed?.timer);
+    // No click within that time (iOS took the tap for something else): the page hears of the
+    // keyboard as it always did.
+    pressed = { go: expectKeyboard, timer: setTimeout(() => { pressed = null; }, 400) };
     if (document.body.classList.contains("keyboard-open")) inSight(box);
   }, { passive: true, capture: true });
+  // The message box swells under the finger (phone.css, box-pressed): 8 px at each side, and by less
+  // than one at the top and the foot. A quick tap plays it to its full size too.
+  let swollen = null; // { holder, since }
+  document.addEventListener("touchstart", (e) => {
+    const t = e.touches[0];
+    const box = !desk && e.touches.length === 1 && e.target.closest?.(".composer-box, .bot-room-box");
+    if (!box || e.target.closest("button") || e.target !== box && !e.target.closest(".composer-input-wrap, .bot-room-field")) return;
+    const holder = box.parentElement, r = box.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight;
+    if (swollen) clearTimeout(swollen.timer);
+    for (const [name, value] of [["--swell-x", (w + 16) / w], ["--swell-y", (h + 1.7) / h], ["--touch-x", t.clientX - r.left + "px"], ["--touch-y", t.clientY - r.top + "px"]]) holder.style.setProperty(name, value);
+    holder.classList.add("box-pressed");
+    swollen = { holder, since: performance.now(), timer: 0 };
+  }, { passive: true, capture: true });
+  for (const kind of ["touchend", "touchcancel"]) addEventListener(kind, (e) => {
+    const me = swollen;
+    if (!me || e.touches.length) return;
+    clearTimeout(me.timer);
+    me.timer = setTimeout(() => { me.holder.classList.remove("box-pressed"); if (swollen === me) swollen = null; }, Math.max(0, 130 - (performance.now() - me.since)));
+  }, { passive: true, capture: true });
   addEventListener("focusin", () => setTimeout(fit, 50));
-  addEventListener("focusout", () => setTimeout(fit, 50));
+  // In a task of its own: from one field to another the focus is nowhere for a moment.
+  addEventListener("focusout", () => {
+    left = Date.now();
+    if (pressed) { clearTimeout(pressed.timer); pressed = null; }
+    setTimeout(() => { if (!typing()) { clearTimeout(guess); guess = 0; } fit(); });
+    setTimeout(fit, 700);
+  });
   vv?.addEventListener("resize", fit);
   vv?.addEventListener("scroll", fit);
   addEventListener("resize", fit);
@@ -331,8 +484,14 @@
   // The chat ends above the composer however tall it grows (lines of text, the changes and tasks,
   // the setup chips): --composer-h is its height, the messages' bottom padding follows it. A chat
   // read to its end stays there: else its last lines went under what came.
+  let composer = null;
+  function sizeComposer() {
+    if (!composer) return;
+    const h = Math.ceil(composer.getBoundingClientRect().height);
+    if (root.style.getPropertyValue("--composer-h") !== h + "px") root.style.setProperty("--composer-h", h + "px");
+  }
   whenPanel(() => {
-    const c = document.querySelector(".composer");
+    const c = composer = document.querySelector(".composer");
     new ResizeObserver(() => {
       const h = Math.ceil(c.getBoundingClientRect().height);
       if (root.style.getPropertyValue("--composer-h") === h + "px") return;
@@ -580,18 +739,19 @@
     stack.after(arrow);
     // The keyboard, up or down: the words over the composer stay over it. A sent message at the top
     // stays at the top.
-    new ResizeObserver(() => {
-      const box = openBox(), was = box && seen.get(box);
-      if (!was || !box.clientHeight || was.height === box.clientHeight) return;
-      const want = fitTail(box);
-      if (glide?.box === box) { /* its next step goes to the new place */ }
-      else if (modes.get(box) === "pinned" && want != null && Math.abs(was.top - want) < 40) box.scrollTop = want;
-      else if (was.width !== box.clientWidth) { if (was.gap < 4) box.scrollTop = box.scrollHeight; }
-      else box.scrollTop = was.gap < 4 ? box.scrollHeight : was.top + was.room - roomOf(box);
-      note(box);
-      showArrow();
-    }).observe(stack);
+    new ResizeObserver(() => place(openBox())).observe(stack);
   });
+  function place(box) {
+    const was = box && seen.get(box);
+    if (!was || !box.clientHeight || was.height === box.clientHeight) return;
+    const want = fitTail(box);
+    if (glide?.box === box) { /* its next step goes to the new place */ }
+    else if (modes.get(box) === "pinned" && want != null && Math.abs(was.top - want) < 40) box.scrollTop = want;
+    else if (was.width !== box.clientWidth) { if (was.gap < 4) box.scrollTop = box.scrollHeight; }
+    else box.scrollTop = was.gap < 4 ? box.scrollHeight : was.top + was.room - roomOf(box);
+    note(box);
+    showArrow();
+  }
   // What of the list is not under the composer.
   const composerH = () => parseFloat(root.style.getPropertyValue("--composer-h")) || 120;
   const roomOf = (box) => box.clientHeight - composerH();

@@ -32,6 +32,12 @@ export default async function bar({ step, evaluate, waitFor, screenshot, sleep, 
     if (await evaluate(`document.getElementById("tasks-drawer").classList.contains("hidden")`) === open) await click(`document.getElementById("git-tasks-chip") || document.querySelector(".tasks-chip")`);
     await waitFor(`document.getElementById("tasks-drawer").classList.contains("hidden") === ${!open}`, 3000);
   };
+  // What ended is folded away while something runs.
+  const finished = async (open = true) => {
+    if (await evaluate(`document.querySelector("#tasks-drawer-body .finished-toggle").getAttribute("aria-expanded")`) !== String(open)) await click(`document.querySelector("#tasks-drawer-body .finished-toggle")`);
+  };
+  const unfold = async (title) => { if (!await evaluate(`${card(title)}.classList.contains("opened")`)) await click(`${card(title)}.querySelector(".task-card-hit")`); };
+  const words = (title) => evaluate(`${card(title)}.innerText.replace(/\\s+/g, " ").trim()`);
   const until = (expr, ms, what) => waitFor(expr, ms).catch(async () => { throw new Error(what + ": " + JSON.stringify(await evaluate(cards)) + ", the count says " + await evaluate(count)); });
 
   // On a phone: only the two buttons, on the right, each with room for a thumb; Diffs says whose
@@ -53,6 +59,47 @@ export default async function bar({ step, evaluate, waitFor, screenshot, sleep, 
   git(site, "init", "-q", "-b", "main"); git(site, "add", "."); git(site, "commit", "-qm", "one"); git(site, "checkout", "-qb", "fix/header");
   writeFileSync(join(site, "long.txt"), Array.from({ length: 400 }, (_, i) => i % 8 ? "line " + i : "changed " + i).join("\n") + "\n");
 
+  await step("bar: a command alone is open: what it prints, and what it uses", async () => {
+    await send("watch the site", "The site is being watched.");
+    await waitFor(`${count} === "1"`, 5000);
+    await drawer(true);
+    const out = `${card("Watch the site")}.querySelector(".task-card-out")`, facts = `${card("Watch the site")}?.querySelector(".task-card-facts")?.innerText.replace(/\\s+/g, " ")`;
+    await waitFor(`${out}?.innerText.includes("GET /page-2 200")`, 6000);
+    await waitFor(`/Started \\d.*Last output (now|\\ds ago) Port \\d+ CPU (<1|\\d+)% Memory \\d+ MB/.test(${facts})`, 6000).catch(async () => { throw new Error(await evaluate(facts)); });
+    if (!await evaluate(`${out}.innerText.startsWith("$ npm run site")`)) throw new Error(await evaluate(`${out}.innerText`));
+    await waitFor(`+/CPU (\\d+)%/.exec(${facts})?.[1] > 1`, 8000).catch(async () => { throw new Error("it works all the time: " + await evaluate(facts)); });
+    await screenshot("command-open");
+    // The output goes on under it: at its end it follows, read further up it stays.
+    const place = `({ top: ${out}.scrollTop, left: ${out}.scrollHeight - ${out}.clientHeight - ${out}.scrollTop })`;
+    await waitFor(`${out}.scrollHeight > ${out}.clientHeight + 40`, 15000);
+    if ((await evaluate(place)).left > 2) throw new Error("it does not follow the output: " + JSON.stringify(await evaluate(place)));
+    await evaluate(`${out}.scrollTop = 5`);
+    await sleep(2500);
+    if ((await evaluate(place)).top !== 5) throw new Error("it moved someone who reads further up: " + JSON.stringify(await evaluate(place)));
+    return await evaluate(facts);
+  });
+  await step("bar: closed, the row has the newest line, and the panel is as tall as its rows", async () => {
+    await click(`${card("Watch the site")}.querySelector(".task-card-hit")`);
+    const line = `${card("Watch the site")}.querySelector(".bot-task-doing").textContent`, was = await evaluate(line);
+    if (!/^GET \/page-\d+ 200$/.test(was)) throw new Error(was);
+    await waitFor(`${line} !== ${JSON.stringify(was)}`, 5000);
+    await screenshot("command-closed");
+    const r = await evaluate(`(() => { const d = document.getElementById("tasks-drawer").getBoundingClientRect(), b = document.getElementById("tasks-drawer-body"); return { height: d.height, short: b.scrollHeight - b.clientHeight, chat: document.querySelector(".chat-stack").getBoundingClientRect().height }; })()`);
+    if (r.short > 1 || r.height > 200 || r.height > r.chat / 2) throw new Error(JSON.stringify(r));
+    return `${was}; ${Math.round(r.height)} px of ${Math.round(r.chat)}`;
+  });
+  await step("bar: a stopped command keeps what it printed", async () => {
+    await click(`${card("Watch the site")}.querySelector(".task-card-stop")`);
+    await until(`${cards}.includes("Watch the site: Stopped")`, 5000, "after Stop");
+    await unfold("Watch the site");
+    await waitFor(`/GET \\/page-\\d+ 200$/.test(${card("Watch the site")}.querySelector(".task-card-out").innerText.trim())`, 4000).catch(async () => { throw new Error(await words("Watch the site")); });
+    const said = await words("Watch the site");
+    if (/CPU|killed/.test(said) || !/Ended \d/.test(said)) throw new Error(said);
+    await screenshot("command-stopped");
+    await click(`document.querySelector("#tasks-drawer-body .finished-clear")`);
+    await waitFor(`document.getElementById("tasks-drawer").classList.contains("hidden")`, 3000);
+    return said.slice(-60);
+  });
   await step("bar: two agents show, with what they do now", async () => {
     await send("start two agents", "Both agents work now.");
     await waitFor(`${count} === "2"`, 5000);
@@ -63,7 +110,10 @@ export default async function bar({ step, evaluate, waitFor, screenshot, sleep, 
   });
   await step("bar: an agent that ended is finished, the other works on", async () => {
     await waitFor(`${messages}.innerText.includes("The first agent counted 42 lines.")`, 10000);
-    await until(`${cards}.includes("Count the lines: Completed")`, 3000, "it still runs");
+    await until(`document.querySelector("#tasks-drawer-body .finished-head")?.innerText.startsWith("Finished")`, 3000, "it still runs");
+    if ((await evaluate(cards)).join() !== "Read the docs: Running") throw new Error("what ended is not folded away: " + await evaluate(cards));
+    await finished();
+    await until(`${cards}.includes("Count the lines: Completed")`, 1000, "in Finished");
     if (await evaluate(count) !== "1") throw new Error("the count says " + await evaluate(count));
     await screenshot("one-ended");
     return (await evaluate(cards)).join(", ");
@@ -75,6 +125,17 @@ export default async function bar({ step, evaluate, waitFor, screenshot, sleep, 
     if (now.time === now.was) throw new Error("the time stands still at " + now.time);
     if (!now.stop) throw new Error("the Stop button was made again under the finger");
     return `${now.was} → ${now.time}, the same Stop button`;
+  });
+  await step("bar: an open agent shows its last steps, each with its time", async () => {
+    await unfold("Read the docs");
+    const steps = `[...${card("Read the docs")}.querySelectorAll(".task-step")].map((e) => e.innerText.replace(/\\s+/g, " "))`;
+    await waitFor(`${steps}.length === 5`, 8000).catch(async () => { throw new Error(JSON.stringify(await evaluate(steps))); });
+    const was = await evaluate(steps);
+    if (!/^Bash echo step \d+ \d+:\d\d/.test(was[0])) throw new Error(JSON.stringify(was));
+    await waitFor(`${steps}[0] !== ${JSON.stringify(was[0])}`, 3000);
+    await screenshot("agent-open");
+    if (!/Started \d.* Tokens [\d.]+k Tool uses \d+ View transcript$/.test(await words("Read the docs"))) throw new Error(await words("Read the docs"));
+    return was.join(" / ");
   });
   await step("bar: an opened step of an agent stays open when the next one comes", async () => {
     await click(`${card("Read the docs")}.querySelector(".task-card-link")`);
@@ -94,9 +155,13 @@ export default async function bar({ step, evaluate, waitFor, screenshot, sleep, 
     await waitFor(`${messages}?.innerText.includes("The first agent counted 42 lines.")`, 15000);
     await until(`${count} === "1"`, 5000, "after the reload");
     await drawer(true);
-    await until(`${cards}.includes("Count the lines: Completed") && ${cards}.includes("Read the docs: Running")`, 3000, "after the reload");
+    await until(`${cards}.includes("Read the docs: Running")`, 3000, "after the reload");
+    await finished();
+    await until(`${cards}.includes("Count the lines: Completed")`, 3000, "after the reload");
     if (!/1[0-9](\.\d)?k tokens/.test(await evaluate(`${card("Count the lines")}.innerText`))) throw new Error("its tokens: " + await evaluate(`${card("Count the lines")}.innerText`));
-    await click(`${card("Count the lines")}.querySelector(".task-card-link") || ${card("Count the lines")}`);
+    await unfold("Count the lines");
+    await waitFor(`${card("Count the lines")}.querySelectorAll(".task-step").length > 2`, 5000);
+    await click(`${card("Count the lines")}.querySelector(".task-card-link")`);
     await waitFor(`document.getElementById("tasks-drawer-body").innerText.includes("There are 42 lines.")`, 5000);
     await screenshot("steps-after-reload");
     await click(`document.getElementById("tasks-drawer-back")`);
@@ -125,13 +190,17 @@ export default async function bar({ step, evaluate, waitFor, screenshot, sleep, 
     await send("a failing command", "The checks failed.");
     await drawer(true);
     await until(`${cards}.includes("Run the checks: Failed")`, 4000, "after the failure");
-    if (await evaluate(`!!${card("Run the checks")}.querySelector(".task-card-url")`)) throw new Error("it links to an address on this device");
-    return await evaluate(`${card("Run the checks")}.innerText.replace(/\\s+/g, " ")`);
+    if (await evaluate(`!!${card("Run the checks")}.querySelector("a, .task-card-url")`)) throw new Error("it links to an address on this device");
+    await waitFor(`${card("Run the checks")}.innerText.includes("FAIL the header is cut")`, 4000).catch(async () => { throw new Error("not what it printed last: " + await words("Run the checks")); });
+    const said = await words("Run the checks");
+    if (!said.endsWith("exit code 7")) throw new Error(said);
+    return said;
   });
   await step("bar: a command its time limit moved to the background shows too", async () => {
     await send("a long command", "The build goes on in the background.");
     await drawer(true);
     await until(`${cards}.includes("Build everything: Running")`, 3000, "after the move");
+    await waitFor(`${card("Build everything")}.innerText.includes("no output yet")`, 3000).catch(async () => { throw new Error("it prints nothing: " + await words("Build everything")); });
     await screenshot("long-command");
     await until(`${cards}.includes("Build everything: Completed")`, 9000, "after its end");
     return (await evaluate(cards)).join(", ");
@@ -167,6 +236,7 @@ export default async function bar({ step, evaluate, waitFor, screenshot, sleep, 
     await waitFor(chip, 10000).catch(() => { throw new Error("the list is gone after a reload"); });
     await drawer(true);
     await until(`${cards}.length >= 5`, 3000, "after the reload");
+    await waitFor(`${card("Run the checks")}.innerText.includes("FAIL the header is cut")`, 4000).catch(async () => { throw new Error("what it printed is lost: " + await words("Run the checks")); });
     await screenshot("all-ended");
     await click(`document.querySelector("#tasks-drawer-body .finished-clear")`);
     await waitFor(`!(${chip})`, 3000);

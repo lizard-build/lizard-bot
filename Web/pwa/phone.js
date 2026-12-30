@@ -212,6 +212,25 @@
     pressed = { go: expectKeyboard, timer: setTimeout(() => { pressed = null; }, 400) };
     if (document.body.classList.contains("keyboard-open")) inSight(box);
   }, { passive: true, capture: true });
+  // The message box swells under the finger (phone.css, box-pressed): 8 px at each side, and by less
+  // than one at the top and the foot. A quick tap plays it to its full size too.
+  let swollen = null; // { holder, since }
+  document.addEventListener("touchstart", (e) => {
+    const t = e.touches[0];
+    const box = !desk && e.touches.length === 1 && e.target.closest?.(".composer-box, .bot-room-box");
+    if (!box || e.target.closest("button") || e.target !== box && !e.target.closest(".composer-input-wrap, .bot-room-field")) return;
+    const holder = box.parentElement, r = box.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight;
+    if (swollen) clearTimeout(swollen.timer);
+    for (const [name, value] of [["--swell-x", (w + 16) / w], ["--swell-y", (h + 1.7) / h], ["--touch-x", t.clientX - r.left + "px"], ["--touch-y", t.clientY - r.top + "px"]]) holder.style.setProperty(name, value);
+    holder.classList.add("box-pressed");
+    swollen = { holder, since: performance.now(), timer: 0 };
+  }, { passive: true, capture: true });
+  for (const kind of ["touchend", "touchcancel"]) addEventListener(kind, (e) => {
+    const me = swollen;
+    if (!me || e.touches.length) return;
+    clearTimeout(me.timer);
+    me.timer = setTimeout(() => { me.holder.classList.remove("box-pressed"); if (swollen === me) swollen = null; }, Math.max(0, 130 - (performance.now() - me.since)));
+  }, { passive: true, capture: true });
   addEventListener("focusin", () => setTimeout(fit, 50));
   // In a task of its own: from one field to another the focus is nowhere for a moment.
   addEventListener("focusout", () => {

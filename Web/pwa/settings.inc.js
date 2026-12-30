@@ -281,7 +281,7 @@
         renderSettings();
       }),
       asked && botSetConfirm(`Switching to ${c.sizeInfo(asked).label} restarts the computer and stops running replies. Chats and files stay.`, "Switch", () => setSize(asked)),
-      botSetSelect("Pause when idle", [[15, "After 15 min"], [30, "After 30 min"], [60, "After 1 hour"], [120, "After 2 hours"], [0, "Never"]], Number(st.idleMinutes ?? 30), (m, s) => c.run("idle", { minutes: Number(m) }, s)),
+      botSetSelect("Pause when idle", [[15, "After 15 min"], [30, "After 30 min"], [60, "After 1 hour"], [120, "After 2 hours"], [0, "Never"]], Number(st.idleMinutes ?? 30), (m, s) => { globalThis.__botIdlePicked?.(Number(m)); return c.run("idle", { minutes: Number(m) }, s); }),
       botSetRow("Storage", { side: `${st.volumeGb || 50} GB` }),
       botSetRow("Region", { side: st.region || "us-east-1" }),
       proxy));

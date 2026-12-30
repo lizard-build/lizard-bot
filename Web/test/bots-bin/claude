@@ -1,0 +1,41 @@
+#!/usr/bin/env node
+// Claude Code's stream-json, as far as the bots need it.
+import { createInterface } from "node:readline";
+import { appendFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { act, log } from "./act.mjs";
+const args = process.argv.slice(2);
+if (args.includes("--version")) { console.log("2.9.9 (Claude Code)"); process.exit(0); }
+const at = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : null);
+const sid = at("--resume") || crypto.randomUUID(), cwd = process.cwd();
+const out = (m) => process.stdout.write(JSON.stringify({ session_id: sid, ...m }) + "\n");
+log({ cwd, sid, started: args });
+// The conversation as Claude Code keeps it: the panel reads it again after a reload.
+const kept = join(process.env.HOME || "/tmp", ".claude/projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+let parent = null;
+const keep = (type, message) => {
+  mkdirSync(kept, { recursive: true });
+  const uuid = crypto.randomUUID();
+  appendFileSync(join(kept, sid + ".jsonl"), JSON.stringify({ type, message, uuid, parentUuid: parent, timestamp: new Date().toISOString(), sessionId: sid, cwd, isSidechain: false, userType: "external", version: "2.9.9" }) + "\n");
+  parent = uuid;
+};
+let chain = Promise.resolve();
+createInterface({ input: process.stdin }).on("line", (l) => {
+  const m = JSON.parse(l);
+  if (m.type === "control_request") {
+    log({ cwd, sid, control: m.request });
+    out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: {} } });
+    return;
+  }
+  if (m.type !== "user") return;
+  const text = m.message.content.map((c) => c.text || "").join("\n");
+  log({ cwd, sid, prompt: text });
+  chain = chain.then(async () => {
+    keep("user", { role: "user", content: text });
+    out({ type: "system", subtype: "init", cwd, tools: [], slash_commands: [], skills: [], plugins: [], model: at("--model") || "default", permissionMode: "bypassPermissions" });
+    const { words, failed } = await act(text, cwd);
+    const message = { id: "m" + Date.now(), role: "assistant", model: "fake", content: [{ type: "text", text: words }] };
+    if (!failed) { keep("assistant", { ...message, stop_reason: "end_turn", usage: { input_tokens: 10, output_tokens: 5 } }); out({ type: "assistant", message, parent_tool_use_id: null }); }
+    out({ type: "result", subtype: failed ? "error_during_execution" : "success", is_error: failed, result: words, num_turns: 1, usage: { input_tokens: 10, output_tokens: 5 } });
+  });
+}).on("close", () => process.exit(0));

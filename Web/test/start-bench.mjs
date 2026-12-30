@@ -49,7 +49,7 @@ await new Promise((r) => api.listen(0, "127.0.0.1", r));
 // ---- the host and an app
 const PORT = await port(), sessions = new Map(); let host, app;
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|AI_AGENT|ANTHROPIC)/.test(k)));
-async function up() { host = spawn(BIN, ["serve", "--port", String(PORT), "--state", state], { stdio: "ignore", env: { ...env, HOME: home, LIZARD_BOT_ROOT: T, ANTHROPIC_BASE_URL: `http://127.0.0.1:${api.address().port}`, ANTHROPIC_API_KEY: "sk-ant-local-fake", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" } });
+async function up() { host = spawn(BIN, ["serve", "--port", String(PORT), "--state", state], { stdio: "ignore", env: { ...env, HOME: home, LIZARD_BOT_ROOT: T, LIZARD_BOTS_DIR: join(T, "bots"), ANTHROPIC_BASE_URL: `http://127.0.0.1:${api.address().port}`, ANTHROPIC_API_KEY: "sk-ant-local-fake", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" } });
   for (let i = 0; i < 300; i++) { try { if ((await fetch(`http://127.0.0.1:${PORT}/health`)).ok) return; } catch {} await sleep(10); } }
 async function down() { const gone = new Promise((r) => host.once("exit", r)); host.kill("SIGTERM"); await gone; }
 async function connect() { const ws = new WebSocket(`ws://127.0.0.1:${PORT}/bot?k=k&client=phone`); app = { ws, on: new Set() };

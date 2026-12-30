@@ -65,6 +65,7 @@
       return { running: any("running"), waiting: any("waiting"), unread: known.some((i) => unreadResults.has(i)) };
     },
     read(sid) { for (const id of idsOf.get(sid) || []) resultStatus(id, false); },
+    all: () => [...states].map(([id, c]) => ({ id, sessionId: c.sessionId, running: !!c.running, waiting: !!c.waiting, unread: unreadResults.has(id) })),
   };
   function resultStatus(id, unread, elsewhere) {
     if (typeof id !== "string" || !id) return;
@@ -95,6 +96,7 @@
       if (msg?.type === "ready" && (!msg.acp || !msg.incognito)) keepHostCurrent(true);
       if (["incognito", "incognitoEnded", "incognitoSaved"].includes(msg?.type)) { incognitoNews.push(msg); tellIncognito(); }
       if (msg?.type === "chatList") quietly("chat list", () => takeChatList(msg));
+      quietly("bots", () => takeHub(msg));
       if (msg?.type === "promptElsewhere") quietly("a prompt from another app", () => globalThis.__botPromptElsewhere?.(msg));
       if (msg?.type === "event" && msg.resultAt > (resultTimes.get(msg.id) || 0)) resultTimes.set(msg.id, msg.resultAt);
       if (msg?.type === "chatSeen" && msg.at === resultTimes.get(msg.id)) resultStatus(msg.id, false, true);
@@ -165,7 +167,7 @@
           message: `signed in on the project's Agents page, but this sandbox could not take it (${e?.message || e}). A new sandbox of the project will` });
       }
     }
-    port.onDisconnect?.addListener?.(() => { if (hostPost === post) hostPost = null; });
+    port.onDisconnect?.addListener?.(() => { if (hostPost === post) { hostPost = null; hubLeft(); } });
     port.postMessage = (msg) => {
       if ((msg?.type === "start" || msg?.type === "prewarm") && msg.id) agents.set(msg.id, msg.agent || "claude");
       if (msg?.type === "authLogin" || msg?.type === "acpKey") agentOf(msg.id).then((agent) => { agent = msg.agent || agent; if (agent !== "claude") globalThis.__botSigningIn = agent; });
@@ -193,6 +195,21 @@
     globalThis.__botTakeProject?.();
   }
   globalThis.__botShareLogins = (signedIn) => shareLogins(signedIn).catch((e) => console.warn("[Lizard Crew] sharing sign-ins", e?.message || e));
+
+  // The addresses of the bots' webhooks need a Lizard key on the computer (host/src/bots/cloud.rs).
+  // One made before the app asked for a key has none, and so has never gone to sleep: it gets the key
+  // and goes on staying up. Returns what went wrong, or nothing.
+  globalThis.__botCloudKey = async () => {
+    const cloud = globalThis.StudioCloud?._test, id = cloud?.state?.sandboxId;
+    if (!id || !hostPost) return "Not connected. Try again in a moment.";
+    try {
+      hostPost({ type: "cloudConfig", idleMinutes: 0, stayUp: true, where: "cloud" });
+      await cloud.api("POST", `/api/sandboxes/${id}/session-key`, { scope: "project" }, { timeoutMs: 60000 });
+      await cloud.saveState({ idleMinutes: 0 });
+    } catch (e) { return e?.message || String(e); }
+  };
+  // Settings, "Pause when idle": the user's own choice, over what an address left.
+  globalThis.__botIdlePicked = (minutes) => { try { hostPost?.({ type: "cloudConfig", idleMinutes: minutes, picked: true, where: "cloud" }); } catch (_) {} };
 
   // A turn that ended while the app was in the background: a notification with the chat's title.
   function notifyDone(id) {
@@ -370,6 +387,85 @@
     if (!msg.delta) listed = true;
     applyBook();
   }
+  // ---- the bots, the groups and the board (host/src/bots, docs/bots.md) -----------------------
+  // The host owns them and sends the whole of `bots` and `board` on each connect and after each
+  // change. __botHub keeps the latest for Web/pwa/sections.inc.js and bots.inc.js:
+  //   bots() rooms() board() info()   what the last frames say (info: the frame `bots`, with root, tz,
+  //                                   alarm, skills and servers); before the first one, the bots this
+  //                                   device kept from last time
+  //   live()                          the host of this connection keeps bots
+  //   send(frame)                     to the host; a promise of its answer, { ok, error?, id? } or the
+  //                                   frame asked for (botDetail, roomLog). It never rejects.
+  //   on(kind, fn)                    fn(frame) at each frame of that type; "bots" also when the kept
+  //                                   ones go. Returns a function that stops it.
+  const HUB_KEY = "lizardBotBots", HUB_WAIT = 20000;
+  const hubFns = new Map(), hubAsks = new Map();
+  let hubBots = null, hubBoard = [], hubLive = false, hubSerial = 0;
+  const hubScope = () => globalThis.__botView?.viewScope() || null;
+  const hubTell = (msg) => { for (const fn of [...hubFns.get(msg.type) || []]) quietly("bots", () => fn(msg)); };
+  const hubKept = globalThis.__botNative?.storage.local[HUB_KEY];
+  if (hubKept?.scope && hubKept.scope === hubScope()) hubBots = { type: "bots", root: hubKept.root, bots: hubKept.bots || [], rooms: hubKept.rooms || [] };
+  function takeHub(msg) {
+    const ask = typeof msg?.reqId === "string" && hubAsks.get(msg.reqId);
+    if (ask) { hubAsks.delete(msg.reqId); clearTimeout(ask.timer); ask.done(msg); }
+    if (msg?.type === "bots" && Array.isArray(msg.bots)) {
+      const first = !hubLive;
+      hubBots = msg;
+      hubLive = true;
+      // Routines, skills and old conversations stay out of what this device keeps.
+      const bots = msg.bots.map(({ id, name, chat, look, agent, model, effort, folder, sid, pinned, hidden, primary, muted, order, last }) =>
+        ({ id, name, chat, look, agent, model, effort, folder, sid, pinned, hidden, primary, muted, order, last }));
+      const kept = { scope: hubScope(), root: msg.root, bots, rooms: (msg.rooms || []).map((r) => ({ ...r, busy: [] })) };
+      if (kept.scope && JSON.stringify(kept) !== JSON.stringify(globalThis.__botNative.storage.local[HUB_KEY])) chrome.storage.local.set({ [HUB_KEY]: kept });
+      // The host plans routines in the user's own time zone.
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (first && tz && msg.tz !== tz) globalThis.__botHub.send({ type: "botsGet", tz });
+    } else if (msg?.type === "board" && Array.isArray(msg.tasks)) hubBoard = msg.tasks;
+    if (msg?.type && hubFns.has(msg.type)) hubTell(msg);
+  }
+  function hubLeft() {
+    hubLive = false;
+    for (const ask of hubAsks.values()) { clearTimeout(ask.timer); ask.done({ type: "botDone", ok: false, error: "The connection dropped. Try again." }); }
+    hubAsks.clear();
+  }
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || !changes.studioCloud && !changes.studioCloudAuth || !hubBots) return;
+    const kept = globalThis.__botNative.storage.local[HUB_KEY];
+    if (!kept || kept.scope === hubScope()) return;
+    hubBots = null;
+    hubBoard = [];
+    chrome.storage.local.remove(HUB_KEY);
+    hubTell({ type: "bots", bots: [], rooms: [] });
+    hubTell({ type: "board", tasks: [] });
+  });
+  globalThis.__botHub = {
+    bots: () => hubBots?.bots || [],
+    rooms: () => hubBots?.rooms || [],
+    board: () => hubBoard,
+    info: () => hubBots,
+    live: () => hubLive,
+    // A bot's conversation, now or before "Start fresh": Bots shows it, no other list.
+    holds: (sid) => !!sid && !!hubBots?.bots.some((b) => b.sid === sid || b.chats?.some((c) => c.sid === sid)),
+    async send(frame) {
+      const reqId = "hub-" + ++hubSerial, no = (error) => ({ type: "botDone", reqId, ok: false, error });
+      const up = () => hostPost && globalThis.__botConnected?.();
+      // The host says `bots` right after it connects; an older one never does.
+      for (let i = 0; i < 20 && up() && !hubLive; i++) await new Promise((r) => setTimeout(r, 150));
+      if (!up()) return no("Not connected. Try again in a moment.");
+      if (!hubLive) return no("Your computer has an older version. Update it in Settings.");
+      return new Promise((done) => {
+        const timer = setTimeout(() => { hubAsks.delete(reqId); done(no("Your computer did not answer. Try again.")); }, HUB_WAIT);
+        hubAsks.set(reqId, { done, timer });
+        try { hostPost({ ...frame, reqId, where: "cloud" }); } catch (_) { hubAsks.delete(reqId); clearTimeout(timer); done(no("Not connected. Try again in a moment.")); }
+      });
+    },
+    on(kind, fn) {
+      if (!hubFns.has(kind)) hubFns.set(kind, new Set());
+      hubFns.get(kind).add(fn);
+      return () => hubFns.get(kind).delete(fn);
+    },
+  };
+
   // What the host says of the incognito chats (Web/pwa/incognito.inc.js), in its order, once the
   // panel is up: which of them ended comes with the first connection.
   const incognitoNews = [];

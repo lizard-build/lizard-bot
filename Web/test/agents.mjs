@@ -164,7 +164,7 @@ writeFileSync(at("state/key"), "k");
 const port = await new Promise((r) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
 let first = agent === "codex" && from ? codexHome() : { claude: "sonnet", grok: GROK[0].id, gemini: "gemini-3.8-flash" }[agent];
 const host = spawn(BIN, ["serve", "--port", String(port), "--state", at("state")], { cwd: W, stdio: ["ignore", "ignore", process.env.VERBOSE ? "inherit" : "ignore"],
-  env: { ...plain, ...env, LIZARD_BOT_ROOT: T, IS_SANDBOX: "1", LIZARD_BOT_AGENTS: at("list/agents.json") } });
+  env: { ...plain, ...env, LIZARD_BOT_ROOT: T, LIZARD_BOTS_DIR: at("bots"), IS_SANDBOX: "1", LIZARD_BOT_AGENTS: at("list/agents.json") } });
 const seen = [];
 let ws, mark = 0;
 const put = (o) => ws.send(JSON.stringify(o));

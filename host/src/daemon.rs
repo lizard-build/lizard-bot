@@ -32,6 +32,11 @@ use tokio::net::UnixListener;
 use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot};
 
+/// The bots' turns: a child of this file, so it works on the Hub's chats (docs/bots.md).
+#[path = "bots/hub.rs"]
+mod bots_hub;
+use bots_hub::{BotEv, Bots};
+
 /// The protocol this host speaks; the app shows a banner below 47 (the Mac tools).
 pub const PROTOCOL: u64 = 100;
 /// Apps connected at once (Macs and phones); one more makes the quietest leave.
@@ -98,6 +103,7 @@ enum Ev {
     PastChats { to: Option<u64>, req: Value, list: Vec<Value>, reply: bool },
     /// A newer version of an agent is in (agents.rs).
     AgentCame(String),
+    Bots(BotEv),
     Tick,
 }
 
@@ -222,6 +228,8 @@ const SETTINGS_MS: u64 = 30_000;
 /// How long after the last activity a chat's background work, or a time it waits for, keeps the
 /// computer up.
 const BACKGROUND_MS: u64 = 4 * 3_600_000;
+/// How long it stays up after a routine it woke for, with no app open.
+const ALONE_MS: u64 = 2 * 60_000;
 /// How long a pause may take.
 const PAUSE_MS: u64 = 120_000;
 /// What an app sends only because its user did something (Client::sleeps).
@@ -298,6 +306,7 @@ struct Auth {
 
 struct Hub {
     own_models: crate::own_models::OwnModels,
+    bots: Bots,
     opts: Options,
     tx: Tx,
     exe: PathBuf,
@@ -414,7 +423,7 @@ pub async fn serve(opts: Options) -> Result<()> {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&relay_socket, std::fs::Permissions::from_mode(0o600));
     }
-    tokio::spawn(relay_accept(listener, tx.clone(), relay_token.clone()));
+    tokio::spawn(relay_accept(listener, tx.clone(), relay_token.clone(), key.clone()));
 
     let port = opts.port;
     // Session mcp configs a host that died left behind carry its relay token: drop them.
@@ -510,8 +519,10 @@ pub async fn serve(opts: Options) -> Result<()> {
         tokio::spawn(async move { while let Some(frame) = own_rx.recv().await { let _ = tx.send(Ev::OwnModels(frame)); } });
     }
     let agents_state = opts.state.clone();
+    crate::bots::cloud::write_wake(&opts.state, opts.port);
     let hub = Hub {
         own_models,
+        bots: Bots::open(&opts.state),
         exe,
         opts,
         tx: tx.clone(),
@@ -642,16 +653,18 @@ async fn client(socket: WebSocket, tx: Tx, kind: String, pack: Pack) {
 
 // ---- the relay socket -------------------------------------------------------------------
 
-async fn relay_accept(listener: UnixListener, tx: Tx, token: String) {
+async fn relay_accept(listener: UnixListener, tx: Tx, token: String, key: String) {
     while let Ok((stream, _)) = listener.accept().await {
-        let (tx, token) = (tx.clone(), token.clone());
+        let (tx, token, key) = (tx.clone(), token.clone(), key.clone());
         tokio::spawn(async move {
             let (read, write) = stream.into_split();
             let write = Arc::new(tokio::sync::Mutex::new(write));
             let mut lines = BufReader::new(read).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 let Ok(req) = serde_json::from_str::<Value>(&line) else { continue };
-                if !same_secret(str_of(&req, "token").unwrap_or(""), &token) {
+                // `./bot` outlives a host, so it knows the lasting key, not this run's token.
+                let own = matches!(str_of(&req, "op"), Some("bot" | "hook"));
+                if !same_secret(str_of(&req, "token").unwrap_or(""), if own { &key } else { &token }) {
                     log!("relay: dropped a connection with a bad token");
                     return;
                 }
@@ -740,14 +753,20 @@ impl Hub {
                     self.origin = None;
                 }
                 Ev::Codex(mut frame) => {
+                    if let (Some(id), Some("event")) = (string_of(&frame, "id").filter(|id| id.starts_with("bot-")), str_of(&frame, "type")) {
+                        self.bot_heard(&id, &frame["data"]);
+                    }
                     if str_of(&frame, "type") == Some("event") && frame.pointer("/data/type").and_then(Value::as_str) == Some("result") {
                         self.last_activity = now_ms();
                         if let Some(id) = string_of(&frame, "id") {
-                            self.notify(done_note(&id, frame.get("data").unwrap_or(&Value::Null)));
+                            let note = self.bot_result(&id, frame.get("data").unwrap_or(&Value::Null));
                             let at = self.result_time(&id);
                             frame["resultAt"] = json!(at);
+                            let quiet = note.is_none();
+                            if let Some(note) = note { self.notify(note); }
                             let sid = self.codex_router.tabs().find(|(_, c)| **c == id).map(|(sid, _)| sid.clone());
                             self.keep_result(&id, at, sid);
+                            if quiet { self.read_here(&id, at); }
                         }
                     }
                     self.codex_moved = true;
@@ -769,6 +788,7 @@ impl Hub {
                 Ev::AuthExit(gen, code) => if self.auth.as_ref().map(|a| a.gen) == Some(gen) { self.auth_exit(code) },
                 Ev::AuthFailed(gen, message) => if self.auth.as_ref().map(|a| a.gen) == Some(gen) { self.auth_failed(message) },
                 Ev::OwnModels(frame) => self.send_all(frame),
+                Ev::Bots(ev) => self.bot_event(ev),
                 // The next new chat starts on it, and it may know new models. The others hold no
                 // spare and say their models when the menu opens.
                 Ev::AgentCame(agent) => if agent == "claude" {
@@ -807,7 +827,7 @@ impl Hub {
                 Ev::PastChats { to, req, list, reply } => {
                     if reply && to.is_some_and(|c| self.clients.contains_key(&c)) {
                         self.origin = to;
-                        self.send(json!({ "type": "cloudSessions", "reqId": req, "sessions": list.iter().filter(|c| !transcript::is_own_run(c)).collect::<Vec<_>>() }));
+                        self.send(json!({ "type": "cloudSessions", "reqId": req, "sessions": list.iter().filter(|c| !transcript::is_own_run(c) && !str_of(c, "cwd").is_some_and(crate::bots::is_home)).collect::<Vec<_>>() }));
                         self.origin = None;
                     }
                     self.book.load(list);
@@ -819,6 +839,7 @@ impl Hub {
             if mid_turn {
                 continue;
             }
+            self.after_bots();
             self.send_book();
             self.release();
             self.tell_states();
@@ -910,6 +931,7 @@ impl Hub {
                 }
             }
         }
+        self.bots.alone = false;
         log!("client {conn} connected ({kind}), {} in all", self.clients.len() + 1);
         let now = now_ms();
         self.clients.insert(conn, Client { out, files, kind, hidden: false, endpoint: String::new(), seen: now, sleeps: false, since: (now, self.last_activity) });
@@ -933,6 +955,14 @@ impl Hub {
     /// What may be written down of a map by chat: nothing of the incognito ones.
     fn kept(&self, map: &serde_json::Map<String, Value>) -> Value {
         map.iter().filter(|(id, _)| !self.incognito.has(id)).map(|(id, v)| (id.clone(), v.clone())).collect()
+    }
+
+    /// A result nobody has to read (a routine with nothing to tell, a muted bot's keeps its mark).
+    fn read_here(&mut self, id: &str, at: u64) {
+        if id.starts_with("bot-") && self.bots.quiet_mark(id) {
+            self.seen.insert(id.to_owned(), json!(at));
+            let _ = write_private(&self.opts.state.join("seen.json"), self.kept(&self.seen).to_string().as_bytes());
+        }
     }
 
     fn save_sids(&self) {
@@ -1011,7 +1041,7 @@ impl Hub {
         now_ms().max(previous.saturating_add(1))
     }
 
-    fn from_client(&mut self, msg: Value) {
+    fn from_client(&mut self, mut msg: Value) {
         let kind = str_of(&msg, "type").unwrap_or("").to_owned();
         let id = string_of(&msg, "id").unwrap_or_else(|| "default".into());
         // An app that sleeps asks for much by itself (lists, histories, the usage): only what its
@@ -1019,6 +1049,12 @@ impl Hub {
         let sleeps = self.origin.and_then(|o| self.clients.get(&o)).is_some_and(|c| c.sleeps);
         if if sleeps { USER_FRAMES.contains(&kind.as_str()) } else { !matches!(kind.as_str(), "cloudPing" | "cloudStats") } {
             self.last_activity = now_ms();
+        }
+        if self.from_bots(&kind, &msg) {
+            return;
+        }
+        if id.starts_with("bot-") {
+            self.bot_settings(&kind, &id, &mut msg);
         }
         // A device read a chat's result: every device drops its unread mark (Web/bot/worker.js).
         if kind == "chatSeen" {
@@ -1219,6 +1255,13 @@ impl Hub {
                 if let Some(m) = msg.get("idleMinutes").and_then(Value::as_u64).filter(|m| *m <= 24 * 60) {
                     let mut cfg = self.config();
                     cfg["idleMinutes"] = json!(m);
+                    // A computer without a Lizard key never slept. The one it gets for its bots'
+                    // addresses must not change that: only the user's own choice does (`picked`).
+                    match (msg.get("stayUp"), msg.get("picked")) {
+                        (Some(Value::Bool(true)), _) => cfg["stayUp"] = json!(true),
+                        (_, Some(Value::Bool(true))) => { cfg.as_object_mut().map(|c| c.remove("stayUp")); }
+                        _ => {}
+                    }
                     let _ = write_private(&self.opts.state.join("config.json"), cfg.to_string().as_bytes());
                 }
             }
@@ -1414,6 +1457,7 @@ impl Hub {
                 "acpModes": acp::CONTROLS.iter().map(|a| ((*a).to_owned(), json!(acp::MODES))).collect::<serde_json::Map<_, _>>(), "acpUsage": true, "incognito": true, "tasks": true, "accounts": true })),
             self.models.clone(), Some(self.own_models.frame())].into_iter().flatten().map(|m| Frame::text(m.to_string())).collect();
         frames.extend(self.codex_router.ready().into_iter().map(Frame::text));
+        frames.extend([self.bots_frame(), self.bots.book.board()].map(|m| Frame::text(m.to_string())));
         // A new client can open inactive conversations from disk. Keep the
         // live state and any outstanding permission cards on every device.
         // Of a Claude chat's journal the app takes only the state: session-runtime.js drops the
@@ -1601,7 +1645,8 @@ impl Hub {
         let (frame, model) = (s.started_frame(), s.model.clone());
         self.send_chat(id, frame);
         self.ensure_commands(id, Some(cwd.clone()), model);
-        if self.incognito.has(id) { return; }
+        // Not a bot's: its folder is no place for the user's next chat.
+        if self.incognito.has(id) || crate::bots::is_home(&cwd) { return; }
         if let Some(spec) = new {
             self.spare_for = Some((cwd, spec));
             self.check_folder(SPARE);
@@ -1922,6 +1967,7 @@ impl Hub {
         // The relay token goes in on stdin, or in an owner-only file, never on argv.
         let mut servers = json!({ "mac": server("mac"), "browser": server("browser") });
         if let Some(cb) = &self.cloud_browser { servers["camoufox"] = cb.clone(); }
+        for (name, own) in self.bot_servers(id) { servers[name] = own; }
         if let Some(s) = self.sessions.get_mut(id).filter(|s| acp::AGENTS.contains(&s.agent.as_str())) {
             // Reuse the host's chat, permission and replay channels. No CLI process or
             // network request until a prompt arrives, including on restore of old tabs.
@@ -2214,7 +2260,7 @@ impl Hub {
     /// reply lands: each app orders its chats by these times (Web/bot/worker.js), so the Mac and
     /// a phone show one order, and a chat used on one moves up on all.
     fn broadcast_chat(&mut self, id: &str) {
-        if self.incognito.has(id) { return; }
+        if self.incognito.has(id) || crate::bots::parse(id).is_some() { return; }
         let Some(s) = self.sessions.get(id) else { return };
         if let (Some(sid), Some(title)) = (s.session_id.clone(), s.title.clone()) {
             // tab: the chat that moved it. An app with that tab got its events; one with the same
@@ -2360,8 +2406,9 @@ impl Hub {
                 }
                 if kind == "result" {
                     let at = self.result_time(id);
-                    let note = done_note(id, &line);
-                    self.notify(note);
+                    let note = self.bot_result(id, &line);
+                    let quiet = note.is_none();
+                    if let Some(note) = note { self.notify(note); }
                     self.broadcast_chat(id);
                     let Some(s) = self.sessions.get_mut(id) else { return };
                     s.running = false;
@@ -2372,7 +2419,9 @@ impl Hub {
                     let sid = s.session_id.clone();
                     self.last_activity = now_ms();
                     self.keep_result(id, at, sid);
+                    if quiet { self.read_here(id, at); }
                 }
+                if kind == "assistant" { self.bot_heard(id, &line); }
                 let stream = if kind == "stream_event" { line.pointer("/event/type").and_then(Value::as_str).map(str::to_owned) } else { None };
                 // Claude answers without a prompt when a background task of its own ends.
                 if stream.as_deref() == Some("message_start") && line.get("parent_tool_use_id").map_or(true, Value::is_null) {
@@ -2554,6 +2603,11 @@ impl Hub {
 
     fn relay_call(&mut self, req: Value, reply: oneshot::Sender<Value>) {
         let op = string_of(&req, "op").unwrap_or_default();
+        if op == "bot" || op == "hook" {
+            let answer = self.bot_call(&req);
+            let _ = reply.send(answer);
+            return;
+        }
         let args = req.get("args").cloned().unwrap_or(json!({}));
         // To the Mac used last; a phone has no Mac tools.
         let mac = self.clients.iter().filter(|(_, c)| c.kind == "mac").max_by_key(|(_, c)| c.seen).map(|(conn, _)| *conn);
@@ -3030,7 +3084,8 @@ impl Hub {
     }
 
     fn idle_minutes(&self) -> u64 {
-        self.config().get("idleMinutes").and_then(Value::as_u64).unwrap_or(30)
+        let cfg = self.config();
+        if cfg["stayUp"] == true { 0 } else { cfg.get("idleMinutes").and_then(Value::as_u64).unwrap_or(30) }
     }
 
     /// Pause after the idle time with nothing running, no user at an app that is open, and no app
@@ -3044,6 +3099,7 @@ impl Hub {
         }
         self.ticked_at = now;
         self.uploads.sweep();
+        self.tick_bots();
         self.upkeep();
         self.end_incognito();
         if now.saturating_sub(self.lifetime_at) > 3_600_000 {
@@ -3064,7 +3120,9 @@ impl Hub {
         }
         let since = self.last_activity.max(self.client_gone_at).max(self.bash.last_activity()).max(self.codex.last_busy_at());
         let quiet = now.saturating_sub(since);
-        if quiet < test_idle_ms().unwrap_or(idle * 60_000) {
+        // It woke for a routine and nobody has come: no reason to wait for someone.
+        let wait = if self.bots.alone { ALONE_MS.min(idle * 60_000) } else { idle * 60_000 };
+        if self.bots_need_me() || quiet < test_idle_ms().unwrap_or(wait) {
             return;
         }
         if let Err(e) = session_key() {
@@ -3109,7 +3167,16 @@ impl Hub {
             c.out.close(4010, "Asleep");
         }
         let tx = self.tx.clone();
+        let (cloud, state, due) = (self.bots.book.cloud.clone(), self.opts.state.clone(), self.next_due());
+        let alarmed = due.is_some() || cloud.alarm_state() != "none";
         tokio::spawn(async move {
+            // Who wakes it for the next routine is settled before it sleeps.
+            if alarmed {
+                let cloud = crate::bots::cloud::set_alarm(cloud, &cfg, &state, due).await;
+                let (kept, wait) = oneshot::channel();
+                let _ = tx.send(Ev::Bots(BotEv::Cloud(Box::new(cloud), Some(kept))));
+                let _ = tokio::time::timeout(Duration::from_secs(5), wait).await;
+            }
             if let Err(e) = lizard_call(&cfg, "pause", json!({})).await {
                 log!("pause failed: {e}");
                 let _ = tx.send(Ev::PauseFailed);

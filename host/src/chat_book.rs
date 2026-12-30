@@ -85,6 +85,8 @@ impl Book {
     /// A conversation moved (a prompt went out, a reply landed) or was found on disk.
     pub fn touch(&mut self, entry: Value) {
         let Some(sid) = entry.get("sessionId").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned) else { return };
+        // A bot's conversations are the bot's: no list has them.
+        if entry.get("cwd").and_then(Value::as_str).is_some_and(crate::bots::is_home) { return; }
         // A conversation a chat left: its file holds nothing more (or is gone).
         if self.moved.contains_key(&sid) { return; }
         self.own.remove(&sid);

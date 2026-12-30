@@ -35,7 +35,7 @@
   // back at once, and the screen jerks. So such a drag is stopped: a scroller that can still
   // scroll that way takes it, anything else does not move. A long press in the composer (picking
   // text) is left alone.
-  const SCROLLERS = ".chat-messages, .chat-menu-list, .phone-sheet, .phone-viewer-body, .phone-search-list, .phone-viewer-text, .phone-toast span, .slash-menu, .model-menu, .effort-menu, .usage-menu, .mode-menu, textarea";
+  const SCROLLERS = ".chat-messages, .chat-menu-list, .bot-roster, .bot-col-list, .bot-task-text, .phone-sheet, .phone-viewer-body, .phone-search-list, .phone-viewer-text, .phone-toast span, .slash-menu, .model-menu, .effort-menu, .usage-menu, .mode-menu, textarea";
   let drag = null;
   document.addEventListener("touchstart", (e) => {
     const t = e.touches[0];
@@ -98,6 +98,7 @@
 
   const ICON = {
     menu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 9h16"/><path d="M4 15h10"/></svg>',
+    group: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="22" height="22" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
     plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
     compose: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/><path d="M17.6 3.4a2 2 0 0 1 2.9 2.9L12 14.8l-3.8.9.9-3.8z"/></svg>',
     bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="18" height="18" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10.3 20a2 2 0 0 0 3.4 0"/></svg>',
@@ -174,21 +175,38 @@
     if (!desk && document.getElementById("chat-menu")?.getAttribute("aria-hidden") === "false") document.getElementById("menu-btn")?.click();
   }
 
+  // The list's name: the section it belongs to.
+  function headName(title) {
+    if (title && !title.querySelector(".in-bots")) title.innerHTML = '<span class="in-chats">Chats</span><span class="in-bots">Bots</span>';
+  }
   function newChatRow() {
     const foot = document.querySelector(".chat-menu-foot");
     if (!foot || document.querySelector(".phone-new-chat")) return;
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "phone-new-chat";
+    btn.className = "phone-new-chat in-chats";
     btn.innerHTML = ICON.compose + "<span>New chat</span>";
     btn.addEventListener("click", () => { closeMenu(); setTimeout(() => document.getElementById("new-chat-btn")?.click(), 50); });
     const hat = document.createElement("button");
     hat.type = "button";
-    hat.className = "phone-new-hat";
+    hat.className = "phone-new-hat in-chats";
     hat.setAttribute("aria-label", "New incognito chat");
     hat.innerHTML = window.__botIncognito.HAT;
     hat.addEventListener("click", () => { closeMenu(); setTimeout(() => globalThis.__botIncognitoChat?.make(), 50); });
-    foot.prepend(btn, hat);
+    const bot = document.createElement("button");
+    bot.type = "button";
+    bot.className = "phone-new-chat phone-new-bot in-bots";
+    bot.innerHTML = ICON.plus + "<span>New bot</span>";
+    bot.addEventListener("click", () => globalThis.__botBots?.create());
+    const group = document.createElement("button");
+    group.type = "button";
+    group.className = "phone-new-hat bot-new-group in-bots";
+    group.hidden = true;
+    group.setAttribute("aria-label", "New group");
+    group.innerHTML = ICON.group;
+    group.addEventListener("click", () => globalThis.__botBots?.group());
+    foot.prepend(btn, hat, bot, group);
+    headName(document.querySelector(".chat-menu-title"));
   }
 
   // The hat on an empty chat makes it an incognito one, and back (incognito.inc.js): in the
@@ -264,11 +282,11 @@
 
   function openChat(id) {
     if (!id) return;
+    // Its section opens with it (sections.inc.js), once the panel is there.
     const until = Date.now() + 15000;
     const tryOpen = () => {
-      const item = [...document.querySelectorAll(".chat-menu-item[data-chat-id]")].find((e) => e.dataset.chatId === id);
-      if (item) { item.click(); closeMenu(); return; }
-      if (Date.now() < until) setTimeout(tryOpen, 300);
+      if (window.__botSections) window.__botSections.open(id);
+      else if (Date.now() < until) setTimeout(tryOpen, 300);
     };
     tryOpen();
   }
@@ -350,7 +368,7 @@
     const t = e.touches[0];
     touch = null;
     if (!t || e.touches.length > 1 || !input || !/^(TEXTAREA|INPUT)$/.test(input.tagName)) return;
-    if (e.target.closest?.(".composer, .phone-end, .phone-sheet, .phone-search-bar, .phone-toast, input, textarea, select, [contenteditable]")) return;
+    if (e.target.closest?.(".composer, .bot-task, .phone-end, .phone-sheet, .phone-search-bar, .phone-toast, input, textarea, select, [contenteditable]")) return;
     touch = { x: t.clientX, y: t.clientY, input };
   }, { passive: true, capture: true });
   document.addEventListener("touchmove", (e) => {
@@ -1045,18 +1063,16 @@
 
   // chat.js builds the panel after load: dress it once its parts are there.
   const watch = new MutationObserver(() => dress());
-  // On a computer the list's top reads as ChatGPT's: the name with search (search.js's window)
-  // and close on its right. desk-lists.js moves the shortcuts here from the first frame.
+  // On a computer the list's top has the section's name with search (search.js's window) and
+  // close on its right. desk-lists.js moves the shortcuts here from the first frame.
   const SEARCH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
   function deskNav() {
     const head = document.querySelector(".chat-menu-head");
     if (!head) return false;
-    const title = head.querySelector(".chat-menu-title");
-    const name = "Lizard Crew";
-    if (title && title.textContent !== name) title.textContent = name;
+    headName(head.querySelector(".chat-menu-title"));
     if (document.querySelector(".desk-nav")) return true;
     const nav = document.createElement("div");
-    nav.className = "desk-nav";
+    nav.className = "desk-nav in-chats";
     head.after(nav);
     // Close the list (the button on its top right, or Ctrl/⌘ ⇧ S, as ChatGPT); the chat's top
     // bar then has open and new chat on its left. Remembered in this browser.

@@ -71,28 +71,28 @@ export default {
       await evaluate(`document.querySelector(".phone-search-close").click()`);
       return order.join(" ");
     });
-    const click = (key) => evaluate(`document.querySelector('.desk-nav [data-desk-tool="${key}"]').click()`);
-    await step("the sidebar has Files and New chat, and asks Lizard for no lists", async () => {
+    const files = () => evaluate(`window.__botSearch.view("/workspace", true, "")`);
+    await step("the list has New chat above it, and asks Lizard for no lists", async () => {
       const items = await evaluate('[...document.querySelectorAll(".desk-nav-item")].filter(b => b.offsetWidth).map(b => b.textContent).join("|")');
-      if (items !== "Files|New chat") throw Error(items);
+      if (items !== "New chat") throw Error(items);
       if (await evaluate('!!document.querySelector(".desk-nav [aria-expanded], .desk-nav [aria-controls]")')) throw Error("Unexpected dropdown");
       if (await evaluate('window.__lizardCalls.some(c => c.includes("sandbox-schedules") || c.endsWith("/services"))')) throw Error("Loaded a removed list");
       await screenshot("desk-buttons");
     });
-    await step("Files opens and Back returns directly to chat", async () => {
-      await click("files");
+    await step("the window of Files opens and Back returns directly to chat", async () => {
+      await files();
       await waitFor('document.querySelector(".phone-viewer-title b").textContent === "Files"');
       await evaluate('document.querySelector(".phone-viewer-back").click()');
       await waitFor('document.querySelector(".phone-viewer").hidden');
     });
     await step("Escape or a click beside the window closes Files", async () => {
-      const files = () => waitFor('document.querySelector(".phone-viewer:not([hidden]) .phone-viewer-title b")?.textContent === "Files"');
-      await click("files");
+      const shown = () => waitFor('document.querySelector(".phone-viewer:not([hidden]) .phone-viewer-title b")?.textContent === "Files"');
       await files();
+      await shown();
       await key("Escape");
       await waitFor('document.querySelector(".phone-viewer").hidden');
-      await click("files");
       await files();
+      await shown();
       await evaluate('document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))');
       await waitFor('document.querySelector(".phone-viewer").hidden');
     });

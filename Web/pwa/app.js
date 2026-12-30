@@ -76,6 +76,32 @@
   document.body.classList.toggle("lizard-desk", desk);
   document.body.classList.toggle("lizard-phone", !desk);
   if (desk) try { document.body.classList.toggle("desk-collapsed", !!localStorage.getItem("lizardBot.deskCollapsed")); } catch (_) {}
+  // ---- the sections -----------------------------------------------------------------------------
+  // Bots, Chats, Kanban and Files: buttons on the page's left (#rail in panel.html), on a phone a
+  // row at the foot of the chat list. The body says which one the user is in, so the first frame
+  // is already in it; sections.inc.js takes the buttons over once the panel is up. A bot's chats are
+  // the host's chats whose ids start with "bot-" (docs/bots.md): only Bots shows them.
+  const SECTION = "lizardBot.section", PAGES = { kanban: "Kanban", files: "Files" };
+  const rail = document.getElementById("rail"), side = document.getElementById("first-side");
+  window.__botIsBot = (id) => /^bot-[a-z0-9]{8}(-|$)/.test(String(id));
+  window.__botSetSection = (name) => {
+    const at = document.body.dataset;
+    at.section = name;
+    if (PAGES[name]) at.page = name;
+    else { at.list = name; delete at.page; }
+    for (const button of rail.querySelectorAll("[data-go]")) {
+      if (button.dataset.go === name) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current");
+    }
+    const page = document.querySelector("#first-page header span");
+    if (page) page.textContent = PAGES[name] || "";
+    try { localStorage.setItem(SECTION, name); } catch (_) {}
+  };
+  if (!desk) side.append(rail);
+  // A notification's chat says the section; else it is the last one here.
+  let section = "chats";
+  try { section = localStorage.getItem(SECTION) || section; } catch (_) {}
+  if (openChat) section = window.__botIsBot(openChat) ? "bots" : "chats";
+  window.__botSetSection(["bots", "chats", "kanban", "files"].includes(section) ? section : "chats");
   if (desk) history.replaceState(null, "", PAGE + "?mode=tab&sourceWindowId=1");
   else if (new URLSearchParams(location.search).has("mode")) history.replaceState(null, "", PAGE);
   // The panel auto-focuses its empty composer on startup. That alone must
@@ -349,8 +375,10 @@
   // A past row the host says an open chat here holds (its chat list's `tab`) is that chat: the
   // host lists a new conversation before the chat that started it hears its id from claude.
   // An incognito chat stays on top while it lasts; one that has ended is gone, Undo or not.
+  // A bot's chats are in Bots, not here.
   window.__botChatOrder = (rows, times = globalThis.__botChatTimes, selectedId) => {
-    rows = rows.filter((r) => !r.chat?.incognito?.over);
+    rows = rows.filter((r) => !r.chat?.incognito?.over && !window.__botIsBot((r.chat || r.item)?.id) &&
+      !globalThis.__botHub?.holds((r.chat || r.item)?.sessionId));
     const book = globalThis.__botChatBook?.chats;
     const openChats = new Map(rows.filter((r) => r.open && r.chat?.id).map((r) => [r.chat.id, r.chat]));
     const heldHere = (sid) => {
@@ -394,6 +422,69 @@
     return out.sort((a, b) => first(b) - first(a) || when(b) - when(a));
   };
 
+  // What the first frame shows of the bots: the host's last list of them, kept on this device for
+  // the account that owns it (Web/bot/worker.js), and the chat each section was left on.
+  window.__botCachedBots = () => {
+    const kept = local.lizardBotBots;
+    return kept?.scope && kept.scope === viewScope() ? kept.bots || [] : [];
+  };
+  window.__botLastChats = () => {
+    try { return JSON.parse(localStorage.getItem("lizardBot.sectionChats")) || {}; } catch (_) { return {}; }
+  };
+  // The marks a bot can wear instead of the lizard. Lucide's (ISC license, lucide.dev).
+  window.__botMarks = {
+    calendar: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
+    compass: '<path d="m16.24 7.76-1.804 5.411a2 2 0 0 1-1.265 1.265L7.76 16.24l1.804-5.411a2 2 0 0 1 1.265-1.265z"/><circle cx="12" cy="12" r="10"/>',
+    news: '<path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2"/><path d="M18 14h-8"/><path d="M15 18h-5"/><path d="M10 6h8v4h-8V6Z"/>',
+    eye: '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
+    code: '<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>',
+    shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
+    pen: '<path d="M12 20h9"/><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854z"/>',
+    chart: '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
+    mail: '<rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>',
+    globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+    megaphone: '<path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/>',
+    rocket: '<path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/>',
+    wrench: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
+    cart: '<circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/>',
+    book: '<path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>',
+    flask: '<path d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2"/><path d="M6.453 15h11.094"/><path d="M8.5 2h7"/>',
+    heart: '<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
+    star: '<path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/>',
+  };
+  // A bot in the column: its tile, its name, the last words and when they came.
+  window.__botTile = (bot) => {
+    const tile = document.createElement("span"), look = bot?.look || {};
+    const color = /^#[0-9a-f]{6}$/i.test(look.color) ? look.color : bot ? "#10b981" : "#969ca5", mark = window.__botMarks[look.shape];
+    tile.className = "bot-tile";
+    tile.setAttribute("aria-hidden", "true");
+    tile.style.cssText = look.color || !look.shape ? `color:${color};background-color:${color}2e` : "";
+    if (/^data:image\/(png|jpeg|webp);base64,[a-z0-9+/=]+$/i.test(look.image || "")) {
+      tile.classList.add("picture");
+      tile.style.backgroundImage = `url(${look.image})`;
+    } else if (mark) {
+      tile.classList.add("mark");
+      tile.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${mark}</svg>`;
+    }
+    return tile;
+  };
+  window.__botAgo = (at) => {
+    const m = Math.max(0, Math.floor((Date.now() - at) / 60000));
+    return !at ? "" : m < 1 ? "now" : m < 60 ? m + "m" : m < 1440 ? Math.floor(m / 60) + "h" : Math.floor(m / 1440) + "d";
+  };
+  window.__botRosterRow = (bot) => {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "bot-row";
+    row.dataset.bot = bot.id;
+    row.innerHTML = '<span class="bot-row-text"><span class="bot-row-name"></span><span class="bot-row-last"></span></span><span class="bot-row-side"><span></span><i></i></span>';
+    row.prepend(window.__botTile(bot));
+    row.querySelector(".bot-row-name").textContent = bot.name || "";
+    row.querySelector(".bot-row-last").textContent = String(bot.last?.text || "").replace(/\s+/g, " ");
+    row.querySelector(".bot-row-side span").textContent = window.__botAgo(bot.last?.at);
+    return row;
+  };
+
   // Use the same ordering and session deduplication as the full panel. Only
   // the cloud account that owns the local preferences can open them early.
   const startup = document.getElementById("panel-startup");
@@ -409,21 +500,23 @@
     const fresh = document.getElementById("first-new");
     const compose = document.getElementById("first-compose");
     const hat = document.getElementById("first-hat");
-    const newRow = {};
+    const newRow = {}, bots = window.__botCachedBots();
     const cloud = (items) => Array.isArray(items) ? items.filter((t) => t?.where === "cloud") : [];
-    const tabs = cloud(prefs?.tabs).filter((tab) => window.__botIncognito.keeps(tab, prefs.activeId)).map((tab) => ({ open: true, chat: { ...tab }, title: tab.title, ts: tab.lastActivityAt }));
+    const open = cloud(prefs?.tabs);
+    const tabs = open.filter((tab) => !window.__botIsBot(tab.id) && window.__botIncognito.keeps(tab, prefs.activeId)).map((tab) => ({ open: true, chat: { ...tab }, title: tab.title, ts: tab.lastActivityAt }));
     const past = cloud(prefs?.history).map((item) => ({ open: false, item, title: item.title, ts: item.ts }));
     const rows = window.__botChatOrder([...tabs, ...past], new Map(Object.entries(local.lizardBotChatTimes || {})), prefs?.activeId);
     const edits = new Map();
     let selected = null, current = null, tool = null, incognito = false;
-    // The same buttons move into the full sidebar. Remember an early click
-    // only until this user selects another section or chat.
+    const picked = {};
+    // Search, New bot and Settings open with the panel. Remember an early click only until this
+    // user selects another section or chat.
     function chooseTool(button) {
       tool?.removeAttribute("aria-busy");
       tool = button;
       tool?.setAttribute("aria-busy", "true");
     }
-    if (desk) for (const button of startup.querySelectorAll("[data-desk-tool]")) {
+    for (const button of [...startup.querySelectorAll("[data-desk-tool]"), rail.querySelector('[data-go="settings"]')]) {
       button.disabled = false;
       button.onclick = () => chooseTool(tool === button ? null : button);
     }
@@ -444,6 +537,7 @@
       current = button;
       current?.setAttribute("aria-current", "true");
       selected = row;
+      picked[row.bot ? "bots" : "chats"] = [row, button];
       incognito = false;
       label(title, row);
       input.disabled = !row.chat && row !== newRow;
@@ -465,8 +559,9 @@
     window.__botPages.ready.then(() => { if (window.__botView.take && messages.querySelector(".bot-skeleton")) paintMessages(); });
     // An empty chat on screen has no row (__botChatOrder), yet it stays the one on screen: else the
     // first listed chat opened in its place and its unread reply counted as read.
-    const blank = tabs.find((r) => r.chat.id === prefs?.activeId && window.__botBlankChat(r.chat));
-    const active = rows.find((r) => r.chat?.id && r.chat.id === prefs?.activeId) || blank || rows.find((r) => r.open);
+    const last = window.__botLastChats(), activeId = window.__botIsBot(prefs?.activeId) ? last.chats : prefs?.activeId;
+    const blank = tabs.find((r) => r.chat.id === activeId && window.__botBlankChat(r.chat));
+    const active = rows.find((r) => r.chat?.id && r.chat.id === activeId) || blank || rows.find((r) => r.open);
     // Same initial page as chat.js, including all open tabs.
     for (const row of rows.slice(0, tabs.length + 40)) {
       const button = document.createElement("button");
@@ -476,15 +571,50 @@
       // On a computer an incognito chat stands above the heading, as in the panel.
       if (row.chat?.incognito) button.className = "first-inc";
       if (row.chat?.incognito && desk) list.previousElementSibling.before(button); else list.appendChild(button);
-      if (row === active) current = button;
+      if (row === active) row.button = button;
     }
-    if (active) select(active, current);
+    const botRows = bots.map((bot) => {
+      const chat = open.find((t) => t.id === bot.chat);
+      const row = { bot, title: bot.name, chat: { ...chat, id: bot.chat, where: "cloud", harness: bot.agent === "pi" ? "claude" : bot.agent, sessionId: chat?.sessionId || bot.sid } };
+      row.button = window.__botRosterRow(bot);
+      row.button.onclick = () => select(row, row.button);
+      document.getElementById("first-bots").appendChild(row.button);
+      return row;
+    });
+    // Each section opens on the chat it was left on.
+    function show(name) {
+      if (picked[name]) return select(...picked[name]);
+      // A group is a page over the chat; its messages come with the panel.
+      if (name === "bots" && /^room-/.test(last.bots || "")) return void (document.body.dataset.page = "room");
+      const row = name === "bots" ? botRows.find((r) => r.bot.chat === last.bots) || botRows[0] : active;
+      if (row) select(row, row.button);
+      else if (name === "bots") document.body.dataset.page = "bots";
+    }
+    if (section === "bots" || section === "chats") show(section);
+    rail.onclick = ({ target }) => {
+      const name = target.closest("button")?.dataset.go;
+      if (!name || name === "settings" || name === document.body.dataset.section) return;
+      chooseTool(null);
+      window.__botSetSection(name);
+      if (PAGES[name]) { if (!desk) drawer(false); }
+      else show(name);
+      if (!desk && !PAGES[name]) drawer(true);
+    };
+    const pageMenu = document.getElementById("first-page-menu");
+    pageMenu.disabled = false;
+    pageMenu.onclick = () => drawer(true);
+    const hide = document.getElementById("first-hide");
+    hide.disabled = false;
+    hide.onclick = () => drawer(false);
     fresh.disabled = compose.disabled = menu.disabled = hat.disabled = false;
     compose.onclick = fresh.onclick = () => select(newRow, fresh);
     hat.onclick = () => { select(newRow, hat); incognito = true; label(title, { title: "Incognito chat", chat: { incognito } }); };
     menu.onclick = () => drawer(!startup.classList.contains("first-menu-open"));
     document.getElementById("first-chat").onclick = (event) => {
       if (!desk && !menu.contains(event.target)) drawer(false);
+    };
+    document.getElementById("first-page").onclick = (event) => {
+      if (!desk && !pageMenu.contains(event.target)) drawer(false);
     };
     input.oninput = () => { if (selected) edits.set(selected.chat || selected, input.value); };
     // The panel consumes the selection and changed drafts once, before
@@ -499,6 +629,8 @@
     delete window.__botView.take;
     const chat = document.getElementById("first-chat");
     chat.onclick = null;
+    // The phone's sections live on in the panel's list (desk-lists.js).
+    if (startup.contains(rail) && startup.hidden) document.querySelector(".chat-menu-panel")?.append(rail);
     if (startup.hidden) {
       startup.replaceChildren();
       return;
@@ -506,10 +638,11 @@
     // An account or workspace changed before the panel was ready. Keep
     // the empty interface and any retry notice, with no private content.
     document.getElementById("first-list").replaceChildren();
+    document.getElementById("first-bots").replaceChildren();
     document.getElementById("first-messages").replaceChildren();
     document.getElementById("first-title").textContent = "";
     document.getElementById("first-draft").value = "";
-    for (const control of startup.querySelectorAll("textarea, button:not(#panel-startup-retry)")) {
+    for (const control of startup.querySelectorAll("textarea, button:not(#panel-startup-retry, [data-go])")) {
       control.disabled = true;
       control.onclick = control.oninput = null;
     }
@@ -1038,6 +1171,7 @@
       chrome.storage.session.remove("botHome").catch(() => {});
       chrome.storage.local.remove("botVerifiedHome").catch(() => {});
       if (local[LAST_VIEW]) chrome.storage.local.remove(LAST_VIEW).catch(() => {});
+      if (local.lizardBotBots) chrome.storage.local.remove("lizardBotBots").catch(() => {});
     }
   });
 

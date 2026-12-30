@@ -161,6 +161,8 @@ struct Session {
     has_submitted_turn: bool,
     /// An incognito chat: its thread takes no memory with it, and is not a spare that was ready.
     incognito: bool,
+    /// MCP servers of the chat's own (a bot's, bots/hub.rs), as Codex's config has them.
+    servers: Value,
     /// The relay session name its tools carry (see Codex::browser_owner).
     browser_session: String,
     turn_id: Option<String>,
@@ -196,7 +198,7 @@ impl Session {
     fn new(serial: u64, id: &str, cwd: &str) -> Session {
         Session {
             serial, id: id.to_owned(), cwd: cwd.to_owned(), model: None, provider: None, effort: None, mode: "default".into(),
-            thread_id: None, resume_id: None, has_submitted_turn: false, incognito: false, browser_session: browser_session(), turn_id: None,
+            thread_id: None, resume_id: None, has_submitted_turn: false, incognito: false, servers: Value::Null, browser_session: browser_session(), turn_id: None,
             started: false, running: false, seq: 0, stream_msg_id: None, stream_text: String::new(), exec_out: HashMap::new(),
             open_tools: Vec::new(), usage: None, context_window: None, asks: Vec::new(), touched: Instant::now(), silence: false,
             opening: true, pending: Vec::new(), rewinding: false, rewind_stop: None, discarded_turns: HashSet::new(),

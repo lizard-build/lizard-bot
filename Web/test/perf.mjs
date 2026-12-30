@@ -148,7 +148,7 @@ execFileSync("cp", ["-a", "--reflink=auto", join(SRC, ".claude/projects"), join(
 writeFileSync(join(state, "key"), KEY);
 let host = null;
 async function startHost() {
-  host = run(HOST_BIN, ["serve", "--port", String(hostPort), "--state", state], { env: { ...process.env, HOME: home, LIZARD_BOT_ROOT: work, PATH: join(ROOT, "Web/test/bin") + ":" + process.env.PATH } });
+  host = run(HOST_BIN, ["serve", "--port", String(hostPort), "--state", state], { env: { ...process.env, HOME: home, LIZARD_BOT_ROOT: work, LIZARD_BOTS_DIR: join(T, "bots"), PATH: join(ROOT, "Web/test/bin") + ":" + process.env.PATH } });
   for (let i = 0; i < 400; i++) { try { if ((await fetch(`http://127.0.0.1:${hostPort}/health`)).ok) return; } catch {} await sleep(10); }
   throw new Error("the host did not start");
 }

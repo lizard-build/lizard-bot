@@ -49,35 +49,8 @@
       clearTimeout(chat.botWriteTimer);
       chat.botWriteAttempt = attempt;
       chat.botCheckWrite = checkWrite && chat.id === activeId;
-      chat.historyCursor = null;
-      chat.historyLoaded = false;
-      chat.historySeen.clear();
-      chat.historyBashSeen.clear();
       chat.botPrevious = new Set([...chat.messagesEl.childNodes].filter((n) => n !== chat.historyNav));
-      chat.historyError = false;
-      chat.sessionFailure = null;
-      chat.lastHostError = null;
-      chat.statusEl = null;
-      // A replay builds new question records. Old ids would skip them and
-      // send the restored answers into nodes that botFinishRefresh removes.
-      chat.asyncQuestions?.clear();
-      chat.asyncAnswerBubbles?.clear();
-      chat.toolCards.clear();
-      chat.toolGroup = null;
-      chat.emittedToolIds.clear();
-      chat.currentAssistantId = null;
-      chat.currentAssistantBody = null;
-      chat.botLate = null;
-      chat.turnStatusText = "";
-      chat.streamBlocks.clear();
-      chat.streamedMsgIds.clear();
-      chat.streamedText.clear();
-      chat.streamMsgId = null;
-      // Background work stays (tasks.inc.js): the page adds what is new, the host says what runs.
-      chat.turnIndexCounter = 0;
-      chat._bashIdx = 0;
-      chat.empty = false;
-      chat.replayed = false;
+      botForgetRows(chat); // from memory: they stay on screen until the page is here
       // receiveHistoryPage syncs the composer once the new page is ready.
       if (chat.id === activeId) maybeReplay(chat);
     }
@@ -232,23 +205,28 @@
   const botAbove = (box) => box.scrollTop - (globalThis.__botPhone?.tail?.(box) || 0);
   const botNearTop = (box) => botAbove(box) < Math.max(160, navigator.connection?.saveData ? 0 : box.clientHeight * BOT_AHEAD);
   function botFillScreen(chat, settled) {
-    if (!chat || chat.id !== activeId || chat.historyRequest || !chat.historyLoaded || !chat.historyCursor || chat.botKept) return;
+    if (!chat || chat.id !== activeId || !chat.historyLoaded || !chat.historyCursor || chat.historyRequest && !chat.botKept) return;
     const box = chat.messagesEl;
     if (!box.clientHeight || !botNearTop(box)) return;
     // A short screen fills at once. The rest waits a moment: a chat only passed by asks for nothing more.
-    if (settled || botAbove(box) < 160 || botScrolling()) { requestHistoryPage(chat); return; }
+    if (settled || botAbove(box) < 160 || botScrolling()) { if (chat.botKept) botReadBack(chat); else requestHistoryPage(chat); return; }
     clearTimeout(botAheadTimer);
     botAheadTimer = setTimeout(() => botFillScreen(chats.get(activeId), true), BOT_AHEAD_MS);
   }
+  function botEarlier(chat) {
+    if (chat.botKept) botReadBack(chat);
+    requestHistoryPage(chat); // a kept page's question to the host, when it is still due
+  }
   const botScrolling = () => performance.now() - botScrolledAt < 120;
-  document.addEventListener("scroll", (e) => { if (e.target === chats.get(activeId)?.messagesEl) botScrolledAt = performance.now(); }, { capture: true, passive: true });
+  document.addEventListener("scroll", (e) => { if (e.target === chats.get(activeId)?.messagesEl) { botScrolledAt = performance.now(); botFarSoon(); } }, { capture: true, passive: true });
   // A page that came while the chat scrolls goes in when it pauses, or a screen before the reader
   // needs it: drawing it costs frames, and on an iPhone moving the scroll ends the flick. A reply
   // that streams scrolls the chat for minutes, so BOT_HOLD_MS at most.
   const BOT_HOLD_MS = 4000;
+  const botMustWait = (chat, since) => botScrolling() && botAbove(chat.messagesEl) >= chat.messagesEl.clientHeight * 1.25 && performance.now() - since < BOT_HOLD_MS;
   function botHoldPage(chat, msg) {
-    const request = chat.historyRequest, box = chat.messagesEl;
-    if (!request || request.initial || msg.error) return false;
+    const request = chat.historyRequest;
+    if (!request || request.initial || request.above || msg.error) return false;
     // The reader left the chat: without a layout its place would be lost. Asked for again when it shows.
     if (chat.id !== activeId) {
       clearTimeout(request.timer);
@@ -256,9 +234,7 @@
       historyNav(chat);
       return true;
     }
-    if (!botScrolling() || botAbove(box) < box.clientHeight * 1.25) return false;
-    request.heldAt ??= performance.now();
-    if (performance.now() - request.heldAt > BOT_HOLD_MS) return false;
+    if (!botMustWait(chat, request.heldAt ??= performance.now())) return false;
     clearTimeout(request.timer);
     request.timer = setTimeout(() => { if (chat.historyRequest === request) receiveHistoryPage(chat, msg); }, 30);
     return true;
@@ -274,6 +250,7 @@
     if (request.initial && chat.botCheckWrite && !chat.botWriteAttempt && chat.botRevision) {
       request.afterRevision = frame.afterRevision = chat.botRevision;
     }
+    if (!request.initial && frame.cursor) return botAskOlder(chat, request, frame);
     const sid = chat.sessionId, page = botWarm.get(sid);
     const canUse = () => page && botWarm.get(sid) === page && page.key === viewKey(chat) &&
       !chat.botPrevious && !chat.turnRunning && !chat.backgroundDeferred && !chat.backgroundTurnIds?.size;
@@ -335,6 +312,10 @@
           botHoverTimer = setTimeout(() => { if (row.isConnected) botWarmPage(target); }, 110);
         });
         row.addEventListener("pointerleave", () => clearTimeout(botHoverTimer));
+        // A finger has no hover: a chat this device has no page of is asked for as it comes down.
+        row.addEventListener("pointerdown", e => {
+          if (e.pointerType === "touch" && target.id !== activeId && !botPages.info(viewKey(target)) && !navigator.connection?.saveData) botWarmPage(target);
+        });
         botRows.set(target, { stamp, row });
       } else if (entry.chat) {
         row.classList.toggle("active", target.id === activeId);
@@ -451,8 +432,9 @@
       if (book.removed.has(sid)) { botDropTab(chat); changed = true; continue; }
       const tab = book.chats.get(sid)?.tab;
       if (!tab || tab === chat.id) continue;
-      // Its page is being edited: it changes place once that is done (the next change to the list).
-      if (chat.botEdit || chat.botKept && chat.messagesEl.querySelector(".msg-edit")) continue;
+      // Its page is being edited, or it was read back further than the other would show: it changes
+      // place once that is done (the next change to the list).
+      if (chat.botEdit || chat.botKept && (chat.botKept.above || chat.messagesEl.querySelector(".msg-edit"))) continue;
       if (chats.has(tab)) {
         const place = botPlaceOf(chat);
         if (activeId === chat.id) { setActive(tab); botPutPlace(chats.get(tab), place); }

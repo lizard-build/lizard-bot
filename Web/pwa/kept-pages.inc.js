@@ -46,16 +46,20 @@
   // From receiveHistoryPage, for each page before it goes in.
   function botNotePage(chat, fragment, msg, request, page) {
     if (request.kept) chat.botKept = { key: request.kept, msg, page, nodes: [...fragment.childNodes] };
-    else if (request.initial && !request.wide && !chat.backgroundTurnIds?.size && !chat.turnRunning) botKeep(chat, msg, request.listTime);
+    else if (request.above) (chat.botKept.above ||= []).push(...fragment.childNodes);
+    if (!request.initial) botNoteAbove(chat, fragment, request, page);
+    else if (!request.kept && !request.wide && !chat.backgroundTurnIds?.size && !chat.turnRunning) botKeep(chat, msg, request.listTime);
   }
   function botKeep(target, msg, time) {
-    if (Array.isArray(msg.events) && !msg.error && !msg.missing) botPages.put(viewKey(target), viewScope(), target.sessionId, msg, time);
+    if (Array.isArray(msg.events) && !msg.error && !msg.missing) botPutPage(viewKey(target), viewScope(), target.sessionId, msg, time);
   }
 
+  // The unconfirmed page's rows, and those of the pages read back above it since.
+  const botKeptRows = (kept) => (kept.above || []).concat(kept.nodes);
   // Takes the unconfirmed page out again: the chat is as if it had never loaded.
   function botForgetPaint(chat) {
-    const { msg, nodes } = chat.botKept;
-    chat.botKept = null;
+    const { msg } = chat.botKept, nodes = botKeptRows(chat.botKept);
+    chat.botKept = chat.botPagesAbove = chat.botTop = null;
     if (Number.isInteger(msg.totalTurns) && chat.harness !== "codex") chat.turnIndexCounter = Math.max(0, chat.turnIndexCounter - msg.totalTurns);
     chat.historySeen.clear();
     chat.historyBashSeen.clear();
@@ -68,8 +72,8 @@
     if (chat.historyRequest) clearTimeout(chat.historyRequest.timer);
     chat.historyRequest = null;
     chat.replayed = false;
-    const nodes = chat.botKept?.nodes || [];
     if (!chat.botKept) return;
+    const nodes = botKeptRows(chat.botKept);
     botForgetPaint(chat);
     for (const node of nodes) node.remove();
     historyNav(chat);
@@ -118,14 +122,14 @@
   function botReading(chat) {
     const box = chat.messagesEl;
     if (chat.id !== activeId || !box.clientHeight) return false;
-    const sel = window.getSelection();
-    return !atBottom(chat) || !!chat.botEdit || !!box.querySelector(".msg-edit") || !!sel && !sel.isCollapsed && box.contains(sel.anchorNode);
+    return !atBottom(chat) || !!chat.botEdit || !!box.querySelector(".msg-edit") || botSelects(box);
   }
 
   // The host's answer to a kept page. True when it is dealt with here; false when the page
   // goes in as any first page does (receiveHistoryPage), in place of the kept one.
   function botSettle(chat, msg, request) {
-    const kept = chat.botKept;
+    if (request.above) return false; // from this device (botReadBack)
+    const kept = chat.botKept, rows = botKeptRows(kept);
     let fresh = msg.unchanged ? [] : msg.missing ? null : botNewer(kept.msg.events, msg.events);
     if (!fresh && !msg.missing && !request.wide && connected && botReading(chat)) {
       // More came than the small page holds: ask once for the big one, which most likely
@@ -144,11 +148,11 @@
     // takes the kept one's place is kept as it goes in (botNotePage).
     else if (fresh && !request.wide && request.id && !chat.backgroundTurnIds?.size) botKeep(chat, msg, request.listTime);
     const box = chat.messagesEl;
-    const live = [...box.querySelectorAll(":scope > .msg:not(.queued)")].filter((n) => !kept.nodes.includes(n));
+    const live = [...box.querySelectorAll(":scope > .msg:not(.queued)")].filter((n) => !rows.includes(n));
     if (!fresh) {
       botRescueEdit(chat);
       botForgetPaint(chat);
-      chat.botPrevious = new Set(kept.nodes);
+      chat.botPrevious = new Set(rows);
       if (request.id) return false;
       // Read a moment ago, by a hover: it goes in through the same door.
       const again = chat.historyRequest = { id: newId(), sessionId: chat.sessionId, initial: true, parts: [], timer: null, listTime: botPages.info(kept.key)?.time };
@@ -179,7 +183,7 @@
     }
     // Claude's cursor is a place in the file, which only grew. Codex's belongs to its server;
     // what its older page repeats, historySeen leaves out.
-    if (chat.harness === "codex") chat.historyCursor = msg.nextCursor || null;
+    if (chat.harness === "codex") { chat.historyCursor = msg.nextCursor || null; chat.botTop = msg.events[0]; }
     historyNav(chat);
     botJoinLive(chat, page);
     const edit = chat.botEdit;
@@ -216,7 +220,7 @@
     if (page.ctxTokens && chat.harness !== "codex") { chat.ctxBase = page.ctxBase; chat.ctxTokens = page.ctxTokens; }
     for (const ev of fresh) if (ev.historyItemId) chat.historySeen.add(ev.historyItemId);
     const first = page.messagesEl.firstElementChild;
-    if (whole && kept.msg.continues && first?.classList.contains("msg-assistant")) first.classList.add("bot-continues");
+    if (whole && kept.msg.continues && first?.classList.contains("msg-assistant")) first.classList.add(kept.above ? "bot-joined" : "bot-continues");
     const fragment = document.createDocumentFragment();
     fragment.append(...page.messagesEl.childNodes);
     box.insertBefore(fragment, end);
@@ -253,7 +257,7 @@
     if (!kept || state.agent !== old.harness || state.turnIds?.length || old.turnRunning || old.permCards.size ||
         (state.sessionId && state.sessionId !== old.sessionId)) return null;
     for (const entry of old.queue || []) entry.el?.remove();
-    const own = new Set([...kept.nodes, old.historyNav]);
+    const own = new Set([...botKeptRows(kept), old.historyNav]);
     if ([...old.messagesEl.children].some((n) => !own.has(n))) return null;
     if (old.historyRequest) clearTimeout(old.historyRequest.timer);
     old.historyRequest = null;
@@ -284,7 +288,7 @@
       if (msg?.type !== "transcript" || msg.sessionId !== sid || viewKey(target) !== key) return msg;
       if (msg.unchanged) botPages.touch(key, { time });
       else if (msg.missing) botPages.drop((p) => p.key === key);
-      else botPages.put(key, scope, sid, msg, time);
+      else botPutPage(key, scope, sid, msg, time);
       return msg;
     });
   }

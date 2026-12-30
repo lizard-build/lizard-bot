@@ -129,6 +129,13 @@ if (scenario === "pages") {
     back.push({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "back" + k, content: "z".repeat(6000) }] }, timestamp: t(k) });
     say("c" + k, { type: "text", text: "answer " + k + " " + "words of it ".repeat(60) });
   }
+  // More chats than keep their rows, in the folder they were made in: Claude can go on with them.
+  const made = join(home, ".claude/projects", join(work, "demo-app").replace(/[^A-Za-z0-9]/g, "-"));
+  mkdirSync(made, { recursive: true });
+  for (let c = 1; c <= 16; c++) writeFileSync(join(made, "small-" + c + ".jsonl"), [1, 2].flatMap((k) => [
+    { type: "user", message: { role: "user", content: `small ${c} question ${k}` }, timestamp: t(c) },
+    { type: "assistant", message: { id: `s${c}-${k}`, role: "assistant", content: [{ type: "text", text: `small ${c} answer ${k}` }] }, timestamp: t(c) },
+  ]).map((l) => JSON.stringify({ ...l, sessionId: "small-" + c, cwd: join(work, "demo-app") })).join("\n") + "\n");
   writeFileSync(join(home, ".claude/projects/-workspace-demo-app", "read-back.jsonl"), back.map((l) => JSON.stringify({ ...l, sessionId: "read-back", cwd: "/workspace/demo-app" })).join("\n") + "\n");
 }
 if (scenario === "sync") {
@@ -2762,6 +2769,9 @@ const scenarios = {
     // A phone's screen is full with three turns: ask for the ones before, as a reader does.
     const earlier = () => evaluate(`${box}.querySelector(":scope > .history-more:not([hidden]):not(:disabled)")?.click()`);
     const seen = (text) => `(${box}.textContent.split(${JSON.stringify(text)}).length - 1)`;
+    const up = () => evaluate(`${box}.scrollTop = 0; ${box}.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true }))`);
+    // A chat left further up opens there again, from the saved view, and not on its kept page.
+    const atEnd = async () => { await evaluate(`${box}.scrollTop = 1e9`); await sleep(700); };
     await step("the chats of the list are kept while the app is idle", async () => {
       await waitFor(`${opened} && ${box}?.textContent.includes("one answer 6")`, 20000);
       await waitFor(`${kept}.every((p) => p?.revision)`, 20000);
@@ -2793,6 +2803,49 @@ const scenarios = {
       if (!asks[0].ifRevision || asks.length !== 1) throw Error(JSON.stringify(asks));
       if (!await evaluate("first.isConnected")) throw Error("The rows were drawn again");
       return JSON.stringify(asks);
+    });
+    await step("with no connection the turns before the kept page are here too, and stay when it is back", async () => {
+      await away();
+      await open("two");
+      await up();
+      await waitFor(`${turns} === "1,2,3,4,5,6"`, 5000);
+      if (await evaluate("window.__botConnected()")) throw Error("Connected");
+      await evaluate(`window.first = ${box}.querySelector(":scope > .msg-user"); 0`);
+      writeFileSync(keptFile("two"), keptTurn("two", 7), { flag: "a" });
+      await connect("two");
+      await waitFor(`${turns} === "1,2,3,4,5,6,7"`);
+      const asks = await evaluate(`window.__historyAsks.filter((m) => m.sessionId === "two" && m.cursor).length`);
+      if (!await evaluate("first.isConnected") || asks) throw Error("Drawn or read again: " + asks);
+      // What the newest page no longer holds went to the pages before it: still all of it, offline.
+      await atEnd();
+      await away();
+      await open("two");
+      await up();
+      await waitFor(`${turns} === "1,2,3,4,5,6,7"`, 5000);
+      const text = await evaluate(turns);
+      await atEnd();
+      return text;
+    });
+    await step("a chat cut back while its older turns are on screen loses them too", async () => {
+      await away();
+      await open("six");
+      await connect("six"); await earlier(); await waitFor(`${turns} === "1,2,3,4,5,6"`);
+      await away();
+      await open("six");
+      await up();
+      await waitFor(`${turns} === "1,2,3,4,5,6"`, 5000);
+      const was = readFileSync(keptFile("six"), "utf8");
+      writeFileSync(keptFile("six"), [1, 2, 3, 4].map((k) => keptTurn("six", k)).join("").replaceAll("six answer", "six new answer"));
+      await connect("six");
+      await waitFor(`${box}.textContent.includes("six new answer 4")`);
+      await earlier();
+      await waitFor(`${turns} === "1,2,3,4"`);
+      await atEnd();
+      const text = await evaluate(`${box}.textContent`);
+      if (/six answer/.test(text)) throw Error("Old words stay: " + text.slice(0, 300));
+      writeFileSync(keptFile("six"), was);
+      await away(); await open("six"); await connect("six");
+      await waitFor(`${box}.textContent.includes("six answer 6")`);
     });
     await step("turns from elsewhere come in below: the place, an open edit and its words stay", async () => {
       await away();
@@ -2933,7 +2986,8 @@ const scenarios = {
       await evaluate('chrome.storage.local.remove("studioCloudAuth")');
       await waitFor(`${kept}.every((p) => !p) && !document.getElementById("chat-stack").textContent.includes("two answer")`);
       const left = await evaluate(`new Promise((done) => { const r = indexedDB.open("lizard-bot-pages"); r.onsuccess = () => { const a = r.result.transaction("pages").objectStore("pages").count(); a.onsuccess = () => { r.result.close(); done(a.result); }; }; })`);
-      if (left) throw Error(left + " pages left on disk");
+      const older = await evaluate(`new Promise((done) => { const r = indexedDB.open("lizard-bot-older"); r.onsuccess = () => { const a = r.result.transaction("text").objectStore("text").count(); a.onsuccess = () => { r.result.close(); done(a.result); }; }; })`);
+      if (left || older) throw Error(left + " + " + older + " pages left on disk");
     });
   },
   async pages() {
@@ -2994,6 +3048,111 @@ const scenarios = {
       const turns = await evaluate(`[...${box}.querySelectorAll(":scope > .msg-user")].map((m) => m.textContent.match(/question (\\d+)/)?.[1]).join()`);
       if (read.stops || read.late || turns !== Array.from({ length: 60 }, (_, i) => i + 1).join()) throw new Error(JSON.stringify({ read, turns }));
       return `${opened.above.toFixed(1)} screens after ${pages} pages; ${read.frames} frames to the top, no stop`;
+    });
+    const asked = `window.__historyAsks.filter((m) => m.sessionId === "read-back" && m.cursor).length`;
+    const questions = `[...${box}.querySelectorAll(":scope > .msg-user")].map((m) => m.textContent.match(/question (\\d+)/)?.[1]).join()`;
+    const all = Array.from({ length: 60 }, (_, i) => i + 1).join();
+    const toTop = `new Promise((done) => { const b = ${box}, out = { stops: 0, frames: 0 }; const t = () => { out.frames++;
+      if (b.scrollTop <= 1) { if (b.querySelector(".history-more")?.hidden) return done(out); out.stops++; } if (out.frames > 1500) return done({ ...out, late: true }); b.scrollTop -= 60; requestAnimationFrame(t); }; requestAnimationFrame(t); })`;
+    await step("pages left far above leave the memory, and come back from this device at the same words", async () => {
+      const rows = `${box}.querySelectorAll(":scope > .msg").length`, had = await evaluate(rows), asks = await evaluate(asked);
+      await evaluate(`${box}.scrollTop = 1e9`);
+      await waitFor(`${rows} < ${had}`, 6000);
+      const end = await evaluate(`({ rows: ${rows}, above: ${box}.scrollTop / ${box}.clientHeight, gap: ${box}.scrollHeight - ${box}.scrollTop - ${box}.clientHeight, more: !${box}.querySelector(".history-more").hidden, last: ${questions}.split(",").pop() })`);
+      if (end.gap > 4 || end.above < 5 || !end.more || end.last !== "60") throw new Error(JSON.stringify(end));
+      const read = await evaluate(toTop), now = await evaluate(questions), again = await evaluate(asked) - asks;
+      if (read.stops || read.late || now !== all || again) throw new Error(JSON.stringify({ read, now, again }));
+      // From the middle, where words stay where they are.
+      await evaluate(`${box}.scrollTop = ${box}.scrollHeight * 0.7`); await sleep(100);
+      const place = `(() => { const b = ${box}, top = b.getBoundingClientRect().top, m = [...b.querySelectorAll(":scope > .msg")].find((x) => x.getBoundingClientRect().bottom > top); return m.textContent.slice(0, 20) + "|" + Math.round(m.getBoundingClientRect().top - top); })()`;
+      const at = await evaluate(place);
+      await waitFor(`${rows} < ${had}`, 6000);
+      const still = await evaluate(place);
+      if (at !== still) throw new Error("the words moved: " + at + " / " + still);
+      return `${had} rows, then ${end.rows}; ${read.frames} frames back to the top`;
+    });
+    await step("after a restart the whole chat reads back with no question to the host", async () => {
+      await evaluate(`${box}.scrollTop = 1e9`); await sleep(700); // left at its end
+      await evaluate("window.oldPage = true");
+      await cdp("Page.reload");
+      await waitFor(`!window.oldPage && ${opened}`, 20000);
+      await evaluate(`document.querySelector('.chat-menu-item[data-chat-id="back"]').click()`);
+      await waitFor(`${box}?.textContent.includes("answer 60 ") && window.__botConnected()`, 20000);
+      await waitFor(`${box}.scrollTop / ${box}.clientHeight >= 3`, 5000);
+      const read = await evaluate(toTop), now = await evaluate(questions), asks = await evaluate(asked);
+      if (read.stops || read.late || now !== all || asks) throw new Error(JSON.stringify({ read, now, asks }));
+      return `${read.frames} frames to the top`;
+    });
+    await step("a chat that grew elsewhere asks the host only for what is new", async () => {
+      const more = [61, 62, 63, 64, 65, 66, 67, 68].flatMap((k) => { const at = new Date(Date.UTC(2026, 11, 2, 10, 0, k)).toISOString();
+        return [{ type: "user", message: { role: "user", content: "question " + k }, timestamp: at }, { type: "assistant", message: { id: "n" + k, role: "assistant", content: [{ type: "text", text: "answer " + k + " " + "more words of it ".repeat(700) }] }, timestamp: at }]; });
+      writeFileSync(join(home, ".claude/projects/-workspace-demo-app", "read-back.jsonl"), more.map((l) => JSON.stringify({ ...l, sessionId: "read-back", cwd: "/workspace/demo-app" })).join("\n") + "\n", { flag: "a" });
+      await evaluate(`${box}.scrollTop = 1e9`); await sleep(700);
+      await evaluate("window.oldPage = true");
+      await cdp("Page.reload");
+      await waitFor(`!window.oldPage && ${opened}`, 20000);
+      await evaluate(`document.querySelector('.chat-menu-item[data-chat-id="back"]').click()`);
+      await waitFor(`${box}?.textContent.includes("answer 68 ") && window.__botConnected()`, 20000);
+      const read = await evaluate(toTop), now = await evaluate(questions), asks = await evaluate(`window.__historyAsks.filter((m) => m.sessionId === "read-back" && m.cursor).map((m) => m.cursor.end)`);
+      if (read.late || now !== all + ",61,62,63,64,65,66,67,68" || asks.length > 1) throw new Error(JSON.stringify({ read, now, asks }));
+      return `asked the host for ${asks.length} older page${asks.length === 1 ? "" : "s"}`;
+    });
+    await step("the mouse opens a chat as it goes down, once, and the message box has the caret", async () => {
+      const row = `[...document.querySelectorAll(".chat-menu-item")].find((r) => /^small 16 /.test(r.querySelector(".chat-menu-row-title").textContent))`;
+      await waitFor(`!!${row}`);
+      const at = await evaluate(`(() => { const r = ${row}; r.scrollIntoView({ block: "center" }); const b = r.getBoundingClientRect(); return [b.x + 70, b.y + b.height / 2]; })()`);
+      await evaluate(`window.__shows = 0; addEventListener("rk-chat-view", () => { const now = ${box}; if (now !== window.__was) window.__shows++; window.__was = now; }); window.__was = ${box}; 0`);
+      await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: at[0], y: at[1] });
+      await cdp("Input.dispatchMouseEvent", { type: "mousePressed", x: at[0], y: at[1], button: "left", clickCount: 1 });
+      await waitFor(`${box}.textContent.includes("small 16 answer 2")`, 3000);
+      await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x: at[0], y: at[1], button: "left", clickCount: 1 });
+      await sleep(300);
+      const now = await evaluate(`({ shows: window.__shows, focus: document.activeElement?.id, text: ${box}.textContent.includes("small 16 answer 2") })`);
+      if (now.shows !== 1 || now.focus !== "composer-input" || !now.text) throw new Error(JSON.stringify(now));
+      // Its small buttons still go by the click.
+      const pen = await evaluate(`(() => { const b = ${row}.querySelector(".chat-menu-rename").getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2, b.width]; })()`);
+      if (pen[2]) {
+        for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", { type, x: pen[0], y: pen[1], button: "left", clickCount: 1 });
+        await waitFor(`!!document.querySelector(".chat-menu-item.editing input")`, 2000);
+        await key("Escape");
+      }
+      return JSON.stringify(now);
+    });
+    await step("chats shown long ago give up their rows, and open in the click as before", async () => {
+      const row = (c) => `[...document.querySelectorAll(".chat-menu-item")].find((r) => new RegExp("^small ${c} ").test(r.querySelector(".chat-menu-row-title").textContent))`;
+      const show = (c) => evaluate(`(() => { ${row(c)}.click(); return ${box}.textContent; })()`);
+      // One is read further up: it keeps its place, so its rows too.
+      await evaluate(`document.querySelector('.chat-menu-item[data-chat-id="back"]').click()`);
+      await sleep(300);
+      await evaluate(`${box}.scrollTop = ${box}.clientHeight`); await sleep(200);
+      for (let c = 16; c >= 1; c--) { await show(c); await waitFor(`${box}.textContent.includes("small ${c} answer 2")`); await sleep(120); }
+      const drawn = `[...document.querySelectorAll(".chat-messages")].filter((b) => b.querySelector(":scope > .msg"))`;
+      await waitFor(`${drawn}.length <= 13`, 20000);
+      const state = await evaluate(`({ drawn: ${drawn}.length, back: ${drawn}.some((b) => b.textContent.includes("question 1") && b.textContent.includes("question 68")), newest: ${drawn}.some((b) => b.textContent.includes("small 1 answer 2")), oldest: ${drawn}.some((b) => b.textContent.includes("small 16 answer 2")) })`);
+      if (!state.back || !state.newest || state.oldest) throw new Error(JSON.stringify(state));
+      const text = await show(16);
+      for (const w of ["small 16 question 1", "small 16 answer 2"]) if (text.split(w).length !== 2) throw new Error("opened with: " + text.slice(0, 200));
+      await sleep(600);
+      const after = await evaluate(`${box}.textContent`);
+      if (after.split("small 16 answer 2").length !== 2) throw new Error("after the answer: " + after.slice(0, 200));
+      return JSON.stringify(state);
+    });
+    await step("a chat that answered here gives up its rows too, and looks the same when it is opened again", async () => {
+      const row = (c) => `[...document.querySelectorAll(".chat-menu-item")].find((r) => new RegExp("^small ${c} ").test(r.querySelector(".chat-menu-row-title").textContent))`;
+      const show = async (c) => { await evaluate(`${row(c)}.click()`); await waitFor(`${box}.textContent.includes("small ${c} answer 2")`); };
+      const look = `[...${box}.children].filter((n) => n.offsetHeight).map((n) => [n.classList.contains("msg-user") ? "user" : "reply", n.offsetHeight, n.textContent.trim().replace(/\\s+/g, " ")].join(" | "))`;
+      await show(8);
+      await evaluate(`document.getElementById("composer-input").focus()`); await type("tell me more"); await key("Enter");
+      await waitFor(`${box}.textContent.includes("You said: tell me more") && !document.getElementById("send-btn").classList.contains("busy")`, 20000);
+      await sleep(3000); // the line under the reply says "Done" and goes
+      const before = await evaluate(look);
+      for (const c of [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16]) { await show(c); await sleep(120); }
+      await waitFor(`![...document.querySelectorAll(".chat-messages")].some((b) => b.textContent.includes("You said: tell me more"))`, 45000);
+      await show(8);
+      await sleep(800);
+      const after = await evaluate(look), at = before.findIndex((line, i) => line !== after[i]);
+      if (at >= 0 || after.length !== before.length) throw new Error(JSON.stringify({ at, before: before.slice(at), after: after.slice(at) }).slice(0, 1500));
+      return `${after.length} rows, the same words and heights`;
     });
   },
   async connect() {

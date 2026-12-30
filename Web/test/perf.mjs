@@ -303,7 +303,7 @@ async function typing(p, text) {
 const bodyClass = (p) => p.eval(`(() => { const t = []; for (let i = 0; i < 9; i++) { const at = performance.now(); document.body.classList.toggle("keyboard-open"); document.body.offsetHeight; getComputedStyle(document.querySelector(".composer")).color; t.push(performance.now() - at); } document.body.classList.remove("keyboard-open"); return Math.round(t.sort((a, b) => a - b)[4] * 10) / 10; })()`);
 async function drawing(p, mode, res) {
   const listed = Array.from({ length: COUNT }, (_, i) => i).filter((i) => i !== 3 && sizeOf(i) < 6e6);
-  const state = async () => { const w = await p.work(); return { heapMB: w.heapMB, nodes: w.nodes, bodyClassMs: await bodyClass(p), ...await typing(p, "typing a line of text") }; };
+  const state = async () => { await p.cdp("HeapProfiler.collectGarbage"); const w = await p.work(); return { heapMB: w.heapMB, nodes: await p.eval("document.querySelectorAll('*').length"), bodyClassMs: await bodyClass(p), ...await typing(p, "typing a line of text") }; };
   say(`${mode} one chat`, (res.one = await state()));
   if (mode !== "phone") {
     // From the click on a row to the first frame that marks it.
@@ -316,6 +316,8 @@ async function drawing(p, mode, res) {
     const row = await p.eval("window.__marks");
     say(`${mode} 60 chats open`, (res.many = { rowMid: Math.round(median(row)), rowWorst: Math.round(worst(row)), busyPerChat: median(marks), ...await state() }));
     await p.profileTo("many");
+    await sleep(15000); // what was shown long ago gives up its rows (older-pages.inc.js)
+    say(`${mode} 60 chats, later`, (res.later = await state()));
   }
   // One long chat read back page by page.
   if (mode !== "phone") await p.openChat(listed.find((i) => sizeOf(i) > 3e6), 0);
@@ -336,6 +338,9 @@ async function drawing(p, mode, res) {
   await sleep(500);
   say(`${mode} scroll`, (res.scroll = { ...await framesOf(p), ...await p.since(from), shift: await p.eval("Math.round(window.__perf.shifts.reduce((s, x) => s + x[1], 0) * 1000)") }));
   await p.profileTo("scroll");
+  await p.eval(`(() => { const b = document.querySelector(".chat-messages:not(.hidden)"); b.scrollTop = b.scrollHeight; })()`);
+  await sleep(4000);
+  say(`${mode} at its end again`, (res.end = await state()));
 }
 
 let n = 0;

@@ -62,7 +62,7 @@ done
 # start. head and tail copy it as it is.
 at=$(grep -an '^  function chatMenuEntries() {$' "$PANEL_JS" | cut -d: -f1)
 [ "$(printf '%s\n' "$at" | wc -l | tr -d ' ')" = 1 ] || { echo "build.sh: chatMenuEntries() is not in chat.js exactly once" >&2; exit 1; }
-{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/sections.inc.js" "$WEB/pwa/bots.inc.js" "$WEB/pwa/bot-turns.inc.js" "$WEB/pwa/bot-make.inc.js" "$WEB/pwa/bot-side.inc.js" "$WEB/pwa/bot-rooms.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/incognito.inc.js" "$WEB/pwa/own-models.inc.js" "$WEB/pwa/levels.inc.js" "$WEB/pwa/first-run/welcome.inc.js" "$WEB/pwa/settings.inc.js" "$WEB/pwa/asks.inc.js" "$WEB/pwa/working-line.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
+{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/older-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/sections.inc.js" "$WEB/pwa/bots.inc.js" "$WEB/pwa/bot-turns.inc.js" "$WEB/pwa/bot-make.inc.js" "$WEB/pwa/bot-side.inc.js" "$WEB/pwa/bot-rooms.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/incognito.inc.js" "$WEB/pwa/own-models.inc.js" "$WEB/pwa/levels.inc.js" "$WEB/pwa/first-run/welcome.inc.js" "$WEB/pwa/settings.inc.js" "$WEB/pwa/asks.inc.js" "$WEB/pwa/working-line.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
 sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => renderChatMenuList(); function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; } function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
 
 # Add the Bot host's ACP agents while leaving the pinned Studio source untouched.
@@ -223,8 +223,9 @@ sedi '/^    chat.scrollTop = box.scrollTop;$/a\
 ' "$PANEL_JS"
 grep -qF '    botJoinPage(chat, nodes, msg);' "$PANEL_JS" && grep -qF '    setTimeout(() => botFillScreen(chat), 0);' "$PANEL_JS" || { echo "build.sh: the history page patch did not apply" >&2; exit 1; }
 # The page before comes while the reader is still screens away from it, and goes in when they pause.
-sedi 's/^      if (chat.messagesEl.scrollTop < 160 \&\& chat.historyCursor) requestHistoryPage(chat);$/      if (chat.historyCursor \&\& botNearTop(chat.messagesEl)) requestHistoryPage(chat);/
+sedi 's/^      if (chat.messagesEl.scrollTop < 160 \&\& chat.historyCursor) requestHistoryPage(chat);$/      if (chat.historyCursor \&\& botNearTop(chat.messagesEl)) botEarlier(chat);/
 /^  function receiveHistoryPage(chat, msg) {$/,/^  }$/s/^    clearTimeout(request.timer);$/    if (botHoldPage(chat, msg)) return;\
+    msg = botPageIn(chat, msg);\
 &/' "$PANEL_JS"
 # A chat at its end is still at its end after that, also when it is shown again (restoreScroll).
 sedi '/^  function receiveHistoryPage(chat, msg) {$/,/^  }$/{
@@ -233,7 +234,7 @@ sedi '/^  function receiveHistoryPage(chat, msg) {$/,/^  }$/{
   s/^      chat.stick = false;$/      if (botAtEnd) scrollToBottom(chat);\
       chat.stick = botAtEnd;/
 }' "$PANEL_JS"
-for line in 'if (chat.historyCursor && botNearTop(chat.messagesEl)) requestHistoryPage(chat);' '    if (botHoldPage(chat, msg)) return;' '    const botAtEnd = box.clientHeight > 0' '      chat.stick = botAtEnd;'; do
+for line in 'if (chat.historyCursor && botNearTop(chat.messagesEl)) botEarlier(chat);' '    if (botHoldPage(chat, msg)) return;' '    msg = botPageIn(chat, msg);' '    const botAtEnd = box.clientHeight > 0' '      chat.stick = botAtEnd;'; do
   [ "$(grep -acF -- "$line" "$PANEL_JS")" = 1 ] || { echo "build.sh: the patch '$line' did not apply" >&2; exit 1; }
 done
 
@@ -349,6 +350,11 @@ sedi '/^  function requestHistoryPage(chat) {$/,/^  }$/s/^    historyNav(chat);$
 for line in '    botPaintKept(chat);' '!chat.botKept) || !botMayAsk(chat)) return;' 'initial: !chat.historyLoaded || !!chat.botKept,' 'cursor: chat.botKept ? null : chat.historyCursor,' 'botKeptFailed(chat, request)) return;' \
     'if (chat.botKept && botSettle(chat, msg, request)) return;' 'if (chat.botKept && !confirmed) return botHoldEdit(' '!chat.historyRequest && !chat.botKept && !chat.historyError' \
     'const chat = botHeld(old, state) || makeChat({' 'if (old === chat) {' 'chat.botKept = chat.botEdit = null;' '    if (!chat.botKept) historyNav(chat);'; do one "$line"; done
+
+# The mouse opens a chat as it presses its row (app.js), and the list goes by time: a row dragged to
+# another place went back to its own.
+sedi '/^  function makeChatMenuRowReorderable(row, id) {$/,/^  }$/s/ || e.pointerType === "touch" || chatMenuRename/ || globalThis.__botChatOrder || chatMenuRename/' "$PANEL_JS"
+one '|| globalThis.__botChatOrder || chatMenuRename'
 
 # A chat opened from the list drew the list and the tabs twice, with a layout each: setActive
 # draws them.

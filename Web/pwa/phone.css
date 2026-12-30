@@ -841,13 +841,14 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
 
 /* Initial history uses the message placeholders. On scroll, keep the
    earlier-page button's space so the reading position does not jump. */
+.chat-messages > .history-more { flex: none; box-sizing: border-box; height: 32px; padding: 0 10px; }
 .history-more:disabled:not(.bot-older) { display: none; }
 .history-more.bot-older:disabled {
   font-size: 0; border: none; background: none; pointer-events: none;
 }
 .history-more.bot-older:disabled::before {
   content: ""; display: block; width: min(42vw, 260px); height: 9px;
-  margin: 5px auto; border-radius: 6px; background: #ffffff12;
+  margin: 0 auto; border-radius: 6px; background: #ffffff12;
 }
 /* ---- type: four sizes, as iOS's ----------------------------------------------------------------
    The panel is made for Chrome's side panel (10.5 to 15 px in ten steps). On a phone every text

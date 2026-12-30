@@ -248,7 +248,15 @@
   const BOT_HOLD_MS = 4000;
   function botHoldPage(chat, msg) {
     const request = chat.historyRequest, box = chat.messagesEl;
-    if (!request || request.initial || msg.error || chat.id !== activeId || !botScrolling() || botAbove(box) < box.clientHeight * 1.25) return false;
+    if (!request || request.initial || msg.error) return false;
+    // The reader left the chat: without a layout its place would be lost. Asked for again when it shows.
+    if (chat.id !== activeId) {
+      clearTimeout(request.timer);
+      chat.historyRequest = null;
+      historyNav(chat);
+      return true;
+    }
+    if (!botScrolling() || botAbove(box) < box.clientHeight * 1.25) return false;
     request.heldAt ??= performance.now();
     if (performance.now() - request.heldAt > BOT_HOLD_MS) return false;
     clearTimeout(request.timer);

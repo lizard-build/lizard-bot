@@ -226,7 +226,14 @@ grep -qF '    botJoinPage(chat, nodes, msg);' "$PANEL_JS" && grep -qF '    setTi
 sedi 's/^      if (chat.messagesEl.scrollTop < 160 \&\& chat.historyCursor) requestHistoryPage(chat);$/      if (chat.historyCursor \&\& botNearTop(chat.messagesEl)) requestHistoryPage(chat);/
 /^  function receiveHistoryPage(chat, msg) {$/,/^  }$/s/^    clearTimeout(request.timer);$/    if (botHoldPage(chat, msg)) return;\
 &/' "$PANEL_JS"
-for line in 'if (chat.historyCursor && botNearTop(chat.messagesEl)) requestHistoryPage(chat);' '    if (botHoldPage(chat, msg)) return;'; do
+# A chat at its end is still at its end after that, also when it is shown again (restoreScroll).
+sedi '/^  function receiveHistoryPage(chat, msg) {$/,/^  }$/{
+  s/^    const oldTop = box.scrollTop;$/&\
+    const botAtEnd = box.clientHeight > 0 \&\& box.scrollHeight - box.scrollTop - box.clientHeight < 4 \&\& !botHolds(chat);/
+  s/^      chat.stick = false;$/      if (botAtEnd) scrollToBottom(chat);\
+      chat.stick = botAtEnd;/
+}' "$PANEL_JS"
+for line in 'if (chat.historyCursor && botNearTop(chat.messagesEl)) requestHistoryPage(chat);' '    if (botHoldPage(chat, msg)) return;' '    const botAtEnd = box.clientHeight > 0' '      chat.stick = botAtEnd;'; do
   [ "$(grep -acF -- "$line" "$PANEL_JS")" = 1 ] || { echo "build.sh: the patch '$line' did not apply" >&2; exit 1; }
 done
 

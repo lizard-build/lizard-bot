@@ -2977,6 +2977,17 @@ const scenarios = {
       const opened = await evaluate(room);
       if (opened.end > 4) throw new Error("the chat left its end: " + JSON.stringify(opened));
       const pages = await evaluate(`window.__historyAsks.filter((m) => m.sessionId === "read-back" && m.cursor).length`);
+      // Left while a page is on its way: the chat comes back where it was read.
+      const place = `(() => { const b = ${box}, top = b.getBoundingClientRect().top, m = [...b.querySelectorAll(":scope > .msg")].find((x) => x.getBoundingClientRect().bottom > top); return m.textContent.slice(0, 20) + "|" + Math.round(m.getBoundingClientRect().top - top); })()`;
+      const go = (id) => evaluate(`document.querySelector('.chat-menu-item[data-chat-id="${id}"]').click()`);
+      const asks = `window.__historyAsks.filter((m) => m.sessionId === "read-back" && m.cursor).length`;
+      const before = await evaluate(`(window.__holdHistory = 500, ${box}.scrollTop = ${box}.clientHeight * 2, ${place})`);
+      await waitFor(`${asks} > ${pages}`, 3000);
+      const left = await evaluate(place); if (left !== before) throw new Error("the ask moved the words: " + JSON.stringify({ before, left }));
+      await go("long"); await sleep(900); await go("back"); await sleep(60);
+      const back = await evaluate(place); await sleep(900);
+      const later = await evaluate(place);
+      if (back !== left || later !== left) throw new Error("the place was lost: " + JSON.stringify({ left, back, later }));
       const read = await evaluate(`new Promise((done) => { const b = ${box}, more = () => !b.querySelector(".history-more")?.hidden, out = { stops: 0, frames: 0 }; let shown = null;
         const t = () => { window.__holdHistory = 200; out.frames++; if (b.scrollTop <= 1) { if (more()) out.stops++; else return done(out); } if (out.frames > 1500) return done({ ...out, late: true });
           b.scrollTop -= 60; requestAnimationFrame(t); }; requestAnimationFrame(t); }).finally(() => { window.__holdHistory = 0; })`);

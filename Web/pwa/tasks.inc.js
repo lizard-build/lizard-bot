@@ -11,10 +11,12 @@
   //   heard    when an event last spoke of it; what the host says of an earlier moment is older
   //   page     it comes from the history; old: from before the last prompt
   //   partial  some of an agent's steps are missing here: they are read when it is opened
+  //   told     what the host last said of a command: what it printed, what it uses (botNewsAsk)
   //
   // Changes: of the repository the chat works in, which may lie beside its folder (botPlace). The
   // line needs the counts; the text of every file comes only while Diffs is open.
   let botTasksHost = null; // whether the host knows chatTasks, taskTranscript and stopTask; null until it has said
+  let botNewsHost = false; // and taskNews
   let botTasksSince = 0; // when it said so: the last connection
   let botHostBehind = null; // how much this device's clock is ahead of the host's, whose times the entries have
   let botPlaceN = 0;
@@ -37,7 +39,7 @@
     return item;
   }
   function botTaskRuns(item, at) {
-    Object.assign(item, { status: "running", startedAt: at || item.startedAt, completedAt: 0, note: "", old: false });
+    Object.assign(item, { status: "running", startedAt: at || item.startedAt, completedAt: 0, note: "", old: false, toldAll: 0 });
   }
   // status: claude's word for it. The first word that it ended has the time, a later one the reason.
   function botTaskEnds(item, status, at, summary) {
@@ -83,7 +85,7 @@
     }
     item.taskId = d.task_id;
     item.heard = Date.now();
-    if (d.subtype === "task_progress" && !botTaskOver(item)) botTaskDoes(item, d.description, d.usage);
+    if (d.subtype === "task_progress" && !botTaskOver(item)) { botTaskDoes(item, d.description, d.usage); item.tool = d.last_tool_name || item.tool; }
     if (end) { botTaskDoes(item, "", d.usage); botTaskEnds(item, end, d.patch?.end_time || at, d.summary); }
     syncTasks(chat);
     return true;
@@ -115,8 +117,9 @@
     else if (!chat.historyPage && !item.heard) syncTasks(chat);
     return true;
   }
-  // An agent's message comes in parts, one block each, all under one id.
-  function botWhole(old, message) {
+  // An agent's message comes in parts, one block each, all under one id. A part has the time it came.
+  function botWhole(old, message, at = Date.now() - (botHostBehind || 0)) {
+    for (const b of message.content || []) if (b && typeof b === "object") b.botAt ||= at;
     if (!old) return message;
     const has = (b) => (old.content || []).some((o) => o.type === b.type && (b.id ? o.id === b.id : o.text === b.text));
     return { ...message, content: [...(old.content || []), ...(message.content || []).filter((b) => b && !has(b))] };
@@ -203,7 +206,7 @@
     if (!(chat.botTasksSeen > botTasksSince)) botTasksAskSoon(chat);
   }
   function botTasksReset(chat) {
-    Object.assign(chat, { botPlaces: [], botRepo: null, botWaits: null, botTasksGone: null, botTasksAsked: null, botLastPrompt: 0 });
+    Object.assign(chat, { botPlaces: [], botRepo: null, botWaits: null, botTasksGone: null, botTasksAsked: null, botLastPrompt: 0, botTaskOpen: undefined, botFinished: undefined });
   }
   // True for what only this part understands.
   function botTasksHeard(msg) {
@@ -212,6 +215,8 @@
       case "ready":
         if (msg.where !== "cloud") return false;
         botTasksHost = msg.tasks === true;
+        botNewsHost = msg.taskNews === true;
+        botNews.waits = 0;
         botTasksSince = Date.now();
         for (const c of chats.values()) {
           c.botTasksAsked = null;
@@ -226,6 +231,7 @@
       case "exit": if (chat) botTasksAskSoon(chat, 300); return false;
       case "chatTasks": if (chat) botTasksTold(chat, msg); return true;
       case "taskTranscript": if (chat) botStepsTold(chat, msg); return true;
+      case "taskNews": if (chat) botNewsTold(chat, msg); return true;
       case "taskStopped": {
         const item = chat && !msg.ok && botTaskOf(chat, null, msg.taskId);
         // It had ended, or claude is gone: the host knows which.
@@ -261,67 +267,175 @@
     });
   }
   const botText = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+
+  // What commands print and use: asked while the list is on screen, every two seconds for those that
+  // run and once for one that ended. The whole end of the output comes only for the row that is open.
+  const botNews = { at: 0, waits: 0, of: "", asked: new Map() };
+  const botNewsLeft = (item, open) => botTaskOver(item) && (item.toldAll || 0) < (open ? 2 : 1);
+  function botNewsAsk(chat, items) {
+    const now = Date.now(), all = items.filter((t) => t.kind === "bg" && t.taskId), runs = all.filter((t) => t.status === "running"), open = (t) => chat.botTaskOpen === t.id;
+    if (!botNewsHost || !chat.sessionId || document.hidden || now - botNews.waits < 6000) return;
+    // The share of the CPU takes two answers: the second one comes sooner.
+    const due = runs.some((t) => open(t) && !t.told?.lines) || now - botNews.at >= (botNews.of === chat.id && runs.every((t) => t.told && (t.told.cpu != null || t.told.cpuMs == null)) ? 1900 : 700);
+    const ask = [...(due ? runs : []), ...all.filter((t) => botNewsLeft(t, open(t))).slice(0, 30)];
+    if (!ask.length || !post({ type: "taskNews", id: chat.id, sessionId: chat.sessionId, tasks: ask.map((t) => ({ taskId: t.taskId, open: open(t), ...(t.status === "running" ? { command: t.command } : {}) })) })) return;
+    Object.assign(botNews, { at: due ? now : botNews.at, waits: now, of: chat.id, asked: new Map(ask.map((t) => [t.taskId, botTaskOver(t) ? (open(t) ? 2 : 1) : 0])) });
+  }
+  function botNewsTold(chat, msg) {
+    botNews.waits = 0;
+    botHostBehind = Math.min(botHostBehind ?? Infinity, Date.now() - msg.now);
+    for (const [taskId, news] of Object.entries(msg.tasks || {})) {
+      const item = botTaskOf(chat, null, taskId), was = item?.told;
+      if (!item) continue;
+      const same = was && was.at === news.at && was.last === (news.last || "");
+      const told = item.told = { ...news, now: msg.now, last: news.last || "", lines: news.lines || (same ? was.lines : news.at ? null : []), more: news.lines ? news.more : !!same && was.more };
+      if (told.cpuMs != null && was?.cpuMs != null && msg.now > was.now) told.cpu = Math.max(0, told.cpuMs - was.cpuMs) / (msg.now - was.now) / (msg.cores || 1) * 100;
+      item.toldAll = Math.max(item.toldAll || 0, botNews.asked.get(taskId) || 0);
+    }
+    if (chat.id === activeId && chat.tasksDrawerOpen && chat.tasksView !== "transcript") renderTasksDrawer(chat);
+  }
+  const botAgo = (at) => { const s = Math.max(0, (Date.now() - (botHostBehind || 0) - at) / 1000); return s < 5 ? "now" : s < 60 ? Math.floor(s) + "s ago" : s < 3600 ? Math.floor(s / 60) + "m ago" : s < 86400 ? Math.floor(s / 3600) + "h ago" : Math.floor(s / 86400) + "d ago"; };
+  function botClock(at) {
+    const when = new Date(at), time = when.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+    return when.toDateString() === new Date().toDateString() ? time : when.toLocaleDateString(undefined, { month: "short", day: "numeric" }) + ", " + time;
+  }
+  const botBytes = (n) => n < 1024 ** 2 ? Math.max(1, Math.round(n / 1024)) + " KB" : n < 1024 ** 3 ? Math.round(n / 1024 ** 2) + " MB" : (n / 1024 ** 3).toFixed(1) + " GB";
+
+  // A row: a moving sign while it works, the name, its newest line. Pressed, it opens in place.
   function botTaskCard(chat, item) {
     let c = botTaskCards.get(item);
     if (!c) {
-      const node = el("div", "task-card"), top = el("div", "task-card-top"), meta = el("div", "task-card-meta"), stats = el("div", "task-card-stats");
-      c = { node, stats, title: el("div", "task-card-title"), stop: el("button", "task-card-stop"), kind: el("span", "task-card-kind"), status: el("span"), time: el("span", "task-card-time"),
-        stat: el("span", "task-card-stat"), link: el("button", "task-card-link", "View transcript"), doing: el("div", "bot-task-doing") };
-      c.stop.innerHTML = ICON("stop", 12);
+      const span = (cls) => el("span", cls), node = el("div", "task-card"), top = el("div", "task-card-top"), text = span("task-card-text"), first = span("task-card-line"), meta = span("task-card-meta");
+      c = { node, hit: el("button", "task-card-hit"), mark: span("task-card-mark"), title: span("task-card-title"), kind: span("task-card-kind"), status: span(), time: span("task-card-time"), second: span("task-card-line task-card-news"),
+        doing: span("bot-task-doing"), stat: span("task-card-stat"), stop: el("button", "task-card-stop"), more: null };
+      c.stop.innerHTML = ICON("stop", 14);
       c.stop.title = "Stop";
-      c.stop.setAttribute("aria-label", "Stop");
-      c.stop.addEventListener("click", (e) => { e.stopPropagation(); stopTask(chat, item); });
-      c.link.type = c.stop.type = "button";
-      node.addEventListener("click", () => {
-        if (!node.classList.contains("bot-opens")) return;
+      c.stop.type = c.hit.type = "button";
+      c.stop.addEventListener("click", () => stopTask(chat, item));
+      c.hit.addEventListener("click", () => {
+        chat.botTaskOpen = chat.botTaskOpen === item.id ? "" : item.id;
+        c.pressed = Date.now();
+        renderTasksDrawer(chat);
+        node.scrollIntoView({ block: "nearest" });
+      });
+      meta.append(c.kind, c.status, c.time);
+      first.append(c.title, meta);
+      c.second.append(c.doing, c.stat);
+      text.append(first, c.second);
+      c.hit.append(c.mark, text);
+      top.append(c.hit, c.stop);
+      node.append(top);
+      botTaskCards.set(item, c);
+    }
+    const running = item.status === "running", agent = item.kind === "agent", stopping = running && item.stopping, open = chat.botTaskOpen === item.id, told = item.told;
+    c.node.className = `task-card ${item.status}${open ? " opened" : ""}`;
+    c.hit.setAttribute("aria-expanded", String(open));
+    botText(c.title, item.label);
+    c.stop.classList.toggle("hidden", !running);
+    c.stop.disabled = !!stopping;
+    c.stop.setAttribute("aria-label", "Stop " + item.label);
+    botText(c.kind, agent ? "Agent" : item.kind === "preview" || item.isServer ? "Preview" : item.type && item.type !== "local_bash" ? "Task" : "Bash");
+    c.status.className = "task-card-status " + (stopping ? "stopping" : item.status);
+    botText(c.status, stopping ? "Stopping…" : { running: "Running", error: "Failed", stopped: "Stopped" }[item.status] || "Completed");
+    // One that ended unseen has no time to show.
+    botText(c.time, running || item.completedAt ? taskElapsed(((running ? Date.now() - (botHostBehind || 0) : item.completedAt) - item.startedAt) / 1000) : "");
+    if (running) {
+      if (c.icon !== "sign") { c.icon = "sign"; c.mark.replaceChildren((c.sign ||= botWork.make()).canvas); }
+      botWork.show(c.sign, agent ? (item.tool ? botSign(item.tool) : "think") : item.kind === "preview" || told?.port ? "web" : "run");
+    } else if (c.icon !== item.status) { c.icon = item.status; c.mark.innerHTML = item.status === "stopped" ? ICON("stop", 13) : ICON(item.status === "error" ? "x" : "check", 15); }
+    // What an agent does now. Of a command the last line it printed; before that the command itself,
+    // since its title says what it is for.
+    const uses = Math.max(item.steps || 0, item.toolUses || 0), command = item.command && item.command !== item.label ? item.command.split("\n")[0].slice(0, 200) : "";
+    const doing = agent ? running && (item.doing || item.lastTool) || "" : told?.last || command || item.url;
+    const side = agent ? [item.tokens && taskTokens(item.tokens) + " tokens", uses && uses + " tool use" + (uses > 1 ? "s" : "")].filter(Boolean).join(" · ") : !running ? item.note : told ? (told.at ? botAgo(told.at) : "no output yet") : "";
+    botText(c.doing, doing || "");
+    botText(c.stat, side || "");
+    c.doing.classList.toggle("bot-task-cmd", !agent);
+    c.second.classList.toggle("agent", agent);
+    c.second.classList.toggle("hidden", open || !doing && !side);
+    if (open) botTaskMore(chat, item, c, uses);
+    else if (c.more) { c.more.remove(); c.more = null; }
+    return c.node;
+  }
+  // The open row: what the command printed, or an agent's last steps, and the numbers.
+  function botTaskMore(chat, item, c, uses) {
+    const agent = item.kind === "agent", running = item.status === "running", told = item.told;
+    if (!c.more) {
+      c.more = el("div", "task-card-more");
+      c.out = el("div", "task-card-out" + (agent ? "" : " bot-task-cmd"));
+      c.facts = el("div", "task-card-facts");
+      c.link = el("button", "task-card-link", "View transcript");
+      c.link.type = "button";
+      c.link.addEventListener("click", () => {
         chat.tasksView = "transcript";
         chat.transcriptAgentId = item.id;
         els.tasksDrawerBody.replaceChildren();
         renderTasksDrawer(chat);
         els.tasksDrawerBody.scrollTop = els.tasksDrawerBody.scrollHeight;
       });
-      top.append(c.title, c.stop);
-      meta.append(c.kind, c.status, c.time);
-      stats.append(c.stat, c.link);
-      node.append(top, meta, stats, c.doing);
-      botTaskCards.set(item, c);
+      Object.assign(c, { command: el("div", "task-out-cmd"), cut: el("div", "task-out-cut", "Earlier output is not shown."), before: el("span"), last: el("span"), text: el("div", "task-out-text"), fact: new Map(), step: new Map() });
+      c.text.append(c.before, c.last);
+      c.more.append(c.out, c.facts);
+      c.node.append(c.more);
     }
-    const running = item.status === "running", agent = item.kind === "agent", stopping = running && item.stopping;
-    const opens = agent && !!(item.msgs?.size || item.taskId && botTasksHost);
-    c.node.className = `task-card ${item.status}${opens ? " bot-opens" : ""}`;
-    botText(c.title, item.label);
-    c.title.title = item.command || "";
-    c.stop.classList.toggle("hidden", !running);
-    c.stop.disabled = !!stopping;
-    botText(c.kind, agent ? "Agent" : item.kind === "preview" || item.isServer ? "Preview" : item.type && item.type !== "local_bash" ? "Task" : "Bash");
-    c.status.className = "task-card-status " + (stopping ? "stopping" : item.status);
-    botText(c.status, stopping ? "Stopping…" : { running: "Running", error: "Failed", stopped: "Stopped" }[item.status] || "Completed");
-    // One that ended unseen has no time to show.
-    botText(c.time, running || item.completedAt ? taskElapsed(((running ? Date.now() - (botHostBehind || 0) : item.completedAt) - item.startedAt) / 1000) : "");
-    const uses = Math.max(item.steps || 0, item.toolUses || 0);
-    const bits = agent ? [item.tokens && taskTokens(item.tokens) + " tokens", uses && uses + " tool use" + (uses > 1 ? "s" : "")] : [item.note, item.url];
-    botText(c.stat, bits.filter(Boolean).join("  ·  "));
-    c.link.classList.toggle("hidden", !opens);
-    c.stats.classList.toggle("hidden", !opens && !c.stat.textContent);
-    // What an agent does now; for a command, the command, since its title says what it is for.
-    const doing = agent ? running && (item.doing || item.lastTool) || "" : item.command && item.command !== item.label ? item.command.split("\n")[0].slice(0, 200) : "";
-    botText(c.doing, doing);
-    c.doing.classList.toggle("hidden", !doing);
-    c.doing.classList.toggle("bot-task-cmd", !agent);
-    return c.node;
+    const was = c.out.offsetHeight, follow = c.out.scrollHeight - c.out.scrollTop - c.out.clientHeight < 30;
+    if (agent) {
+      botStepsAsk(chat, item);
+      const steps = [...item.msgs.values()].flatMap((m) => (m.content || []).filter((b) => b?.type === "tool_use")).slice(-5), last = running && steps[steps.length - 1];
+      for (const id of c.step.keys()) if (!steps.some((b) => b.id === id)) c.step.delete(id);
+      botPut(c.out, steps.length ? steps.map((b) => {
+        let row = c.step.get(b.id);
+        if (!row) {
+          row = el("div", "task-step");
+          row.append(el("span", "task-step-name", TOOL_META[b.name]?.label || botToolLabel(b.name)), el("span", "task-step-what", toolSummary(chat, b.name, b.input)), el("span", "task-step-time", b.botAt ? botClock(b.botAt) : ""));
+          c.step.set(b.id, row);
+        }
+        row.classList.toggle("now", b === last && !item.results.has(b.id));
+        return row;
+      }) : [c.none ||= el("div", "task-out-cut")]);
+      if (!steps.length) botText(c.none, botStepsNone(item));
+    } else {
+      const lines = told?.lines || [];
+      botText(c.command, item.command ? "$ " + item.command : item.url || "");
+      botText(c.before, lines.slice(0, -1).map((l) => l + "\n").join(""));
+      botText(c.last, lines[lines.length - 1] || "");
+      c.last.className = running ? "now" : "";
+      botPut(c.out, [...(c.command.textContent ? [c.command] : []), ...(told?.more ? [c.cut] : []), ...(lines.length ? [c.text] : [])]);
+    }
+    c.out.classList.toggle("hidden", !c.out.childNodes.length);
+    const cpu = told?.cpu, facts = [["Started", botClock(item.startedAt)], ...(running ? [] : item.completedAt ? [["Ended", botClock(item.completedAt)]] : []),
+      ...(agent ? [["Tokens", item.tokens && taskTokens(item.tokens)], ["Tool uses", uses && String(uses)]]
+        : running ? [["Last output", told && (told.at ? botAgo(told.at) : "none yet")], ["Port", told?.port && String(told.port)], ["CPU", cpu != null && (cpu > 0 && cpu < 1 ? "<1%" : Math.round(cpu) + "%")], ["Memory", cpu != null && told.memory && botBytes(told.memory)]]
+          : [["Exit code", /^exit code (\d+)$/.exec(item.note || "")?.[1]]])].filter(([, v]) => v);
+    botPut(c.facts, [...facts.map(([name, value]) => {
+      let f = c.fact.get(name);
+      if (!f) { f = el("span", "task-fact"); f.append(name + " ", el("b")); c.fact.set(name, f); }
+      botText(f.lastChild, value);
+      return f;
+    }), ...(agent && (item.msgs.size || item.taskId && botTasksHost) ? [c.link] : [])]);
+    if (follow || !was) c.out.scrollTop = c.out.scrollHeight;
+    // The output came a moment after the press: the row grew past the edge.
+    if (c.out.offsetHeight > was && Date.now() - c.pressed < 1500) requestAnimationFrame(() => c.node.scrollIntoView({ block: "nearest" }));
   }
   let botTaskHeads = null;
   function botTasksHeads() {
     if (botTaskHeads) return botTaskHeads;
-    const now = () => chats.get(activeId);
-    const head = el("div", "task-section finished-head"), toggle = el("button", "finished-toggle"), count = el("span", "finished-count"), caret = el("span", "task-section-caret"), clear = el("button", "finished-clear", "Clear");
+    const now = () => chats.get(activeId), running = el("div", "task-section", "Running "), runs = el("span", "finished-count");
+    const head = el("div", "task-section finished-head"), toggle = el("button", "finished-toggle"), count = el("span", "finished-count"), failed = el("span", "finished-failed"), caret = el("span", "task-section-caret"), clear = el("button", "finished-clear", "Clear");
     caret.innerHTML = ICON("caret-down", 12);
     toggle.type = clear.type = "button";
-    toggle.append(el("span", "finished-label", "Finished"), count, caret);
-    toggle.addEventListener("click", () => { const chat = now(); chat.tasksFinishedCollapsed = !chat.tasksFinishedCollapsed; renderTasksDrawer(chat); });
+    running.append(runs);
+    toggle.append(el("span", "finished-label", "Finished"), count, failed, caret);
+    toggle.addEventListener("click", () => {
+      const chat = now();
+      chat.botFinished = toggle.getAttribute("aria-expanded") !== "true";
+      // Closed, it hides the open one in it too.
+      if (!chat.botFinished && botTaskAll(chat).some((t) => t.id === chat.botTaskOpen && botTaskOver(t))) chat.botTaskOpen = "";
+      renderTasksDrawer(chat);
+    });
     clear.addEventListener("click", (e) => { e.stopPropagation(); clearFinishedTasks(now()); });
     head.append(toggle, clear);
-    return botTaskHeads = { running: el("div", "task-section", "Running"), finished: head, count, empty: el("div", "task-empty", "No tasks yet.") };
+    return botTaskHeads = { running, runs, finished: head, toggle, count, failed, empty: el("div", "task-empty", "No tasks yet.") };
   }
   function botTasksDraw(chat) {
     const body = els.tasksDrawerBody, steps = chat.tasksView === "transcript", agent = steps && chat.agents.get(chat.transcriptAgentId);
@@ -333,20 +447,30 @@
     const all = [...botTaskAll(chat), ...chat.previews.values()].filter((t) => t.status !== "asking");
     const running = all.filter((t) => t.status === "running").sort((a, b) => a.startedAt - b.startedAt);
     const finished = all.filter((t) => t.status !== "running").sort((a, b) => (b.completedAt || b.startedAt) - (a.completedAt || a.startedAt));
+    // A task that is alone is open. What ended makes room for what runs; one that is being read stays.
+    if (chat.botTaskOpen === undefined && all.length) chat.botTaskOpen = all.length === 1 ? all[0].id : "";
+    const shown = chat.botFinished ?? !running.length, bad = shown ? 0 : finished.filter((t) => t.status === "error").length;
     const heads = botTasksHeads(), card = (t) => botTaskCard(chat, t);
+    botText(heads.runs, String(running.length));
     botText(heads.count, String(finished.length));
-    heads.finished.classList.toggle("collapsed", !!chat.tasksFinishedCollapsed);
-    botPut(body, !all.length ? [heads.empty] : [...(running.length ? [heads.running, ...running.map(card)] : []),
-      ...(finished.length ? [heads.finished, ...(chat.tasksFinishedCollapsed ? [] : finished.map(card))] : [])]);
+    botText(heads.failed, bad ? bad + " failed" : "");
+    heads.toggle.setAttribute("aria-expanded", String(shown));
+    heads.finished.classList.toggle("collapsed", !shown);
+    const want = shown ? finished : finished.filter((t) => t.id === chat.botTaskOpen);
+    botPut(body, !all.length ? [heads.empty] : [...(running.length ? [heads.running, ...running.map(card)] : []), ...(finished.length ? [heads.finished, ...want.map(card)] : [])]);
+    if (chat.tasksDrawerOpen) botNewsAsk(chat, [...running, ...want]);
   }
 
   // ---- an agent's steps ----------------------------------------------------------------------------
+  function botStepsAsk(chat, agent) {
+    if (!agent.partial || !agent.taskId || !botTasksHost || agent.loading || !post({ type: "taskTranscript", id: chat.id, sessionId: chat.sessionId, taskId: agent.taskId })) return;
+    agent.loading = true;
+    setTimeout(() => { agent.loading = false; }, 15000);
+  }
+  const botStepsNone = (agent) => agent.loading ? "Loading…" : agent.status === "running" ? "Working…" : "No activity captured.";
   function botStepsDraw(chat, agent, body) {
     const follow = body.scrollHeight - body.scrollTop - body.clientHeight < 60;
-    if (agent.partial && agent.taskId && botTasksHost && !agent.loading && post({ type: "taskTranscript", id: chat.id, sessionId: chat.sessionId, taskId: agent.taskId })) {
-      agent.loading = true;
-      setTimeout(() => { agent.loading = false; }, 15000);
-    }
+    botStepsAsk(chat, agent);
     const drawn = agent.botSteps ||= new Map(), want = []; // a block's id -> { node, mark }
     const put = (key, mark, make) => {
       const old = drawn.get(key);
@@ -365,7 +489,7 @@
       }
     }
     if (!want.length) {
-      const word = agent.loading ? "Loading…" : agent.status === "running" ? "Working…" : "No activity captured.";
+      const word = botStepsNone(agent);
       put("none", word, () => el("div", "task-empty", word));
     }
     botPut(body, want);
@@ -377,7 +501,7 @@
     const live = agent.msgs;
     Object.assign(agent, { loading: false, partial: false, cut: !!msg.cut, msgs: new Map() });
     for (const ev of msg.events || []) {
-      if (ev.type === "assistant" && ev.message.id) agent.msgs.set(ev.message.id, botWhole(agent.msgs.get(ev.message.id), ev.message));
+      if (ev.type === "assistant" && ev.message.id) agent.msgs.set(ev.message.id, botWhole(agent.msgs.get(ev.message.id), ev.message, ev.at || 0));
       else if (Array.isArray(ev.message.content)) for (const b of ev.message.content) {
         if (b?.type === "tool_result") agent.results.set(b.tool_use_id, { text: normalizeResult(b.content), isError: !!b.is_error });
       }

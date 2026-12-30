@@ -6,10 +6,13 @@
 //   "ask an agent"       the reply waits for this one
 //   "failing command"    a background command that exits with 7 after 1.5 s
 //   "long command"       a foreground command its timeout moves to the background; it ends 5 s later
+//   "watch the site"     a real process in the background: it prints, works and listens on a port
 //   "work in <folder>"   goes to that folder and changes a.txt there
 //   "replay <file>"      sends a recorded stream, line by line
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { appendFileSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 
 export function fakeTasks({ out, save, reply, init, file, sessionId, model, busy, cwd, setCwd }) {
@@ -26,6 +29,10 @@ export function fakeTasks({ out, save, reply, init, file, sessionId, model, busy
     return tool;
   };
   const answer = (tool, content, is_error = false) => say({ role: "user", content: [{ type: "tool_result", tool_use_id: tool, content, ...(is_error ? { is_error } : {}) }] });
+  // What a background command prints goes to a file, and claude writes there how it ended.
+  const outputs = join(process.env.CLAUDE_CODE_TMPDIR || tmpdir(), "claude-" + process.getuid(), cwd().replace(/[^a-zA-Z0-9]/g, "-"), sessionId, "tasks");
+  const output = (job) => join(outputs, job.id + ".output");
+  const print = (job, text) => { mkdirSync(outputs, { recursive: true }); appendFileSync(output(job), text); };
   function start(job) {
     job.at = Date.now(); jobs.set(job.id, job); list();
     sys("task_started", { task_id: job.id, tool_use_id: job.tool, description: job.description, is_backgrounded: true, task_type: job.type,
@@ -35,7 +42,9 @@ export function fakeTasks({ out, save, reply, init, file, sessionId, model, busy
   function end(job, status, summary, wake) {
     if (!jobs.delete(job.id)) return;
     clearInterval(job.timer);
-    const output_file = "/tmp/claude-0/tasks/" + job.id + ".output";
+    const output_file = output(job);
+    job.child?.kill("SIGKILL");
+    if (job.type === "local_bash") print(job, status === "stopped" ? "\n[killed]\n" : `\n[exited with code ${/exit code (\d+)/.exec(summary)?.[1] || 0}]\n`);
     sys("task_updated", { task_id: job.id, patch: { status: status === "stopped" ? "killed" : status, end_time: Date.now() } });
     sys("task_notification", { task_id: job.id, tool_use_id: job.tool, status, output_file, summary, duration_ms: Date.now() - job.at, ...(job.usage ? { usage: job.usage } : {}) });
     list();
@@ -98,7 +107,8 @@ export function fakeTasks({ out, save, reply, init, file, sessionId, model, busy
         const tool = use("Bash", { command: "cd /tmp && npm start && sleep 2; exit 7", description: "Run the checks", run_in_background: true });
         const job = { id: id("b"), type: "local_bash", tool, description: "Run the checks" };
         start(job);
-        answer(tool, `Command running in background with ID: ${job.id}. Output is being written to: /tmp/claude-0/tasks/${job.id}.output. You will be notified when it completes.`);
+        answer(tool, `Command running in background with ID: ${job.id}. Output is being written to: ${output(job)}. You will be notified when it completes.`);
+        print(job, "3 checks\n\x1b[31mFAIL\x1b[0m the header is cut\n");
         reply("The checks run in the background.");
         setTimeout(() => end(job, "failed", 'Background command "Run the checks" failed with exit code 7', "The checks failed."), 1500);
         return true;
@@ -108,10 +118,24 @@ export function fakeTasks({ out, save, reply, init, file, sessionId, model, busy
         const job = { id: id("b"), type: "local_bash", tool, description: "Build everything" };
         setTimeout(() => {
           start(job);
-          answer(tool, `Command did not complete within its 2s timeout and was moved to the background (ID: ${job.id}). Output is being written to: /tmp/claude-0/tasks/${job.id}.output. You will be notified when it completes.`);
+          answer(tool, `Command did not complete within its 2s timeout and was moved to the background (ID: ${job.id}). Output is being written to: ${output(job)}. You will be notified when it completes.`);
+          print(job, "");
           reply("The build goes on in the background.");
           setTimeout(() => end(job, "completed", 'Background command "Build everything" completed (exit code 0)', "The build is ready."), 5000);
         }, 700);
+        return true;
+      }
+      if (/\bwatch the site\b/i.test(text)) {
+        const command = "npm run site", tool = use("Bash", { command, description: "Watch the site", run_in_background: true });
+        const job = { id: id("b"), type: "local_bash", tool, description: "Watch the site" };
+        print(job, "");
+        const file = openSync(output(job), "a"), own = process.pid;
+        job.child = spawn(process.execPath, ["-e", `require("http").createServer().listen(0, "127.0.0.1"); let n = 0;
+          setInterval(() => { if (process.ppid !== ${own}) process.exit(); console.log("\x1b[32mGET\x1b[0m /page-" + ++n + " 200"); }, 700);
+          setInterval(() => { const t = Date.now(); while (Date.now() - t < 150); }, 200);`], { stdio: ["ignore", file, file] });
+        start(job);
+        answer(tool, `Command running in background with ID: ${job.id}. Output is being written to: ${output(job)}. You will be notified when it completes.`);
+        reply("The site is being watched.");
         return true;
       }
       const tape = /\breplay (\S+)/i.exec(text);

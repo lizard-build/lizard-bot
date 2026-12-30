@@ -4,9 +4,9 @@
 // brings the new one in, the turn ends on the old one, and the new one must then do all the panel
 // asks of it: the model list, the model and effort that reach the API, a reply, the context figures,
 // a command, plan mode, the chat the old version began. The APIs are stand-ins: no model runs and no
-// account is needed.
+// account is needed. Lizard CLI comes the same way, but runs no chats: see cli().
 //
-//   node Web/test/agents.mjs <claude|codex|grok|gemini|pi> <version> [--from <older>] [--host <bin>]
+//   node Web/test/agents.mjs <claude|codex|grok|gemini|pi|lizard> <version> [--from <older>] [--host <bin>]
 //                            [--pi <package files of that Pi, from scripts/agents.mjs>]
 //                            [--result <file for {agent, version, ok, why}>]
 import { execFileSync, spawn } from "node:child_process";
@@ -20,7 +20,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const args = process.argv.slice(2), flag = (name) => { const i = args.indexOf(name); return i < 0 ? undefined : args.splice(i, 2)[1]; };
 const BIN = resolve(flag("--host") || join(ROOT, "host/target/debug/lizard-bot-host")), older = flag("--from"), piFiles = flag("--pi"), result = flag("--result");
 const [agent, version] = args;
-const NPM = { codex: "@openai/codex", grok: "@xai-official/grok", gemini: "@google/gemini-cli" };
+const NPM = { codex: "@openai/codex", grok: "@xai-official/grok", gemini: "@google/gemini-cli", lizard: "@lizard-build/cli" };
 if (!["claude", "pi", ...Object.keys(NPM)].includes(agent) || !/^\d+\.\d+\.\d+$/.test(version || "")) throw new Error("usage: agents.mjs <agent> <version>");
 // The host brings a missing Codex by itself, and Pi's older version is the host's own. With no older
 // version of the others, the one under test is there from the start.
@@ -187,7 +187,38 @@ const log = () => { try { return readFileSync(at("state/host.log"), "utf8"); } c
 /** The host has it in; Pi's may be the one the host brings anyway. */
 const arrived = () => from === version || log().includes(` -> ${version}`) || (agent === "pi" && existsSync(at("state/pi", version)) && !existsSync(at("state/pi/current")));
 
-try {
+async function brought() {
+  for (let i = 0; i < 6000 && !arrived(); i++) {
+    const no = /agents: .*(did not go in|waits).*/.exec(log());
+    if (no) throw new Error(no[0]);
+    await sleep(100);
+  }
+  check(arrived(), `the host brought ${version} in`);
+}
+
+/** Lizard CLI, which agents build with: the one that runs is the new one, it has the guide and the
+ *  commands that the host tells agents of, and `lizard upgrade`, which is npm, can still replace it. */
+async function cli() {
+  await brought();
+  const run = (...a) => { try { return execFileSync(local, a, { cwd: W, env: plain, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 26 }); } catch (e) { return e.stdout || ""; } };
+  const read = (...a) => { try { return JSON.parse(run(...a, "--json")); } catch { return {}; } };
+  check(run("--version").trim() === version, "it is the one that runs");
+  check(read("skills", "get", "core").content?.length > 1000, "its guide for agents loads");
+  // A command in the hint, and the flags from there to the next one.
+  const hint = readFileSync(join(ROOT, "host/src/hints/lizard-work.txt"), "utf8");
+  const told = [...hint.split("\n").flatMap((line) => line.split("`lizard ").slice(1)), ...[...hint.matchAll(/ (schedule-[a-z]+) /g)].map((m) => "sandbox " + m[1])];
+  for (const text of told) {
+    const words = text.split("`")[0].split(" "), end = words.findIndex((w) => !/^[a-z][a-z-]*$/.test(w)), name = end < 0 ? words : words.slice(0, end);
+    const { command, globalOptions = [] } = read(...name, "--help");
+    check(command && name.includes(command.name), `it has "lizard ${name.join(" ")}"`, command?.name);
+    const has = [...command.options, ...globalOptions].flatMap((o) => [o.long, o.short]), flags = [...new Set(text.match(/(?<![\w-])--?[a-z][a-z-]*/g))], lacks = flags.filter((f) => !has.includes(f));
+    if (flags.length) check(!lacks.length, `  with ${flags.join(" ")}`, lacks);
+  }
+  execFileSync("npm", ["install", "-g", "--no-audit", "--no-fund", "--prefix", at("home/.local"), `${NPM.lizard}@${from}`], { cwd: HOME, env: plain, stdio: ["ignore", "ignore", "inherit"] });
+  check(run("--version").trim() === from, "npm can put another in its place");
+}
+
+async function chats() {
   for (let i = 0; ; i++) { ws = new WebSocket(`ws://127.0.0.1:${port}/bot?k=k`); if (await new Promise((r) => { ws.onopen = () => r(true); ws.onerror = () => r(false); })) break; if (i > 200) throw new Error("the host did not start"); await sleep(50); }
   ws.onmessage = (e) => seen.push(JSON.parse(e.data));
   put({ type: "hello" });
@@ -204,12 +235,7 @@ try {
     check(old, "a turn runs on the old version", seen.slice(-3));
     if (from && agent !== "pi") check(old.by.includes(from), "it is the old one that asks the API", old.by);
   }
-  for (let i = 0; i < 6000 && !arrived(); i++) {
-    const no = /agents: .*(did not go in|waits).*/.exec(log());
-    if (no) throw new Error(no[0]);
-    await sleep(100);
-  }
-  check(arrived(), `the host brought ${version} in`);
+  await brought();
   if (from || agent === "pi") { free(); sid = (await reply("before", "the end of the turn on the old version")).session_id; check(sid, "the turn that ran meanwhile ended well"); }
   // Codex's one server for all chats is replaced once it had nothing to do for a few seconds.
   if (agent === "codex") { first = codexHome(); await sleep(from ? 8000 : 0); }
@@ -252,6 +278,10 @@ try {
     const { got } = await turn("back", "and now");
     check(got.at(-1)?.all.includes("hold please"), "the chat of the old version goes on");
   }
+}
+
+try {
+  await (agent === "lizard" ? cli : chats)();
   console.log(`${agent} ${version}: ${checks} checks passed`);
   note(true);
 } catch (e) {

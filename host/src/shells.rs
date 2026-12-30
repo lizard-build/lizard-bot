@@ -4,6 +4,7 @@
 //!
 //!   probeShells {id, tasks: [{taskId, command?, outputFile?, port?}]} → shellsAlive {id, alive}
 //!   probeShellPort {id, taskId, command}                              → shellPort {id, taskId, port}
+//!   taskNews {id, sessionId, tasks: [{taskId, command?, open?}]}      → taskNews {id, now, cores, tasks: {taskId: …}}
 //!   killShell {id, taskId, shellId?, command?, outputFile?, port?}    → shellKilled {id, taskId, shellId, ok, error}
 //!
 //! Port of claude-host.mjs (enumClaudeTree, resolveShellPids, killShell, probeShellPort,
@@ -113,6 +114,50 @@ pub async fn probe_shell_port(id: &str, msg: &Value, scope: Scope) -> Value {
         .flatten()
     };
     json!({ "type": "shellPort", "id": id, "taskId": or_null(msg.get("taskId")), "port": port })
+}
+
+/// `taskNews`: what each command printed last and when, and, while it runs, the CPU time its
+/// processes have used so far (the app works out the share from two answers), their memory and
+/// the port one of them listens on. The whole end of the output only for one that is open in the app.
+pub async fn task_news(id: &str, msg: &Value, session: &str, scope: Scope) -> Value {
+    let tasks: Vec<(String, String, bool)> = msg.get("tasks").and_then(Value::as_array).into_iter().flatten()
+        .filter_map(|t| Some((t.get("taskId")?.as_str()?.to_owned(), t.get("command").and_then(Value::as_str).unwrap_or("").to_owned(), t["open"] == true)))
+        .take(MAX_TASKS)
+        .collect();
+    let session = session.to_owned();
+    let news = blocking(move || {
+        let table = scope.own.and_then(|own| Table::under(own).ok());
+        let tree = table.as_ref().map(|t| Tree::new(t, &scope));
+        // Only this chat's processes: a command of a claude that is gone has ended.
+        let fds = tree.as_ref().map(|t| Fds::read(t.desc.iter().copied()));
+        let listening = if fds.is_some() { listening_sockets() } else { HashMap::new() };
+        let outputs = crate::jobs::outputs(&session);
+        tasks.into_iter().map(|(task, command, open)| {
+            let mut news = json!({});
+            let file = outputs.as_deref().and_then(|dir| crate::jobs::output_file(dir, &task));
+            if let Some((lines, more, at)) = file.as_deref().and_then(crate::jobs::tail) {
+                news["last"] = json!(lines.iter().rev().find(|l| !l.trim().is_empty()));
+                news["at"] = json!(at);
+                if open { news["lines"] = json!(lines); news["more"] = json!(more); }
+            }
+            if let (Some(tree), Some(fds)) = (&tree, &fds) {
+                let mut pids = file.map(|f| tree.collect(&fds.holding_file(&f.to_string_lossy()))).unwrap_or_default();
+                let needle = needle(&command);
+                if pids.is_empty() && !needle.is_empty() { pids = tree.collect(&tree.matching(tree.desc.iter().copied(), &needle)); }
+                if !pids.is_empty() {
+                    news["cpuMs"] = json!(pids.iter().filter_map(|p| cpu_ms(*p)).sum::<u64>());
+                    news["memory"] = json!(pids.iter().filter_map(|p| memory(*p)).sum::<u64>());
+                    news["port"] = json!(fds.links.iter().filter(|(_, held)| held.iter().any(|p| pids.contains(p)))
+                        .filter_map(|(link, _)| socket_inode(link).and_then(|i| listening.get(&i).copied())).min());
+                }
+            }
+            (task, news)
+        }).collect::<Map<_, _>>()
+    })
+    .await
+    .unwrap_or_default();
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    json!({ "type": "taskNews", "id": id, "now": now_ms(), "cores": cores, "tasks": news })
 }
 
 /// `killShell`: SIGTERM one background shell's whole tree, SIGKILL what is left after 700 ms.
@@ -265,6 +310,24 @@ impl Table {
         Ok(Table::from_rows(rows))
     }
 
+    /// Only `root` and what runs under it: asked every two seconds, and a machine can run thousands
+    /// of processes. A kernel that does not list a thread's children has the whole table read.
+    fn under(root: u32) -> std::io::Result<Table> {
+        let cmd = |pid: u32| std::fs::read(format!("/proc/{pid}/cmdline")).map(|b| argv_line(&b)).unwrap_or_default();
+        let (mut rows, mut stack) = (vec![(root, 0, cmd(root))], vec![root]);
+        if !std::path::Path::new(&format!("/proc/{root}/task/{root}/children")).exists() { return Table::read(); }
+        while let Some(pid) = stack.pop() {
+            for thread in std::fs::read_dir(format!("/proc/{pid}/task")).into_iter().flatten().flatten() {
+                let kids = std::fs::read_to_string(thread.path().join("children")).unwrap_or_default();
+                for kid in kids.split_whitespace().filter_map(|k| k.parse().ok()) {
+                    rows.push((kid, pid, cmd(kid)));
+                    stack.push(kid);
+                }
+            }
+        }
+        Ok(Table::from_rows(rows))
+    }
+
     /// Every descendant of `root`, without it.
     pub fn subtree(&self, root: u32) -> Vec<u32> {
         let (mut acc, mut seen, mut stack) = (Vec::new(), HashSet::new(), vec![root]);
@@ -284,6 +347,28 @@ impl Table {
 fn parse_ppid(stat: &str) -> Option<u32> {
     let (_, rest) = stat.rsplit_once(')')?;
     rest.split_whitespace().nth(1)?.parse().ok()
+}
+
+/// The CPU time of a process and of its children that have ended: over a whole tree it only grows.
+fn cpu_ms(pid: u32) -> Option<u64> {
+    // SAFETY: a plain sysconf(3).
+    let hz = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok().filter(|hz| *hz > 0)?;
+    parse_ticks(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?).map(|t| t * 1000 / hz)
+}
+
+/// utime, stime, cutime and cstime: fields 14 to 17, the name being the second.
+fn parse_ticks(stat: &str) -> Option<u64> {
+    let (_, rest) = stat.rsplit_once(')')?;
+    let f: Vec<u64> = rest.split_whitespace().skip(11).take(4).filter_map(|v| v.parse().ok()).collect();
+    (f.len() == 4).then(|| f.iter().sum())
+}
+
+/// A process's part of the memory, in bytes: what several share counts once over all of them.
+fn memory(pid: u32) -> Option<u64> {
+    let kb = |text: String, key: &str| text.lines().find_map(|l| l.strip_prefix(key)?.split_whitespace().next()?.parse::<u64>().ok());
+    std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup")).ok().and_then(|t| kb(t, "Pss:"))
+        .or_else(|| std::fs::read_to_string(format!("/proc/{pid}/status")).ok().and_then(|t| kb(t, "VmRSS:")))
+        .map(|kb| kb * 1024)
 }
 
 fn argv_line(raw: &[u8]) -> String {
@@ -570,6 +655,7 @@ mod tests {
     #[test]
     fn reads_proc_stat_and_cmdline() {
         assert_eq!(parse_ppid("42 (a (weird) name) S 7 42 42 0"), Some(7));
+        assert_eq!(parse_ticks("42 (a (weird) name) S 7 42 42 0 -1 4194560 1 2 3 4 10 20 30 40 20 0 1 0 5"), Some(100));
         assert_eq!(argv_line(b"sleep\x0010\x00"), "sleep 10");
         let t = Table::read().unwrap();
         let me = std::process::id();
@@ -675,6 +761,38 @@ mod tests {
         let alive = probe_shells("c", &probe, scope).await;
         assert_eq!(alive["alive"]["t1"], false);
         end(claude);
+    }
+
+    #[tokio::test]
+    async fn tells_what_a_command_prints_and_uses() {
+        let tok = token("news");
+        let user = std::path::PathBuf::from(format!("/tmp/claude-{tok}"));
+        let tasks = user.join("-w").join(&tok).join("tasks");
+        std::fs::create_dir_all(&tasks).unwrap();
+        // A stand-in claude whose background shell prints, then works without a pause.
+        let out = tasks.join("b1.output");
+        let claude = sh(&format!("sh -c 'echo first; echo second; while :; do :; done; : {tok}' > {} & sleep 300", out.display()));
+        let scope = Scope { own: Some(claude.id()), others: vec![], recent: vec![] };
+        assert!(wait_until(|| std::fs::read_to_string(&out).is_ok_and(|t| t.contains("second"))).await);
+        let ask = json!({ "tasks": [{ "taskId": "b1", "open": true }, { "taskId": "b2", "command": "nothing like it" }] });
+        let one = task_news("c", &ask, &tok, scope.clone()).await;
+        assert_eq!((one["tasks"]["b1"]["last"].clone(), one["tasks"]["b1"]["lines"].clone()), (json!("second"), json!(["first", "second"])), "{one}");
+        assert!(one["tasks"]["b1"]["memory"].as_u64().unwrap() > 0 && one["tasks"]["b1"]["port"].is_null() && one["cores"].as_u64().unwrap() > 0, "{one}");
+        assert_eq!(one["tasks"]["b2"], json!({}));
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let two = task_news("c", &json!({ "tasks": [{ "taskId": "b1" }] }), &tok, scope).await;
+        assert!(two["tasks"]["b1"]["cpuMs"].as_u64() > one["tasks"]["b1"]["cpuMs"].as_u64(), "{one} {two}");
+        assert_eq!(two["tasks"]["b1"].get("lines"), None);
+        // The short way to a chat's processes finds the same ones as the whole table.
+        let sorted = |t: Table| { let mut all = t.subtree(claude.id()); all.sort_unstable(); all };
+        assert!(sorted(Table::under(claude.id()).unwrap()).len() >= 2);
+        assert_eq!(sorted(Table::under(claude.id()).unwrap()), sorted(Table::read().unwrap()));
+        // Its claude is gone: only what it printed.
+        for pid in find(&tok) { signal(pid, libc::SIGKILL); }
+        end(claude);
+        let gone = task_news("c", &json!({ "tasks": [{ "taskId": "b1" }] }), &tok, Scope::default()).await;
+        assert_eq!((gone["tasks"]["b1"]["last"].clone(), gone["tasks"]["b1"].get("cpuMs")), (json!("second"), None));
+        std::fs::remove_dir_all(user).unwrap();
     }
 
     #[tokio::test]

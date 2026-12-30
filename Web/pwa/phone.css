@@ -642,29 +642,106 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
   font-weight: 400;
 }
 .lizard-phone .chat-stack.drawer-shown ~ .composer .bot-pocket::before { top: -42px; background: #000; }
-/* 24 px to see, 44 px to press. */
-.lizard-phone .task-card-stop::before { content: ""; position: absolute; inset: -11px; }
-
-/* The line over the composer (tasks.inc.js): the repository, then its branch, on a computer. An
-   agent's card opens its steps wherever it is pressed; under it, what the agent does now or the
-   command itself, in one line. */
+/* The line over the composer (tasks.inc.js): the repository, then its branch, on a computer. */
 :is(.lizard-phone, .lizard-desk) .bot-bar-repo { color: var(--text-primary); }
 :is(.lizard-phone, .lizard-desk) .git-stat-add.bot-plain { color: var(--text-secondary); }
-:is(.lizard-phone, .lizard-desk) .task-card.bot-opens { cursor: pointer; }
-:is(.lizard-phone, .lizard-desk) .task-card.stopped { opacity: 0.82; }
-:is(.lizard-phone, .lizard-desk) .task-card-time { font-variant-numeric: tabular-nums; }
-:is(.lizard-phone, .lizard-desk) .task-card-title { overflow-wrap: anywhere; }
-:is(.lizard-phone, .lizard-desk) .bot-task-doing {
-  margin-top: 6px;
-  overflow: hidden;
-  font-size: 12px;
-  line-height: 1.35;
-  color: var(--text-tertiary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+
+/* Background tasks (tasks.inc.js): a row each, as tall as what it says, and the panel as tall as
+   its rows. An agent's steps, one press further, take the whole height. */
+:is(.lizard-phone, .lizard-desk) .tasks-drawer:not(.in-transcript) { top: auto; max-height: calc(100% - 8px); box-shadow: 0 -16px 48px rgba(0, 0, 0, 0.36); }
+.lizard-phone .tasks-drawer:not(.in-transcript) { max-height: calc(100% - var(--phone-top) - 66px - var(--composer-h, 120px)); }
+:is(.lizard-phone, .lizard-desk) .tasks-drawer:not(.in-transcript) .tasks-drawer-body { padding: 0 8px 8px; }
+:is(.lizard-phone, .lizard-desk) .tasks-drawer-body :is(.task-section, .finished-toggle, .finished-clear, .task-empty) { font-family: var(--font-family); font-size: var(--fs-small); }
+:is(.lizard-phone, .lizard-desk) .task-section { padding: 10px 8px 6px; color: var(--text-secondary); }
+:is(.lizard-phone, .lizard-desk) .finished-count { margin-left: 2px; color: var(--text-secondary); }
+:is(.lizard-phone, .lizard-desk) .finished-failed { color: var(--other-red); }
+:is(.lizard-phone, .lizard-desk) .finished-failed:empty { display: none; }
+:is(.lizard-phone, .lizard-desk) .task-card,
+:is(.lizard-phone, .lizard-desk) .task-card:is(.done, .error) { margin: 0 0 2px; padding: 0; border-radius: 12px; background: none; opacity: 1; }
+:is(.lizard-phone, .lizard-desk) .task-card.opened { background: rgba(255, 255, 255, 0.04); }
+@media (hover: hover) { :is(.lizard-phone, .lizard-desk) .task-card:hover { background: rgba(255, 255, 255, 0.04); } }
+:is(.lizard-phone, .lizard-desk) .task-card .task-card-top.task-card-top { display: flex; align-items: center; gap: 4px; padding: 0 8px 0 0; }
+.task-card-hit {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+  padding: 9px 4px 9px 10px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
-:is(.lizard-phone, .lizard-desk) .bot-task-cmd { font-family: var(--font-mono); }
-.lizard-phone :is(.bot-task-doing, .task-card-stat, .task-card-link) { font-size: var(--fs-small); }
+.task-card-mark { display: flex; flex: none; align-items: center; justify-content: center; width: 20px; height: 20px; color: var(--text-secondary); }
+.task-card.error .task-card-mark { color: var(--other-red); }
+.task-card-mark canvas { display: block; width: 20px; height: 20px; }
+.task-card-text { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
+.task-card-line { display: flex; align-items: baseline; gap: 16px; min-width: 0; }
+:is(.lizard-phone, .lizard-desk) .task-card-title { overflow: hidden; font-size: var(--fs-body); font-weight: 500; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+:is(.lizard-phone, .lizard-desk) .task-card:not(.running) .task-card-title { color: var(--text-secondary); }
+:is(.lizard-phone, .lizard-desk) .task-card.opened .task-card-title { overflow-wrap: anywhere; white-space: normal; }
+:is(.lizard-phone, .lizard-desk) .task-card-meta { flex: none; margin: 0 0 0 auto; }
+:is(.lizard-phone, .lizard-desk) :is(.task-card-kind, .task-card-status, .task-card-time) { font-size: var(--fs-small); font-weight: 400; line-height: 20px; }
+:is(.lizard-phone, .lizard-desk) .task-card-time { min-width: 48px; color: var(--text-primary); font-variant-numeric: tabular-nums; text-align: right; }
+:is(.lizard-phone, .lizard-desk) .task-card:not(.running) .task-card-time { color: var(--text-secondary); }
+.task-card-news { color: var(--text-secondary); font-size: var(--fs-small); line-height: 18px; }
+.bot-task-doing { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-task-cmd { font-family: var(--font-mono); }
+:is(.lizard-phone, .lizard-desk) .task-card-stat { flex: none; color: inherit; font-size: inherit; font-weight: 400; font-variant-numeric: tabular-nums; }
+:is(.lizard-phone, .lizard-desk) .task-card .task-card-stop { position: relative; top: auto; right: auto; flex: none; width: 28px; height: 28px; border: 0; border-radius: 8px; }
+/* 28 px to see, 44 px to press. */
+.lizard-phone .task-card-stop::before { content: ""; position: absolute; inset: -8px; }
+
+.task-card-more { padding: 0 12px 12px 42px; }
+.task-card-out {
+  max-height: 220px;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #111;
+  color: var(--text-secondary);
+  font-size: var(--fs-small);
+  line-height: 20px;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-primary) transparent;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.task-out-cmd,
+.task-out-text { overflow-wrap: anywhere; white-space: pre-wrap; tab-size: 4; }
+.task-out-cmd { color: var(--text-tertiary); }
+.task-out-cut { color: var(--text-tertiary); font-family: var(--font-family); }
+.task-card-out :is(.now, .now .task-step-what) { color: var(--text-primary); }
+.task-step { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+.task-step-name { flex: none; min-width: 42px; }
+.task-step-what { flex: 1; min-width: 0; overflow: hidden; font-family: var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
+.task-step-time { flex: none; font-variant-numeric: tabular-nums; }
+.task-step.now .task-step-time { display: none; }
+.task-card-facts { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 10px; color: var(--text-secondary); font-size: var(--fs-small); line-height: 18px; }
+.task-card-out.hidden + .task-card-facts { margin-top: 0; }
+.task-fact b { margin-left: 2px; color: var(--text-primary); font-weight: 500; font-variant-numeric: tabular-nums; }
+:is(.lizard-phone, .lizard-desk) .task-card-link { margin-left: auto; font-size: inherit; }
+
+/* On a phone the name has the whole width, what and how long stand under it, and an agent's
+   numbers under what it does. */
+.lizard-phone .task-card-mark,
+.lizard-phone .task-card-mark canvas { width: 26px; height: 26px; }
+.lizard-phone .task-card-hit { gap: 10px; }
+.lizard-phone .task-card-line:first-child { flex-wrap: wrap; gap: 2px; }
+.lizard-phone .task-card-title { display: -webkit-box; flex: 1 1 100%; font-size: var(--fs-sub); line-height: 20px; white-space: normal; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.lizard-phone .task-card.opened .task-card-title { -webkit-line-clamp: none; }
+.lizard-phone .task-card-meta { margin-left: 0; }
+.lizard-phone .task-card-time { min-width: 0; }
+.lizard-phone .task-card-news.agent { flex-direction: column; gap: 0; }
+.lizard-phone .task-card-news.agent > * { max-width: 100%; }
+.lizard-phone .task-card-more { padding: 0 10px 12px; }
+.lizard-phone .task-card-link { position: relative; }
+.lizard-phone .task-card-link::before { content: ""; position: absolute; inset: -13px -8px; }
 
 /* ---- ⋯: the chat's settings (permission mode, model, effort, usage) -------------------------
    The panel's own controls, moved here: their menus open below them. */
@@ -788,7 +865,8 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
 }
 /* The same three sizes for the chat on a computer, where its text is 14. What stands in the chat
    (asks.css) takes its size from here by what it is, so it is as big as the text around it on both. */
-.lizard-desk .chat-messages {
+.lizard-desk .chat-messages,
+.lizard-desk .tasks-drawer {
   --fs-body: 14px;
   --fs-sub: 13px;
   --fs-small: 12px;
@@ -871,9 +949,6 @@ body.lizard-phone { font-size: var(--fs-body); }
 .lizard-phone .set-field-label,
 .lizard-phone .hint,
 .lizard-phone .status,
-.lizard-phone .task-card-title,
-.lizard-phone .task-card-kind,
-.lizard-phone .task-card-status,
 .lizard-phone .git-status-badge { font-size: var(--fs-sub); }
 
 /* small */
@@ -888,7 +963,6 @@ body.lizard-phone { font-size: var(--fs-body); }
 .lizard-phone .ask-dismiss,
 .lizard-phone .result-label,
 .lizard-phone .bash-pill,
-.lizard-phone .task-card-time,
 .lizard-phone .cloud-step-val { font-size: var(--fs-small); }
 .lizard-phone .chat-menu-group { letter-spacing: 0; }
 

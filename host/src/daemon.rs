@@ -1306,6 +1306,14 @@ impl Hub {
                     json!({ "type": "chatTasks", "id": id, "live": live, "jobs": jobs, "ended": ended })
                 });
             }
+            "taskNews" => {
+                let live = self.live_claude(&id, &msg).map(|s| (s.id.clone(), s.pid, s.session_id.clone()));
+                let (on, own, ran) = live.unwrap_or_else(|| (id.clone(), None, None));
+                let session = string_of(&msg, "sessionId").or(ran).unwrap_or_default();
+                let scope = crate::shells::Scope { own, others: self.sessions.values().filter(|s| s.id != on).filter_map(|s| s.pid).collect(), recent: self.recent_claudes.list() };
+                let (tx, to, id, msg) = (self.tx.clone(), self.origin, id.clone(), msg.clone());
+                tokio::spawn(async move { let _ = tx.send(Ev::Send(to, crate::shells::task_news(&id, &msg, &session, scope).await)); });
+            }
             "taskTranscript" => {
                 let task = str_of(&msg, "taskId").unwrap_or("").to_owned();
                 self.read_session(&id, &msg, move |id, file| {
@@ -1454,7 +1462,7 @@ impl Hub {
         let mut frames: Vec<Frame> = [Some(json!({ "type": "daemonSnapshot", "sessions": sessions })),
             Some(json!({ "type": "ready", "version": PROTOCOL, "build": BUILD, "home": home(), "claudePath": claude,
                 "ok": claude.is_some(), "user": std::env::var("USER").ok(), "acp": acp::AGENTS, "acpControls": acp::CONTROLS,
-                "acpModes": acp::CONTROLS.iter().map(|a| ((*a).to_owned(), json!(acp::MODES))).collect::<serde_json::Map<_, _>>(), "acpUsage": true, "incognito": true, "tasks": true, "accounts": true })),
+                "acpModes": acp::CONTROLS.iter().map(|a| ((*a).to_owned(), json!(acp::MODES))).collect::<serde_json::Map<_, _>>(), "acpUsage": true, "incognito": true, "tasks": true, "taskNews": true, "accounts": true })),
             self.models.clone(), Some(self.own_models.frame())].into_iter().flatten().map(|m| Frame::text(m.to_string())).collect();
         frames.extend(self.codex_router.ready().into_iter().map(Frame::text));
         frames.extend([self.bots_frame(), self.bots.book.board()].map(|m| Frame::text(m.to_string())));

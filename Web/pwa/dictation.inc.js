@@ -20,7 +20,7 @@
     const svg = (d) => `<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">${d}</svg>`;
     button.innerHTML = `<span class="mic-mark">${svg(MIC)}</span><span class="mic-stop"></span>`;
     const STILL = matchMedia("(prefers-reduced-motion: reduce)");
-    const NAME = "lizardBot.speechLang";
+    const NAME = "lizardBot.speechLang", HERE = "lizardBot.speechHere"; // the language spoken last; the files are on this device
     const kept = () => { try { return localStorage.getItem(NAME); } catch { return null; } };
 
     // The recording, or null. state: "on" (heard), "ends" (the last words are on their way), "tidy".
@@ -141,11 +141,23 @@
       worker.onerror = (e) => { e.preventDefault?.(); worker = null; heard({ type: "failed", why: e.message || "Speech recognition did not start." }); };
       return worker;
     }
-    // The model takes 60 MB: it goes some minutes after the last word.
+    // Who has dictated once finds it ready: the model is up while the app is on screen. It takes 60 MB,
+    // so it goes some minutes after the app does.
+    const away = () => globalThis.__botHidden?.() ?? document.hidden;
     function rest() {
       clearTimeout(idle);
-      idle = setTimeout(() => { worker?.terminate(); worker = null; }, 5 * 60_000);
+      if (d || !worker && away()) return;
+      idle = setTimeout(() => {
+        if (d) return;
+        if (away()) { worker?.terminate(); worker = null; return; }
+        let here = null;
+        try { here = localStorage.getItem(HERE); } catch {}
+        if (here && !worker) engine().postMessage({ type: "warm", base: BOT_SPEECH, langs: LANGS() });
+      }, away() ? 5 * 60_000 : 1500);
     }
+    document.addEventListener("visibilitychange", rest);
+    addEventListener("rk-chat-view", rest); // the Mac app's window is on screen again (app.js)
+    rest();
 
     async function begin() {
       if (d) return;
@@ -160,7 +172,6 @@
       button.classList.add("on");
       name("Stop");
       draw("");
-      hint("Listening…");
       light.start(button);
       watch();
       const w = engine();
@@ -181,21 +192,26 @@
           if (d !== me) return;
           if (!data) { me.close?.(); w.postMessage({ type: "end" }); return; }
           light.level(data.loud);
+          if (!me.hears) { me.hears = true; if (me.state === "on" && !me.text) hint("Listening…"); }
           w.postMessage({ type: "sound", x: data.x, loud: data.loud }, [data.x.buffer]);
         };
         audio.createMediaStreamSource(stream).connect(mic).connect(audio.destination);
         // Unplugged, or a call took it: what was said until then stays.
         stream.getAudioTracks()[0].addEventListener("ended", () => { if (d === me && me.state === "on") stop(); });
       } catch (e) {
-        if (d !== me) return;
+        if (d !== me || me.state !== "on") return; // stopped before it was up
         drop();
         say(e?.name === "NotAllowedError" ? "Lizard Crew may not use the microphone. Allow it in the settings." : e?.name === "NotFoundError" ? "No microphone found." : "The microphone did not start.");
       }
     }
 
     function heard(m) {
+      if (m.type === "kept") { try { m.ok ? localStorage.setItem(HERE, "1") : localStorage.removeItem(HERE); } catch {} return; }
+      if (m.type === "ready") return globalThis.__botHostSay?.({ type: "speechReady", from: m.from, ms: m.ms, why: m.why });
       if (!d) return;
-      if (m.type === "loading") return hint(m.part < 1 ? `Getting ready, ${Math.round(m.part * 100)}%` : "Listening…");
+      // The first time the files come from the network. What is said until then is not lost, so nobody
+      // has to wait before they speak: only the text comes later.
+      if (m.type === "loading") { if (d.state === "ends" && !d.text) hint(`Almost ready, ${Math.round(m.part * 100)}%`); return; }
       if (m.type === "words" && d.state === "on") {
         const text = [...m.done, ...m.open].join(" ");
         if (text) hint("");

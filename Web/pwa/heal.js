@@ -21,7 +21,7 @@
   // The old server and the new one can both answer for a moment: give them time.
   await new Promise((r) => setTimeout(r, tries.length * 1500));
   // A service worker answers with its own copies. Let it go to the server when they do not help.
-  if (tries.length && window.caches) for (const name of await caches.keys().catch(() => [])) await caches.delete(name).catch(() => {});
+  if (tries.length && window.caches) for (const name of await caches.keys().catch(() => [])) if (name.startsWith("lizard-bot-")) await caches.delete(name).catch(() => {});
   await fetch("/src/panel/panel.html", { cache: "reload" }).then((r) => r.text()).catch(() => {});
   location.reload();
 })();

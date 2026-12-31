@@ -475,7 +475,12 @@
   // Nothing in it yet, here or in another app: no conversation, no turn, no prompt waiting, no
   // message drawn, no name given, no words left unsent (a draft keeps its row, so it is never
   // out of sight). A saved tab (no page yet) has only its fields.
-  window.__botBlankChat = (chat) => !!chat && !chat.sessionId && !chat.turnRunning && !chat.queue?.length &&
+  // ChatGPT gives a chat the id of its conversation as the chat opens, the other agents with the
+  // first prompt. Until a prompt went out (the panel and the host keep that) the id names nothing,
+  // and an empty chat was listed as "New chat", one more with each press of New chat.
+  const unsaid = (chat) => !chat.sessionId || chat.harness === "codex" && chat.codexHasSubmittedTurn === false &&
+    !globalThis.__botChatBook?.chats?.has(chat.sessionId);
+  window.__botBlankChat = (chat) => !!chat && unsaid(chat) && !chat.turnRunning && !chat.queue?.length &&
     !chat.bashHistory?.length && !chat.titleEdited && !String(chat.draft || "").trim() && !chat.messagesEl?.querySelector(".msg");
   window.__botView = { LAST_VIEW, VIEW_HTML_MAX, viewScope, viewKey, recentViews, savedFor, paintView, paintSkeleton, cleanView };
   // The chat list: newest activity first, open and past chats together (build.sh's hook in

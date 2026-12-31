@@ -81,7 +81,7 @@ fn start(agent: &'static str, state: &Path) -> Option<Helper> {
             "--strict-mcp-config", "--mcp-config", r#"{"mcpServers":{}}"#, "--settings", r#"{"disableAllHooks":true}"#,
             "--setting-sources", "", "--tools", "", "--system-prompt", PROMPT, "--model", newest_claude("sonnet"), "--effort", "low"]);
     } else {
-        cmd.args(["exec", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check", "--sandbox", "read-only", "--json", "--effort", "low"]);
+        cmd.args(["exec", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check", "--sandbox", "read-only", "--json", "-c", "model_reasoning_effort=low"]);
         let home = std::env::var_os("CODEX_HOME").map(Into::into).unwrap_or_else(|| crate::util::home().join(".codex"));
         if let Some(m) = light_codex(&read_json(&home.join("models_cache.json"))) { cmd.args(["--model", &m]); }
         cmd.arg("-");

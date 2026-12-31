@@ -501,7 +501,7 @@
     };
     tryOpen();
   }
-  window.__botPhone = { leave, stay, openChat, toast, holds: (box) => holds(box), tail: (box) => tailOf(box) };
+  window.__botPhone = { leave, stay, openChat, toast, holds: (box) => holds(box), tail: (box) => tailOf(box), touched: () => finger };
 
   // While Claude works the arrow turns into stop. Once there is something to send (a letter, a
   // picture, a file) it is the arrow again and sends, as the panel's Enter would (the message

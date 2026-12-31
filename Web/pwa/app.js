@@ -261,11 +261,83 @@
     const key = viewKey(chat);
     return key && recentViews().find(saved => saved.key === key);
   }
-  // The newest page of the chats at the top of the list, as the host sent it (its events, never
-  // HTML), so a chat opens with its real words before any answer (kept-pages.inc.js). A database
-  // of its own, in the Mac app too: its storage bridge writes one whole file per change. Pages
-  // stay in memory as text, so a click never waits for the disk.
-  const PAGES_MAX = 40, PAGES_BYTES = 10e6, PAGE_MAX_BYTES = 1e6;
+  // The newest page of the chats at the top of the list, and of those the list was scrolled to, as
+  // the host sent it (its events, never HTML), so a chat opens with its real words before any answer
+  // (kept-pages.inc.js). A database of its own, in the Mac app too: its storage bridge writes one
+  // whole file per change. Pages stay in memory as text, so a click never waits for the disk.
+  const PAGES_MAX = 120, PAGES_BYTES = 16e6, PAGE_MAX_BYTES = 1e6;
+  // The pages before the newest one, once they were read here (older-pages.inc.js says what is
+  // kept): their text stays on the disk, and only what each page is stays in memory:
+  // { id, key, scope, sessionId, cursor, next, mid, size, used }. The least recently read go first.
+  const OLDER_BYTES = 120e6, OLDER_PAGE_BYTES = 2e6;
+  const olderPages = (() => {
+    const known = new Map(); // id -> the above
+    let db = null, wipes = 0, bytes = 0;
+    const idOf = (key, cursor, next) => [key, JSON.stringify(cursor), next].join("\n");
+    const write = (fn) => { try { if (db) { const t = db.transaction(["about", "text"], "readwrite"); fn(t.objectStore("about"), t.objectStore("text")); } } catch (_) {} };
+    function forget(gone) {
+      for (const p of gone) if (known.delete(p.id)) bytes -= p.size;
+      if (gone.length) write((about, text) => { for (const p of gone) { about.delete(p.id); text.delete(p.id); } });
+    }
+    const read = (id) => new Promise((done) => {
+      try {
+        const r = db.transaction("text").objectStore("text").get(id);
+        r.onsuccess = () => done(r.result);
+        r.onerror = () => done(null);
+      } catch (_) { done(null); }
+    });
+    const ready = new Promise((resolve) => {
+      const r = indexedDB.open("lizard-bot-older", 1);
+      r.onupgradeneeded = () => { r.result.createObjectStore("about", { keyPath: "id" }); r.result.createObjectStore("text"); };
+      r.onerror = r.onblocked = resolve;
+      r.onsuccess = () => {
+        db = r.result;
+        db.onversionchange = () => { db.close(); db = null; };
+        const was = wipes, all = db.transaction("about").objectStore("about").getAll();
+        all.onerror = resolve;
+        all.onsuccess = () => {
+          if (was === wipes) for (const p of all.result) if (!known.has(p.id)) { known.set(p.id, p); bytes += p.size; }
+          resolve();
+          window.__botPages.tidy();
+        };
+      };
+    }).catch(() => {});
+    return {
+      ready,
+      // The page asked for with this cursor, right above the event `next` stands for.
+      async find(key, cursor, next) {
+        await ready;
+        const p = key && next && known.get(idOf(key, cursor, next));
+        if (!p) return null;
+        let page = null;
+        try { page = JSON.parse(await read(p.id)); } catch (_) {}
+        if (known.get(p.id) !== p) return null;
+        if (!page) { forget([p]); return null; }
+        if (Date.now() - p.used > 60000) { p.used = Date.now(); write((about) => about.put(p)); }
+        return page;
+      },
+      of: (key) => key ? [...known.values()].filter((p) => p.key === key) : [],
+      // mid: the page below it opens in the middle of a turn.
+      put({ key, scope, sessionId, cursor, next, mid }, { events, nextCursor, continues }) {
+        if (!key || !scope || scope !== viewScope() || !events.length) return;
+        const text = JSON.stringify({ events, nextCursor, continues }), size = new Blob([text]).size, id = idOf(key, cursor, next);
+        if (size > OLDER_PAGE_BYTES) return;
+        if (known.has(id)) forget([known.get(id)]);
+        const p = { id, key, scope, sessionId, cursor, next, mid: !!mid, size, used: Date.now() };
+        known.set(id, p);
+        bytes += size;
+        write((about, texts) => { about.put(p); texts.put(text, id); });
+        if (bytes <= OLDER_BYTES) return;
+        // A tenth at once, so not every page that comes sorts them all.
+        const gone = [];
+        let left = bytes;
+        for (const q of [...known.values()].sort((a, b) => a.used - b.used)) { if (left <= OLDER_BYTES * .9) break; gone.push(q); left -= q.size; }
+        forget(gone);
+      },
+      drop: (matches) => forget([...known.values()].filter(matches)),
+      wipe() { wipes++; known.clear(); bytes = 0; ready.then(() => { known.clear(); bytes = 0; write((about, text) => { about.clear(); text.clear(); }); }); },
+    };
+  })();
   window.__botPages = (() => {
     const pages = new Map(); // viewKey -> { key, scope, sessionId, revision, time, used, checked, size, text }
     let db = null, wipes = 0;
@@ -284,20 +356,25 @@
         if (page && pages.has(page.key)) { const { checked, ...row } = page; store.put(row); }
       });
     }
-    function drop(matches, tell = true) {
+    function drop(matches) {
       const gone = [...pages.values()].filter(matches).map((p) => p.key);
       for (const key of gone) pages.delete(key);
       if (gone.length) write((store) => { for (const key of gone) store.delete(key); });
-      if (gone.length && tell) others?.postMessage(gone);
+      if (gone.length) others?.postMessage(gone);
+    }
+    // The chat went, or its account: with all the pages before its newest one.
+    function dropAll(matches) {
+      drop(matches);
+      olderPages.drop(matches);
     }
     // Signed out: everything, whatever this page has read so far. Another account or workspace: its pages.
     function tidy() {
       const scope = viewScope();
-      if (!local.studioCloudAuth?.accessToken) { wipes++; pages.clear(); write((store) => store.clear()); others?.postMessage("all"); }
-      else if (scope) drop((p) => p.scope !== scope);
+      if (!local.studioCloudAuth?.accessToken) { wipes++; pages.clear(); olderPages.wipe(); write((store) => store.clear()); others?.postMessage("all"); }
+      else if (scope) dropAll((p) => p.scope !== scope);
     }
     if (others) others.onmessage = ({ data }) => {
-      if (data === "all") { wipes++; pages.clear(); }
+      if (data === "all") { wipes++; pages.clear(); olderPages.wipe(); }
       else if (Array.isArray(data)) for (const key of data) pages.delete(key);
     };
     const ready = new Promise((resolve) => {
@@ -317,7 +394,7 @@
       };
     }).catch(() => {});
     return {
-      ready, drop, tidy,
+      ready, drop: dropAll, tidy, older: olderPages,
       info: (key) => pages.get(key),
       get(key) {
         const p = key && pages.get(key);
@@ -540,6 +617,27 @@
     row.querySelector(".bot-row-side span").textContent = window.__botAgo(bot.last?.at);
     return row;
   };
+
+  // A chat opens as the mouse button goes down, not as it comes up about 100 ms later (Telegram's
+  // web app does the same). A finger opens it on the tap: it may be about to scroll. On window, so
+  // whatever closes on a press elsewhere has closed; the click that follows was this one.
+  let pressed = false;
+  document.addEventListener("pointerdown", () => { pressed = false; }, true);
+  addEventListener("pointerdown", (e) => {
+    if (e.pointerType !== "mouse" || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    const row = e.target.closest?.(".chat-menu-item, .bot-row, #first-list button, .first-inc"), part = e.target.closest?.("button, input, a");
+    if (!row || part && part !== row || row.disabled || row.classList.contains("editing")) return;
+    pressed = true;
+    row.click();
+  });
+  // The press would take the focus from the message box again.
+  document.addEventListener("mousedown", (e) => { if (pressed) e.preventDefault(); }, true);
+  document.addEventListener("click", (e) => {
+    if (!pressed || !e.isTrusted || !e.detail) return; // a key's click has no detail
+    pressed = false;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+  }, true);
 
   // Use the same ordering and session deduplication as the full panel. Only
   // the cloud account that owns the local preferences can open them early.

@@ -86,6 +86,7 @@ final class WebPanel: NSObject, ObservableObject {
             version: \(Self.js(version)),
             oauthPort: \(oauthPort),
             settings: true, // the ops macControl and openSettings (Web/pwa/settings.inc.js)
+            mic: true, // the app may record (Web/pwa/dictation.inc.js)
             providers: true, // openURL knows Google's and GitHub's sign-in (Web/pwa/first-run/real.js)
             storage: { local: \(local), session: \(session) },
             call(op, payload) { return window.webkit.messageHandlers.bot.postMessage({ op, payload: payload === undefined ? null : payload }); },
@@ -326,6 +327,12 @@ extension WebPanel: WKDownloadDelegate {
 }
 
 extension WebPanel: WKUIDelegate {
+    /// Dictation. macOS asks the user itself, once.
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo,
+                 type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        decisionHandler(type == .microphone && frame.isMainFrame && Self.isSite(origin) ? .grant : .deny)
+    }
+
     /// window.open and target=_blank: the default browser.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,
                  windowFeatures: WKWindowFeatures) -> WKWebView? {

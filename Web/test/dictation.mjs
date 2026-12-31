@@ -1,0 +1,131 @@
+// Dictation as the user meets it: the microphone beside the send button, words in the box while they
+// are said, an agent that puts them in order after stop, and ↶. pwa.mjs runs this alone as "dictation"
+// (a phone with --width 390). The sound and the speech recognition are stand-ins; the host is the
+// real one with the fake claude, which answers a tidy prompt with TIDY below (fake-claude.mjs).
+import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { join } from "node:path";
+
+export default async function dictation({ step, evaluate, waitFor, screenshot, sleep, type, cdp, front, desk, state, home }) {
+  const SAID = "So um deploy it. No, wait, tell Mike first.", TIDY = "First tell Mike, then deploy it.";
+  const input = `document.getElementById("composer-input")`, mic = `document.getElementById("mic-btn")`;
+  const value = () => evaluate(`${input}.value`);
+  const messages = `document.querySelector(".chat-messages:not(.hidden)")`;
+  const press = async (expr) => {
+    const at = await evaluate(`(() => { const e = ${expr}; if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    if (!at) throw new Error("nothing to press: " + expr);
+    await front();
+    if (desk) for (const t of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", { type: t, x: at.x, y: at.y, button: "left", clickCount: 1 });
+    else { await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] }); await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); }
+  };
+  const hears = (done, open) => evaluate(`__speech.onmessage({ data: { type: "words", done: ${JSON.stringify(done)}, open: ${JSON.stringify(open)} } })`);
+  const starts = async () => { await press(mic); await waitFor(`${mic}.classList.contains("on") && __speech?.got.includes("sound")`, 5000); };
+  const is = async (want) => { const v = await value(); if (v !== want) throw new Error(`the box has ${JSON.stringify(v)}, not ${JSON.stringify(want)}`); };
+  const log = () => readFileSync(join(state, "claude.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+
+  await evaluate(`(() => {
+    window.__speech = null;
+    const Real = window.Worker;
+    window.Worker = class { constructor(url, o) {
+      if (!String(url).includes("dictation-worker")) return new Real(url, o);
+      this.got = []; window.__speech = this;
+    }
+    postMessage(m) { this.got.push(m.type); if (m.type === "end") setTimeout(() => this.onmessage({ data: { type: "text", text: ${JSON.stringify(SAID)}, lang: "en" } }), 150); }
+    terminate() {} };
+    window.__mic = "yes";
+    navigator.mediaDevices.getUserMedia = async () => {
+      if (window.__mic === "no") throw new DOMException("no", "NotAllowedError");
+      const a = new AudioContext(), o = a.createOscillator(), to = a.createMediaStreamDestination();
+      o.connect(to); o.start();
+      return window.__stream = to.stream;
+    };
+  })()`);
+
+  await step("the microphone is left of the send button", async () => {
+    const r = await evaluate(`(() => { const m = ${mic}.getBoundingClientRect(), s = document.getElementById("send-btn").getBoundingClientRect(), at = document.elementFromPoint(m.x + m.width / 2, m.y + m.height / 2);
+      return { gap: s.left - m.right, level: Math.abs(m.y + m.height / 2 - s.y - s.height / 2), wide: m.width, hit: !!at?.closest("#mic-btn"), name: ${mic}.getAttribute("aria-label") }; })()`);
+    if (r.gap < 0 || r.gap > 14 || r.level > 2 || r.wide < (desk ? 24 : 36) || !r.hit || r.name !== "Dictate") throw new Error(JSON.stringify(r));
+    return JSON.stringify(r);
+  });
+
+  await step("words stand in the box as they are said", async () => {
+    await evaluate(`${input}.focus()`);
+    await type("Hi.");
+    await starts();
+    await hears(["So", "um"], ["deploy"]);
+    await is("Hi. So um deploy");
+    const seen = await evaluate(`(() => { const p = document.querySelector(".dict-page"); return { text: p.textContent, open: [...p.querySelectorAll(".dict-word.open")].map((e) => e.textContent), light: document.querySelectorAll(".dict-haze, .dict-glow").length, stop: ${mic}.getAttribute("aria-label") }; })()`);
+    if (seen.text !== "Hi. So um deploy" || seen.open.join() !== "deploy" || seen.light !== 2 || seen.stop !== "Stop") throw new Error(JSON.stringify(seen));
+    // A word that stays is not drawn anew.
+    await evaluate(`window.__so = document.querySelector(".dict-word")`);
+    await hears(["So", "um", "deploy", "it."], ["No,"]);
+    if (!await evaluate(`window.__so === document.querySelector(".dict-word")`)) throw new Error("the first word was drawn again");
+    // The words lie exactly over the box's own.
+    const off = await evaluate(`(() => { const w = [...document.querySelectorAll(".dict-word")].pop().getBoundingClientRect(), b = ${input}.getBoundingClientRect(); return w.top < b.top - 1 || w.bottom > b.bottom + 1; })()`);
+    if (off) throw new Error("the words are not over the box");
+    await sleep(500);
+    await screenshot("dictation-on");
+  });
+
+  await step("an agent puts them in order after stop", async () => {
+    await press(mic);
+    await waitFor(`${input}.value === ${JSON.stringify("Hi. " + SAID)}`, 3000);
+    await waitFor(`${input}.value === ${JSON.stringify("Hi. " + TIDY)}`, 8000);
+    await waitFor(`!!document.querySelector(".dict-back")`, 2000);
+    await sleep(600);
+    const over = await evaluate(`(() => { const r = document.querySelector(".dict-back").getBoundingClientRect(); return [...document.querySelectorAll("button")].filter((e) => !e.matches(".dict-back") && e.checkVisibility({ visibilityProperty: true, opacityProperty: true })).filter((e) => { const b = e.getBoundingClientRect(); return b.width && b.left < r.right && b.right > r.left && b.top < r.bottom && b.bottom > r.top; }).map((e) => e.id || e.className); })()`);
+    if (over.length) throw new Error("↶ lies on " + over.join());
+    await sleep(300);
+    await screenshot("dictation-tidy");
+    await waitFor(`!document.querySelector(".dict-layer, .dict-haze, .dict-glow")`, 4000);
+    if (await evaluate(`__stream.getTracks().some((t) => t.readyState === "live")`)) throw new Error("the microphone is still on");
+    const all = log(), asked = all.findIndex((l) => l.tidy), up = all.find((l) => l.start && l.pid === all[asked]?.pid);
+    if (!up || up.model !== "claude-sonnet-5-6" && up.model !== "sonnet" || up.effort !== "low") throw new Error("not the light claude: " + JSON.stringify(up));
+    if (all[asked].at - up.at < 300) throw new Error("claude was not up before the words");
+    if (!all[asked].tidy.includes("<dictated>\n" + SAID)) throw new Error("claude was asked " + all[asked].tidy);
+    const kept = join(home, ".claude/projects");
+    if (existsSync(kept) && readdirSync(kept, { recursive: true }).some((f) => /tidy.*jsonl$/.test(f))) throw new Error("the words are kept as a session");
+    return `${up.model}, up ${all[asked].at - up.at} ms before the words`;
+  });
+
+  await step("↶ brings back what was said", async () => {
+    await press(`document.querySelector(".dict-back")`);
+    await waitFor(`${input}.value === ${JSON.stringify("Hi. " + SAID)} && !document.querySelector(".dict-back:not(.going)")`, 2000);
+    await waitFor(`!document.querySelector(".dict-layer")`, 3000);
+  });
+
+  await step("Escape leaves the draft as it was", async () => {
+    await evaluate(`${input}.value = "Draft"; ${input}.dispatchEvent(new Event("input", { bubbles: true })); ${input}.focus(); ${input}.setSelectionRange(5, 5)`);
+    await starts();
+    await hears(["never", "mind"], []);
+    await is("Draft never mind");
+    await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await is("Draft");
+    if (await evaluate(`${mic}.classList.contains("on") || !!document.querySelector(".dict-layer")`)) throw new Error("it still listens");
+  });
+
+  await step("what the user types meanwhile stays, and ends it", async () => {
+    await starts();
+    await hears(["one", "two"], []);
+    await type("!");
+    await waitFor(`!${mic}.classList.contains("on") && !document.querySelector(".dict-layer")`, 2000);
+    await is("Draft one two!");
+  });
+
+  await step("without the user's yes there is a word about it", async () => {
+    await evaluate(`window.__mic = "no"`);
+    await press(mic);
+    await waitFor(`document.body.innerText.includes("may not use the microphone")`, 3000);
+    await is("Draft one two!");
+    await evaluate(`window.__mic = "yes"`);
+  });
+
+  await step("send while it listens sends the last words too, as they are", async () => {
+    await evaluate(`${input}.value = ""; ${input}.dispatchEvent(new Event("input", { bubbles: true }))`);
+    await starts();
+    await hears(["So", "um"], []);
+    await press(`document.getElementById("send-btn")`);
+    await waitFor(`${messages}?.innerText.includes(${JSON.stringify(SAID)})`, 8000);
+    await is("");
+    if (await evaluate(`!!document.querySelector(".dict-layer, .dict-back")`)) throw new Error("the box still has words over it");
+  });
+}

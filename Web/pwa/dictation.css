@@ -4,6 +4,9 @@
 .icon-btn.mic-btn:hover, .icon-btn.dict-back:hover { background: rgba(255, 255, 255, 0.08); color: var(--text-primary); }
 .icon-btn.mic-btn.on:hover { background: none; }
 .mic-btn svg { width: 16px; height: 16px; }
+/* Send was pressed: the message waits for its words to be in order. */
+#send-btn.dict-waits { animation: dict-waits 0.7s ease-in-out infinite alternate; }
+@keyframes dict-waits { to { opacity: 0.45; } }
 .mic-mark,
 .mic-stop { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
 /* The microphone turns into the stop square where it stands. The square springs, as Telegram's. */
@@ -104,4 +107,5 @@
   .mic-mark, .mic-stop, .mic-btn.on .mic-stop { transition-duration: 0.01s; }
   .dict-word.in, .dict-word.gone, .dict-back { animation-duration: 0.01s; animation-delay: 0s; animation-iteration-count: 1; }
   .dict-word.in::after { content: none; }
+  #send-btn.dict-waits { animation: none; opacity: 0.6; }
 }

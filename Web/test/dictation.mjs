@@ -29,7 +29,7 @@ export default async function dictation({ step, evaluate, waitFor, screenshot, s
       if (!String(url).includes("dictation-worker")) return new Real(url, o);
       this.got = []; window.__speech = this;
     }
-    postMessage(m) { this.got.push(m.type); if (m.type === "end") setTimeout(() => this.onmessage({ data: { type: "text", text: ${JSON.stringify(SAID)}, lang: "en" } }), 150); }
+    postMessage(m) { this.got.push(m.type); if (m.type === "end") setTimeout(() => this.onmessage({ data: { type: "text", text: window.__said || ${JSON.stringify(SAID)}, lang: "en" } }), window.__late || 150); }
     terminate() {} };
     window.__mic = "yes";
     navigator.mediaDevices.getUserMedia = async () => {
@@ -78,6 +78,7 @@ export default async function dictation({ step, evaluate, waitFor, screenshot, s
     await screenshot("dictation-tidy");
     await waitFor(`!document.querySelector(".dict-layer, .dict-haze, .dict-glow")`, 4000);
     if (await evaluate(`__stream.getTracks().some((t) => t.readyState === "live")`)) throw new Error("the microphone is still on");
+    if (log().filter((l) => l.tidy).length !== 1) throw new Error("claude was asked more than once");
     const all = log(), asked = all.findIndex((l) => l.tidy), up = all.find((l) => l.start && l.pid === all[asked]?.pid);
     if (!up || up.model !== "claude-sonnet-5-6" && up.model !== "sonnet" || up.effort !== "low") throw new Error("not the light claude: " + JSON.stringify(up));
     if (all[asked].at - up.at < 300) throw new Error("claude was not up before the words");
@@ -119,13 +120,57 @@ export default async function dictation({ step, evaluate, waitFor, screenshot, s
     await evaluate(`window.__mic = "yes"`);
   });
 
-  await step("send while it listens sends the last words too, as they are", async () => {
-    await evaluate(`${input}.value = ""; ${input}.dispatchEvent(new Event("input", { bubbles: true }))`);
+  const send = `document.getElementById("send-btn")`, waits = `${send}.classList.contains("dict-waits")`;
+  const clean = async () => {
+    await is("");
+    if (await evaluate(`${waits} || !!document.querySelector(".dict-layer, .dict-back")`)) throw new Error("the box still has words over it");
+  };
+  const says = async (text) => {
+    await evaluate(`window.__said = ${JSON.stringify(text)}; ${input}.value = ""; ${input}.dispatchEvent(new Event("input", { bubbles: true }))`);
     await starts();
     await hears(["So", "um"], []);
-    await press(`document.getElementById("send-btn")`);
-    await waitFor(`${messages}?.innerText.includes(${JSON.stringify(SAID)})`, 8000);
-    await is("");
-    if (await evaluate(`!!document.querySelector(".dict-layer, .dict-back")`)) throw new Error("the box still has words over it");
+  };
+  await step("sent while it listens, the message waits for the agent", async () => {
+    await says(SAID);
+    await press(send);
+    await waitFor(waits, 1000);
+    await waitFor(`${messages}?.innerText.includes(${JSON.stringify(TIDY)})`, 8000);
+    if (await evaluate(`${messages}.innerText.includes("So um")`)) throw new Error("it went as it was said");
+    await clean();
+  });
+
+  await step("sent once more, it goes as it was said", async () => {
+    await waitFor(`!${send}.classList.contains("busy")`, 8000);
+    await says("One slowly said.");
+    await press(send);
+    await waitFor(`${waits} && ${input}.value === "One slowly said."`, 2000);
+    await sleep(200);
+    await press(send);
+    await waitFor(`${messages}?.innerText.includes("One slowly said.")`, 2000);
+    await clean();
+    // The last words are not even out yet.
+    await waitFor(`!${send}.classList.contains("busy")`, 8000);
+    await evaluate(`window.__late = 3000`);
+    await says("Late.");
+    await hears(["Not", "all"], ["of"]);
+    await press(send);
+    await waitFor(waits, 1000);
+    await sleep(200);
+    await press(send);
+    await waitFor(`${messages}?.innerText.includes("Not all of")`, 2000);
+    await clean();
+    await evaluate(`window.__late = 0`);
+  });
+
+  await step("it goes too when the user goes elsewhere", async () => {
+    await waitFor(`!${send}.classList.contains("busy")`, 8000);
+    await says("Two slowly said.");
+    await press(send);
+    await waitFor(`${waits} && ${input}.value === "Two slowly said."`, 2000);
+    await evaluate(`window.__was = ${messages}`);
+    if (desk) await evaluate(`document.querySelector(".desk-nav [data-desk=desk-new], #new-chat-btn").click()`);
+    else await evaluate(`Object.defineProperty(document, "hidden", { get: () => true, configurable: true }); document.dispatchEvent(new Event("visibilitychange")); delete document.hidden`);
+    await waitFor(`__was.textContent.includes("Two slowly said.")`, 2000);
+    await clean();
   });
 }

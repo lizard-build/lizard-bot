@@ -1,7 +1,7 @@
   // ---- dictation (dictation.css, dictation-worker.js, dictation-mic.js) -----------------------------
   // The microphone left of the send button: what is said is written in the message box as it is heard,
-  // as in Telegram. Light runs round the box and swells with the voice, the microphone is a stop
-  // square, each word comes into focus. After stop an agent the user has signed in to puts the words in
+  // as in Telegram. A soft light lies on the box's edge and swells with the voice, the microphone is a
+  // stop square, each word fades in. After stop an agent the user has signed in to puts the words in
   // order (host/src/tidy.rs), and ↶ takes that back; a message sent before that waits for it. Speech becomes text on this device.
   //
   //   box     the message box; input its textarea, wrap the element around it, button the microphone
@@ -12,7 +12,7 @@
   //   words   () => names worth knowing: the chat's title, its folder
   //   langs   () => languages the user writes in, by their chats
   //   say     (text) shows a short message
-  const DICT_LAP = 1900, DICT_PASS = 1600; // ms: the light that crosses the box while an agent works, and its rest
+  const DICT_LAP = 2600, DICT_PASS = 2300; // ms: the light that crosses the box while an agent works, and its rest
   const BOT_SPEECH = globalThis.__botSpeech || "https://crew-speech-3my71.onlizard.com/1/";
   function botDictation({ box, input, wrap, button, send, key, changed, submit, ready, tidy, words, langs, say }) {
     const MIC = '<path d="M128,176a48.05,48.05,0,0,0,48-48V64a48,48,0,0,0-96,0v64A48.05,48.05,0,0,0,128,176ZM96,64a32,32,0,0,1,64,0v64a32,32,0,0,1-64,0Zm40,143.6V232a8,8,0,0,1-16,0V207.6A80.11,80.11,0,0,1,48,128a8,8,0,0,1,16,0,64,64,0,0,0,128,0,8,8,0,0,1,16,0A80.11,80.11,0,0,1,136,207.6Z"/>';
@@ -70,7 +70,6 @@
           el = document.createElement("span");
           el.className = "dict-word in";
           el.dataset.w = w;
-          el.dataset.g = botStray(w);
           el.textContent = w;
           el.style.setProperty("--wait", Math.min(fresh++ * 45, 700) + "ms");
           el.addEventListener("animationend", (e) => { if (e.target === el && e.animationName === "dict-cool") el.classList.remove("in"); });
@@ -103,16 +102,16 @@
       }
       follow();
     }
-    // An agent puts the words in order: the light that crosses the box (botDictationLight) lights up
-    // each word as it passes.
+    // An agent puts the words in order: the light that crosses the box (botDictationLight) tints each
+    // word as it passes.
     let shines = [];
     function sheen() {
       if (STILL.matches) return;
-      const w = box.offsetWidth, h = box.offsetHeight, o = box.getBoundingClientRect(), slope = 0.4 * h / 106;
+      const w = box.offsetWidth, h = box.offsetHeight, o = box.getBoundingClientRect(), slope = 0.4 * h / 106, plain = getComputedStyle(layer).color;
       for (const el of layer.querySelectorAll(".dict-word:not(.gone)")) {
         const at = el.getBoundingClientRect(), x = at.left + at.width / 2 - o.left + (at.top + at.height / 2 - o.top) * slope;
-        shines.push(el.animate([{ offset: 0.07, color: "#d1fae5", textShadow: "0 0 14px rgba(16, 185, 129, 0.9)" }, { offset: 0.13, color: "#6ee7b7", textShadow: "0 0 12px rgba(16, 185, 129, 0.5)" }, { offset: 0.3, color: "#fff", textShadow: "0 0 12px rgba(16, 185, 129, 0)" }],
-          { duration: DICT_LAP, delay: Math.max(0, (x + 110) / (w + 220) * DICT_PASS - 0.07 * DICT_LAP), iterations: Infinity }));
+        shines.push(el.animate([{ offset: 0, color: plain }, { offset: 0.12, color: "#a7f3d0" }, { offset: 0.34, color: plain }, { offset: 1, color: plain }],
+          { duration: DICT_LAP, delay: Math.max(0, (x + 150) / (w + 300) * DICT_PASS - 0.12 * DICT_LAP), iterations: Infinity }));
       }
     }
     function dull() { for (const a of shines) a.cancel(); shines = []; }
@@ -413,21 +412,17 @@
     }
     return out;
   }
-  // The stray letters a word comes out of.
-  function botStray(w) {
-    const from = /[\u0400-\u04ff]/.test(w) ? "абвгдежзиклмнопрстухцчшэюя" : "abcdefghijklmnopqrstuvwxyz";
-    return [...w].map((c) => /[\p{L}\p{N}]/u.test(c) ? from[Math.random() * from.length | 0] : c).join("");
-  }
-
-  // The light on the box: lights that run round its edge both ways, set out from the microphone and
-  // swell with the voice; a haze outside, a glint on the edge, a glow inside. Two canvases, one behind
-  // the box and one in it, under its text.
+  // The light on the box: a steady line on its edge and three wide lights that drift along it, a haze
+  // outside and a glow inside. They swell with the voice slowly, never with each syllable: light that
+  // flickers beside the words takes the eyes off them. Two canvases, one behind the box and one in it,
+  // under its text.
   function botDictationLight(box, still) {
     const ROOM = 48; // of the haze, outside the box
     // The brand's green, and what lies next to it on the wheel (DESIGN.md: one green).
-    const COLORS = [[16, 185, 129], [10, 160, 122], [150, 240, 205], [16, 185, 129], [40, 200, 175], [16, 185, 129]];
-    // Each light's laps a second, how long after the start it comes, its head start in laps, its strength.
-    const LIGHTS = [[0.085, 0, 0.3, 1], [-0.07, 0, -0.27, 0.95], [0.05, 0.12, 0.14, 0.7], [-0.045, 0.16, -0.12, 0.75], [0.11, 0.3, 0.42, 0.55], [-0.1, 0.34, -0.45, 0.5]];
+    const COLORS = [[16, 185, 129], [40, 200, 175], [16, 185, 129]];
+    // Each light's laps a second, where it begins (laps from the microphone), its strength.
+    const LIGHTS = [[0.022, 0.04, 1], [-0.018, 0.37, 0.8], [0.015, 0.7, 0.9]];
+    const UP = 0.35, DOWN = 1.1; // seconds the light takes to follow the voice
     let out = null, inn = null, frame = 0, born = 0, dying = 0, loud = 0, level = 0, sweeping = 0, origin = 0, wave = null, last = 0, w = 0, h = 0, r = 0, scale = 1;
 
     // A point on the box's edge and which way is out: t runs once around for 0…1, clockwise from the
@@ -468,7 +463,7 @@
       g.save();
       g.translate(x, y);
       g.rotate(Math.atan2(ny, nx));
-      g.scale(1, 1 + 1.6 * ny ** 4);
+      g.scale(1, 1.4 + 2.6 * ny ** 4);
       const f = g.createRadialGradient(0, 0, 0, 0, 0, size);
       f.addColorStop(0, `rgba(${cr},${cg},${cb},${a})`);
       f.addColorStop(0.45, `rgba(${cr},${cg},${cb},${a * 0.4})`);
@@ -482,9 +477,8 @@
       frame = requestAnimationFrame(paint);
       const t = (now - born) / 1000, dt = Math.min(0.05, (now - last) / 1000);
       last = now;
-      // Up at once with the voice, down slowly.
-      level += (loud - level) * (1 - Math.exp(-dt / (loud > level ? 0.05 : 0.28)));
-      const fade = dying ? 1 - (now - dying) / 550 : 1;
+      level += (loud - level) * (1 - Math.exp(-dt / (loud > level ? UP : DOWN)));
+      const fade = dying ? 1 - (now - dying) / 700 : 1;
       if (fade <= 0) return clear();
       fit();
       const a = out.getContext("2d"), b = inn.getContext("2d");
@@ -497,49 +491,41 @@
       b.beginPath();
       b.roundRect(0, 0, w, h, r);
       b.clip();
-      const calm = still.matches, lit = [];
-      LIGHTS.forEach(([speed, late, run, power], i) => {
-        const age = t - late;
-        if (age < 0) return;
-        const at = origin + (calm ? i / LIGHTS.length : run * ease(age / 1.5) + speed * age);
-        lit.push([edge(at), COLORS[i], power * Math.min(1, age / 0.25) * fade]);
-      });
-      const up = 0.38 + 0.62 * level;
-      for (const [[x, y, nx, ny], c, p] of lit) {
-        blob(a, x, y, nx, ny, 22 + 22 * level, c, 0.42 * up * p);
-        blob(b, x, y, nx, ny, 34 + 34 * level, c, 0.26 * up * p);
+      const calm = still.matches, lit = [], up = (0.4 + 0.75 * level) * fade;
+      for (const [i, [speed, from, power]] of LIGHTS.entries()) {
+        const [x, y, nx, ny] = edge(origin + from + (calm ? 0 : speed * t)), c = COLORS[i], p = power * up;
+        blob(a, x, y, nx, ny, 40, c, 0.24 * p);
+        blob(b, x, y, nx, ny, 46, c, 0.13 * p);
+        lit.push([x, y, c, p]);
       }
-      // The glint: the edge drawn once per light, bright only beside it.
-      b.lineWidth = 2.5;
-      for (const [[x, y], c, p] of lit) {
-        const f = b.createRadialGradient(x, y, 0, x, y, 70 + 50 * level), k = Math.min(1, 0.6 + 0.5 * level) * p;
-        f.addColorStop(0, `rgba(${c.map((v) => v + (255 - v) * 0.45 | 0)},${k})`);
-        f.addColorStop(0.3, `rgba(${c},${k * 0.7})`);
+      // The line on the edge, a little brighter beside each light.
+      const line = (style) => { b.strokeStyle = style; b.beginPath(); b.roundRect(0.75, 0.75, w - 1.5, h - 1.5, Math.max(0, r - 0.75)); b.stroke(); };
+      b.lineWidth = 1.5;
+      line(`rgba(${COLORS[0]},${0.42 * up})`);
+      for (const [x, y, c, p] of lit) {
+        const f = b.createRadialGradient(x, y, 0, x, y, 170);
+        f.addColorStop(0, `rgba(${c.map((v) => v + (255 - v) * 0.2 | 0)},${0.5 * p})`);
         f.addColorStop(1, `rgba(${c},0)`);
-        b.strokeStyle = f;
-        b.beginPath();
-        b.roundRect(0.5, 0.5, w - 1, h - 1, Math.max(0, r - 0.5));
-        b.stroke();
+        line(f);
       }
-      // The start: a ring of light from the microphone over the box.
-      const p = t / 0.85;
-      if (wave && p < 1 && !calm) {
-        const far = Math.hypot(Math.max(wave[0], w - wave[0]), h) * ease(p) + 1, f = b.createRadialGradient(wave[0], wave[1], Math.max(0, far - 90), wave[0], wave[1], far);
-        f.addColorStop(0, "rgba(16,185,129,0)");
-        f.addColorStop(0.8, `rgba(60,210,165,${0.3 * (1 - p)})`);
-        f.addColorStop(1, "rgba(150,240,205,0)");
-        b.fillStyle = f;
-        b.fillRect(0, 0, w, h);
+      // The start: the light spreads from the microphone.
+      if (wave && t < 0.9 && !calm) for (const g of [a, b]) {
+        const far = (Math.hypot(Math.max(wave[0], w - wave[0]), h) + 200) * ease(t / 0.9) + 1, f = g.createRadialGradient(...wave, Math.max(0, far - 200), ...wave, far);
+        f.addColorStop(0, "#000");
+        f.addColorStop(1, "rgba(0,0,0,0)");
+        g.globalCompositeOperation = "destination-in";
+        g.fillStyle = f;
+        g.fillRect(-ROOM, -ROOM, w + ROOM * 2, h + ROOM * 2);
+        g.globalCompositeOperation = "lighter";
       }
-      // An agent works on the words: a slanted sheet of light crosses the box, again and again.
+      // An agent works on the words: a wide, faint light crosses the box, again and again.
       if (sweeping && !calm) {
         const q = ((now - sweeping) % DICT_LAP) / DICT_PASS;
         if (q < 1) {
-          const x = -110 + (w + 220) * q, f = b.createLinearGradient(x - 90, 0, x + 16, h * 0.4);
+          const x = -150 + (w + 300) * q, f = b.createLinearGradient(x - 120, 0, x + 120, h * 0.4);
           f.addColorStop(0, "rgba(16,185,129,0)");
-          f.addColorStop(0.75, `rgba(16,185,129,${0.2 * fade})`);
-          f.addColorStop(0.95, `rgba(170,245,215,${0.26 * fade})`);
-          f.addColorStop(1, "rgba(170,245,215,0)");
+          f.addColorStop(0.5, `rgba(40,200,150,${0.15 * fade})`);
+          f.addColorStop(1, "rgba(16,185,129,0)");
           b.fillStyle = f;
           b.fillRect(0, 0, w, h);
         }
@@ -581,7 +567,7 @@
       },
       // A quiet voice is 0.01, a loud one 0.2.
       level(v) { loud = Math.min(1, Math.max(0, (Math.log10(v + 1e-4) + 2.2) / 1.5)); },
-      sweep() { sweeping = performance.now(); loud = 0.15; },
+      sweep() { sweeping = performance.now(); loud = 0.3; },
       end() { if (frame && !dying) { dying = performance.now(); loud = 0; } },
     };
   }

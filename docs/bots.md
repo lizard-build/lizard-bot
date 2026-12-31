@@ -36,7 +36,7 @@ itself, whatever the app sent. Conversations in a bot's folder are in no `chatLi
       alarmWhy, hookWhy: string | null,       // why there is no alarm, no address
       bots: [ {
         id, name, chat: "bot-<b>",
-        look: { color: "#10b981", shape: "lizard" | "blob" | "ring" | …, image: "data:image/…" | null },
+        look: { color: "#10b981", shape: "gecko" | "chameleon" | …, image: "data:image/…" | null },
         agent: "claude" | "codex" | "gemini" | "grok" | "pi", model: string | null, effort: string | null,
         folder, sid: string | null,          // the conversation its chat holds now
         pinned, hidden, primary, muted, order, createdAt,

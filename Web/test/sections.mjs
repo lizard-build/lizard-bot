@@ -97,7 +97,11 @@ export default async function sections({ step, evaluate, waitFor, screenshot, sl
     await waitFor(`document.activeElement?.className === "bot-task-text"`, 2000);
     await type("slow tidy the docs");
     await screenshot("new-task");
-    const r = await evaluate(`(() => { const s = document.querySelectorAll(".bot-task select"); return { agents: [...s[0].options].map((o) => o.text), models: s[1].options.length, face: [...document.querySelectorAll(".bot-task .bot-choice-name")].map((n) => n.textContent), wide: document.querySelector(".bot-task").scrollWidth <= document.querySelector(".bot-task").clientWidth }; })()`);
+    const r = await evaluate(`({ face: [...document.querySelectorAll(".bot-task .bot-choice-name")].map((n) => n.textContent), wide: document.querySelector(".bot-task").scrollWidth <= document.querySelector(".bot-task").clientWidth })`);
+    const menu = async (label) => { await press(`document.querySelector('.bot-task .bot-choice[aria-label^="${label}:"]')`); const all = await evaluate(`[...document.querySelectorAll(".bot-choice-menu .bot-choice-item")].map((o) => o.textContent)`); await screenshot("task-" + label.toLowerCase()); await press(`document.querySelector('.bot-choice-item[aria-selected="true"]')`); return all; };
+    Object.assign(r, { agents: await menu("Agent"), models: await menu("Model") });
+    must(!r.models.some((m) => /default/i.test(m)), r);
+    r.models = r.models.length;
     must(r.agents.includes("Claude Code") && r.agents.includes("ChatGPT") && r.models > 1 && r.face.every(Boolean) && r.wide, r);
     await press(`document.querySelector(".bot-task-save")`);
     await waitFor(`!document.querySelector(".bot-task") && window.__botHub.board().length === 1`, 5000);
@@ -269,7 +273,8 @@ export default async function sections({ step, evaluate, waitFor, screenshot, sl
     await section("kanban");
     await press(`document.querySelector(".bot-board-new")`);
     await type("slow draft a post");
-    await evaluate(`(() => { const s = document.querySelector(".bot-task select"); s.value = "bot:${writer}"; s.dispatchEvent(new Event("change")); })()`);
+    await press(`document.querySelector('.bot-task .bot-choice[aria-label^="Agent:"]')`);
+    await press(`document.querySelector('.bot-choice-item[data-value="bot:${writer}"]')`);
     must(await evaluate(`document.querySelectorAll(".bot-task .bot-choice:not([hidden])").length === 1`), "a bot has a model to pick");
     await screenshot("task-for-a-bot");
     await press(`document.querySelector(".bot-task-save")`);

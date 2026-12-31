@@ -155,7 +155,7 @@ select.bot-field { padding-right: 34px; appearance: none; cursor: pointer; backg
 .bot-room-edit .bot-dialog-acts .danger { margin-right: auto; }
 .bot-sure { width: min(400px, calc(100vw - 32px)); }
 .bot-edit-top { display: flex; align-items: center; gap: 14px; }
-.bot-edit-face .bot-tile { width: 60px; height: 60px; border-radius: 17px; }
+.bot-edit-face .bot-tile { width: 76px; height: 76px; border-radius: 21px; }
 .bot-edit-name { min-height: 44px; font-size: 16px; }
 .bot-look { display: flex; flex-direction: column; gap: 12px; }
 .bot-look-colors, .bot-look-marks { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -163,17 +163,20 @@ select.bot-field { padding-right: 34px; appearance: none; cursor: pointer; backg
 .bot-look-color::before { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: var(--c); }
 .bot-look-color[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--c); }
 .bot-look-color[aria-pressed="true"]::before { inset: 5px; }
-.bot-look-mark { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 10px; background: rgba(255, 255, 255, 0.05); color: #969ca5; cursor: pointer; }
+.bot-look-marks { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; }
+.bot-look-mark { display: grid; place-items: center; width: 100%; aspect-ratio: 1; padding: 0; border: 0; border-radius: 16px; overflow: hidden; background: rgba(255, 255, 255, 0.05); color: #969ca5; cursor: pointer; }
 .bot-look-mark:hover { background: rgba(255, 255, 255, 0.09); }
-.bot-look-mark .bot-tile { width: 26px; height: 26px; }
-.bot-look-mark > svg { width: 17px; height: 17px; }
-.bot-look-mark[aria-pressed="true"] { background: rgba(255, 255, 255, 0.14); box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.5); color: inherit; }
+.bot-look-mark .bot-tile { width: 100%; height: 100%; border-radius: inherit; }
+.bot-look-mark .bot-tile::before { width: 86%; height: 86%; transition: transform 0.16s ease-out; }
+.bot-look-mark:is(:hover, [aria-pressed="true"]) .bot-tile::before { transform: scale(1.08); }
+.bot-look-mark > svg { width: 22px; height: 22px; }
+.bot-look-mark[aria-pressed="true"] { background: rgba(255, 255, 255, 0.14); outline: 2px solid #e9edf4; outline-offset: 1px; color: inherit; }
 :is(.bot-look-color, .bot-look-mark, .bot-sample, .bot-side-btn, .bot-side-tabs button, .bot-days button, .bot-dialog-x, .bot-pick-row):focus-visible { outline: 2px solid rgba(255, 255, 255, 0.6); outline-offset: 1px; }
 .bot-samples { display: flex; flex-wrap: wrap; gap: 6px; }
 .bot-sample { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 11px; border: 0; border-radius: 16px; background: rgba(255, 255, 255, 0.06); color: #dfe3ea; font: 400 13px var(--font-family); cursor: pointer; }
 .bot-sample:hover { background: rgba(255, 255, 255, 0.1); }
 .bot-sample[aria-pressed="true"] { background: rgba(255, 255, 255, 0.16); color: #fff; }
-.bot-sample .bot-tile { width: 18px; height: 18px; margin-left: -3px; background: none !important; }
+.bot-sample .bot-tile { width: 26px; height: 26px; margin-left: -6px; background: none !important; }
 .bot-edit-job { min-height: 116px; }
 .bot-picks { display: flex; flex-wrap: wrap; gap: 6px; }
 .bot-picks .bot-choice { height: 32px; padding: 0 11px; border-radius: 16px; font-size: 13px; }
@@ -251,8 +254,8 @@ select.bot-field { padding-right: 34px; appearance: none; cursor: pointer; backg
 .lizard-phone .bot-dialog-x { width: 44px; height: 44px; }
 .lizard-phone .bot-dialog-body h3 { font-size: 15px; }
 .lizard-phone .bot-look-color { width: 32px; height: 32px; }
-.lizard-phone .bot-look-mark { width: 42px; height: 42px; border-radius: 12px; }
-.lizard-phone .bot-look-mark .bot-tile { width: 32px; height: 32px; }
+.lizard-phone .bot-look-marks { gap: 6px; }
+.lizard-phone .bot-look-mark { border-radius: 13px; }
 .lizard-phone .bot-picks .bot-choice { height: 38px; border-radius: 19px; font-size: 15px; }
 .lizard-phone .bot-pick-row { height: 56px; font-size: 16px; }
 .lizard-phone .bot-room-list { padding: 8px 16px 16px; }

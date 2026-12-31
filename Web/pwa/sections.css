@@ -80,15 +80,35 @@ body[data-page] #chat-shell > :not(.bot-page) { visibility: hidden; }
 .bot-choice { position: relative; display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; height: 28px; padding: 0 8px; border-radius: 14px; background: rgba(255, 255, 255, 0.07); color: #c6cbd4; font-size: 12.5px; cursor: pointer; }
 .bot-choice[hidden] { display: none; }
 .bot-choice:hover { background: rgba(255, 255, 255, 0.11); }
-.bot-choice:has(select:focus-visible) { outline: 2px solid rgba(255, 255, 255, 0.45); outline-offset: -2px; }
-.bot-choice select { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; font-size: 16px; }
-.bot-choice select :is(option, optgroup) { background: #2b2b2b; color: #e9edf4; font-size: 14px; }
+.bot-choice { border: 0; font-family: var(--font-family); }
+.bot-choice[aria-expanded="true"] { background: rgba(255, 255, 255, 0.14); }
+.bot-choice:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.45); outline-offset: -2px; }
 .bot-choice-icon { flex: none; display: inline-flex; }
 .bot-choice-icon:empty { display: none; }
 .bot-choice-icon .bot-tile { width: 16px; height: 16px; border-radius: 5px; }
 .bot-choice-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .bot-choice-arrow { flex: none; display: inline-flex; margin-right: -2px; color: var(--text-secondary); }
 .bot-choice-arrow svg { width: 14px; height: 14px; }
+/* Its menu: the composer's menus' shape and colors. */
+.bot-choice-menu {
+  position: fixed; z-index: 90; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; min-width: 190px; max-width: min(320px, calc(100vw - 16px)); padding: 6px; overflow-y: auto; overscroll-behavior: contain;
+  border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 14px; background: #2a2a2a; box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5); scrollbar-width: thin; scrollbar-color: #4a4a4a transparent;
+  transform-origin: 24px 0; animation: bot-choice-in 0.13s ease-out;
+}
+.bot-choice-menu.up { transform-origin: 24px 100%; }
+@keyframes bot-choice-in { from { opacity: 0; transform: scale(0.96); } }
+@media (prefers-reduced-motion: reduce) { .bot-choice-menu { animation: none; } }
+.bot-choice-group { flex: none; padding: 8px 9px 4px; color: var(--text-secondary); font: 500 12px/16px var(--font-family); }
+.bot-choice-item { flex: none; display: flex; align-items: center; gap: 9px; width: 100%; min-height: 34px; padding: 0 9px; border: 0; border-radius: 8px; background: none; color: var(--text-primary); font: 400 13.5px var(--font-family); text-align: left; cursor: pointer; }
+.bot-choice-item:is(:hover, :focus-visible) { outline: 0; background: rgba(255, 255, 255, 0.07); }
+.bot-choice-item[aria-selected="true"] { background: rgba(255, 255, 255, 0.1); }
+.bot-choice-item .bot-choice-name { flex: 1; min-width: 0; }
+.bot-choice-item .bot-choice-icon .bot-tile { width: 20px; height: 20px; border-radius: 6px; }
+.bot-choice-tick { flex: none; display: inline-flex; visibility: hidden; margin-left: 10px; }
+.bot-choice-tick svg { width: 15px; height: 15px; }
+.bot-choice-item[aria-selected="true"] .bot-choice-tick { visibility: visible; }
+.lizard-phone .bot-choice-menu { border-radius: 18px; }
+.lizard-phone .bot-choice-item { min-height: 46px; padding: 0 12px; border-radius: 12px; font-size: 16px; }
 .bot-task-remove { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text-secondary); cursor: pointer; }
 .bot-task-remove:hover { background: rgba(255, 255, 255, 0.08); color: var(--text-primary); }
 .bot-task-remove svg { width: 16px; height: 16px; }

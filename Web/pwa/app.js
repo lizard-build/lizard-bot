@@ -468,7 +468,21 @@
   window.__botLastChats = () => {
     try { return JSON.parse(localStorage.getItem("lizardBot.sectionChats")) || {}; } catch (_) { return {}; }
   };
-  // The marks a bot can wear instead of the lizard. Lucide's (ISC license, lucide.dev).
+  // The faces a bot can have: twelve lizards, in each of the nine colors. One picture for a color,
+  // four across and three down (icons/faces/<color>.webp).
+  window.__botFaces = ["gecko", "chameleon", "frilled", "horned", "iguana", "basilisk", "leopard", "bearded", "komodo", "draco", "hatchling", "skink"];
+  const FACE_COLORS = ["#10b981", "#3b82f6", "#22d3ee", "#a78bfa", "#f472b6", "#f87171", "#fb923c", "#fbbf24", "#cbd5e1"];
+  // A bot nobody chose a face for (another bot made it) has one by its id.
+  window.__botLook = (bot) => {
+    const look = { ...bot?.look };
+    let n = 0;
+    for (const c of String(bot?.id || "")) n = (n * 31 + c.charCodeAt(0)) >>> 0;
+    if (!look.shape) look.shape = window.__botFaces[n % 12];
+    else if (look.shape === "lizard") look.shape = "gecko"; // the first bots'
+    if (!look.color) look.color = bot?.id ? FACE_COLORS[(n >>> 8) % 9] : bot ? FACE_COLORS[0] : "#cbd5e1";
+    return look;
+  };
+  // The marks of bots from before the faces. Lucide's (ISC license, lucide.dev).
   window.__botMarks = {
     calendar: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
     compass: '<path d="m16.24 7.76-1.804 5.411a2 2 0 0 1-1.265 1.265L7.76 16.24l1.804-5.411a2 2 0 0 1 1.265-1.265z"/><circle cx="12" cy="12" r="10"/>',
@@ -491,17 +505,22 @@
   };
   // A bot in the column: its tile, its name, the last words and when they came.
   window.__botTile = (bot) => {
-    const tile = document.createElement("span"), look = bot?.look || {};
-    const color = /^#[0-9a-f]{6}$/i.test(look.color) ? look.color : bot ? "#10b981" : "#969ca5", mark = window.__botMarks[look.shape];
+    const tile = document.createElement("span"), look = window.__botLook(bot);
+    const color = /^#[0-9a-f]{6}$/i.test(look.color) ? look.color : FACE_COLORS[0], mark = window.__botMarks[look.shape];
     tile.className = "bot-tile";
     tile.setAttribute("aria-hidden", "true");
-    tile.style.cssText = look.color || !look.shape ? `color:${color};background-color:${color}2e` : "";
+    tile.style.cssText = `color:${color};background-color:${color}2e`;
     if (/^data:image\/(png|jpeg|webp);base64,[a-z0-9+/=]+$/i.test(look.image || "")) {
       tile.classList.add("picture");
       tile.style.backgroundImage = `url(${look.image})`;
     } else if (mark) {
       tile.classList.add("mark");
       tile.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${mark}</svg>`;
+    } else {
+      const at = Math.max(0, window.__botFaces.indexOf(look.shape)), of = FACE_COLORS.includes(color.toLowerCase()) ? color.toLowerCase() : FACE_COLORS[0];
+      tile.classList.add("face");
+      tile.style.setProperty("--face", `url(/pwa/icons/faces/${of.slice(1)}.webp)`);
+      tile.style.setProperty("--at", `${(at % 4) * 100 / 3}% ${Math.floor(at / 4) * 50}%`);
     }
     return tile;
   };

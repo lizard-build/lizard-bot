@@ -107,6 +107,7 @@
       .bot-tile { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; }
       .bot-tile::before { content: ""; width: 75%; height: 75%; background: currentColor; mask: url(/icons/lizard.svg) center/contain no-repeat; }
       .bot-tile:is(.mark, .picture)::before { content: none; }
+      .bot-tile.face::before { width: 94%; height: 94%; background: var(--face) var(--at) / 400% 300% no-repeat; mask: none; }
       #panel-startup .bot-tile svg, .bot-tile svg { width: 58%; height: 58%; }
       .bot-tile.picture { background-size: cover; background-position: center; }
       .bot-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }

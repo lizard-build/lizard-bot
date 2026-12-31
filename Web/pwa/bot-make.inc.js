@@ -1,18 +1,17 @@
   // ---- a bot is made or changed: its face, name, work and agent (docs/bots.md) -----------------
   // build.sh puts this into Studio's chat.js, inside its scope.
   const BOT_COLORS = [["#10b981", "Green"], ["#3b82f6", "Blue"], ["#22d3ee", "Cyan"], ["#a78bfa", "Violet"], ["#f472b6", "Pink"], ["#f87171", "Red"], ["#fb923c", "Orange"], ["#fbbf24", "Yellow"], ["#cbd5e1", "Gray"]];
-  const botMarkNames = () => ["lizard", ...Object.keys(globalThis.__botMarks || {})];
   // What a new bot can start from. The text is its first message: from it the bot writes its own
   // job and makes its routines.
   const BOT_TEMPLATES = [
-    ["Assistant", "calendar", "#10b981", "Keep my to-do list. I send you tasks as they come up. Every weekday at 9:00 tell me what is due today, and remind me at the times I name."],
-    ["Researcher", "compass", "#3b82f6", "Research what I ask about. Read several sources, compare them, and answer with the conclusion first and links to what you read. Keep your notes in files, so I can open them later."],
-    ["News", "news", "#fbbf24", "Every weekday at 9:00 send me the five news items that matter to me, one line each with a link. First ask me which topics to follow."],
-    ["Watcher", "eye", "#a78bfa", "Watch web pages for me and write only when something changes: a price, a release, a new job post. First ask me which page to start with."],
-    ["Coder", "code", "#22d3ee", "Look after my repository: fix the bugs I send you and open pull requests. Every weekday at 9:00 tell me about failed checks and new issues. First ask me which repository."],
-    ["Reviewer", "shield", "#f87171", "Review the pull requests in my repository. For each new one tell me what it changes and what could break. First ask me which repository."],
-    ["Writer", "pen", "#f472b6", "Write and edit my texts: posts, emails, docs. First ask me for three texts I like, and keep what you learn about my style in your memory."],
-    ["Analyst", "chart", "#fb923c", "Every Monday at 9:00 read my numbers and tell me what changed since last week and why, with one chart. First ask me where the data is."],
+    ["Assistant", "gecko", "#10b981", "Keep my to-do list. I send you tasks as they come up. Every weekday at 9:00 tell me what is due today, and remind me at the times I name."],
+    ["Researcher", "chameleon", "#3b82f6", "Research what I ask about. Read several sources, compare them, and answer with the conclusion first and links to what you read. Keep your notes in files, so I can open them later."],
+    ["News", "frilled", "#fbbf24", "Every weekday at 9:00 send me the five news items that matter to me, one line each with a link. First ask me which topics to follow."],
+    ["Watcher", "hatchling", "#a78bfa", "Watch web pages for me and write only when something changes: a price, a release, a new job post. First ask me which page to start with."],
+    ["Coder", "horned", "#22d3ee", "Look after my repository: fix the bugs I send you and open pull requests. Every weekday at 9:00 tell me about failed checks and new issues. First ask me which repository."],
+    ["Reviewer", "iguana", "#f87171", "Review the pull requests in my repository. For each new one tell me what it changes and what could break. First ask me which repository."],
+    ["Writer", "skink", "#f472b6", "Write and edit my texts: posts, emails, docs. First ask me for three texts I like, and keep what you learn about my style in your memory."],
+    ["Analyst", "bearded", "#fb923c", "Every Monday at 9:00 read my numbers and tell me what changed since last week and why, with one chart. First ask me where the data is."],
   ];
 
   function botDialog(cls, title) {
@@ -57,9 +56,30 @@
   const botAgents = () => { const list = botMenuHarnesses(); return list.some((h) => h.id === "pi") ? list : [...list, { id: "pi", label: "Pi" }]; };
   const botAgentName = (id) => id === "pi" ? "Pi" : harnessLabel(id);
   const botModelsOf = (agent) => agent === "pi" || agent === "claude" ? botSideModels(agent) : modelsFor(agent);
+  // The models by their own names. Claude Code calls the one it takes by itself "Default": here it is
+  // the model it stands for, and a list that says only "Default" (it has not come yet) is empty.
+  function botRealModels(agent) {
+    const list = botModelsOf(agent).map((m) => ({ ...m, label: String(m.label || m.id).replace(/ \(recommended\)$/i, "") }));
+    const std = list.find((m) => m.id === "default"), rest = list.filter((m) => m.id && m.id !== "default");
+    const said = (m) => m.description?.split(" · ")[0].trim() || "";
+    if (!std || rest.some((m) => std.resolvedModel ? m.resolvedModel === std.resolvedModel || m.id === std.resolvedModel : said(std) && said(m) === said(std))) return rest;
+    return /\d/.test(said(std)) ? [{ ...std, label: said(std) }, ...rest] : rest;
+  }
+  // The one a new bot gets, and what a bot from before runs on that has none of its own.
+  function botRealModel(agent) {
+    const list = botRealModels(agent), std = botModelsOf(agent).find((m) => m.id === defaultModelFor(agent));
+    const same = list.find((m) => m.id === std?.id) || std?.resolvedModel && list.find((m) => m.resolvedModel === std.resolvedModel || m.id === std.resolvedModel)
+      || std?.description && list.find((m) => m.description?.split(" · ")[0] === std.description.split(" · ")[0]);
+    return (same || list.find((m) => /opus/i.test(m.id)) || list[0])?.id || null;
+  }
   function botModelName(agent, model) {
-    const m = botModelsOf(agent).find((m) => m.id === (model || defaultModelFor(agent)));
-    return (m?.label || model || "Default").replace(/ \(recommended\)$/, "");
+    const id = model && model !== "default" ? model : botRealModel(agent);
+    return botRealModels(agent).find((m) => m.id === id)?.label || id || "";
+  }
+  function botRealEffort(agent, model) {
+    const levels = botEffortsOf(agent, model).map((e) => e.id);
+    const std = defaultEffortFor({ harness: agent === "pi" ? "claude" : agent, model });
+    return [std, "medium"].find((id) => levels.includes(id)) || levels[0] || null;
   }
   function botEffortsOf(agent, model) {
     if (agent === "gemini") return [];
@@ -67,40 +87,50 @@
     return chat.harness === "claude" ? botEfforts(chat) : chat.harness === "codex" ? effortsFor(chat) : [];
   }
 
-  // The three pills: agent, model, effort. at = { agent, model, effort }; told() after each change.
+  // The three pills: agent, model, effort. at = { agent, model, effort }, always real ones; told()
+  // after each change.
   function botAgentPicks(at, told = () => {}) {
     const row = el("div", "bot-picks"), who = botPick("Agent"), model = botPick("Model"), effort = botPick("Effort");
     const note = el("div", "bot-picks-note");
+    // What nobody picked follows the agent's list, which may come after the window.
+    let drawn = "", mine = { model: !!at.model && at.model !== "default", effort: !!at.effort };
     const paint = () => {
-      who.select.replaceChildren(...botAgents().map((h) => new Option(h.label, h.id)));
-      who.select.value = at.agent;
-      who.icon.innerHTML = HARNESS_ICON(at.agent, 14);
-      who.say();
-      const models = botModelsOf(at.agent), std = models.find((m) => m.id === defaultModelFor(at.agent));
-      if (at.agent === "pi" && !models.some((m) => m.id === at.model)) at.model = models[0]?.id || null;
-      model.select.replaceChildren(...models.map((m) => new Option(m.label, m.id)));
-      model.select.value = at.model || std?.id || "";
-      if (model.select.selectedIndex < 0 && at.model) { model.select.prepend(new Option(at.model, at.model)); model.select.selectedIndex = 0; }
-      model.box.hidden = !model.select.options.length;
-      model.say();
-      const levels = botEffortsOf(at.agent, at.model);
-      if (at.effort && !levels.some((e) => e.id === at.effort)) at.effort = null;
-      effort.select.replaceChildren(new Option("Default effort", ""), ...levels.map((e) => new Option(e.label, e.id)));
-      effort.select.value = at.effort || "";
+      who.fill(botAgents().map((h) => ({ id: h.id, label: h.label, icon: HARNESS_ICON(h.id, 14) })), at.agent);
+      const models = botRealModels(at.agent);
+      // A model that is not on the list any more stays until another is picked.
+      if (mine.model && models.length && at.agent !== "pi" && !models.some((m) => m.id === at.model)) models.unshift({ id: at.model, label: at.model });
+      if (!mine.model || at.agent === "pi" && !models.some((m) => m.id === at.model)) at.model = botRealModel(at.agent);
+      model.fill(models, at.model);
+      model.box.hidden = !models.length;
+      const levels = models.length ? botEffortsOf(at.agent, at.model) : [];
+      if (!mine.effort || levels.length && !levels.some((e) => e.id === at.effort)) at.effort = botRealEffort(at.agent, at.model);
+      effort.fill(levels.map((e) => ({ id: e.id, label: e.label })), at.effort);
       effort.box.hidden = !levels.length;
-      effort.say();
       note.replaceChildren();
       if (at.agent === "pi" && !models.length) note.append("Pi runs on your own models. ", botSetButton("Add a model", () => { row.closest("dialog")?.close(); openSettings(); settingsTab = "models"; renderSettings(); }));
+      drawn = stamp();
       told();
     };
-    who.select.addEventListener("change", () => { Object.assign(at, { agent: who.select.value, model: null, effort: null }); paint(); });
-    model.select.addEventListener("change", () => { at.model = model.select.value || null; paint(); });
-    effort.select.addEventListener("change", () => { at.effort = effort.select.value || null; paint(); });
+    const stamp = () => at.agent + JSON.stringify(botRealModels(at.agent).map((m) => [m.id, m.label, m.efforts]));
+    who.onpick = (id) => { Object.assign(at, { agent: id, model: null, effort: null }); mine = { model: false, effort: false }; paint(); botAskModels(id); };
+    model.onpick = (id) => { at.model = id; mine.model = true; paint(); };
+    effort.onpick = (id) => { at.effort = id; mine.effort = true; paint(); };
+    const watch = setInterval(() => {
+      if (!row.isConnected) return clearInterval(watch);
+      if (!botPickMenu && stamp() !== drawn) paint();
+    }, 400);
+    botAskModels(at.agent);
     row.append(who.box, model.box, effort.box);
     paint();
     const wrap = el("div");
     wrap.append(row, note);
     return wrap;
+  }
+
+  function botAskModels(agent) {
+    // Before the first answer Claude Code's list is a short one without versions.
+    const has = agent === "claude" ? claudeCatalog.at : botRealModels(agent).length;
+    if (agent !== "pi" && !has) try { refreshAgentModels(agent); } catch (_) {}
   }
 
   // A picture from the device, cut to a square the host takes with every change (24 KB at most).
@@ -121,7 +151,7 @@
     return null;
   }
 
-  // The bot's face: the tile, and under it the colors, the marks and a picture of one's own.
+  // The bot's face: the tile, and under it the colors, the lizards and a picture of one's own.
   function botLookPick(look, told) {
     const box = el("div", "bot-look"), colors = el("div", "bot-look-colors"), marks = el("div", "bot-look-marks"), file = el("input");
     file.type = "file";
@@ -129,8 +159,8 @@
     file.hidden = true;
     const paint = () => {
       for (const b of colors.children) b.setAttribute("aria-pressed", String(b.dataset.v === look.color));
-      for (const b of marks.querySelectorAll("[data-v]")) b.setAttribute("aria-pressed", String(!look.image && b.dataset.v === (look.shape || "lizard")));
-      marks.style.color = look.color;
+      for (const b of marks.querySelectorAll("[data-v]")) b.setAttribute("aria-pressed", String(!look.image && b.dataset.v === look.shape));
+      for (const b of marks.querySelectorAll("[data-v]")) b.replaceChildren(globalThis.__botTile({ look: { shape: b.dataset.v, color: look.color } }));
       upload.setAttribute("aria-pressed", String(!!look.image));
       told();
     };
@@ -144,10 +174,9 @@
       b.style.setProperty("--c", v);
       colors.append(b);
     }
-    for (const v of botMarkNames()) {
+    for (const v of globalThis.__botFaces) {
       const b = botIconButton("bot-look-mark", v[0].toUpperCase() + v.slice(1), "", () => { look.shape = v; look.image = null; paint(); });
       b.dataset.v = v;
-      b.append(globalThis.__botTile({ look: { shape: v } }));
       marks.append(b);
     }
     const upload = botIconButton("bot-look-mark bot-look-upload", "Your own picture", botIcon("upload"), () => file.click());
@@ -172,7 +201,8 @@
   function botEdit(bot = null) {
     const last = lastHarness === "claude" && botOnPi(lastBy.claude.model) ? "pi" : lastHarness || DEFAULT_HARNESS;
     const free = BOT_COLORS.map(([c]) => c).find((c) => !botHub.bots().some((b) => b.look?.color === c)) || BOT_COLORS[botHub.bots().length % BOT_COLORS.length][0];
-    const look = { color: free, shape: "lizard", image: null, ...bot?.look };
+    const faces = globalThis.__botFaces.filter((f) => !botHub.bots().some((b) => globalThis.__botLook(b).shape === f)), all = faces.length ? faces : globalThis.__botFaces;
+    const look = { image: null, ...(bot ? globalThis.__botLook(bot) : { color: free, shape: all[Math.floor(Math.random() * all.length)] }) };
     const at = bot ? { agent: bot.agent, model: bot.model, effort: bot.effort } : { agent: last, model: null, effort: null };
     let given = null; // a pasted template
     const { box, body } = botDialog("bot-edit", bot ? "Edit bot" : "New bot");
@@ -187,7 +217,11 @@
     let looks = botLookPick(look, paintFace);
     top.append(face, name);
     const save = botSetButton(bot ? "Save" : "Create", () => send(), "main");
-    const ready = () => { save.disabled = !name.value.trim() || at.agent === "pi" && !at.model; };
+    const moved = el("div", "bot-picks-note");
+    const ready = () => {
+      save.disabled = !name.value.trim() || at.agent === "pi" && !at.model;
+      moved.textContent = bot && at.agent !== bot.agent ? "It keeps its memory and starts a new conversation." : "";
+    };
     name.addEventListener("input", ready);
 
     const job = el("textarea", "bot-field bot-edit-job"), samples = el("div", "bot-samples");
@@ -197,7 +231,7 @@
       job.setAttribute("aria-label", "What it does");
       const take = (t) => {
         given = t.job != null ? t : null;
-        Object.assign(look, { shape: "lizard", image: null }, t.look);
+        Object.assign(look, { image: null }, globalThis.__botLook({ look: t.look }));
         const next = botLookPick(look, paintFace);
         looks.replaceWith(next);
         looks = next;
@@ -226,8 +260,6 @@
       job.addEventListener("input", () => { if (given && !job.value.trim()) given = null; });
     }
     let picks = botAgentPicks(at, ready);
-    const moved = el("div", "bot-picks-note");
-    if (bot) box.addEventListener("change", () => { moved.textContent = at.agent !== bot.agent ? "It keeps its memory and starts a new conversation." : ""; });
     acts.append(botSetButton("Cancel", () => box.close()), save);
     body.append(top, looks, ...(bot ? [] : [el("h3", "", "Start from"), samples, job]), picks, moved);
     box.append(acts);

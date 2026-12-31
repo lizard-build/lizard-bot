@@ -1062,7 +1062,7 @@ cp "$OUT/pwa/app.js" "$OUT/pwa/heal.js"
 
 # The service worker's lists, and the build's name: the hash of all it is made of.
 NAMES=""
-for f in /icons/lizard.svg /icons/icon48.png /pwa/icons/favicon-32.png /pwa/icons/icon-192.png /pwa/icons/apple-touch-icon.png /manifest.webmanifest; do
+for f in $(cd "$OUT" && ls pwa/icons/faces/*.webp | sed 's|^|/|') /icons/lizard.svg /icons/icon48.png /pwa/icons/favicon-32.png /pwa/icons/icon-192.png /pwa/icons/apple-touch-icon.png /manifest.webmanifest; do
   at=$(hashed "$f")
   NAMES="$NAMES,\"$f\":\"$at\""
   LATER="$LATER $at"

@@ -211,7 +211,7 @@ if (scenario === "ranges") {
 }
 writeFileSync(join(state, "key"), KEY);
 // One on Modal, as the host keeps it (saved before a model could be on for both agents). Nothing here reaches Modal.
-if (scenario === "ownmodal") writeFileSync(join(state, "own-models.json"), JSON.stringify({ secret: "s", modal: { id: "ak-x", secret: "as-x" }, models: [{ id: "own-muse", label: "Muse", provider: "modal", agent: "pi",
+if (["ownmodal", "newchat"].includes(scenario)) writeFileSync(join(state, "own-models.json"), JSON.stringify({ secret: "s", modal: { id: "ak-x", secret: "as-x" }, models: [{ id: "own-muse", label: "Muse", provider: "modal", agent: "pi",
   repo: "nobody/none-GGUF", file: "none-Q8_0", files: ["none-Q8_0.gguf"], gpu: "L40S", idle: 300, context: 131072, ready: true, baseUrl: "http://127.0.0.1:9" }] }));
 const agentEnv = {};
 const LIVE = scenario === "own" && argv.includes("--live");
@@ -219,8 +219,8 @@ if (LIVE) {
   mkdirSync(join(home, ".config"), { recursive: true });
   writeFileSync(join(home, ".config/modal.toml"), readFileSync(join(process.env.HOME, ".config/modal.toml")), { mode: 0o600 });
 }
-if (["harness", "firstrun"].includes(scenario)) {
-  Object.assign(agentEnv, { XAI_API_KEY: "", GEMINI_API_KEY: scenario === "harness" ? "test-gemini" : "" });
+if (["harness", "firstrun", "newchat"].includes(scenario)) {
+  Object.assign(agentEnv, { XAI_API_KEY: scenario === "newchat" ? "test-grok" : "", GEMINI_API_KEY: scenario === "firstrun" ? "" : "test-gemini" });
   mkdirSync(join(home, ".local/bin"), { recursive: true });
   for (const agent of ["grok", "gemini"]) writeFileSync(join(home, ".local/bin", agent),
     '#!/bin/sh\nexec node "' + join(ROOT, "Web/test/fake-acp.mjs") + '" ' + agent + ' "$@"\n', { mode: 0o755 });
@@ -2045,6 +2045,18 @@ const scenarios = {
   async newchat() {
     const rows = `[...document.querySelectorAll("#chat-menu-list .chat-menu-row-title")].map((e) => e.textContent)`;
     const twice = (list) => list.filter((t, i) => list.indexOf(t) !== i);
+    // A phone draws its list as it opens.
+    const mine = async () => {
+      if (DESK) return evaluate(rows);
+      const menu = `document.getElementById("menu-btn").click()`, open = `!!document.querySelector(".pushed")`;
+      if (!await evaluate(open)) { await evaluate(menu); await waitFor(open); await sleep(400); }
+      const list = await evaluate(rows);
+      await screenshot("newchat-phone-list");
+      await evaluate(menu);
+      await waitFor(`!${open}`);
+      await sleep(400);
+      return list;
+    };
     await step("opens signed in and connects", async () => {
       await waitFor(opened, 20000);
       await waitFor(`!!document.getElementById("harness-btn")?.getClientRects().length`, 15000);
@@ -2060,25 +2072,24 @@ const scenarios = {
       const words = `first words number ${round}`;
       let before;
       await step(`round ${round}: New chat adds no row while it is empty`, async () => {
-        before = await evaluate(rows);
+        before = await mine();
         await evaluate(`document.querySelector(".desk-nav [data-desk=desk-new], #new-chat-btn").click()`);
         await sleep(600);
         await evaluate(`document.querySelector(".desk-nav [data-desk=desk-new], #new-chat-btn").click()`);
         await sleep(600);
-        const now = await evaluate(rows), onMac = await mac.evaluate(rows);
+        const now = await mine(), onMac = await mac.evaluate(rows);
         if (now.length !== before.length || now.includes("New chat") || onMac.includes("New chat")) throw new Error(`before ${JSON.stringify(before)}, now ${JSON.stringify(now)}, Mac ${JSON.stringify(onMac)}`);
         return now.length + " rows";
       });
       await step(`round ${round}: its first prompt lists it once, here and on the Mac, all the way`, async () => {
         await evaluate(`document.querySelector("textarea").focus()`);
         await type(words + " slow");
-        await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
-        await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+        await key("Enter");
         const bad = [];
         const until = Date.now() + 12000;
         let done = false;
         while (Date.now() < until) {
-          const here = await evaluate(rows), there = await mac.evaluate(rows);
+          const here = await mine(), there = await mac.evaluate(rows);
           for (const [who, list] of [["here", here], ["Mac", there]]) {
             const mine = list.filter((t) => t.includes(words) || t === "New chat");
             if (twice(list).length || mine.length > 1) bad.push(`${who} ${(Date.now() % 100000)}: ${JSON.stringify(list)}`);
@@ -2087,11 +2098,68 @@ const scenarios = {
           if (done && Date.now() > done) break;
           await sleep(50);
         }
-        const here = await evaluate(rows), there = await mac.evaluate(rows);
+        const here = await mine(), there = await mac.evaluate(rows);
         await screenshot("newchat-round-" + round);
         if (!here.some((t) => t.includes(words))) bad.push("not listed here: " + JSON.stringify(here));
         if (!there.some((t) => t.includes(words))) bad.push("not listed on the Mac: " + JSON.stringify(there));
         if (here.length !== before.length + 1) bad.push(`here ${before.length} -> ${here.length}: ${JSON.stringify(here)}`);
+        if (bad.length) throw new Error(bad.slice(0, 6).join("\n"));
+        return here.length + " rows";
+      }, 30000);
+    }
+    // Each agent opens its conversation at its own time: ChatGPT gives one an id as soon as the chat
+    // is there, before a word is said in it.
+    const press = async (what) => { await evaluate(`document.querySelector(".desk-nav [data-desk=desk-new], #new-chat-btn").click()`); await sleep(what || 600); };
+    const pick = async (name) => {
+      await evaluate(`document.getElementById("harness-btn").click()`);
+      await waitFor(`document.querySelectorAll("#harness-menu .branch-item-name").length === 5`);
+      await sleep(250);
+      await evaluate(`[...document.querySelectorAll("#harness-menu .branch-item-name")].find((e) => e.textContent === ${JSON.stringify(name)}).click()`);
+      await waitFor(`document.getElementById("harness-btn").textContent.trim() === ${JSON.stringify(name)}`);
+    };
+    const same = async (before, when) => {
+      const here = await mine(), there = await mac.evaluate(rows);
+      if (here.length !== before.length || here.includes("New chat") || there.includes("New chat")) throw new Error(`${when}: before ${JSON.stringify(before)}, here ${JSON.stringify(here)}, Mac ${JSON.stringify(there)}`);
+    };
+    for (const agent of ["ChatGPT", "Grok", "Gemini", "Pi"]) {
+      await step(`${agent}: an empty chat has no row, here or on the Mac, also after another chat and a reload`, async () => {
+        const before = await mine();
+        await press();
+        await pick(agent);
+        await sleep(1500);
+        await same(before, "picked");
+        await press(1200);
+        await press(1200);
+        await same(before, "New chat twice more");
+        await screenshot("newchat-empty-" + agent);
+        await evaluate(`document.querySelector("#chat-menu-list .chat-menu-item").click()`);
+        await sleep(1200);
+        await same(before, "another chat opened");
+        for (const app of [{ evaluate, waitFor }, mac]) { await app.evaluate("location.reload()"); await sleep(1000); await app.waitFor(opened, 20000); }
+        await sleep(3000);
+        await same(before, "after a reload");
+        await press(1500);
+        await same(before, "New chat after the reload");
+        return before.length + " rows";
+      }, 60000);
+      if (agent === "Pi") continue; // nothing here answers for its model
+      await step(`${agent}: its first prompt lists it once, here and on the Mac`, async () => {
+        const before = await mine(), words = `words for ${agent}`;
+        await pick(agent);
+        await sleep(800);
+        await evaluate(`document.querySelector("textarea").focus()`);
+        await type(words);
+        await key("Enter");
+        const bad = [], until = Date.now() + 5000;
+        while (Date.now() < until) {
+          for (const [who, list] of [["here", await mine()], ["Mac", await mac.evaluate(rows)]]) {
+            if (list.filter((t) => t.includes(words) || t === "New chat").length > 1) bad.push(`${who}: ${JSON.stringify(list)}`);
+          }
+          await sleep(50);
+        }
+        const here = await mine(), there = await mac.evaluate(rows);
+        await screenshot("newchat-said-" + agent);
+        if (here.length !== before.length + 1 || !here.some((t) => t.includes(words)) || !there.some((t) => t.includes(words))) bad.push(`before ${JSON.stringify(before)}, here ${JSON.stringify(here)}, Mac ${JSON.stringify(there)}`);
         if (bad.length) throw new Error(bad.slice(0, 6).join("\n"));
         return here.length + " rows";
       }, 30000);
@@ -2106,7 +2174,7 @@ const scenarios = {
       await sleep(1000);
       await waitFor(opened, 20000);
       await sleep(3000);
-      const here = await evaluate(rows), there = await mac.evaluate(rows);
+      const here = await mine(), there = await mac.evaluate(rows);
       if (twice(here).length || twice(there).length || here.includes("New chat")) throw new Error(JSON.stringify({ here, there }));
       return here.length + " rows";
     });

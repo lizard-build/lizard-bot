@@ -613,6 +613,26 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
 .lizard-phone .phone-end.on { opacity: 1; transform: none; pointer-events: auto; }
 .lizard-phone .phone-end::before { content: ""; position: absolute; inset: -5px; }
 .lizard-phone .phone-end svg { width: 18px; height: 18px; }
+/* What came below since: how many, or a dot when the answer grew (phone.js). */
+.phone-end-new {
+  position: absolute;
+  top: -8px;
+  left: 50%;
+  box-sizing: border-box;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: #fff;
+  color: #000;
+  font: 600 11px/18px var(--font-family);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  transform: translateX(-50%) scale(0);
+  transition: transform 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+.phone-end-new:empty { top: -4px; min-width: 9px; height: 9px; padding: 0; }
+.phone-end-new.on { transform: translateX(-50%); }
 .lizard-phone .chat-stack.drawer-shown ~ .phone-end { display: none; }
 @media (prefers-reduced-motion: reduce) { .lizard-phone .phone-end { transition: none; } }
 /* One row, as ChatGPT's: + | the text | send. The chat's settings live behind ⋯. */
@@ -1464,8 +1484,14 @@ body.lizard-phone { font-size: var(--fs-body); }
 .lizard-phone .queued-steer:active,
 .lizard-phone .queued-cancel:active { transform: scale(0.92); }
 .lizard-phone .perm-opt:active { transform: scale(0.98); }
-.phone-viewer:not([hidden]) { animation: phone-push 0.24s cubic-bezier(0.2, 0.8, 0.2, 1); }
-@keyframes phone-push { from { transform: translateX(30%); opacity: 0; } }
+.phone-viewer:not([hidden]) { animation: phone-push 0.3s cubic-bezier(0.2, 0.8, 0.2, 1); }
+@keyframes phone-push { from { transform: translateX(100%); } }
+/* On its way out (phone.js, leave), or under a finger that takes it away (search.js). */
+.phone-leaving { pointer-events: none !important; }
+.phone-search.phone-leaving, .phone-viewer.phone-leaving { display: block !important; }
+.phone-viewer.phone-leaving { display: flex !important; }
+.phone-sheet.phone-leaving, .settings-overlay.phone-leaving { display: flex !important; animation: none; }
+:is(.phone-viewer, .phone-search):is(.phone-leaving, .phone-swiped) { box-shadow: -12px 0 40px rgba(0, 0, 0, 0.6); }
 .phone-search:not([hidden]) { animation: phone-fade 0.18s ease-out; }
 @keyframes phone-fade { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {

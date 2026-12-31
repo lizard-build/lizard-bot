@@ -104,3 +104,14 @@ A push for a group carries the chat `room-<id>`.
 
 A run with nothing to tell answers `NO_REPLY` and nothing else: no unread mark, no push, and the
 panel shows "Nothing new" in gray in place of the reply.
+
+## Faces
+
+A bot's face is one of twelve lizards in one flat color. `Web/faces.mjs` draws them and writes
+`Web/pwa/faces.js`; change a lizard there and run `node Web/faces.mjs`. Each is an inline SVG with a
+group for each part that moves (`tail`, `head`, `crest`, `eyes`, …), and `bots.css` holds the motion.
+
+- `data-state="run"`: it trots and wags its tail. `data-state="wait"`: it hops and looks at the user.
+- `.done`: one jump when its work ends. `.live`: at rest in the New bot window.
+- Any other face blinks or looks aside now and then, one at a time, so a list at rest draws nothing.
+- With "reduce motion" on, none of them move.

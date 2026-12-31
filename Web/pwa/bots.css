@@ -19,7 +19,8 @@
 /* A group's tile: up to four faces in the place of one. */
 .bot-tiles { position: relative; flex: none; width: 36px; height: 36px; }
 .bot-tiles .bot-tile { position: absolute; width: 23px; height: 23px; border-radius: 7px; background-image: linear-gradient(#181818, #181818); background-blend-mode: normal; }
-.bot-tiles .bot-tile:not(.picture) { background-image: linear-gradient(currentColor, currentColor); background-color: #181818 !important; background-size: 0 0; box-shadow: inset 0 0 0 20px color-mix(in srgb, currentColor 22%, transparent); }
+.bot-tiles .bot-tile.face { width: 21px; height: 21px; background: none !important; box-shadow: none !important; outline: 0 !important; }
+.bot-tiles .bot-tile:not(.picture, .face) { background-image: linear-gradient(currentColor, currentColor); background-color: #181818 !important; background-size: 0 0; box-shadow: inset 0 0 0 20px color-mix(in srgb, currentColor 22%, transparent); }
 .bot-tiles .bot-tile:nth-child(1) { top: 0; left: 0; }
 .bot-tiles .bot-tile:nth-child(2) { right: 0; bottom: 0; outline: 2px solid #181818; }
 .bot-tiles:is([data-n="3"], [data-n="4"]) .bot-tile { width: 17px; height: 17px; border-radius: 5px; outline: 0; }
@@ -28,6 +29,7 @@
 .bot-tiles .bot-tile:nth-child(4) { right: 0; bottom: 0; }
 .lizard-phone .bot-tiles { width: 42px; height: 42px; }
 .lizard-phone .bot-tiles .bot-tile { width: 27px !important; height: 27px !important; border-radius: 8px !important; }
+.lizard-phone .bot-tiles .bot-tile.face { width: 24px !important; height: 24px !important; }
 .lizard-phone .bot-tiles:is([data-n="3"], [data-n="4"]) .bot-tile { width: 20px !important; height: 20px !important; border-radius: 6px !important; }
 
 /* ---- the bot's name over its chat ---- */
@@ -167,8 +169,7 @@ select.bot-field { padding-right: 34px; appearance: none; cursor: pointer; backg
 .bot-look-mark { display: grid; place-items: center; width: 100%; aspect-ratio: 1; padding: 0; border: 0; border-radius: 16px; overflow: hidden; background: rgba(255, 255, 255, 0.05); color: #969ca5; cursor: pointer; }
 .bot-look-mark:hover { background: rgba(255, 255, 255, 0.09); }
 .bot-look-mark .bot-tile { width: 100%; height: 100%; border-radius: inherit; }
-.bot-look-mark .bot-tile::before { width: 86%; height: 86%; transition: transform 0.16s ease-out; }
-.bot-look-mark:is(:hover, [aria-pressed="true"]) .bot-tile::before { transform: scale(1.08); }
+.bot-look-mark .bot-tile svg { width: 76%; height: 76%; }
 .bot-look-mark > svg { width: 22px; height: 22px; }
 .bot-look-mark[aria-pressed="true"] { background: rgba(255, 255, 255, 0.14); outline: 2px solid #e9edf4; outline-offset: 1px; color: inherit; }
 :is(.bot-look-color, .bot-look-mark, .bot-sample, .bot-side-btn, .bot-side-tabs button, .bot-days button, .bot-dialog-x, .bot-pick-row):focus-visible { outline: 2px solid rgba(255, 255, 255, 0.6); outline-offset: 1px; }
@@ -176,7 +177,7 @@ select.bot-field { padding-right: 34px; appearance: none; cursor: pointer; backg
 .bot-sample { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 11px; border: 0; border-radius: 16px; background: rgba(255, 255, 255, 0.06); color: #dfe3ea; font: 400 13px var(--font-family); cursor: pointer; }
 .bot-sample:hover { background: rgba(255, 255, 255, 0.1); }
 .bot-sample[aria-pressed="true"] { background: rgba(255, 255, 255, 0.16); color: #fff; }
-.bot-sample .bot-tile { width: 26px; height: 26px; margin-left: -6px; background: none !important; }
+.bot-sample .bot-tile { width: 22px; height: 22px; margin-left: -3px; }
 .bot-edit-job { min-height: 116px; }
 .bot-picks { display: flex; flex-wrap: wrap; gap: 6px; }
 .bot-picks .bot-choice { height: 32px; padding: 0 11px; border-radius: 16px; font-size: 13px; }
@@ -268,3 +269,82 @@ select.bot-field { padding-right: 34px; appearance: none; cursor: pointer; backg
 .lizard-phone .bot-room-send { width: 34px; height: 34px; }
 .lizard-phone .bot-turn-line { font-size: 14px; padding-block: 8px; }
 @media (prefers-reduced-motion: reduce) { .bot-wait::after, .bot-room-busy i { animation: none; } }
+
+/* ---- The lizards' motion ---- Each part turns round its own joint (faces.js). All the times go
+   into 12 s, and --t is where in them a tile begins, so a row drawn again goes on where it was. */
+.bot-tile.face svg { transform-origin: 50% 95%; }
+@media (prefers-reduced-motion: no-preference) {
+  .bot-tile.face :is(svg, g) { animation-delay: var(--t, 0s) !important; }
+  .bot-tile.face.blink .eye { animation: face-blink 0.24s ease-in-out; animation-delay: 0s !important; }
+  .bot-tile.face.glance .eyes { animation: face-glance 1.5s ease-in-out; animation-delay: 0s !important; }
+  .bot-tile.face.glance .tail { animation: face-flick 1.5s ease-in-out; animation-delay: 0s !important; }
+  /* At rest, where one lizard is the thing to look at. */
+  .bot-tile.face.live .trunk { transform-origin: 50px 90px; animation: face-breathe 3s ease-in-out infinite; }
+  .bot-tile.face.live .head { animation: face-nod 6s ease-in-out infinite; }
+  .bot-tile.face.live .eyes { animation: face-look 6s ease-in-out infinite; }
+  .bot-tile.face.live .eye { animation: face-blinks 4s linear infinite; }
+  .bot-tile.face.live .tail { animation: face-sway 3s ease-in-out infinite; }
+  .bot-tile.face.live .crest { animation: face-ruffle 6s ease-in-out infinite; }
+  .bot-tile.face.live .tongue { animation: face-tongue 4s linear infinite; }
+  .bot-tile.face.live .wave { animation: face-wave 6s ease-in-out infinite; }
+  .bot-tile.face.live .wing-a { animation: face-wing-a 3s ease-in-out infinite; }
+  .bot-tile.face.live .wing-b { animation: face-wing-b 3s ease-in-out infinite; }
+  .bot-tile.face.live .shell { animation: face-rock 3s ease-in-out infinite; }
+  .bot-look-mark:hover .eyes { animation: face-look 6s ease-in-out infinite; }
+  .bot-look-mark:hover .tail { animation: face-wag 0.6s ease-in-out infinite; }
+  .bot-look-mark:hover .wave { animation: face-wave 2.4s ease-in-out infinite; }
+  /* At work: it trots, the tail wags, the eyes go from side to side. */
+  .bot-tile.face[data-state="run"] svg { animation: face-trot 0.6s ease-in-out infinite; }
+  .bot-tile.face[data-state="run"] .head { animation: face-bob 1.2s ease-in-out infinite; }
+  .bot-tile.face[data-state="run"] .tail { animation: face-wag 0.6s ease-in-out infinite; }
+  .bot-tile.face[data-state="run"] .eyes { animation: face-scan 2.4s ease-in-out infinite; }
+  .bot-tile.face[data-state="run"] .eye { animation: face-blinks 3s linear infinite; }
+  .bot-tile.face[data-state="run"] .crest { animation: face-ruffle 1.2s ease-in-out infinite; }
+  .bot-tile.face[data-state="run"] .leg-a { animation: face-step 0.6s ease-in-out infinite; }
+  .bot-tile.face[data-state="run"] .leg-b { animation: face-step 0.6s ease-in-out infinite reverse; }
+  .bot-tile.face[data-state="run"] .tongue { animation: face-tongue 2s linear infinite; }
+  .bot-tile.face[data-state="run"] .wing-a { animation: face-wing-a 0.4s ease-in-out infinite; }
+  .bot-tile.face[data-state="run"] .wing-b { animation: face-wing-b 0.4s ease-in-out infinite; }
+  .bot-tile.face[data-state="run"] .shell { animation: face-rock 0.6s ease-in-out infinite; }
+  /* It waits for an answer: two hops, a rest, and big eyes on the user. */
+  .bot-tile.face[data-state="wait"] svg { animation: face-hop 2.4s linear infinite; }
+  .bot-tile.face[data-state="wait"] .eyes { animation: face-stare 2.4s ease-in-out infinite; }
+  .bot-tile.face[data-state="wait"] .eye { animation: face-blinks 4s linear infinite; }
+  .bot-tile.face[data-state="wait"] .tail { animation: face-sway 1.2s ease-in-out infinite; }
+  .bot-tile.face[data-state="wait"] .wave { animation: face-wave 2.4s ease-in-out infinite; }
+  .bot-tile.face[data-state="wait"] .crest { animation: face-raise 2.4s ease-in-out infinite; }
+  /* It finished: one jump with its eyes shut. */
+  .bot-tile.face.done svg { animation: face-jump 1.1s linear; animation-delay: var(--d, 0s) !important; }
+  .bot-tile.face.done .eye { animation: face-glad 1.1s ease-in-out; animation-delay: var(--d, 0s) !important; }
+  .bot-tile.face.done .tail { animation: face-wag 0.36s ease-in-out 3; animation-delay: var(--d, 0s) !important; }
+}
+@keyframes face-blink { 50% { transform: scaleY(0.1); } }
+@keyframes face-blinks { 0%, 91%, 97%, 100% { transform: none; } 94% { transform: scaleY(0.1); } }
+@keyframes face-glance { 25%, 70% { transform: translate(-13px, 2px); } }
+@keyframes face-flick { 20% { transform: rotate(9deg); } 45% { transform: rotate(-7deg); } 70% { transform: rotate(5deg); } }
+@keyframes face-look { 0%, 38%, 100% { transform: none; } 45%, 62% { transform: translate(-13px, 3px); } 69%, 84% { transform: translate(2px, -3px); } }
+@keyframes face-breathe { 50% { transform: scale(1.02, 1.05); } }
+@keyframes face-nod { 0%, 38%, 100% { transform: none; } 45%, 62% { transform: rotate(-5deg); } 69%, 84% { transform: rotate(3deg); } }
+@keyframes face-sway { 0%, 100% { transform: rotate(-3deg); } 50% { transform: rotate(6deg); } }
+@keyframes face-wag { 0%, 100% { transform: rotate(-7deg); } 50% { transform: rotate(9deg); } }
+@keyframes face-ruffle { 0%, 100% { transform: none; } 50% { transform: scale(1.05) rotate(-2deg); } }
+@keyframes face-raise { 0%, 60%, 100% { transform: none; } 10%, 45% { transform: scale(1.09); } }
+@keyframes face-tongue { 0%, 78%, 86%, 94%, 100% { transform: scaleX(0); } 82%, 90% { transform: none; } }
+@keyframes face-wave { 0%, 45%, 100% { transform: none; } 9%, 27% { transform: rotate(-16deg); } 18%, 36% { transform: rotate(6deg); } }
+@keyframes face-wing-a { 50% { transform: rotate(9deg) scaleX(0.92); } }
+@keyframes face-wing-b { 50% { transform: rotate(-9deg) scaleX(0.92); } }
+@keyframes face-rock { 0%, 100% { transform: rotate(-2.5deg); } 50% { transform: rotate(2.5deg); } }
+@keyframes face-trot { 0%, 100% { transform: translateY(0) scale(1.03, 0.97); } 50% { transform: translateY(-5%) scale(0.98, 1.02); } }
+@keyframes face-bob { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
+@keyframes face-scan { 0%, 40%, 100% { transform: none; } 50%, 90% { transform: translate(-14px, 3px); } }
+@keyframes face-step { 0%, 100% { transform: rotate(-14deg); } 50% { transform: rotate(14deg); } }
+@keyframes face-stare { 0%, 100% { transform: translate(-7px, 1px) scale(1.12); } 50% { transform: translate(-7px, 1px) scale(1.2); } }
+@keyframes face-hop {
+  0%, 42%, 100% { transform: none; animation-timing-function: ease-out; } 4%, 22% { transform: scale(1.08, 0.88); animation-timing-function: ease-out; }
+  12% { transform: translateY(-15%) scale(0.95, 1.06); animation-timing-function: ease-in; } 30% { transform: translateY(-9%) scale(0.97, 1.03); animation-timing-function: ease-in; } 37% { transform: scale(1.05, 0.94); }
+}
+@keyframes face-jump {
+  0%, 100% { transform: none; } 14% { transform: scale(1.14, 0.8); animation-timing-function: ease-out; } 42% { transform: translateY(-24%) scale(0.92, 1.1) rotate(-6deg); animation-timing-function: ease-in; }
+  66% { transform: scale(1.14, 0.82); animation-timing-function: ease-out; } 82% { transform: translateY(-5%) scale(0.98, 1.02); }
+}
+@keyframes face-glad { 0%, 100% { transform: none; } 14%, 80% { transform: scale(1.35, 0.34); } }

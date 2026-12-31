@@ -213,7 +213,7 @@
     name.setAttribute("aria-label", "Name");
     name.autocomplete = "off";
     name.value = bot?.name || "";
-    const paintFace = () => face.replaceChildren(globalThis.__botTile({ look }));
+    const paintFace = () => { face.replaceChildren(globalThis.__botTile({ look })); face.firstChild.classList.add("live"); };
     let looks = botLookPick(look, paintFace);
     top.append(face, name);
     const save = botSetButton(bot ? "Save" : "Create", () => send(), "main");

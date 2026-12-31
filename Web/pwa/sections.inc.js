@@ -351,7 +351,7 @@
     node.classList.toggle("starting", starting);
     node.dataset.state = card.state;
     const title = el("div", "bot-card-title"), meta = el("div", "bot-card-meta"), side = el("span", "bot-card-side", globalThis.__botAgo(card.at));
-    if (card.bot) title.append(globalThis.__botTile(card.bot));
+    if (card.bot) { title.append(globalThis.__botTile(card.bot)); botFaceState(title.firstChild, card.state); }
     title.append(el("span", "", card.title));
     if (card.state === "unseen") title.append(el("i"));
     meta.append(el("span", "bot-card-by", card.by), side);

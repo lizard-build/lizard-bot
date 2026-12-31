@@ -545,9 +545,8 @@
   window.__botLastChats = () => {
     try { return JSON.parse(localStorage.getItem("lizardBot.sectionChats")) || {}; } catch (_) { return {}; }
   };
-  // The faces a bot can have: twelve lizards, in each of the nine colors. One picture for a color,
-  // four across and three down (icons/faces/<color>.webp).
-  window.__botFaces = ["gecko", "chameleon", "frilled", "horned", "iguana", "basilisk", "leopard", "bearded", "komodo", "draco", "hatchling", "skink"];
+  // The faces a bot can have: twelve lizards, drawn in faces.js, in each of the nine colors.
+  window.__botFaces = Object.keys(window.__botFaceParts);
   const FACE_COLORS = ["#10b981", "#3b82f6", "#22d3ee", "#a78bfa", "#f472b6", "#f87171", "#fb923c", "#fbbf24", "#cbd5e1"];
   // A bot nobody chose a face for (another bot made it) has one by its id.
   window.__botLook = (bot) => {
@@ -594,10 +593,13 @@
       tile.classList.add("mark");
       tile.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${mark}</svg>`;
     } else {
-      const at = Math.max(0, window.__botFaces.indexOf(look.shape)), of = FACE_COLORS.includes(color.toLowerCase()) ? color.toLowerCase() : FACE_COLORS[0];
+      const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
       tile.classList.add("face");
-      tile.style.setProperty("--face", `url(/pwa/icons/faces/${of.slice(1)}.webp)`);
-      tile.style.setProperty("--at", `${(at % 4) * 100 / 3}% ${Math.floor(at / 4) * 50}%`);
+      tile.style.backgroundColor = "";
+      if (r * 0.3 + g * 0.59 + b * 0.11 > 185) tile.style.setProperty("--eye", "#1b1b1b"); // white eyes don't show on a light lizard
+      // Where in its motion it begins: a tile drawn again goes on where the old one was.
+      tile.style.setProperty("--t", `${-((performance.now() / 1000 + String(bot?.id || "").charCodeAt(0) % 12 || 0) % 12).toFixed(2)}s`);
+      tile.innerHTML = `<svg viewBox="0 0 100 100" fill="currentColor">${window.__botFaceParts[look.shape] || window.__botFaceParts.gecko}</svg>`;
     }
     return tile;
   };

@@ -40,6 +40,7 @@
       const old = activeId !== bot.chat && botPastOf(bot, activeId), past = old ? old.routine ? old.title + ", " + botWhenWas(old.at) : "Earlier conversation" : activeId !== bot.chat && bot.routines?.find((r) => activeId === bot.chat + "-r" + r.id)?.name;
       if (past) head.append(el("small", "", past));
     }
+    for (const tile of [head.querySelector(".bot-tile"), botSide?.querySelector(".bot-side-head > .bot-tile")]) botFaceState(tile, botStateOf(bot.chat, bot.sid));
     if (botSideAt.bot !== bot.id) {
       Object.assign(botSideAt, { bot: bot.id, page: null, held: false });
       botSideDetail = null;

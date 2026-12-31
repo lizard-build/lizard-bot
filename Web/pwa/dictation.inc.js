@@ -511,8 +511,11 @@
       }
       b.restore();
     }
+    // The box grows by a line: the light follows in the same frame.
+    const grown = new ResizeObserver(() => { if (frame) { cancelAnimationFrame(frame); paint(performance.now()); } });
     function clear() {
       cancelAnimationFrame(frame);
+      grown.disconnect();
       frame = dying = sweeping = 0;
       out?.remove();
       inn?.remove();
@@ -539,6 +542,7 @@
         loud = level = 0;
         born = last = performance.now();
         frame = requestAnimationFrame(paint);
+        grown.observe(box);
       },
       // A quiet voice is 0.01, a loud one 0.2.
       level(v) { loud = Math.min(1, Math.max(0, (Math.log10(v + 1e-4) + 2.2) / 1.5)); },

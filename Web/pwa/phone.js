@@ -276,6 +276,48 @@
   };
 
   const still = matchMedia("(prefers-reduced-motion: reduce)");
+  // A window that closes goes the way it came, instead of being gone at once. To the code it is
+  // closed already (hidden, or out of its variable); only its picture leaves, and takes no touches.
+  // It starts from where a finger left it. `then` runs once it is out of sight.
+  const LEAVE = {
+    aside: [{ transform: "translateX(100%)" }, 260, "cubic-bezier(0.3, 0.6, 0.2, 1)"],
+    fade: [{ opacity: 0 }, 160, "ease-out"],
+    shrink: [{ opacity: 0, transform: "scale(0.92)" }, 150, "ease-out"],
+  };
+  const leaving = new WeakMap(); // an element -> what ends its leaving now
+  function leave(el, way, then, ms) {
+    leaving.get(el)?.();
+    const [to, time, easing] = LEAVE[way];
+    const end = () => {
+      if (leaving.get(el) !== end) return;
+      leaving.delete(el);
+      clearTimeout(timer);
+      el.classList.remove("phone-leaving");
+      el.style.transform = "";
+      move?.cancel();
+      then?.();
+    };
+    leaving.set(el, end);
+    let move = null, timer = 0;
+    if (desk || still.matches || document.hidden) return end();
+    el.classList.add("phone-leaving");
+    move = el.animate(to, { duration: ms || time, easing, fill: "forwards" });
+    move.onfinish = end;
+    timer = setTimeout(end, (ms || time) + 200); // a page in the background draws no frames
+  }
+  // It opens again before it was gone.
+  const stay = (el) => leaving.get(el)?.();
+  // Settings are the panel's own: it only sets a class. This runs before a frame without them.
+  if (!desk) whenPanel(() => {
+    const own = document.getElementById("settings-overlay");
+    let shut = own.classList.contains("hidden");
+    new MutationObserver(() => {
+      const now = own.classList.contains("hidden");
+      if (now === shut) return;
+      shut = now;
+      if (now) leave(own, "fade"); else stay(own);
+    }).observe(own, { attributes: true, attributeFilter: ["class"] });
+  });
   const toastMarks = {
     success: '<circle cx="12" cy="12" r="9.5"/><path d="m8 12 2.7 2.7 5.5-5.5"/>',
     error: '<path d="M8 2h8l6 6v8l-6 6H8l-6-6V8zM12 8v5m0 3h.01"/>',
@@ -459,7 +501,7 @@
     };
     tryOpen();
   }
-  window.__botPhone = { openChat, toast, holds: (box) => holds(box), tail: (box) => tailOf(box) };
+  window.__botPhone = { leave, stay, openChat, toast, holds: (box) => holds(box), tail: (box) => tailOf(box) };
 
   // While Claude works the arrow turns into stop. Once there is something to send (a letter, a
   // picture, a file) it is the arrow again and sends, as the panel's Enter would (the message
@@ -556,6 +598,30 @@
     touch = null;
   }, { passive: true, capture: true });
   document.addEventListener("touchcancel", () => { touch = null; }, { passive: true, capture: true });
+  // A finger takes the keyboard down, as in Telegram: from the chat over the composer's upper edge,
+  // or from the composer itself. In search any drag of the results does.
+  let pull = null; // { x, y, at, edge, box }
+  document.addEventListener("touchstart", (e) => {
+    pull = null;
+    const t = e.touches[0], field = document.activeElement;
+    if (desk || !goal || e.touches.length > 1 || !field?.matches("textarea, input")) return;
+    const results = e.target.closest?.(".phone-search-list"), foot = e.target.closest?.(".composer, .bot-room-foot");
+    if (!results && !foot && !e.target.closest?.(".chat-messages, .bot-room-list")) return;
+    const box = !results && [...document.querySelectorAll(".composer-box, .bot-room-box")].find((b) => b.getClientRects().length);
+    if (!results && !box) return;
+    // The text of a long draft scrolls first.
+    if (foot && field.contains(e.target) && field.scrollTop > 0) return;
+    pull = { x: t.clientX, y: t.clientY, at: Date.now(), field, edge: results ? null : foot ? t.clientY + 36 : Math.max(box.getBoundingClientRect().top, t.clientY + 24), foot };
+  }, { passive: true, capture: true });
+  document.addEventListener("touchmove", (e) => {
+    const t = e.touches[0];
+    if (!pull || !t) return;
+    const dx = Math.abs(t.clientX - pull.x), dy = t.clientY - pull.y;
+    if (e.touches.length > 1 || pull.foot && Date.now() - pull.at > 450) { pull = null; return; } // slow, on the text: picking some of it
+    if (dx > Math.abs(dy) || (pull.edge == null ? Math.abs(dy) < 12 : t.clientY < pull.edge)) return;
+    if (document.activeElement === pull.field) pull.field.blur();
+    pull = null;
+  }, { passive: true, capture: true });
   let sending = false;
   document.addEventListener("click", (e) => {
     const send = e.target?.closest?.("#send-btn");
@@ -704,6 +770,26 @@
 
   // The round arrow over the composer.
   let arrow = null, arrowDue = false;
+  // What came below the reader since: replies and questions that start under the screen are counted
+  // on the arrow until they were seen; an answer that only grew longer gives it a dot.
+  const news = new WeakMap(); // a chat's list -> { rows, more }
+  const newsOf = (box) => { let n = news.get(box); if (!n) news.set(box, n = { rows: new Set(), more: false }); return n; };
+  const NEWS = ".msg-assistant, .perm-card";
+  function noteNews(records) {
+    const box = openBox();
+    if (!box || gapOf(box) <= 80) return;
+    const n = newsOf(box);
+    for (const r of records) {
+      // One at a time and last: not a page of history, nor a chat that is drawn again.
+      const row = r.target === box && r.addedNodes.length === 1 && r.addedNodes[0];
+      if (row && row.nodeType === 1 && row.matches(NEWS) && row.previousElementSibling && row.isConnected) {
+        let next = row.nextElementSibling;
+        while (next && !next.matches(".msg:not(.queued), .perm-card")) next = next.nextElementSibling;
+        if (!next) n.rows.add(row);
+      }
+    }
+    if (!n.more && box.querySelector(":scope > .turn-status.running")) n.more = true;
+  }
   function showArrow() {
     if (!arrow || arrowDue) return;
     arrowDue = true;
@@ -711,6 +797,20 @@
       arrowDue = false;
       const box = openBox();
       const on = !!box && !glide && modes.get(box) !== "follow" && gapOf(box) > 80;
+      const n = box && newsOf(box);
+      if (n) {
+        const seenTo = box.scrollTop + roomOf(box);
+        if (gapOf(box) <= 80) { n.rows.clear(); n.more = false; }
+        for (const row of n.rows) if (!row.isConnected || row.offsetTop < seenTo) n.rows.delete(row);
+      }
+      // On its way out it keeps its number.
+      if (on) {
+        const count = n.rows.size, text = count ? String(Math.min(count, 99)) : "";
+        const badge = arrow.lastElementChild;
+        if (badge.textContent !== text) badge.textContent = text;
+        badge.classList.toggle("on", !!count || n.more);
+        arrow.setAttribute("aria-label", "Scroll to the end" + (count ? ", " + count + " new" : ""));
+      }
       if (arrow.classList.contains("on") === on) return;
       arrow.classList.toggle("on", on);
       arrow.tabIndex = on ? 0 : -1;
@@ -725,7 +825,7 @@
     arrow.tabIndex = -1;
     arrow.setAttribute("aria-hidden", "true");
     arrow.setAttribute("aria-label", "Scroll to the end");
-    arrow.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>';
+    arrow.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg><span class="phone-end-new"></span>';
     arrow.addEventListener("pointerdown", (e) => e.preventDefault()); // the keyboard stays as it is
     arrow.addEventListener("click", () => {
       const box = openBox();
@@ -811,6 +911,7 @@
   }
   const inChats = (observer, what) => whenPanel(() => observer.observe(document.getElementById("chat-stack"), what));
   inChats(new MutationObserver((records) => {
+    if (!desk) noteNews(records);
     for (const r of records) {
       for (const n of r.addedNodes) {
         if (!toPin(r, n)) continue;
@@ -1036,8 +1137,8 @@
     row("Effort", effort);
     row("Usage", usage);
     document.body.appendChild(sheet);
-    const close = () => { sheet.hidden = true; };
-    more.addEventListener("click", (e) => { e.stopPropagation(); sheet.hidden = !sheet.hidden; });
+    const close = () => { if (sheet.hidden) return; sheet.hidden = true; leave(sheet, "shrink"); };
+    more.addEventListener("click", (e) => { e.stopPropagation(); if (!sheet.hidden) return close(); stay(sheet); sheet.hidden = false; });
     document.addEventListener("pointerdown", (e) => {
       if (!sheet.hidden && !sheet.contains(e.target) && !more.contains(e.target)) close();
     }, true);
@@ -1103,9 +1204,10 @@
   };
   let rowMenu = null;
   function closeRowMenu() {
-    if (!rowMenu) return;
-    rowMenu.remove();
+    const box = rowMenu;
+    if (!box) return;
     rowMenu = null;
+    leave(box, "fade", () => box.remove());
   }
   function deleteRow(row) {
     // The conversation as a whole (Web/pwa/chat-sync.inc.js): an open chat by its id, a past one

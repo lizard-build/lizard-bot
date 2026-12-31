@@ -100,7 +100,7 @@
   // ---- a row's menu: the right button, or a long press on a phone --------------------------------
   // The same look as a chat's menu (phone.js), which knows only the rows of chats.
   let botMenu = null;
-  const botMenuClose = () => { botMenu?.remove(); botMenu = null; };
+  const botMenuClose = () => { const box = botMenu; botMenu = null; if (box) globalThis.__botPhone.leave(box, "fade", () => box.remove()); };
   function botMenuItems(row) {
     const room = row.dataset.room && botRoomOf(row.dataset.room);
     if (room) return [

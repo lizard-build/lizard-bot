@@ -1025,7 +1025,7 @@
         if (!OURS.test(e.data)) return;
         let m;
         try { m = JSON.parse(e.data); } catch (_) { return; }
-        if (m?.type === "cloudHello" && this === bridge) features = { previewRanges: m.previewRanges, searchIndex: m.searchIndex };
+        if (m?.type === "cloudHello" && this === bridge) features = { previewRanges: m.previewRanges, searchIndex: m.searchIndex, tidy: m.tidy };
         const id = m?.requestId || m?.reqId;
         if (typeof id === "string" && id.startsWith("bot-read-")) {
           e.stopImmediatePropagation();

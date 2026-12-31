@@ -1,0 +1,107 @@
+
+/* ---- dictation (dictation.inc.js) ---------------------------------------------------------- */
+.mic-btn { position: relative; width: 26px; height: 26px; color: var(--text-secondary); }
+.icon-btn.mic-btn:hover, .icon-btn.dict-back:hover { background: rgba(255, 255, 255, 0.08); color: var(--text-primary); }
+.icon-btn.mic-btn.on:hover { background: none; }
+.mic-btn svg { width: 16px; height: 16px; }
+.mic-mark,
+.mic-stop { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+/* The microphone turns into the stop square where it stands. The square springs, as Telegram's. */
+.mic-mark { transition: opacity 0.18s, transform 0.24s cubic-bezier(0.25, 0.9, 0.3, 1); }
+.mic-stop { opacity: 0; transform: scale(0.2); transition: opacity 0.16s, transform 0.2s ease-in; }
+.mic-stop::before { content: ""; width: 12px; height: 12px; border-radius: 3.5px; background: var(--text-primary); }
+.mic-btn.on .mic-mark { opacity: 0; transform: scale(0.4); }
+.mic-btn.on .mic-stop { opacity: 1; transform: none; transition: opacity 0.2s, transform 0.5s cubic-bezier(0.3, 1.5, 0.5, 1); }
+.lizard-phone .composer-toolbar .mic-btn { order: 3; width: 38px; height: 38px; margin: 2px 0; border: 0; border-radius: 19px; background: none; color: #fff; box-shadow: none; transition: transform 0.12s ease; }
+.lizard-phone .composer-toolbar .mic-btn:active { transform: scale(0.88); }
+.lizard-phone .mic-btn svg { width: 21px; height: 21px; }
+.lizard-phone .mic-stop::before { width: 14px; height: 14px; background: #fff; }
+
+/* The light lies between the box's face and what is in it, and behind the box. */
+.dict-lit { isolation: isolate; }
+.dict-haze { position: absolute; z-index: -1; left: -48px; top: -48px; pointer-events: none; -webkit-mask-image: linear-gradient(90deg, transparent, #000 44px, #000 calc(100% - 44px), transparent); mask-image: linear-gradient(90deg, transparent, #000 44px, #000 calc(100% - 44px), transparent); }
+.dict-glow { position: absolute; z-index: -1; left: -1px; top: -1px; border-radius: inherit; pointer-events: none; }
+.composer-box.dict-lit { border-color: rgba(16, 185, 129, 0.35); box-shadow: none; }
+
+/* The words over the box's own text, which is clear meanwhile. */
+.dict-layer { position: absolute; inset: 0; z-index: 2; overflow: hidden; box-sizing: border-box; pointer-events: none; color: var(--text-primary); }
+.dict-page { position: relative; white-space: pre-wrap; overflow-wrap: break-word; }
+.dictating .composer-input { color: transparent; -webkit-text-fill-color: transparent; caret-color: transparent; }
+.dictating .composer-input::placeholder { color: var(--text-tertiary); -webkit-text-fill-color: var(--text-tertiary); }
+.lizard-phone .dict-layer { color: #fff; }
+.dict-word { position: relative; display: inline-block; transition: opacity 0.25s; }
+.dict-word.open { opacity: 0.55; }
+/* A word comes out of stray letters, left to right, from out of focus, green, and cools to white. */
+.dict-word.in {
+  animation: dict-focus 0.42s cubic-bezier(0.2, 0.7, 0.3, 1) var(--wait, 0ms) backwards,
+    dict-cool 1.1s ease-out var(--wait, 0ms) backwards;
+}
+.dict-word.in::after {
+  content: attr(data-g);
+  position: absolute;
+  left: 0;
+  top: 0;
+  white-space: pre;
+  color: var(--control-primary);
+  animation: dict-stray 0.3s ease-out var(--wait, 0ms) both;
+}
+@keyframes dict-focus {
+  0% { opacity: 0; filter: blur(7px); }
+  60% { opacity: 1; }
+  100% { opacity: 1; filter: blur(0); }
+}
+@keyframes dict-cool {
+  0%, 25% { color: #6ee7b7; text-shadow: 0 0 12px rgba(16, 185, 129, 0.75); }
+  100% { color: inherit; text-shadow: 0 0 12px rgba(16, 185, 129, 0); }
+}
+@keyframes dict-stray {
+  from { opacity: 0.6; clip-path: inset(-4px -4px -4px 0); }
+  to { opacity: 0; clip-path: inset(-4px -4px -4px 100%); }
+}
+.dict-word.gone { position: absolute; white-space: pre; animation: dict-gone 0.26s ease-in forwards; }
+@keyframes dict-gone { to { opacity: 0; filter: blur(6px); } }
+.dict-caret { position: relative; }
+.dict-caret::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  bottom: 0;
+  width: 2px;
+  height: 1.15em;
+  border-radius: 1px;
+  background: var(--control-primary);
+  animation: dict-caret 1.06s steps(1) infinite;
+}
+/* With no word yet it stands before "Listening…". */
+.dict-page > .dict-caret:first-child::before { left: -4px; bottom: auto; top: 0.15em; }
+@keyframes dict-caret { 50% { opacity: 0; } }
+
+.dict-back { animation: dict-back 0.5s cubic-bezier(0.3, 1.4, 0.5, 1); transition: opacity 0.18s, transform 0.18s, background 0.15s; }
+.dict-back.icon-btn { width: 26px; height: 26px; color: var(--text-secondary); }
+.dict-back svg { width: 16px; height: 16px; }
+.dict-back.going { opacity: 0; transform: scale(0.9); }
+.lizard-phone .dict-back {
+  position: absolute;
+  z-index: 6;
+  left: 0;
+  bottom: calc(100% + 8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--border-primary);
+  border-radius: 20px;
+  background: rgba(44, 44, 47, 0.92);
+  color: #fff;
+}
+.lizard-phone .dict-back.right { left: auto; right: 0; }
+.lizard-phone .dict-back svg { width: 19px; height: 19px; }
+@keyframes dict-back { from { opacity: 0; transform: translateY(14px) scale(0.5); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .mic-mark, .mic-stop, .mic-btn.on .mic-stop { transition-duration: 0.01s; }
+  .dict-word.in, .dict-word.gone, .dict-back { animation-duration: 0.01s; animation-delay: 0s; animation-iteration-count: 1; }
+  .dict-word.in::after { content: none; }
+}

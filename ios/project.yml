@@ -52,7 +52,7 @@ targets:
             UIApplicationShortcutItemTitle: New chat
             UIApplicationShortcutItemIconSymbolName: square.and.pencil
         NSCameraUsageDescription: Take a photo to attach to a chat.
-        NSMicrophoneUsageDescription: Record a video to attach to a chat.
+        NSMicrophoneUsageDescription: Dictate a message, or record a video to attach to a chat.
         NSPhotoLibraryAddUsageDescription: Save pictures from a chat to your photos.
   NotificationService:
     type: app-extension

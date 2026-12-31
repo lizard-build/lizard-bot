@@ -25,6 +25,7 @@ mod incognito;
 mod jobs;
 mod bash;
 mod shells;
+mod tidy;
 mod mcp;
 mod own_models;
 mod pi;

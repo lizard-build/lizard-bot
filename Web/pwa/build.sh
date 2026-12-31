@@ -26,7 +26,7 @@ mkdir -p "$OUT/pwa"
 cp -R "$WEB/studio/src" "$OUT/src"
 cp -R "$WEB/studio/icons" "$OUT/icons"
 cp -R "$WEB/bot" "$OUT/bot"
-for f in boot.js heal.js app.js phone.js desk-lists.js search.js pdf-viewer.js phone.css config.js setup-script.js; do cp "$WEB/pwa/$f" "$OUT/pwa/"; done
+for f in boot.js heal.js app.js phone.js desk-lists.js search.js pdf-viewer.js phone.css config.js setup-script.js dictation-worker.js dictation-mic.js; do cp "$WEB/pwa/$f" "$OUT/pwa/"; done
 # The viewer loads this module on demand. Send the sandbox program as a
 # separate argument to python3, alongside the requested path.
 {
@@ -35,7 +35,7 @@ for f in boot.js heal.js app.js phone.js desk-lists.js search.js pdf-viewer.js p
   printf '`;\n'
   cat "$WEB/pwa/files.js"
 } > "$OUT/pwa/files.js"
-cat "$WEB/pwa/files.css" "$WEB/pwa/asks.css" "$WEB/pwa/sections.css" "$WEB/pwa/bots.css" >> "$OUT/pwa/phone.css"
+cat "$WEB/pwa/files.css" "$WEB/pwa/asks.css" "$WEB/pwa/sections.css" "$WEB/pwa/bots.css" "$WEB/pwa/dictation.css" >> "$OUT/pwa/phone.css"
 cp -R "$WEB/pwa/icons" "$OUT/pwa/icons"
 # Mozilla pdfjs-dist 5.7.284, legacy/build/*.min.mjs served as JS modules on older WebKit.
 cp -R "$WEB/pwa/pdfjs" "$OUT/pwa/pdfjs"
@@ -62,7 +62,7 @@ done
 # start. head and tail copy it as it is.
 at=$(grep -an '^  function chatMenuEntries() {$' "$PANEL_JS" | cut -d: -f1)
 [ "$(printf '%s\n' "$at" | wc -l | tr -d ' ')" = 1 ] || { echo "build.sh: chatMenuEntries() is not in chat.js exactly once" >&2; exit 1; }
-{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/older-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/sections.inc.js" "$WEB/pwa/bots.inc.js" "$WEB/pwa/bot-turns.inc.js" "$WEB/pwa/bot-make.inc.js" "$WEB/pwa/bot-side.inc.js" "$WEB/pwa/bot-rooms.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/incognito.inc.js" "$WEB/pwa/own-models.inc.js" "$WEB/pwa/levels.inc.js" "$WEB/pwa/first-run/welcome.inc.js" "$WEB/pwa/settings.inc.js" "$WEB/pwa/asks.inc.js" "$WEB/pwa/working-line.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
+{ head -n $((at - 1)) "$PANEL_JS"; cat "$WEB/pwa/harness.inc.js" "$WEB/pwa/kept-pages.inc.js" "$WEB/pwa/older-pages.inc.js" "$WEB/pwa/last-view.inc.js" "$WEB/pwa/chat-sync.inc.js" "$WEB/pwa/dots.inc.js" "$WEB/pwa/sections.inc.js" "$WEB/pwa/bots.inc.js" "$WEB/pwa/bot-turns.inc.js" "$WEB/pwa/bot-make.inc.js" "$WEB/pwa/bot-side.inc.js" "$WEB/pwa/bot-rooms.inc.js" "$WEB/pwa/resend.inc.js" "$WEB/pwa/start.inc.js" "$WEB/pwa/tasks.inc.js" "$WEB/pwa/incognito.inc.js" "$WEB/pwa/own-models.inc.js" "$WEB/pwa/levels.inc.js" "$WEB/pwa/first-run/welcome.inc.js" "$WEB/pwa/settings.inc.js" "$WEB/pwa/asks.inc.js" "$WEB/pwa/working-line.inc.js" "$WEB/pwa/dictation.inc.js"; tail -n +"$at" "$PANEL_JS"; } > "$PANEL_JS.inc" && mv "$PANEL_JS.inc" "$PANEL_JS"
 sedi 's/^  function chatMenuEntries() {$/  globalThis.__botRenderChats = () => renderChatMenuList(); function chatMenuEntries() { const rows = chatMenuEntriesInTabOrder(); return globalThis.__botChatOrder ? globalThis.__botChatOrder(rows) : rows; } function chatMenuEntriesInTabOrder() {/' "$PANEL_JS"
 
 # Add the Bot host's ACP agents while leaving the pinned Studio source untouched.
@@ -659,6 +659,16 @@ for line in 'globalThis.__botIncognito.keeps(t, p.activeId))) {' 'const chat = m
     '<div id="bot-pocket" class="bot-pocket"><div class="composer-box">' '      </div></div>'; do
   grep -qF -- "$line" "$PANEL_JS" || { echo "build.sh: the incognito patch '$line' did not apply" >&2; exit 1; }
 done
+# Dictation (Web/pwa/dictation.inc.js): the microphone, left of the send button.
+one '          <!-- One button for both jobs: the arrow turns into the stop square'
+one '    els.send.addEventListener("click", () => {'
+sedi 's/^          <!-- One button for both jobs: the arrow turns into the stop square$/          <button id="mic-btn" class="icon-btn mic-btn" type="button"><\/button>\
+&/
+s/^    els.send.addEventListener("click", () => {$/    botDictation({ box: els.composerBox, input: els.input, wrap: els.input.parentElement, button: root.querySelector("#mic-btn"), send: els.send,\
+      key: () => composerChatId, changed: autosize, submit: sendPrompt, ready: botTidyReady, tidy: botTidy, words: botDictWords, langs: botDictLangs, say: (text) => globalThis.__botPhone?.toast(text) });\
+&/' "$PANEL_JS"
+one '<button id="mic-btn" class="icon-btn mic-btn" type="button"></button>'
+one 'changed: autosize, submit: sendPrompt, ready: botTidyReady, tidy: botTidy,'
 # The line over the composer (Web/pwa/tasks.inc.js): background work by claude's own events and the
 # host's word, and the changes of the repository the chat works in.
 for line in '    chat.lastEventTs = Date.now(); // feeds the sessionLooksStale idle check' '    noteToolStart(chat, block, card);' '        label: (input.command || "").split("\n")[0].slice(0, 120) || "Background command",' \
@@ -999,11 +1009,15 @@ PDF=$(hashed /pwa/pdfjs/pdf.min.js)
 PDF_WORKER=$(hashed /pwa/pdfjs/pdf.worker.min.js)
 point /pwa/pdf-viewer.js '"./pdfjs/pdf.min.js"' "\"$PDF\""
 point /pwa/pdf-viewer.js '"/pwa/pdfjs/pdf.worker.min.js"' "\"$PDF_WORKER\""
+DICT_WORKER=$(hashed /pwa/dictation-worker.js)
+DICT_MIC=$(hashed /pwa/dictation-mic.js)
+point /src/panel/chat.js '"/pwa/dictation-worker.js"' "\"$DICT_WORKER\""
+point /src/panel/chat.js '"/pwa/dictation-mic.js"' "\"$DICT_MIC\""
 VIEWER=$(hashed /pwa/pdf-viewer.js)
 FILES=$(hashed /pwa/files.js)
 point /pwa/search.js '"./pdf-viewer.js"' "\"$VIEWER\""
 point /pwa/search.js '"./files.js"' "\"$FILES\""
-LATER="$A2UI $PDF $PDF_WORKER $VIEWER $FILES"
+LATER="$A2UI $PDF $PDF_WORKER $VIEWER $FILES $DICT_WORKER $DICT_MIC"
 
 # Puts scripts into one file: each a function under its address, which boot.js runs in turn. In
 # app.js they stand as they are. The map is an index of the scripts' own maps, by first line.

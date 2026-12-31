@@ -1,12 +1,16 @@
 "use strict";
 // Speech to text for dictation (dictation.inc.js), on this device: Telegram's TinyASR (Apache-2.0,
 // github.com/dkaraush/tinyasr) as WebAssembly. The files come once from Lizard (crew-speech) and stay
-// in the browser's cache; no sound leaves the device.
+// on the device; no sound leaves it.
 //
-//   in   { type: "open", base, langs, words }   a recording starts; langs: likely ones, best first
+//   in   { type: "warm", base, langs }          be ready for a recording
+//        { type: "open", base, langs, words }   a recording starts; langs: likely ones, best first
 //        { type: "sound", x }                   16 kHz mono, as it is heard
 //        { type: "end" } | { type: "drop" }     the text, please | never mind
 //   out  { type: "loading", part }              0…1 of a download the user has to wait for
+//        { type: "ready", from, ms, why }       it hears; the files came from "memory", "db", "cache" or
+//                                               "net" (why: they could not be kept)
+//        { type: "kept", ok }                   whether the files are on the device for the next time
 //        { type: "words", done, open }          the words so far; open ones may still change
 //        { type: "text", text, lang }           the end
 //        { type: "failed", why }
@@ -46,11 +50,53 @@ let turn = Promise.resolve(); // one thing at a time, in the order asked
 let spent = 0, took = 0; // how fast this device is: ms of work for so many seconds of live sound
 
 // ---- the files -------------------------------------------------------------------------------
+// The browser's database keeps them. Its cache would do, but Safari's loses the big one between two
+// starts of the page: it is the second choice, and where a device had them before.
+const KEPT = "lizard-speech-1", FROM = ["memory", "db", "cache", "net"];
+let from = 0, why = "", lost = false; // where the last files came from, the farthest; one could not be kept
+async function store(mode, use) {
+  const db = await new Promise((go, no) => {
+    const q = indexedDB.open(KEPT, 1);
+    q.onupgradeneeded = () => q.result.createObjectStore("files");
+    q.onsuccess = () => go(q.result);
+    q.onerror = () => no(q.error);
+  });
+  try {
+    return await new Promise((go, no) => {
+      const t = db.transaction("files", mode), q = use(t.objectStore("files"));
+      t.oncomplete = () => go(q.result);
+      t.onabort = () => no(t.error);
+    });
+  } finally { db.close(); }
+}
+async function find(url) {
+  try {
+    const bytes = await store("readonly", (files) => files.get(url));
+    if (bytes) { from = Math.max(from, 1); return new Response(bytes); }
+  } catch {}
+  try {
+    const res = await (await caches.open(KEPT)).match(url);
+    if (res) { from = Math.max(from, 2); return res; }
+  } catch {}
+  return null;
+}
+async function keep(url, blob) {
+  try {
+    const bytes = await blob.arrayBuffer();
+    await store("readwrite", (files) => files.put(bytes, url));
+    return;
+  } catch (e) { why = "db: " + (e?.name || e); }
+  try {
+    const cache = await caches.open(KEPT);
+    await cache.put(url, new Response(blob));
+    if (!await cache.match(url)) throw "gone";
+  } catch (e) { why += ", cache: " + (e?.name || e); lost = true; }
+}
 async function file(name, waiting) {
   const url = base + name;
-  let cache = null, res = null;
-  try { cache = await caches.open("lizard-speech-1"); res = await cache.match(url); } catch {}
+  let res = await find(url);
   if (!res) {
+    from = 3;
     res = await fetch(url);
     if (!res.ok) throw new Error("The speech files did not load (" + res.status + ").");
     const total = Number(res.headers.get("content-length")) || 0, parts = [];
@@ -64,7 +110,7 @@ async function file(name, waiting) {
     }
     const blob = new Blob(parts);
     res = new Response(blob);
-    if (!total || got === total) await cache?.put(url, new Response(blob)).catch(() => {});
+    if (!total || got === total) await keep(url, blob);
   }
   if (!name.endsWith(".gz")) return new Uint8Array(await res.arrayBuffer());
   return new Uint8Array(await new Response(res.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
@@ -258,19 +304,32 @@ function next(r, work) {
     postMessage({ type: "failed", why: String(e?.message || e) });
   });
 }
+const likely = (langs) => [...new Set(langs.map((l) => l.toLowerCase().split("-")[0]))].filter((l) => packOf[l]);
 onmessage = ({ data: m }) => {
-  if (m.type === "open") {
+  if (m.type === "warm") {
     base = m.base;
-    const langs = [...new Set(m.langs.map((l) => l.toLowerCase().split("-")[0]))].filter((l) => packOf[l]);
+    next(rec, async () => {
+      await start();
+      await pack(likely(m.langs)[0] || "en");
+      await languages().catch(() => {});
+      postMessage({ type: "kept", ok: !lost });
+    });
+  } else if (m.type === "open") {
+    base = m.base;
+    const langs = likely(m.langs), asked = performance.now();
     const r = rec = { langs, words: m.words, sounds: [], length: 0, speech: 0, looks: 0, lang: langs[0] || "en", session: 0, fed: 0, done: [], open: [] };
     next(r, async () => {
+      from = 0;
+      why = "";
       await start();
       await pack(r.lang, true);
+      postMessage({ type: "ready", from: FROM[from], ms: Math.round(performance.now() - asked), why });
       if (r !== rec) return;
       session(r);
       await feed(r);
       // Without it the language is the last one used: no reason to stop.
       await languages().catch(() => {});
+      postMessage({ type: "kept", ok: !lost });
     });
   } else if (m.type === "sound" && rec) {
     const r = rec;

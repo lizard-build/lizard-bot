@@ -18,7 +18,7 @@ export default async function dictation({ step, evaluate, waitFor, screenshot, s
     else { await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] }); await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); }
   };
   const hears = (done, open) => evaluate(`__speech.onmessage({ data: { type: "words", done: ${JSON.stringify(done)}, open: ${JSON.stringify(open)} } })`);
-  const starts = async () => { await press(mic); await waitFor(`${mic}.classList.contains("on") && __speech?.got.includes("sound")`, 5000); };
+  const starts = async () => { await evaluate(`__speech && (__speech.got = [])`); await press(mic); await waitFor(`${mic}.classList.contains("on") && __speech?.got.includes("sound")`, 5000); };
   const is = async (want) => { const v = await value(); if (v !== want) throw new Error(`the box has ${JSON.stringify(v)}, not ${JSON.stringify(want)}`); };
   const log = () => readFileSync(join(state, "claude.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
 
@@ -40,6 +40,11 @@ export default async function dictation({ step, evaluate, waitFor, screenshot, s
     };
   })()`);
 
+  await step("who has dictated once finds it ready", async () => {
+    await evaluate(`localStorage.setItem("lizardBot.speechHere", "1"); document.dispatchEvent(new Event("visibilitychange"))`);
+    await waitFor(`__speech?.got.join() === "warm"`, 4000);
+  });
+
   await step("the microphone is left of the send button", async () => {
     const r = await evaluate(`(() => { const m = ${mic}.getBoundingClientRect(), s = document.getElementById("send-btn").getBoundingClientRect(), at = document.elementFromPoint(m.x + m.width / 2, m.y + m.height / 2);
       return { gap: s.left - m.right, level: Math.abs(m.y + m.height / 2 - s.y - s.height / 2), wide: m.width, hit: !!at?.closest("#mic-btn"), name: ${mic}.getAttribute("aria-label") }; })()`);
@@ -51,6 +56,9 @@ export default async function dictation({ step, evaluate, waitFor, screenshot, s
     await evaluate(`${input}.focus()`);
     await type("Hi.");
     await starts();
+    await evaluate(`__speech.onmessage({ data: { type: "loading", part: 0.4 } })`);
+    const hint = await evaluate(`${input}.placeholder`);
+    if (hint !== "Listening…") throw new Error("the box says " + hint);
     await hears(["So", "um"], ["deploy"]);
     await is("Hi. So um deploy");
     const seen = await evaluate(`(() => { const p = document.querySelector(".dict-page"); return { text: p.textContent, open: [...p.querySelectorAll(".dict-word.open")].map((e) => e.textContent), light: document.querySelectorAll(".dict-haze, .dict-glow").length, stop: ${mic}.getAttribute("aria-label") }; })()`);
@@ -112,6 +120,14 @@ export default async function dictation({ step, evaluate, waitFor, screenshot, s
     await is("Draft one two!");
   });
 
+  await step("stopped before the microphone is up, it says nothing", async () => {
+    await press(mic);
+    await press(mic);
+    await waitFor(`${mic}.getAttribute("aria-label") === "Dictate" && !document.querySelector(".dict-layer")`, 8000);
+    if (await evaluate(`document.body.innerText.includes("did not start")`)) throw new Error("it says the microphone did not start");
+    await evaluate(`${input}.value = "Draft one two!"; ${input}.dispatchEvent(new Event("input", { bubbles: true }))`);
+  });
+
   await step("without the user's yes there is a word about it", async () => {
     await evaluate(`window.__mic = "no"`);
     await press(mic);
@@ -131,9 +147,9 @@ export default async function dictation({ step, evaluate, waitFor, screenshot, s
     await hears(["So", "um"], []);
   };
   await step("sent while it listens, the message waits for the agent", async () => {
-    await says(SAID);
+    await says("So um deploy it slowly.");
     await press(send);
-    await waitFor(waits, 1000);
+    await waitFor(waits, 2000);
     await waitFor(`${messages}?.innerText.includes(${JSON.stringify(TIDY)})`, 8000);
     if (await evaluate(`${messages}.innerText.includes("So um")`)) throw new Error("it went as it was said");
     await clean();

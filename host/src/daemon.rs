@@ -1198,6 +1198,11 @@ impl Hub {
                     "previewRanges": true, "searchIndex": true, "chatStates": true, "chatWake": true, "tidy": true,
                     "sandboxId": cfg.get("sandboxId"), "idleMinutes": self.idle_minutes(), "chats": chats, "now": now_ms() }));
             }
+            // Dictation: how soon the device heard, and where its speech files came from. No words.
+            "speechReady" => {
+                let short = |key: &str| str_of(&msg, key).unwrap_or("").chars().filter(|c| !c.is_control()).take(80).collect::<String>();
+                log!("speech: ready in {} ms from {} {}", msg["ms"].as_u64().unwrap_or(0), short("from"), short("why"));
+            }
             // Dictation: the microphone is on, and later its words (tidy.rs).
             "tidyReady" => {
                 tokio::spawn(crate::tidy::ready(self.opts.state.clone(), msg["incognito"] == true));

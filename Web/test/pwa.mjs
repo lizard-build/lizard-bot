@@ -857,6 +857,49 @@ async function usageSteps() {
   });
 }
 
+async function phonePages(box) {
+  // Safari on an iPhone moves the chat by itself under a finger: a scroll set meanwhile makes it jump.
+  await step("nothing goes in above and no scroll is set while a finger moves the chat", async () => {
+    const show = '__botPhone.openChat("back")';
+    await waitFor(opened, 20000);
+    await evaluate(show);
+    await waitFor(`${box}?.textContent.includes("answer 60 ")`, 20000); await sleep(1500); // read, so kept here
+    await evaluate("window.oldPage = true");
+    await cdp("Page.reload");
+    await waitFor(`!window.oldPage && ${opened}`, 20000);
+    await evaluate(`window.__holdHistory = 400; __botPhone.openChat("back")`);
+    await waitFor(`${box}?.textContent.includes("answer 60 ")`, 20000);
+    const touch = (type, y) => cdp("Input.dispatchTouchEvent", { type, touchPoints: y == null ? [] : [{ x: 200, y }] });
+    const rows = `${box}.querySelectorAll(":scope > .msg").length`;
+    await touch("touchStart", 200);
+    await evaluate(`(() => { const own = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop"); window.__sets = []; window.__setsOff = () => Object.defineProperty(Element.prototype, "scrollTop", own);
+      Object.defineProperty(Element.prototype, "scrollTop", { ...own, set(v) { if (this.classList.contains("chat-messages")) window.__sets.push((new Error().stack || "").split("\\n")[2]?.trim().slice(0, 80)); own.set.call(this, v); } }); })()`);
+    const before = await evaluate(rows);
+    let y = 200;
+    for (let i = 0; i < 40; i++) { y += i % 20 < 10 ? 12 : 1; await touch("touchMove", y); await sleep(25); }
+    await sleep(600); // held still: no scroll event, and still a finger on it
+    const during = await evaluate(`({ rows: ${rows}, sets: window.__sets.slice(), end: ${box}.scrollHeight - ${box}.scrollTop - ${box}.clientHeight })`);
+    const at = `(() => { const b = ${box}, top = b.getBoundingClientRect().top, m = [...b.querySelectorAll(":scope > .msg")].find((x) => x.getBoundingClientRect().bottom > top); return m.textContent.slice(0, 20) + "|" + Math.round(m.getBoundingClientRect().top); })()`;
+    await touch("touchEnd");
+    await sleep(30);
+    const place = await evaluate(at);
+    await waitFor(`${rows} > ${before}`, 5000);
+    await sleep(300);
+    const after = await evaluate(`(window.__setsOff(), window.__holdHistory = 0, ${at})`);
+    if (during.rows !== before || during.sets.length || during.end < 50 || after.split("|")[0] !== place.split("|")[0] || Math.abs(after.split("|")[1] - place.split("|")[1]) > 1) throw new Error(JSON.stringify({ before, during, place, after }));
+    return `${before} rows under the finger, ${await evaluate(rows)} after`;
+  });
+  await step("a picture that loads above the reader leaves the words where they are", async () => {
+    const got = await evaluate(`(async () => { const b = ${box}, wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      b.style.overflowAnchor = "none"; // as Safari on iOS 18
+      const top = b.getBoundingClientRect().top, rows = [...b.querySelectorAll(":scope > .msg")], at = rows.findIndex((x) => x.getBoundingClientRect().bottom > top);
+      const pic = document.createElement("div"); pic.className = "bubble-thumbs"; rows[at - 1].append(pic); await wait(200);
+      const was = rows[at].getBoundingClientRect().top; pic.style.cssText = "flex: none; width: 90px; height: 160px"; const moved = rows[at].getBoundingClientRect().top - was; await wait(200);
+      const now = rows[at].getBoundingClientRect().top; pic.remove(); b.style.overflowAnchor = ""; return { moved, off: now - was }; })()`);
+    if (got.moved < 40 || Math.abs(got.off) > 1) throw new Error(JSON.stringify(got));
+    return JSON.stringify(got);
+  });
+}
 const scenarios = {
   async asks() {
     const reload = async () => { await cdp("Page.reload", {}); await sleep(1000); await waitFor(opened, 20000); };
@@ -3042,6 +3085,7 @@ const scenarios = {
   },
   async pages() {
     const box = `document.querySelector(".chat-messages:not(.hidden)")`;
+    if (!DESK) return phonePages(box);
     await step("a long turn opens on its newest steps, and the screen fills from the page before", async () => {
       await waitFor(opened, 20000);
       await waitFor(`${box}?.textContent.includes("All 30 steps are done.")`, 20000);

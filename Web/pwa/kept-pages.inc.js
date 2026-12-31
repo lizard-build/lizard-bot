@@ -225,7 +225,7 @@
     fragment.append(...page.messagesEl.childNodes);
     box.insertBefore(fragment, end);
     if (chat.id !== activeId) return page;
-    if (follow) scrollToBottom(chat); else box.scrollTop = top;
+    if (follow) scrollToBottom(chat); else if (box.scrollTop !== top) box.scrollTop = top;
     rememberScroll(chat);
     return page;
   }

@@ -27,7 +27,7 @@ export default async function bots({ step, evaluate, waitFor, screenshot, sleep,
     await waitFor(`document.body.classList.contains("chat-menu-open") === ${open}`, 4000);
     await sleep(450);
   };
-  const section = async (name) => { await drawer(); await press(`document.querySelector('#rail [data-go="${name}"]')`); await waitFor(`document.body.dataset.section === "${name}"`, 3000); };
+  const section = async (name) => { await drawer(); if (!desk && !await evaluate(`document.body.classList.contains("sections-open")`)) await press(`document.querySelector(".chat-menu-title .sections-btn")`); await press(`document.querySelector('#rail [data-go="${name}"]')`); await waitFor(`document.body.dataset.section === "${name}"`, 3000); };
   const chat = `document.querySelector(".chat-messages:not(.hidden)")`;
   const says = (words, ms = 15000) => waitFor(`${chat}?.innerText.includes(${JSON.stringify(words)})`, ms);
   const send = async (words, reply) => {

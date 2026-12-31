@@ -32,7 +32,7 @@
       }
       #panel-startup[hidden], #panel-startup [hidden] { display: none; }
       /* The sections, on the left of the window from the first frame on. On a phone the same buttons
-         are a row at the foot of the chat list. All their styles are here. */
+         are a menu under the chat list's name. All their styles are here. */
       body { --rail-w: 52px; }
       #rail {
         position: fixed; inset: 0 auto 0 0; z-index: 40; box-sizing: border-box; display: flex; flex-direction: column; align-items: center;
@@ -47,7 +47,7 @@
         position: relative; flex: none; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 10px;
         background: none; color: #969ca5; cursor: pointer; transition: background 0.15s, color 0.15s;
       }
-      /* On a phone the first frame holds the row, with a look of its own for buttons. */
+      /* On a phone the first frame holds the menu, with a look of its own for buttons. */
       #panel-startup #rail button { display: grid; padding: 0; }
       #panel-startup #rail button:not([aria-current]) { color: #969ca5; }
       #rail button:hover { background: rgba(255, 255, 255, 0.06); color: #e9edf4; }
@@ -189,15 +189,43 @@
       @media (max-width: 899px), (max-device-width: 599px), (max-device-height: 599px) {
         body:not(.lizard-desk) { --rail-w: 0px; }
         body:not(.lizard-desk) > #rail { display: none; }
+        /* The menu under the list's name. The list's ::after covers the list, so a tap beside the menu only closes it. */
         body:not(.lizard-desk) #rail {
-          position: relative; inset: auto; flex: none; flex-direction: row; justify-content: space-between; gap: 0;
-          width: 100%; padding: 6px 14px max(8px, env(safe-area-inset-bottom)); background: none;
+          position: absolute; inset: calc(env(safe-area-inset-top) + 58px) auto auto 14px; align-items: stretch; gap: 0;
+          width: 232px; padding: 6px; border-radius: 22px; background: none; transform-origin: 40px 0;
+          visibility: hidden; opacity: 0; transform: scale(0.92); transition: opacity 0.14s ease-out, transform 0.14s ease-out, visibility 0s 0.14s;
         }
-        body:not(.lizard-desk) #rail::before, body:not(.lizard-desk) #rail::after { content: none; }
-        body:not(.lizard-desk) #rail button { width: 52px; height: 44px; margin: 0; border-radius: 14px; }
-        body:not(.lizard-desk) #rail button > span { display: none; }
-        body:not(.lizard-desk) #rail svg { width: 22px; height: 22px; }
-        body:not(.lizard-desk) #rail i { top: 9px; right: 13px; box-shadow: 0 0 0 2px #000; }
+        body:not(.lizard-desk).sections-open #rail {
+          visibility: visible; opacity: 1; transform: none; transition: opacity 0.16s ease-out, transform 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+        }
+        body:not(.lizard-desk) #rail::before { content: none; }
+        body:not(.lizard-desk).sections-open :is(#first-side, .chat-menu-panel)::after { content: ""; position: absolute; inset: 0; z-index: 39; }
+        body:not(.lizard-desk) #rail::after {
+          inset: 0; z-index: -1; width: auto; box-sizing: border-box; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: inherit;
+          background: #2c2c2e; box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5);
+        }
+        body:not(.lizard-desk) #rail button, body:not(.lizard-desk) #panel-startup #rail button {
+          display: flex; align-items: center; gap: 14px; width: 100%; height: 48px; margin: 0; padding: 0 14px; border-radius: 16px; background: none; color: #e9edf4;
+        }
+        body:not(.lizard-desk) :is(#rail, #panel-startup #rail) button[aria-current] { background: rgba(255, 255, 255, 0.1); }
+        body:not(.lizard-desk) :is(#rail, #panel-startup #rail) button:active { background: rgba(255, 255, 255, 0.16); }
+        body:not(.lizard-desk) #rail button > span {
+          position: static; order: 1; transform: none; padding: 0; background: none; color: inherit; font-size: 16px; line-height: 22px; opacity: 1;
+        }
+        body:not(.lizard-desk) #rail svg { flex: none; width: 22px; height: 22px; }
+        body:not(.lizard-desk) #rail i { position: static; order: 2; margin-left: auto; box-shadow: none; }
+        body:not(.lizard-desk) .sections-btn, body:not(.lizard-desk) #panel-startup #first-head .sections-btn {
+          display: flex; align-items: center; gap: 4px; width: auto; height: 44px; margin: -8px 0; padding: 0; border: 0;
+          background: none; color: inherit; font: inherit; letter-spacing: inherit; cursor: pointer;
+        }
+        body:not(.lizard-desk) .sections-btn svg { flex: none; width: 20px; height: 20px; color: #969ca5; transition: transform 0.16s ease-out; }
+        .sections-open .sections-btn svg { transform: rotate(180deg); }
+        /* The menu is closed: its dots, the most pressing one, beside the name. */
+        .sections-btn i { display: none; width: 8px; height: 8px; margin-left: 2px; border-radius: 50%; }
+        body:has(#rail button:not([aria-current]) i[data-dot]) .sections-btn i { display: block; background: #fbbf24; }
+        body:has(#rail button:not([aria-current]) i[data-dot="unseen"]) .sections-btn i { background: #10b981; }
+        body:has(#rail button:not([aria-current]) i[data-dot="wait"]) .sections-btn i { background: #3b82f6; }
+        @media (prefers-reduced-motion: reduce) { body:not(.lizard-desk) #rail, body:not(.lizard-desk) .sections-btn svg { transition: none !important; } }
         body:not(.lizard-desk) .bot-row, body:not(.lizard-desk) #panel-startup .bot-row { gap: 12px; height: 62px; font-size: 16px; }
         body:not(.lizard-desk) .bot-row .bot-tile { width: 42px; height: 42px; border-radius: 12px; }
         body:not(.lizard-desk) .bot-row-last { font-size: 14px; }

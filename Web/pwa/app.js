@@ -78,7 +78,7 @@
   if (desk) try { document.body.classList.toggle("desk-collapsed", !!localStorage.getItem("lizardBot.deskCollapsed")); } catch (_) {}
   // ---- the sections -----------------------------------------------------------------------------
   // Bots, Chats, Kanban and Files: buttons on the page's left (#rail in panel.html), on a phone a
-  // row at the foot of the chat list. The body says which one the user is in, so the first frame
+  // menu under the chat list's name. The body says which one the user is in, so the first frame
   // is already in it; sections.inc.js takes the buttons over once the panel is up. A bot's chats are
   // the host's chats whose ids start with "bot-" (docs/bots.md): only Bots shows them.
   const SECTION = "lizardBot.section", PAGES = { kanban: "Kanban", files: "Files" };
@@ -96,7 +96,44 @@
     if (page) page.textContent = PAGES[name] || "";
     try { localStorage.setItem(SECTION, name); } catch (_) {}
   };
-  if (!desk) side.append(rail);
+  // On a phone the list's name is the button that opens them, in the first frame and in the panel.
+  const sectionsMenu = (open) => {
+    document.body.classList.toggle("sections-open", open);
+    for (const button of document.querySelectorAll(".sections-btn")) button.setAttribute("aria-expanded", String(open));
+  };
+  window.__botSectionsMenu = sectionsMenu;
+  window.__botSectionsHead = (title) => {
+    if (!title || title.querySelector(".in-bots")) return;
+    title.innerHTML = '<span class="in-chats">Chats</span><span class="in-bots">Bots</span>';
+    if (desk) return;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "sections-btn";
+    button.setAttribute("aria-expanded", "false");
+    button.setAttribute("aria-controls", "rail");
+    button.append(...title.childNodes);
+    button.insertAdjacentHTML("beforeend", '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg><i></i>');
+    title.replaceChildren(button);
+  };
+  if (!desk) {
+    side.append(rail);
+    const name = document.querySelector("#first-head strong");
+    name.replaceChildren();
+    window.__botSectionsHead(name);
+    document.addEventListener("click", ({ target }) => {
+      const open = document.body.classList.contains("sections-open");
+      if (target.closest?.(".sections-btn")) sectionsMenu(!open);
+      // Settings pressed before the panel is up waits in the open menu (desk-lists.js closes it).
+      else if (open && !target.closest?.("#rail [aria-busy]")) sectionsMenu(false);
+    });
+    addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || !document.body.classList.contains("sections-open")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      sectionsMenu(false);
+      [...document.querySelectorAll(".sections-btn")].find((b) => b.getClientRects().length)?.focus();
+    }, true);
+  }
   // A notification's chat says the section; else it is the last one here.
   let section = "chats";
   try { section = localStorage.getItem(SECTION) || section; } catch (_) {}
@@ -524,7 +561,10 @@
       if (desk) {
         document.body.classList.toggle("desk-collapsed", !open);
         try { localStorage.setItem("lizardBot.deskCollapsed", open ? "" : "1"); } catch (_) {}
-      } else startup.classList.toggle("first-menu-open", open);
+      } else {
+        startup.classList.toggle("first-menu-open", open);
+        if (!open) sectionsMenu(false);
+      }
       menu.setAttribute("aria-expanded", String(open));
     }
     function label(where, row) {

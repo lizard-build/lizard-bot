@@ -1,12 +1,13 @@
 "use strict";
 // The buttons that are on screen from the first frame and live on in the panel: the New chat row
-// goes into the panel's own chat list, and on a phone the sections (#rail) to that list's foot.
+// goes into the panel's own chat list, and on a phone the sections' menu (#rail) to that list.
 // mount() moves them once the list is there; `pending` is what was pressed before that.
 (function () {
   const desk = document.body.classList.contains("lizard-desk");
   function mount(pending) {
     const rail = document.getElementById("rail");
     if (!desk) document.querySelector(".chat-menu-panel")?.append(rail);
+    if (pending?.dataset.go) window.__botSectionsMenu(false);
     rail.querySelector('[data-go="settings"]').removeAttribute("aria-busy");
     const nav = document.querySelector(".desk-nav");
     const fresh = document.getElementById("first-new"), hat = document.getElementById("first-hat");

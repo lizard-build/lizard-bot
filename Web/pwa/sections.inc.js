@@ -122,9 +122,14 @@
       if (!to) return;
       if (to === "settings") { document.getElementById("settings-btn").click(); return; }
       botGo(to);
-      // On a phone Bots and Chats are lists, right above these buttons.
+      // On a phone Bots and Chats are lists, right under this menu.
       if (phone && !botHasList(to)) closeChatMenu();
     };
+    // The menu goes with the list, however that was closed.
+    if (phone) new MutationObserver(() => {
+      const on = document.body.classList;
+      if (on.contains("sections-open") && !on.contains("chat-menu-open")) globalThis.__botSectionsMenu(false);
+    }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
     addEventListener("keydown", (e) => {
       const n = /^Digit([1-4])$/.exec(e.code)?.[1];
       if (!n || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.repeat) return;

@@ -15,7 +15,9 @@ class Mic extends AudioWorkletProcessor {
   }
 
   process(inputs) {
+    if (this.ended) return false; // the browser may still ask
     if (this.over) {
+      this.ended = true;
       this.send();
       this.port.postMessage(null);
       return false;

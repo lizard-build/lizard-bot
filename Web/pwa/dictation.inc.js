@@ -2,7 +2,7 @@
   // The microphone left of the send button: what is said is written in the message box as it is heard,
   // as in Telegram. Light runs round the box and swells with the voice, the microphone is a stop
   // square, each word comes into focus. After stop an agent the user has signed in to puts the words in
-  // order (host/src/tidy.rs), and ↶ takes that back. Speech becomes text on this device.
+  // order (host/src/tidy.rs), and ↶ takes that back; a message sent before that waits for it. Speech becomes text on this device.
   //
   //   box     the message box; input its textarea, wrap the element around it, button the microphone
   //   key     which chat the box is for: another one ends the dictation
@@ -215,11 +215,11 @@
       }
     }
 
-    // The last words come within a second. then: "send" sends them as they are, no agent first.
+    // The last words come within a second. then: "send" sends them once the agent is through with them.
     function stop(then) {
       if (!d || d.state !== "on") return;
       d.state = "ends";
-      d.then = then;
+      if (then) sendLater();
       button.classList.remove("on");
       name("Dictate");
       light.level(0);
@@ -232,8 +232,7 @@
       rest();
       text = text.trim();
       write(text);
-      if (!text) return over();
-      if (me.then === "send") { over(); submit(); return; }
+      if (!text) { over(); if (me.then === "send") submit(); return; }
       draw(text, Infinity, true);
       me.state = "tidy";
       layer.querySelector(".dict-caret")?.remove();
@@ -244,6 +243,12 @@
       if (d !== me) return;
       dull();
       better = better?.trim();
+      if (me.then === "send") {
+        if (better) write(better);
+        over();
+        submit();
+        return;
+      }
       if (better && better !== text) {
         write(better);
         draw(better);
@@ -255,10 +260,24 @@
       setTimeout(() => { if (d === me) over(); }, 1400);
     }
 
+    // Send was pressed: the message goes when its words are in order.
+    function sendLater() {
+      d.then = "send";
+      if (sends()) send.classList.add("dict-waits");
+    }
+    // Send was pressed again, or the user goes elsewhere before that: it goes now, as it is.
+    function leave() {
+      if (d?.then !== "send") return;
+      worker?.postMessage({ type: "drop" });
+      over();
+      submit();
+    }
+
     // The box is an ordinary one again.
     function over() {
       const me = d;
       d = null;
+      send.classList.remove("dict-waits");
       cancelAnimationFrame(frame);
       dull();
       uncover();
@@ -339,27 +358,27 @@
     button.addEventListener("click", () => {
       if (!d || d.state === "cools") { if (d) over(); begin(); } else if (d.state === "on") stop(); else if (d.state === "tidy") over();
     });
-    // Send, by its button or Enter, while words are still coming: the last ones first. The button is
-    // "stop" while an agent works and nothing is typed on a phone, or always on a computer: not ours then.
+    // Send, by its button or Enter, before the words are in order: it waits for them. Pressed again, it
+    // sends what is there. The button is "stop" while an agent works and nothing is typed on a phone, or
+    // always on a computer: not ours then.
     const sends = () => !send.classList.contains("busy") || send.classList.contains("phone-draft");
-    document.addEventListener("click", (e) => {
-      if (!d || !sends() || !e.target?.closest?.("#send-btn")) return;
-      if (d.state === "tidy" || d.state === "cools") return over();
+    const sent = (e) => {
+      if (d.state === "cools") return over();
       e.stopImmediatePropagation();
       e.preventDefault();
-      if (d.state === "on") stop("send"); else d.then = "send";
-    }, true);
+      if (d.state === "on") stop("send"); else if (d.then === "send") leave(); else sendLater();
+    };
+    document.addEventListener("click", (e) => { if (d && sends() && e.target?.closest?.("#send-btn")) sent(e); }, true);
+    // iOS stops the page soon after the app leaves the screen. After app.js, which loads a new build
+    // then: not with words in the box.
+    document.addEventListener("visibilitychange", () => { if (document.hidden && box.closest(".lizard-phone")) setTimeout(leave); });
     document.addEventListener("keydown", (e) => {
       if (!d || e.isComposing) return;
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); if (d.state === "on" || d.state === "ends") drop(); else over(); return; }
-      if (e.key !== "Enter" || e.shiftKey || e.target !== input && e.target !== button) return;
-      if (d.state === "tidy" || d.state === "cools") return over();
-      e.preventDefault();
-      e.stopPropagation();
-      if (d.state === "on") stop("send"); else d.then = "send";
+      if (e.key === "Enter" && !e.shiftKey && (e.target === input || e.target === button)) sent(e);
     }, true);
     name("Dictate");
-    return { begin, stop, drop, get state() { return d?.state || ""; } };
+    return { begin, stop, drop, leave, get state() { return d?.state || ""; } };
   }
 
   // Which of the old words the new text keeps: new index -> old index (the longest run in order).

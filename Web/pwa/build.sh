@@ -664,10 +664,13 @@ one '          <!-- One button for both jobs: the arrow turns into the stop squa
 one '    els.send.addEventListener("click", () => {'
 sedi 's/^          <!-- One button for both jobs: the arrow turns into the stop square$/          <button id="mic-btn" class="icon-btn mic-btn" type="button"><\/button>\
 &/
-s/^    els.send.addEventListener("click", () => {$/    botDictation({ box: els.composerBox, input: els.input, wrap: els.input.parentElement, button: root.querySelector("#mic-btn"), send: els.send,\
+s/^    els.send.addEventListener("click", () => {$/    globalThis.__botDictation = botDictation({ box: els.composerBox, input: els.input, wrap: els.input.parentElement, button: root.querySelector("#mic-btn"), send: els.send,\
       key: () => composerChatId, changed: autosize, submit: sendPrompt, ready: botTidyReady, tidy: botTidy, words: botDictWords, langs: botDictLangs, say: (text) => globalThis.__botPhone?.toast(text) });\
-&/' "$PANEL_JS"
+&/
+s/^  function setActive(id) {$/&\
+    if (id !== activeId) globalThis.__botDictation?.leave();/' "$PANEL_JS"
 one '<button id="mic-btn" class="icon-btn mic-btn" type="button"></button>'
+one '    if (id !== activeId) globalThis.__botDictation?.leave();'
 one 'changed: autosize, submit: sendPrompt, ready: botTidyReady, tidy: botTidy,'
 # The line over the composer (Web/pwa/tasks.inc.js): background work by claude's own events and the
 # host's word, and the changes of the repository the chat works in.

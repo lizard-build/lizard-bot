@@ -123,7 +123,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   // Dictated words to put in order (host/src/tidy.rs): one answer, no session.
   if (opt("--system-prompt")?.includes("clean up dictated text")) {
     note({ tidy: text });
-    setTimeout(() => out({ type: "result", subtype: "success", is_error: false, result: "First tell Mike, then deploy it.", session_id: sessionId }), 300);
+    setTimeout(() => out({ type: "result", subtype: "success", is_error: false, result: "First tell Mike, then deploy it.", session_id: sessionId }), /slowly/.test(text) ? 4000 : 300);
     return;
   }
   if (/\bdie before\b/.test(text) && process.env.FAKE_CLAUDE_LOG && !existsSync(process.env.FAKE_CLAUDE_LOG + ".died")) { appendFileSync(process.env.FAKE_CLAUDE_LOG + ".died", ""); process.exit(1); }

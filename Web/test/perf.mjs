@@ -6,7 +6,7 @@
 // bandwidth cap and TCP's slow start (Sofia to us-east-1 by default). The page runs unpatched at its
 // real address; only the names resolve here.
 //
-//   node Web/test/perf.mjs [open|switch|clicks|restart|stream|start|wire|draw|all] [--mode mac|web|phone] [--runs 3] [--json file]
+//   node Web/test/perf.mjs [open|switch|clicks|restart|stream|start|wire|draw|back|all] [--mode mac|web|phone] [--runs 3] [--json file]
 //     --cpu 4          slow the page's CPU down (a phone is about 4x slower than this computer)
 //     --profile <dir>  write CPU profiles of what is timed (open in Chrome's DevTools)
 //     --host <bin>     lizard-bot-host (default host/target/release, else debug)
@@ -303,7 +303,7 @@ async function typing(p, text) {
 const bodyClass = (p) => p.eval(`(() => { const t = []; for (let i = 0; i < 9; i++) { const at = performance.now(); document.body.classList.toggle("keyboard-open"); document.body.offsetHeight; getComputedStyle(document.querySelector(".composer")).color; t.push(performance.now() - at); } document.body.classList.remove("keyboard-open"); return Math.round(t.sort((a, b) => a - b)[4] * 10) / 10; })()`);
 async function drawing(p, mode, res) {
   const listed = Array.from({ length: COUNT }, (_, i) => i).filter((i) => i !== 3 && sizeOf(i) < 6e6);
-  const state = async () => { const w = await p.work(); return { heapMB: w.heapMB, nodes: w.nodes, bodyClassMs: await bodyClass(p), ...await typing(p, "typing a line of text") }; };
+  const state = async () => { await p.cdp("HeapProfiler.collectGarbage"); const w = await p.work(); return { heapMB: w.heapMB, nodes: await p.eval("document.querySelectorAll('*').length"), bodyClassMs: await bodyClass(p), ...await typing(p, "typing a line of text") }; };
   say(`${mode} one chat`, (res.one = await state()));
   if (mode !== "phone") {
     // From the click on a row to the first frame that marks it.
@@ -316,6 +316,8 @@ async function drawing(p, mode, res) {
     const row = await p.eval("window.__marks");
     say(`${mode} 60 chats open`, (res.many = { rowMid: Math.round(median(row)), rowWorst: Math.round(worst(row)), busyPerChat: median(marks), ...await state() }));
     await p.profileTo("many");
+    await sleep(15000); // what was shown long ago gives up its rows (older-pages.inc.js)
+    say(`${mode} 60 chats, later`, (res.later = await state()));
   }
   // One long chat read back page by page.
   if (mode !== "phone") await p.openChat(listed.find((i) => sizeOf(i) > 3e6), 0);
@@ -336,6 +338,9 @@ async function drawing(p, mode, res) {
   await sleep(500);
   say(`${mode} scroll`, (res.scroll = { ...await framesOf(p), ...await p.since(from), shift: await p.eval("Math.round(window.__perf.shifts.reduce((s, x) => s + x[1], 0) * 1000)") }));
   await p.profileTo("scroll");
+  await p.eval(`(() => { const b = document.querySelector(".chat-messages:not(.hidden)"); b.scrollTop = b.scrollHeight; })()`);
+  await sleep(4000);
+  say(`${mode} at its end again`, (res.end = await state()));
 }
 
 let n = 0;
@@ -515,6 +520,39 @@ for (const mode of MODES) {
       kb: Math.round((await p.eval("window.__perf.t.bytes") - from.bytes) / 1024), oldFrames: old.frames - from.old });
     await p.close(); other.ws.close(); old.ws.close();
     await chatsAsTheyWere();
+  }
+  // Reads chats back as a hand does: how long the reader stands at the top and waits for the page
+  // before. Then chats lower in the list than the ones kept from the start, looked at for a second
+  // before the click, and clicked at once. Not part of `all`.
+  if (what === "back") {
+    await stopHost(); await startHost();
+    const p = await new Page(join(T, "profile" + ++n), mode).open(); await p.until(LIVE); await p.until("window.__perf.t.fullList"); await sleep(9000);
+    const BOX = `document.querySelector(".chat-messages:not(.hidden)")`, row = (i) => `window.__perf.row(${JSON.stringify("Chat " + name(i))})`;
+    const show = async (i) => {
+      for (let k = 0; k < 40 && !await p.eval(`!!${row(i)}`); k++) { await p.eval(`(() => { const l = document.querySelector(".chat-menu-list"); l.scrollTop = l.scrollHeight; })()`); await sleep(120); }
+      await p.eval(`${row(i)}.scrollIntoView({ block: "center" })`);
+    };
+    const longs = Array.from({ length: 36 }, (_, i) => i).filter((i) => i !== 3 && sizeOf(i) > 1.5e6 && sizeOf(i) < 8e6);
+    for (const [k, step] of [60, 150, 300].entries()) {
+      await show(longs[k]); await p.openChat(longs[k], 0); await sleep(1500);
+      await p.eval(`(() => { const b = ${BOX}, s = window.__back = { waited: 0, stops: 0, longest: 0, over50: 0, run: 0, on: true }; let last = performance.now();
+        const more = () => { const m = b.querySelector(".history-more"); return !!m && !m.hidden; };
+        const t = (n) => { if (!s.on) return; const d = n - last; last = n; if (d > 50) s.over50++;
+          if (b.scrollTop > 1) s.run = 0; else if (more()) { if (!s.run) s.stops++; s.run += d; s.waited += d; s.longest = Math.max(s.longest, s.run); } else s.end = true;
+          requestAnimationFrame(t); }; requestAnimationFrame(t); })()`);
+      const at = Date.now();
+      while (Date.now() - at < 9000 && !await p.eval("window.__back.end")) { await p.cdp("Input.dispatchMouseEvent", { type: "mouseWheel", x: 900, y: 400, deltaX: 0, deltaY: -step }); await sleep(16); }
+      say(`${mode} back, ${step} px a tick`, res["back" + step] = { ms: Date.now() - at, ...await p.eval(`(() => { const s = window.__back; s.on = false; return { waited: Math.round(s.waited), stops: s.stops, longest: Math.round(s.longest), over50: s.over50, height: ${BOX}.scrollHeight }; })()`) });
+    }
+    for (const [label, key, list, dwell] of [["low rows, after 1 s", "low", [45, 60, 75, 90, 105, 120], 1000], ["low rows, at once", "lowNow", [135, 150, 165, 180], 150]]) {
+      const got = [];
+      for (const i of list) {
+        await p.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 900, y: 300 }); // no row under the pointer
+        await show(i); await sleep(dwell); got.push((await p.openChat(i, 0)).content); await sleep(400);
+      }
+      say(`${mode} ${label}`, res[key] = { content: median(got), worst: worst(got) });
+    }
+    await p.close();
   }
   // What the page's own work costs once chats are many and long.
   if (["draw", "all"].includes(what)) {

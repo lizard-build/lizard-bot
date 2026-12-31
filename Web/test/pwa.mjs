@@ -1014,6 +1014,18 @@ const scenarios = {
         try {
           await waitFor('document.querySelectorAll("#first-list button").length === 3');
           if (await evaluate('!!window.RKPanelStartup || !!document.querySelector("#first-list img") || !!window.__lizardCalls.length')) throw Error("Panel or API ran before the local list");
+          if (!DESK) {
+            // The sections open from the list's name before the panel is there.
+            const open = 'document.body.classList.contains("sections-open")', name = 'document.querySelector("#first-head .sections-btn")';
+            await tap('document.getElementById("first-menu")');
+            await tap(name);
+            await waitFor(open + ' && document.querySelector("#rail [data-go=files]").getClientRects().length && getComputedStyle(document.getElementById("rail")).opacity === "1"', 3000);
+            await screenshot("first-menu");
+            if (await evaluate('getComputedStyle(document.querySelector("#rail [aria-current]")).backgroundColor') === "rgba(0, 0, 0, 0)") throw Error("The section the user is in is not marked");
+            await tap(name);
+            await waitFor("!" + open, 3000);
+            await evaluate('document.getElementById("first-menu").click()');
+          }
           await tap(DESK ? 'document.getElementById("first-new")' : 'document.getElementById("first-compose")');
           if (await evaluate('!!document.querySelector("#first-messages .bot-skeleton, #first-messages .bot-saved-view")')) throw Error("New chat has a placeholder");
           await evaluate('document.getElementById("first-draft").focus()');

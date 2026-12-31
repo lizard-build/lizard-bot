@@ -27,7 +27,11 @@ export default async function sections({ step, evaluate, waitFor, screenshot, sl
     await waitFor(`document.body.classList.contains("chat-menu-open") === ${open}`, 4000);
     await sleep(450);
   };
-  const section = async (name) => { await drawer(); await press(go(name)); await waitFor(`${at}.section === "${name}"`, 3000); if (!desk) await sleep(450); };
+  const menu = async (open = true) => {
+    if (desk || await evaluate(`document.body.classList.contains("sections-open")`) === open) return;
+    await press(`document.querySelector(".chat-menu-title .sections-btn")`);
+  };
+  const section = async (name) => { await drawer(); await menu(); await press(go(name)); await waitFor(`${at}.section === "${name}"`, 3000); if (!desk) await sleep(450); };
   const send = async (text, reply) => {
     await drawer(false);
     await evaluate(`document.getElementById("composer-input").focus()`);
@@ -38,17 +42,35 @@ export default async function sections({ step, evaluate, waitFor, screenshot, sl
   const keys = async (k, modifiers = 2) => { for (const t of ["rawKeyDown", "keyUp"]) await cdp("Input.dispatchKeyEvent", { type: t, key: k, code: /\d/.test(k) ? "Digit" + k : k, windowsVirtualKeyCode: k === "Escape" ? 27 : k === "Enter" ? 13 : k.charCodeAt(0), modifiers }); await sleep(250); };
   const must = (ok, why) => { if (!ok) throw new Error(typeof why === "string" ? why : JSON.stringify(why)); };
 
-  await step("the sections are there: on the left of a computer's window, at the foot of a phone's list", async () => {
+  await step("the sections are there: on the left of a computer's window, in a menu under the name of a phone's list", async () => {
     await waitFor("window.__botConnected()", 20000);
     await waitFor("window.__botHub.live()", 10000).catch(() => { throw new Error("this host keeps no bots"); });
     await drawer();
+    if (!desk) {
+      must(await evaluate(`getComputedStyle(document.getElementById("rail")).visibility`) === "hidden", "the menu is open by itself");
+      await screenshot("list");
+      await menu();
+    }
     const r = await evaluate(`(() => { const rail = document.getElementById("rail"), b = [...rail.querySelectorAll("button")], box = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); };
       return { names: b.map((x) => x.getAttribute("aria-label")), current: b.filter((x) => x.getAttribute("aria-current")).map((x) => x.dataset.go), rail: box(rail), boxes: b.map(box), head: document.querySelector(".chat-menu-title").innerText,
         shown: b.every((x) => x.getClientRects().length), foot: ${shown(`document.getElementById("settings-btn")`)}, tops: new Set(b.map((x) => Math.round(x.getBoundingClientRect().top))).size }; })()`);
     await screenshot("chats");
     must(r.names.join() === "Bots,Chats,Kanban,Files,Settings" && r.current.join() === "chats" && r.head === "Chats" && r.shown && !r.foot, r);
     if (desk) must(r.rail[0] === 0 && r.rail[2] === 52 && r.boxes[0][1] === 56 && r.boxes[4][1] > 800, r);
-    else must(r.tops === 1 && r.boxes.every((b) => b[3] >= 44 && b[2] >= 44) && r.rail[1] > 700, r);
+    else {
+      must(r.tops === 5 && r.boxes.every((b) => b[3] >= 44 && b[2] >= 200) && r.rail[1] < 150, r);
+      // A tap beside the menu closes it and opens nothing.
+      const before = await evaluate(`document.body.classList.contains("chat-menu-open")`);
+      await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 150, y: 600 }] });
+      await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await sleep(400);
+      must(before && await evaluate(`!document.body.classList.contains("sections-open") && document.body.classList.contains("chat-menu-open")`), "a tap beside the menu");
+      // It goes with the list.
+      await menu();
+      await drawer(false);
+      must(await evaluate(`!document.body.classList.contains("sections-open")`), "the menu stayed open without its list");
+      await drawer();
+    }
   });
   if (desk) await step("a section's name shows under the mouse, and Tab goes through the sections first", async () => {
     const p = await evaluate(`(() => { const r = ${go("files")}.getBoundingClientRect(); return { x: r.x + 18, y: r.y + 18 }; })()`);

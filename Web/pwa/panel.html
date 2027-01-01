@@ -27,22 +27,24 @@
       .fr-open { background: #070707; }
       .fr-open > :not(#first-run, .bk-defs), .fr-open > :not(#first-run, .bk-defs) * { visibility: hidden !important; }
       #panel-startup {
-        position: fixed; inset: 0 0 var(--kb, 0px) var(--rail-w); z-index: 100; display: flex;
+        position: fixed; inset: 8px 8px 8px var(--rail-w); z-index: 100; display: flex; overflow: hidden; border-radius: 14px; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
         color: #e9edf4; background: #212121; font: 14px/1.5 system-ui, sans-serif;
       }
       #panel-startup[hidden], #panel-startup [hidden] { display: none; }
+      /* A computer's window: a dark frame with the sections on its left, and in it the list and the
+         chat (or a page) as one rounded sheet, 8 px from the other edges (sections.css .views). */
+      @media (min-width: 900px) { body { background: #111; } }
       /* The sections, on the left of the window from the first frame on. On a phone the same buttons
          are a menu under the chat list's name. All their styles are here. */
       body { --rail-w: 52px; }
       #rail {
         position: fixed; inset: 0 auto 0 0; z-index: 40; box-sizing: border-box; display: flex; flex-direction: column; align-items: center;
-        gap: 8px; width: var(--rail-w); padding: 56px 0 12px; background: #181818;
+        gap: 8px; width: var(--rail-w); padding: 56px 0 12px; background: #111;
       }
       #rail::before {
-        content: ""; position: absolute; top: 17px; left: 15px; width: 21px; height: 22px;
+        content: ""; position: absolute; top: 21px; left: 15px; width: 21px; height: 22px;
         background: #10b981; mask: url(/icons/lizard.svg) center/contain no-repeat;
       }
-      #rail::after { content: ""; position: absolute; top: 12px; right: 0; bottom: 12px; width: 1px; background: rgba(255, 255, 255, 0.08); }
       #rail button {
         position: relative; flex: none; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 10px;
         background: none; color: #969ca5; cursor: pointer; transition: background 0.15s, color 0.15s;
@@ -57,7 +59,7 @@
       #rail [data-go="settings"] { margin-top: auto; }
       #rail [data-go="settings"] svg { width: 19px; height: 19px; }
       /* Something runs, waits or is new in a section the user is not in. */
-      #rail i { position: absolute; top: 7px; right: 7px; display: none; width: 8px; height: 8px; border-radius: 50%; box-shadow: 0 0 0 2px #181818; }
+      #rail i { position: absolute; top: 7px; right: 7px; display: none; width: 8px; height: 8px; border-radius: 50%; box-shadow: 0 0 0 2px #111; }
       #rail button:not([aria-current]) i[data-dot] { display: block; }
       #rail i[data-dot="run"] { background: #fbbf24; }
       #rail i[data-dot="wait"] { background: #3b82f6; }
@@ -74,7 +76,7 @@
       body[data-page] #first-page { display: flex; }
       body[data-page] #first-chat { flex: none; position: absolute; inset: auto 0 0; border: 0; }
       body[data-page] #first-chat > :not(#first-notice) { display: none; }
-      #first-page header { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 20px; font-size: 15px; font-weight: 500; }
+      #first-page header { display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 20px; font-size: 15px; font-weight: 500; }
       #first-page header button { display: none; }
       #panel-startup * { box-sizing: border-box; }
       #panel-startup button {
@@ -83,8 +85,8 @@
       }
       #panel-startup button:disabled { cursor: default; }
       #panel-startup button:enabled:hover, #panel-startup button[aria-current] { background: #303030; }
-      #first-side { flex: none; width: 260px; background: #181818; padding: 0 8px; display: flex; flex-direction: column; }
-      #first-head { flex: none; display: flex; align-items: center; height: 56px; margin-right: 4px; padding-left: 10px; font-size: 17px; }
+      #first-side { flex: none; width: 260px; background: #1b1b1b; padding: 0 8px; display: flex; flex-direction: column; }
+      #first-head { flex: none; display: flex; align-items: center; height: 48px; margin-right: 4px; padding-left: 10px; font-size: 17px; }
       #first-head strong { flex: 1; font-weight: 600; }
       #panel-startup #first-head button { display: grid; place-items: center; width: 36px; padding: 0; color: #969ca5; }
       #first-head svg { width: 20px; height: 20px; }
@@ -123,10 +125,10 @@
       .lizard-desk #first-side .first-inc { margin: 10px 0 0; }
       #panel-startup :is(.first-inc, #first-title) .bot-hat-icon { margin-right: 8px; }
       #panel-startup #first-list button { margin-bottom: 2px; }
-      .lizard-desk #first-chat { border-left: 1px solid #ffffff0d; }
       #first-list button, #first-title { width: 100%; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-      #first-chat { display: flex; flex: 1; flex-direction: column; min-width: 0; padding-bottom: 18px; }
-      #first-chat header { display: flex; align-items: center; height: 56px; padding: 0 20px; gap: 12px; }
+      #first-chat { display: flex; flex: 1; flex-direction: column; min-width: 0; padding-bottom: 18px; border-left: 1px solid #ffffff14; }
+      .desk-collapsed #first-chat { border: 0; }
+      #first-chat header { display: flex; align-items: center; height: 48px; padding: 0 20px; gap: 12px; }
       #first-title { font-size: 15px; font-weight: 500; }
       #first-messages { position: relative; flex: 1; min-height: 0; }
       /* Both the first frame and the live chat use the same message outlines. */
@@ -201,7 +203,7 @@
         body:not(.lizard-desk) #rail::before { content: none; }
         body:not(.lizard-desk).sections-open :is(#first-side, .chat-menu-panel)::after { content: ""; position: absolute; inset: 0; z-index: 39; }
         body:not(.lizard-desk) #rail::after {
-          inset: 0; z-index: -1; width: auto; box-sizing: border-box; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: inherit;
+          content: ""; position: absolute; inset: 0; z-index: -1; box-sizing: border-box; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: inherit;
           background: #2c2c2e; box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5);
         }
         body:not(.lizard-desk) #rail button, body:not(.lizard-desk) #panel-startup #rail button {
@@ -235,8 +237,8 @@
         body:not(.lizard-desk) #first-head strong::before { content: ""; width: 18px; height: 20px; background: #10b981; mask: url(/icons/lizard.svg) center/contain no-repeat; }
         body:not(.lizard-desk) #panel-startup #first-head button { display: none; }
         body:not(.lizard-desk) #first-page header { height: calc(env(safe-area-inset-top) + 56px); padding: env(safe-area-inset-top) 14px 0; font-size: 17px; font-weight: 600; }
-        body:not(.lizard-desk) #panel-startup { background: #000; font-size: 16px; }
-        body:not(.lizard-desk) #first-chat { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+        body:not(.lizard-desk) #panel-startup { inset: 0 0 var(--kb, 0px); overflow: visible; border-radius: 0; box-shadow: none; background: #000; font-size: 16px; }
+        body:not(.lizard-desk) #first-chat { border: 0; padding-bottom: max(10px, env(safe-area-inset-bottom)); }
         body:not(.lizard-desk) #first-chat header { height: calc(env(safe-area-inset-top) + 56px); padding: env(safe-area-inset-top) 14px 0; }
         body:not(.lizard-desk) #first-draft { height: 58.6px; width: calc(100% - 20px); background: #1c1c1e; }
         body:not(.lizard-desk) #first-side { display: none; }

@@ -1704,7 +1704,9 @@ body.lizard-desk :is(.model-menu, .effort-menu, .usage-menu) { bottom: calc(100%
 .lizard-bot .chat-menu-group { display: none; }
 
 /* ---- a computer, as ChatGPT on the web --------------------------------------------------------
-   Its greys: the list on #181818, the chat on #212121, bubbles and the composer on #303030. */
+   Its greys: the frame on #111, the list on #1b1b1b, the chat on #212121, bubbles and the
+   composer on #303030. */
+body.lizard-desk:not(.fr-open) { background: #111; }
 body.lizard-desk {
   --bg-primary: #212121;
   --bg-secondary: #181818;
@@ -1715,12 +1717,12 @@ body.lizard-desk {
 .lizard-desk .chat-messages { background: #212121; }
 .lizard-desk .chat-menu-track,
 .lizard-desk .chat-menu,
-.lizard-desk .chat-menu-panel { background: #181818; }
-body.lizard-desk.chat-menu-docked .chat-shell.pushed { box-shadow: none; border-left: 1px solid rgba(255, 255, 255, 0.05); }
+.lizard-desk .chat-menu-panel { background: #1b1b1b; }
+body.lizard-desk.chat-menu-docked .chat-shell.pushed { box-shadow: none; border-left: 1px solid rgba(255, 255, 255, 0.08); }
 body.lizard-desk.chat-menu-docked .view { --chat-menu-w: 260px; }
 
 /* The workspace shortcuts and New chat stay above the scrollable list. */
-.lizard-desk .chat-menu-head { box-sizing: border-box; gap: 0; height: 56px; padding: 0 12px 0 18px; }
+.lizard-desk .chat-menu-head { box-sizing: border-box; gap: 0; height: 48px; padding: 0 12px 0 18px; }
 .lizard-desk .chat-menu-head .chat-menu-mark { display: none; }
 .lizard-desk .chat-menu-title { font-size: 17px; font-weight: 600; }
 .lizard-desk .chat-menu-head #new-chat-btn,
@@ -1785,7 +1787,7 @@ body.lizard-desk.chat-menu-docked .view { --chat-menu-w: 260px; }
 body.lizard-desk.chat-menu-docked .chat-subbar {
   display: flex;
   align-items: center;
-  min-height: 56px;
+  min-height: 48px;
   padding: 0 16px;
   background: #212121;
   box-shadow: none;

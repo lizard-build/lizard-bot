@@ -220,12 +220,9 @@
   // renderTurnStatus has put the words in: the sign beside them, and new words fade in.
   function botWorkLine(chat, node, word) {
     const mark = chat.botMark ||= botWork.make(), spark = node.querySelector(".ts-spark");
+    chat.botDoneEnd?.(); // the next turn has begun
     if (mark.canvas.parentNode !== spark) spark.replaceChildren(mark.canvas);
-    node.classList.remove("bot-done");
     botWork.show(mark, chat.compacting ? "compact" : chat.botStarting ? "think" : chat.botShown?.sign || "think");
-    botWorkSays(node, word);
-  }
-  function botWorkSays(node, word) {
     if (node.botSaid && node.botSaid !== word.textContent) word.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: "ease-out" });
     node.botSaid = word.textContent;
   }
@@ -283,38 +280,37 @@
     if (m.shown !== m.to) m.frame = requestAnimationFrame((at) => botCount(m, at));
   }
 
-  // A turn that ended well leaves a check for a moment. One that was stopped, or failed, leaves
-  // nothing: the chat says why on its own.
+  // A turn that ended well turns its line into a check, and the check into the reply's buttons: all
+  // three stand in one place (asks.css), so nothing under the reply moves. One that was stopped, or
+  // failed, goes straight to the buttons: the chat says why on its own.
   const BOT_DONE_MS = 1800;
   function botWorkEnded(chat, result) {
-    const good = result && !result.is_error && result.result !== "Stopped." && (!result.subtype || result.subtype === "success");
-    chat.botDoneAt = good && chat.id === activeId && chat.statusEl?.isConnected && chat.statusEl.classList.contains("running") ? Date.now() : 0;
-  }
-  // True: the line is the check now, and renderTurnStatus leaves it alone.
-  function botWorkDone(chat) {
-    const at = chat.botDoneAt, node = chat.statusEl, word = node?.querySelector(".ts-word");
-    if (!at) return false;
-    if (chat.turnRunning || chat.permCards.size || !node.isConnected || !word || Date.now() - at > BOT_DONE_MS + 1000) { chat.botDoneAt = 0; return false; }
-    if (node.classList.contains("bot-done")) return true;
-    node.classList.remove("running");
-    node.classList.add("bot-done");
-    word.textContent = "Done";
-    botWorkSays(node, word);
+    const good = result && !result.is_error && result.result !== "Stopped." && (!result.subtype || result.subtype === "success"), line = chat.statusEl;
+    const foot = good && chat.id === activeId && !chat.permCards.size && line?.isConnected && line.classList.contains("running")
+      && lastTailAssistantBody(chat)?.querySelector(":scope > .msg-footer");
+    if (!foot) return;
+    const done = el("div", "bot-done"), sign = el("span", "ts-spark");
+    sign.append(chat.botMark.canvas);
+    done.append(sign, el("span", "ts-word", "Done"), el("span", "ts-meta", line.querySelector(".bot-time")?.textContent || ""));
+    foot.classList.add("bot-ends");
+    foot.append(done);
     botWork.show(chat.botMark, "done");
-    setTimeout(async () => {
-      const mine = () => chat.botDoneAt === at && node.isConnected;
-      if (!mine()) return;
-      // It takes its height with it. A phone keeps the sent message in place by what stands under it
-      // (phone.js) and works that out once, when the line is gone: there it only fades.
-      const gap = parseFloat(getComputedStyle(node.parentNode).rowGap) || 0, folds = !document.body.classList.contains("lizard-phone");
-      const from = { opacity: 1, height: node.offsetHeight + "px", marginTop: getComputedStyle(node).marginTop }, to = { opacity: 0, height: folds ? "0px" : from.height, marginTop: folds ? -gap + "px" : from.marginTop };
-      node.style.minHeight = "0";
-      await node.animate([from, to], { duration: 220, easing: "ease-in-out", fill: "forwards" }).finished.catch(() => {});
-      for (const a of node.getAnimations()) a.cancel();
-      node.style.minHeight = "";
-      if (!mine()) return;
-      chat.botDoneAt = 0;
-      renderTurnStatus(chat);
-    }, BOT_DONE_MS);
-    return true;
+    const end = chat.botDoneEnd = () => {
+      if (chat.botDoneEnd !== end) return;
+      chat.botDoneEnd = null;
+      foot.classList.remove("bot-ends");
+      done.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: "ease-out", fill: "forwards" }).finished.catch(() => {}).then(() => done.remove());
+    };
+    // A mouse that comes for the buttons gets them at once.
+    done.addEventListener("pointerenter", (e) => { if (e.pointerType === "mouse") end(); });
+    setTimeout(end, BOT_DONE_MS);
   }
+
+  // The last reply's time always shows, so it goes on: "now", "1m ago".
+  function botTimesGoOn() {
+    const list = !document.hidden && chats.get(activeId)?.messagesEl.querySelectorAll(".msg-time");
+    for (const time of list || []) { const text = relTime(Number(time.dataset.ts)); if (time.textContent !== text) time.textContent = text; }
+  }
+  setInterval(botTimesGoOn, 30000);
+  document.addEventListener("visibilitychange", botTimesGoOn);
+  window.addEventListener("rk-chat-view", botTimesGoOn);

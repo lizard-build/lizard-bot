@@ -94,21 +94,32 @@ body .tool-card:is([data-tool="TodoWrite"], [data-tool="ExitPlanMode"], [data-to
 .bot-todo.done .bot-todo-mark { border-color: var(--control-primary); background: var(--control-primary); }
 
 /* The line under a reply: a sign for what the agent does now (working-line.inc.js), the words and the
-   time, on one line. A light goes over the words while it works. */
-body .turn-status:is(.running, .bot-done) { display: flex; align-items: center; gap: 10px; min-height: 26px; line-height: 20px; overflow: hidden; }
-body .turn-status .ts-spark { flex: none; width: 26px; height: 26px; animation: none; }
-body .turn-status .ts-spark canvas { display: block; width: 26px; height: 26px; }
-body .turn-status .ts-word { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); cursor: default; }
-body .turn-status .ts-meta { flex: none; margin-left: 8px; color: var(--text-secondary); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+   time, on one line. A light goes over the words while it works. Under a reply it has the place and
+   the height of the reply's buttons (.msg-footer), and the check at the end (.bot-done) lies on them. */
+body :is(.turn-status.running, .bot-done) { display: flex; align-items: center; gap: 10px; min-height: 26px; line-height: 20px; overflow: hidden; }
+body :is(.turn-status, .bot-done) .ts-spark { flex: none; width: 26px; height: 26px; animation: none; }
+body :is(.turn-status, .bot-done) .ts-spark canvas { display: block; width: 26px; height: 26px; }
+body :is(.turn-status, .bot-done) .ts-word { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); cursor: default; }
+body :is(.turn-status, .bot-done) .ts-meta { flex: none; margin-left: 8px; color: var(--text-secondary); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* The time, a box for each character (botRoll). data-old is the digit that goes, over the new one. */
 .bot-digit { display: inline-grid; height: 20px; overflow: hidden; vertical-align: top; white-space: pre; }
 .bot-digit > span, .bot-digit::before { grid-area: 1 / 1; }
 .bot-digit[data-old] { -webkit-mask-image: linear-gradient(transparent 4%, #000 28%, #000 72%, transparent 96%); mask-image: linear-gradient(transparent 4%, #000 28%, #000 72%, transparent 96%); }
 .bot-digit[data-old]::before { content: attr(data-old); opacity: 0; }
 /* On a computer as big as "Read a file, ran 2 commands" above it. */
-body.lizard-desk .turn-status:is(.running, .bot-done) { gap: 8px; min-height: 20px; font-size: 13px; }
-body.lizard-desk .turn-status :is(.ts-spark, .ts-spark canvas) { width: 20px; height: 20px; }
-body.lizard-desk .turn-status .ts-meta { margin-left: 4px; font-size: 12px; }
+body.lizard-desk :is(.turn-status.running, .bot-done) { gap: 8px; min-height: 20px; font-size: 13px; }
+body.lizard-desk :is(.turn-status, .bot-done) :is(.ts-spark, .ts-spark canvas) { width: 20px; height: 20px; }
+body.lizard-desk :is(.turn-status, .bot-done) .ts-meta { margin-left: 4px; font-size: 12px; }
+.lizard-desk .msg-assistant + .turn-status.running { margin-top: -16px; min-height: 24px; }
+.lizard-phone .msg-assistant + .turn-status.running { margin-top: -20px; min-height: 36px; }
+/* The part that is still being written ends where the finished text will: no jump at the end. */
+.assistant-stream.streaming > .md > :last-child > :last-child { margin-bottom: 0; }
+body .bot-done { position: absolute; inset: 0 auto 0 0; }
+.lizard-phone .bot-done { left: 8px; font-size: var(--fs-sub); }
+body .msg-footer.bot-ends { opacity: 1; }
+.msg-footer { position: relative; }
+.msg-footer > :not(.bot-done) { transition: opacity 0.24s ease-out 0.08s, background 0.15s, color 0.15s; }
+.msg-footer.bot-ends > :not(.bot-done) { opacity: 0; pointer-events: none; transition: none; }
 @media (prefers-reduced-motion: no-preference) {
   body .turn-status.running .ts-word { color: transparent; background: linear-gradient(100deg, #8d939c 38%, #fff 50%, #8d939c 62%) 100% 0 / 250% 100%; -webkit-background-clip: text; background-clip: text; animation: bot-work-light 2.2s linear infinite; }
 }

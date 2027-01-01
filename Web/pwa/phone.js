@@ -929,9 +929,9 @@
     const box = openBox(), want = fitTail(box);
     if (want != null && modes.get(box) === "pinned") box.scrollTop = want;
   });
-  // On a phone a reply's buttons always show, but not while its turn runs (phone.css): the replies
-  // after the last sent message, while the status line spins, are marked here. The rule was a pair
-  // of :has(), which made the browser style every message's buttons again on each streamed word.
+  // A reply's buttons do not show while its turn runs (phone.css): the replies after the last sent
+  // message, while the status line spins, are marked here. The rule was a pair of :has(), which made
+  // the browser style every message's buttons again on each streamed word.
   const running = new WeakMap(); // a chat's list -> the replies marked in it
   function markRunning(box) {
     const now = new Set();
@@ -942,7 +942,7 @@
     for (const x of now) x.classList.add("phone-running");
     running.set(box, now);
   }
-  if (!desk) inChats(new MutationObserver((records) => {
+  inChats(new MutationObserver((records) => {
     const boxes = new Set();
     for (const { target } of records) {
       if (target.classList.contains("chat-messages")) boxes.add(target);

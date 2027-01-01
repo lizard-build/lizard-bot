@@ -62,3 +62,13 @@ final class StorageTests: XCTestCase {
         XCTAssertFalse(Panel.isSite(URL(string: "http://lizard-bot-os711.onlizard.com/")!))
     }
 }
+
+final class KeyboardTests: XCTestCase {
+    @MainActor func testHeight() {
+        let screen = CGRect(x: 0, y: 0, width: 402, height: 874)
+        XCTAssertEqual(Panel.keyboardHeight(CGRect(x: 0, y: 538, width: 402, height: 336), in: screen), 336)
+        XCTAssertEqual(Panel.keyboardHeight(CGRect(x: 0, y: 874, width: 402, height: 336), in: screen), 0)
+        XCTAssertEqual(Panel.keyboardHeight(.zero, in: screen), 0)
+        XCTAssertEqual(Panel.keyboardHeight(CGRect(x: 0, y: 0, width: 402, height: 0), in: screen), 0)
+    }
+}

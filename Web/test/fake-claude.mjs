@@ -137,6 +137,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if ((pendingTool = asks.ask(text)) || asks.trouble(text)) return; // fake-asks.mjs
   // "run": asks for Bash; "use the mac": asks for a Mac tool; a prompt that starts with "ask me": a question; with "make a plan": a plan.
   const wants = /\buse the mac\b/i.test(text) ? ["mcp__mac__apps", {}]
+    : /^ask me twice\b/i.test(text) ? ["AskUserQuestion", { questions: [
+      { question: "Which day?", header: "Day", multiSelect: false, options: [{ label: "Tuesday (Recommended)", description: "Most people are in" }, { label: "Wednesday", description: "A day more to test" }] },
+      { question: "Which hour?", header: "Hour", multiSelect: false, options: [{ label: "Nine in the morning", description: "" }, { label: "Noon", description: "" }] }] }]
     : /^ask me\b/i.test(text) ? ["AskUserQuestion", { questions: [{ question: "Which color?", header: "Color", multiSelect: false, options: [{ label: "Red", description: "Warm" }, { label: "Blue", description: "Cold" }] }] }]
     : /^make a plan\b/i.test(text) ? ["ExitPlanMode", { plan: "# Add a page\n\n1. Write `page.html`\n2. Link it from the menu" }]
     : /\brun\b/i.test(text) ? ["Bash", { command: "echo hello", description: "Say hello" }] : null;

@@ -198,8 +198,9 @@
     else if (above != null) box.scrollTop += first.getBoundingClientRect().top - above;
   }
   // The page before is asked for while the reader is still BOT_AHEAD screens from it, so a scroll up
-  // does not end at a wall and wait for the network (Telegram's clients: 1.5 to 4 screens).
-  const BOT_AHEAD = 3, BOT_AHEAD_MS = 350;
+  // does not end at a wall and wait for the network (Telegram's clients: 1.5 to 4 screens). On a
+  // phone nothing goes in while a finger moves the chat (botHandMoves), so more is there before.
+  const BOT_AHEAD = document.body.classList.contains("lizard-phone") ? 8 : 3, BOT_AHEAD_MS = 350;
   let botAheadTimer = 0, botScrolledAt = 0;
   // The room under a message that stands at the top (phone.js) is not words.
   const botAbove = (box) => box.scrollTop - (globalThis.__botPhone?.tail?.(box) || 0);
@@ -222,11 +223,32 @@
   // A page that came while the chat scrolls goes in when it pauses, or a screen before the reader
   // needs it: drawing it costs frames, and on an iPhone moving the scroll ends the flick. A reply
   // that streams scrolls the chat for minutes, so BOT_HOLD_MS at most.
-  const BOT_HOLD_MS = 4000;
-  const botMustWait = (chat, since) => botScrolling() && botAbove(chat.messagesEl) >= chat.messagesEl.clientHeight * 1.25 && performance.now() - since < BOT_HOLD_MS;
+  // A finger on the chat, or the way it rolls on after, is another matter: Safari on an iPhone moves
+  // the chat by itself then, and a place set from here ends the roll or is lost, so the words jump
+  // by all that went in above them. It waits for the chat to stand still, however long that takes.
+  const BOT_HOLD_MS = 4000, BOT_STILL_MS = 160, BOT_ROLL_MS = 8000;
+  let botHandAt = 0;
+  for (const type of ["touchend", "touchcancel"]) document.addEventListener(type, (e) => { if (e.target?.closest?.(".chat-messages")) botHandAt = performance.now(); }, { capture: true, passive: true });
+  function botHandMoves() {
+    if (globalThis.__botPhone?.touched?.()) { botHandAt = performance.now(); return true; }
+    if (!botHandAt) return false;
+    const now = performance.now();
+    // A reply that streams scrolls the chat too: no roll takes longer than BOT_ROLL_MS.
+    if (now - Math.max(botHandAt, botScrolledAt) < BOT_STILL_MS && now - botHandAt < BOT_ROLL_MS) return true;
+    botHandAt = 0;
+    return false;
+  }
+  const botMustWait = (chat, since) => botHandMoves() || botScrolling() && botAbove(chat.messagesEl) >= chat.messagesEl.clientHeight * 1.25 && performance.now() - since < BOT_HOLD_MS;
   function botHoldPage(chat, msg) {
     const request = chat.historyRequest;
-    if (!request || request.initial || request.above || msg.error) return false;
+    if (!request || request.above || msg.error) return false;
+    if (request.initial) {
+      // The host's answer for a chat that is already read: it may put other rows in place of these.
+      if (chat.id !== activeId || !botHandMoves() || !chat.messagesEl.querySelector(":scope > .msg")) return false;
+      clearTimeout(request.timer);
+      request.timer = setTimeout(() => { if (chat.historyRequest === request) receiveHistoryPage(chat, msg); }, 30);
+      return true;
+    }
     // The reader left the chat: without a layout its place would be lost. Asked for again when it shows.
     if (chat.id !== activeId) {
       clearTimeout(request.timer);
@@ -581,8 +603,10 @@
       const path = link.dataset.path;
       if (!botPictures.has(path)) continue;
       link.dataset.botPicture = "1";
-      botReadFile(path).then((url) => {
+      botReadFile(path).then(function show(url) {
         if (link.querySelector("img")) return;
+        // Above the reader it would push the words down under the finger.
+        if (botHandMoves() && botIsAbove(link)) { setTimeout(show, 60, url); return; }
         const img = document.createElement("img");
         img.className = "bot-file-picture";
         img.alt = link.textContent;
@@ -591,7 +615,25 @@
       }, () => {});
     }
   }
+  // A picture has no height until it loads. Above the reader that moves the words, and a browser
+  // without overflow-anchor (Safari on iOS 18) leaves them moved: the scroll takes the difference.
+  const BOT_LATE = ".bot-file-picture, .bubble-thumbs", botHeights = new WeakMap();
+  const botIsAbove = (node) => { const box = node.closest(".chat-messages"); return !!box?.clientHeight && node.getBoundingClientRect().top < box.getBoundingClientRect().top; };
+  const botLateSizes = new ResizeObserver((entries) => {
+    for (const { target } of entries) {
+      const box = target.closest(".chat-messages");
+      if (!box?.clientHeight) continue;
+      const rect = target.getBoundingClientRect(), was = botHeights.get(target);
+      botHeights.set(target, rect.height);
+      const by = rect.height - (was ?? rect.height);
+      if (!by || getComputedStyle(box).overflowAnchor === "auto" || botHandMoves() || botGapBelow(box) < 4) continue;
+      if (rect.bottom - by <= box.getBoundingClientRect().top) box.scrollTop += by;
+    }
+  });
   new MutationObserver((records) => {
+    for (const r of records) for (const n of r.addedNodes) if (n.nodeType === 1 && n.closest(".chat-messages")) {
+      for (const late of n.matches(BOT_LATE) ? [n] : n.querySelectorAll(BOT_LATE)) { botHeights.set(late, late.getBoundingClientRect().height); botLateSizes.observe(late); }
+    }
     if (!botPictures.size) return;
     for (const r of records) for (const n of r.addedNodes) if (n.nodeType === 1) botShowPictures(n.matches?.("a.path") ? n.parentElement || n : n);
   }).observe(document.documentElement, { childList: true, subtree: true });

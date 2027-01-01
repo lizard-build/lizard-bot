@@ -7,10 +7,10 @@
     ["Assistant", "gecko", "#10b981", "Keep my to-do list. I send you tasks as they come up. Every weekday at 9:00 tell me what is due today, and remind me at the times I name."],
     ["Researcher", "chameleon", "#3b82f6", "Research what I ask about. Read several sources, compare them, and answer with the conclusion first and links to what you read. Keep your notes in files, so I can open them later."],
     ["News", "frilled", "#fbbf24", "Every weekday at 9:00 send me the five news items that matter to me, one line each with a link. First ask me which topics to follow."],
-    ["Watcher", "hatchling", "#a78bfa", "Watch web pages for me and write only when something changes: a price, a release, a new job post. First ask me which page to start with."],
-    ["Coder", "horned", "#22d3ee", "Look after my repository: fix the bugs I send you and open pull requests. Every weekday at 9:00 tell me about failed checks and new issues. First ask me which repository."],
+    ["Watcher", "horned", "#a78bfa", "Watch web pages for me and write only when something changes: a price, a release, a new job post. First ask me which page to start with."],
+    ["Coder", "gecko", "#22d3ee", "Look after my repository: fix the bugs I send you and open pull requests. Every weekday at 9:00 tell me about failed checks and new issues. First ask me which repository."],
     ["Reviewer", "iguana", "#f87171", "Review the pull requests in my repository. For each new one tell me what it changes and what could break. First ask me which repository."],
-    ["Writer", "skink", "#f472b6", "Write and edit my texts: posts, emails, docs. First ask me for three texts I like, and keep what you learn about my style in your memory."],
+    ["Writer", "chameleon", "#f472b6", "Write and edit my texts: posts, emails, docs. First ask me for three texts I like, and keep what you learn about my style in your memory."],
     ["Analyst", "bearded", "#fb923c", "Every Monday at 9:00 read my numbers and tell me what changed since last week and why, with one chart. First ask me where the data is."],
   ];
 
@@ -213,7 +213,8 @@
     name.setAttribute("aria-label", "Name");
     name.autocomplete = "off";
     name.value = bot?.name || "";
-    const paintFace = () => { face.replaceChildren(globalThis.__botTile({ look })); face.firstChild.classList.add("live"); };
+    const paintFace = () => { const old = face.firstChild?.head, tile = globalThis.__botTile({ look }, true); face.replaceChildren(tile); if (!tile.head) return; if (old?.kind === tile.head.kind) tile.head.follow(old); else if (old) tile.head.act("surprise"); tile.head.wake(); };
+    const hears = () => { const head = face.firstChild?.head; if (head && (head.state === "idle" || head.state === "listening")) { head.state = "idle"; head.set("listening"); } }; // while the user types
     let looks = botLookPick(look, paintFace);
     top.append(face, name);
     const save = botSetButton(bot ? "Save" : "Create", () => send(), "main");
@@ -225,6 +226,7 @@
     name.addEventListener("input", ready);
 
     const job = el("textarea", "bot-field bot-edit-job"), samples = el("div", "bot-samples");
+    for (const field of [name, job]) field.addEventListener("input", hears);
     if (!bot) {
       job.rows = 5;
       job.placeholder = "What should it do? For example: every weekday at 9:00, read my GitHub issues and tell me which ones to answer first.";

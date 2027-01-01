@@ -618,6 +618,39 @@ pub async fn models(agent: &str, state: &Path) -> Result<Value> {
     }).await.context("The agent took too long to start.")?
 }
 
+/// One question to a light model of the agent, with no tools and no chat (tidy.rs): what it wrote.
+pub async fn once(agent: &str, state: &Path, cwd: &Path, prompt: &str) -> Result<String> {
+    let (mut rpc, has_key) = start(agent, state, cwd, true).await?;
+    let light = |list: &Value, id: &str, words: [&str; 2]| words.iter().find_map(|w| list.as_array()?.iter()
+        .filter_map(|m| m[id].as_str()).find(|v| v.contains(w))).map(str::to_owned);
+    rpc.call("initialize", json!({
+        "protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"lizard-bot","version":crate::daemon::BUILD}
+    })).await?;
+    if agent == "gemini" && has_key { rpc.call("authenticate", json!({"methodId":"gemini-api-key"})).await?; }
+    let opened = rpc.call("session/new", json!({"cwd":cwd,"mcpServers":[]})).await?;
+    let id = str_of(&opened, "sessionId").context("No session ID from agent")?;
+    if agent == "gemini" {
+        let model = light(&opened["models"]["availableModels"], "modelId", ["flash-lite", "flash"]);
+        pick_model(&mut rpc, id, &opened["models"], model.as_deref()).await?;
+    } else {
+        let models = opened["configOptions"].as_array().and_then(|a| a.iter().find(|o| o["category"] == "model"));
+        let model = models.and_then(|o| light(&o["options"], "value", ["fast", "mini"]));
+        configure(&mut rpc, id, &opened["configOptions"], model.as_deref(), Some("low")).await?;
+    }
+    rpc.request("session/prompt", json!({"sessionId":id, "prompt":[{"type":"text","text":prompt}]})).await?;
+    let mut wrote = String::new();
+    loop {
+        let msg = rpc.read().await?;
+        if let Some(result) = response(&msg, rpc.seq) { result?; return Ok(wrote); }
+        let u = &msg["params"]["update"];
+        match str_of(&msg, "method") {
+            Some("session/update") if u["sessionUpdate"] == "agent_message_chunk" => wrote.push_str(u["content"]["text"].as_str().unwrap_or("")),
+            Some("session/request_permission") => rpc.write(json!({"jsonrpc":"2.0","id":msg["id"],"result":{"outcome":{"outcome":"cancelled"}}})).await?,
+            _ => rpc.reject(&msg).await?,
+        }
+    }
+}
+
 fn gemini_catalog(list: &Value) -> Option<Value> {
     let models: Vec<Value> = list["availableModels"].as_array()?.iter().filter_map(|m| {
         let id = m["modelId"].as_str().filter(|id| !id.is_empty())?;

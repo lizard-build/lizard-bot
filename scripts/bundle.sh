@@ -53,6 +53,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <!-- 127.0.0.1: the sign-in's way back, and the CI test's local copy of the site. -->
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
   <key>NSHumanReadableCopyright</key><string>© Dragon Labs LLC</string>
+  <key>NSMicrophoneUsageDescription</key><string>Dictate a message. Speech becomes text on this Mac.</string>
   <key>NSAppleEventsUsageDescription</key><string>Claude drives Chrome and other apps on this Mac through AppleScript when you allow it.</string>
   <key>NSDesktopFolderUsageDescription</key><string>Claude reads and writes files on your Desktop when you allow it.</string>
   <key>NSDocumentsFolderUsageDescription</key><string>Claude reads and writes files in Documents when you allow it.</string>

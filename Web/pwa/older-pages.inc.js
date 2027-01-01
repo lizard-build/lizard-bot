@@ -111,7 +111,7 @@
   // Telegram's apps hold the rows near the screen and nothing else. Here a page read back leaves
   // when the reader is BOT_FAR screens below it again, and a chat not on screen gives up its rows
   // once BOT_DRAWN others were shown after it. Both come back from this device as they were read.
-  const BOT_FAR = 6, BOT_FAR_MS = 1500;
+  const BOT_FAR = document.body.classList.contains("lizard-phone") ? 16 : 6, BOT_FAR_MS = 1500; // twice what is read ahead (BOT_AHEAD)
   // What a page brought in, so the chat can be put back to how it was without it.
   function botNoteAbove(chat, fragment, request, page) {
     const below = [...chat.messagesEl.children].find((n) => n.classList.contains("msg") && !chat.botPrevious?.has(n));
@@ -125,7 +125,7 @@
   function botDropFar(chat) {
     const box = chat?.messagesEl, pages = chat?.botPagesAbove;
     if (!pages?.length || !box.clientHeight || chat.historyRequest || chat.botKept || chat.botPrevious) return;
-    if (botScrolling() || globalThis.__botPhone?.touched?.() || box.querySelector(".msg-edit") || botSelects(box)) { botFarSoon(); return; }
+    if (botScrolling() || botHandMoves() || box.querySelector(".msg-edit") || botSelects(box)) { botFarSoon(); return; }
     // An edit cut the chat above the page's end: its cursor is past that, so it stays.
     if (pages.some((p) => p.below?.parentNode !== box)) { chat.botPagesAbove = null; return; }
     const top = box.getBoundingClientRect().top, line = top - box.clientHeight * BOT_FAR;

@@ -107,11 +107,18 @@ panel shows "Nothing new" in gray in place of the reply.
 
 ## Faces
 
-A bot's face is one of twelve lizards in one flat color. `Web/faces.mjs` draws them and writes
-`Web/pwa/faces.js`; change a lizard there and run `node Web/faces.mjs`. Each is an inline SVG with a
-group for each part that moves (`tail`, `head`, `crest`, `eyes`, …), and `bots.css` holds the motion.
+A bot's face is one of six lizard heads in one flat color: gecko, chameleon, frilled, iguana,
+bearded, horned. `Web/pwa/faces.js` draws and moves them in code, as SVG. A head is one outline of 72
+points, each on a spring; a state only says where the points and the parts (crest, eyes, tongue,
+tail) should be, so one state grows out of another without a cut.
 
-- `data-state="run"`: it trots and wags its tail. `data-state="wait"`: it hops and looks at the user.
-- `.done`: one jump when its work ends. `.live`: at rest in the New bot window.
+- `working`: it curls into a ball and rolls, its tail flies round it. `typing`: it is the middle one of
+  three dots while the answer is written. `alert`: it turns into a "!" and back while the bot waits
+  for the user. `done`: it jumps out of the ball once.
+- `listening`: in the New bot window, while the user types. The big face there also breathes, looks
+  around and shows its tongue (`live`).
 - Any other face blinks or looks aside now and then, one at a time, so a list at rest draws nothing.
+  One clock moves all heads; those out of sight wait.
+- `botFaceState` (bots.inc.js) gives a tile its state. A row drawn again has a new tile, which goes on
+  where the old one was.
 - With "reduce motion" on, none of them move.

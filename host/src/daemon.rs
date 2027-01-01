@@ -1195,8 +1195,24 @@ impl Hub {
                     });
                 }
                 self.send(json!({ "type": "cloudHello", "bridgeVersion": PROTOCOL, "build": BUILD, "shared": shared,
-                    "previewRanges": true, "searchIndex": true, "chatStates": true, "chatWake": true,
+                    "previewRanges": true, "searchIndex": true, "chatStates": true, "chatWake": true, "tidy": true,
                     "sandboxId": cfg.get("sandboxId"), "idleMinutes": self.idle_minutes(), "chats": chats, "now": now_ms() }));
+            }
+            // Dictation: how soon the device heard, and where its speech files came from. No words.
+            "speechReady" => {
+                let short = |key: &str| str_of(&msg, key).unwrap_or("").chars().filter(|c| !c.is_control()).take(80).collect::<String>();
+                log!("speech: ready in {} ms from {} {}", msg["ms"].as_u64().unwrap_or(0), short("from"), short("why"));
+            }
+            // Dictation: the microphone is on, and later its words (tidy.rs).
+            "tidyReady" => {
+                tokio::spawn(crate::tidy::ready(self.opts.state.clone(), msg["incognito"] == true));
+            }
+            "tidy" => {
+                let (tx, to, state) = (self.tx.clone(), self.origin, self.opts.state.clone());
+                tokio::spawn(async move {
+                    let text = crate::tidy::run(state, &msg).await;
+                    let _ = tx.send(Ev::Send(to, json!({ "type": "tidied", "reqId": msg.get("reqId"), "text": text })));
+                });
             }
             "cloudRange" | "cloudSearch" => {
                 let (tx, to) = (self.tx.clone(), self.origin);
@@ -3264,6 +3280,11 @@ const NEWER_MODELS: &[(&str, &str, &str)] = &[
     ("claude-opus-5-6", "Opus 5.6", "opus"),
     ("claude-sonnet-5-6", "Sonnet 5.6", "sonnet"),
 ];
+
+/// The newest model of a family, for work of the host's own (tidy.rs).
+pub fn newest_claude(family: &'static str) -> &'static str {
+    NEWER_MODELS.iter().find(|m| m.2 == family).map_or(family, |m| m.0)
+}
 
 /// "claude-haiku-4-5-20251001" → "claude-haiku-4-5": the id the panel keeps in its chats, and
 /// claude takes both.

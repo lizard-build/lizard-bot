@@ -56,7 +56,13 @@ export default async function sections({ step, evaluate, waitFor, screenshot, sl
         shown: b.every((x) => x.getClientRects().length), foot: ${shown(`document.getElementById("settings-btn")`)}, tops: new Set(b.map((x) => Math.round(x.getBoundingClientRect().top))).size }; })()`);
     await screenshot("chats");
     must(r.names.join() === "Bots,Chats,Kanban,Files,Settings" && r.current.join() === "chats" && r.head === "Chats" && r.shown && !r.foot, r);
-    if (desk) must(r.rail[0] === 0 && r.rail[2] === 52 && r.boxes[0][1] === 56 && r.boxes[4][1] > 800, r);
+    if (desk) {
+      must(r.rail[0] === 0 && r.rail[2] === 52 && r.boxes[0][1] === 56 && r.boxes[4][1] > 800, r);
+      // The list and the chat are one sheet in the window's frame; its names are level with the mark.
+      const sheet = await evaluate(`(() => { const box = (q) => { const b = document.querySelector(q).getBoundingClientRect(); return [b.left, b.top, innerWidth - b.right, innerHeight - b.bottom].map(Math.round).join(); }, mid = (q) => { const b = document.querySelector(q).getBoundingClientRect(); return Math.round(b.top + b.height / 2); };
+        return { views: box(".views"), names: [mid(".chat-menu-title"), mid(".chat-tab.active")], back: getComputedStyle(document.body).backgroundColor }; })()`);
+      must(sheet.views === "52,8,8,8" && sheet.names.every((y) => Math.abs(y - 32) <= 1) && sheet.back === "rgb(17, 17, 17)", sheet);
+    }
     else {
       must(r.tops === 5 && r.boxes.every((b) => b[3] >= 44 && b[2] >= 200) && r.rail[1] < 150, r);
       // A tap beside the menu closes it and opens nothing.
@@ -221,7 +227,8 @@ export default async function sections({ step, evaluate, waitFor, screenshot, sl
     await waitFor(`!!document.querySelector(".files-page .files-entry")`, 8000);
     await screenshot("files");
     const r = await evaluate(`(() => { const p = document.querySelector(".files-page"), b = p.getBoundingClientRect(); return { box: [b.left, b.top, Math.round(b.right), Math.round(b.bottom)], w: innerWidth, h: innerHeight, crumbs: p.querySelector(".files-crumbs").innerText, names: [...p.querySelectorAll(".files-rows .files-name")].map((n) => n.textContent), back: ${shown(`document.querySelector(".files-page .phone-viewer-back")`)}, list: ${shown(`document.querySelector(".chat-menu-list")`)}, columns: [...p.querySelectorAll(".files-columns button")].filter((x) => x.getClientRects().length).map((x) => x.textContent) }; })()`);
-    must(r.box[0] === (desk ? 52 : 0) && r.box[1] === 0 && r.box[2] === r.w && r.box[3] === r.h && r.crumbs === "Files" && !r.back, r);
+    // On a computer it fills the sheet in the window's frame, 8 px from the other three edges.
+    must(r.box.join() === (desk ? [52, 8, r.w - 8, r.h - 8] : [0, 0, r.w, r.h]).join() && r.crumbs === "Files" && !r.back, r);
     if (desk) must(!r.list && r.columns.join() === "Name,Date modified,Size,Kind", r);
     must(r.names[0] === "demo-app", r.names);
     await evaluate(`document.querySelector(".files-page .files-filter input").focus()`);

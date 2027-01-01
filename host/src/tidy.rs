@@ -18,8 +18,9 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::Mutex;
 
-/// The page waits six seconds, then the words stay as they were said.
-const WAIT: Duration = Duration::from_secs(7);
+/// How long the page waits, and a second more; then the words stay as they were said. A long text
+/// takes an agent about as long as it takes to write it (dictation.inc.js, botTidy).
+fn wait(letters: usize) -> Duration { Duration::from_millis(7000 + 6 * letters as u64) }
 /// An agent that waits for words longer than this is stopped: the dictation was given up.
 const KEPT: Duration = Duration::from_secs(300);
 /// Longer texts stay as they are: no agent is through with them in time.
@@ -164,9 +165,10 @@ pub async fn run(state: PathBuf, msg: &Value) -> Option<String> {
         }
         None
     };
-    let done = tokio::time::timeout(WAIT, work).await.ok().flatten();
+    let letters = text.chars().count();
+    let done = tokio::time::timeout(wait(letters), work).await.ok().flatten();
     // Never the words themselves: the log is no place for them.
-    log!("tidy: {} in {} ms", done.as_ref().map_or("no agent", |d| d.0), began.elapsed().as_millis());
+    log!("tidy: {} in {} ms, {letters} letters", done.as_ref().map_or("no agent", |d| d.0), began.elapsed().as_millis());
     done.map(|d| d.1)
 }
 
@@ -180,6 +182,12 @@ mod tests {
         assert_eq!(cleaned("deploy it", "<dictated>\nDeploy it.\n</dictated>").as_deref(), Some("Deploy it."));
         assert_eq!(cleaned("deploy it", "  "), None);
         assert_eq!(cleaned("what is a pod", &"A pod is the smallest unit. ".repeat(9)), None);
+    }
+
+    #[test]
+    fn a_long_text_gets_more_time() {
+        assert_eq!(wait(0), Duration::from_secs(7));
+        assert_eq!(wait(LONGEST), Duration::from_secs(43));
     }
 
     #[test]

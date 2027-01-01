@@ -143,7 +143,7 @@
   else if (new URLSearchParams(location.search).has("mode")) history.replaceState(null, "", PAGE);
   // The panel auto-focuses its empty composer on startup. That alone must
   // not keep a desktop browser in the phone layout after a resize.
-  const busy = (resize = false) => !!(globalThis.__botRunning || document.getElementById("composer-input")?.value
+  const busy = (resize = false) => !!(globalThis.__botRunning || document.getElementById("composer-input")?.value || globalThis.__botDictation?.state
     || globalThis.__botView?.take?.()?.edits.size
     || (!resize && document.activeElement?.id === "composer-input")
     || document.querySelector("input:focus,textarea:focus:not(#composer-input),[contenteditable=true]:focus,.perm-card,.login-card,#attach-thumbs:not(:empty),#context-chips:not(:empty),.bot-pending-file"));

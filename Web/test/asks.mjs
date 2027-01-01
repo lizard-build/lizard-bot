@@ -58,7 +58,8 @@ export default async function asks({ step, evaluate, waitFor, screenshot, sleep,
     await fresh();
     // Every word the line had, in order, and the sign beside it.
     await evaluate(`(() => { window.steps = []; window.signs = {}; clearInterval(window.stepsTimer); window.stepsTimer = setInterval(() => { const line = ${chat}?.querySelector(".turn-status.running"), w = line?.querySelector(".ts-word")?.textContent; if (w && w !== steps.at(-1)) { steps.push(w); signs[w] = line.querySelector("canvas").dataset.sign; }
-      const meta = line?.querySelector(".ts-meta")?.textContent; if (meta && meta !== metas.at(-1)) metas.push(meta); if (line?.querySelector("[data-old]")) rolls++; }, 40); window.metas = []; window.rolls = 0; })()`);
+      const meta = line?.querySelector(".ts-meta")?.textContent; if (meta && meta !== metas.at(-1)) metas.push(meta); if (line?.querySelector("[data-old]")) rolls++;
+      const reply = line?.previousElementSibling?.querySelector(".assistant-body"), c = line?.querySelector("canvas")?.getBoundingClientRect(); if (reply && c) window.lineAt = [Math.round(c.left), Math.round(c.top + c.height / 2 - reply.getBoundingClientRect().top)].join(); }, 40); window.metas = []; window.rolls = 0; })()`);
     await send("do it one by one");
     await waitFor(`window.steps.at(-1)?.startsWith("Checking the format")`, 20000);
     const box = await evaluate(`(() => { const line = ${chat}.querySelector(".turn-status.running"), [word, meta] = [line.querySelector(".ts-word"), line.querySelector(".ts-meta")].map((e) => e.getBoundingClientRect());
@@ -66,12 +67,20 @@ export default async function asks({ step, evaluate, waitFor, screenshot, sleep,
     is(JSON.stringify(box), JSON.stringify({ fits: true, oneLine: true, link: false, tokens: !!desk, drawn: true, size: desk ? "13px,20,20" : "15px,26,26" }), "The line");
     await screenshot("step");
     await waitFor(`window.steps.includes("Writing") && ${idle}`, 30000);
-    // A check for a moment, then no line and no room for it.
-    await waitFor(`${chat}.querySelector(".turn-status.bot-done canvas")?.dataset.sign === "done"`, 1000);
-    is(await evaluate(`${chat}.querySelector(".turn-status .ts-word").textContent + (${chat}.querySelector(".turn-status.running") ? ", running" : "")`), "Done", "The end");
+    // A check for a moment where the line was, then the reply's buttons in the same place.
+    await waitFor(`${chat}.querySelector(".msg-footer .bot-done canvas")?.dataset.sign === "done"`, 1000);
+    const foot = `[...${chat}.querySelectorAll(".msg-footer")].at(-1)`, copy = `(() => { const f = ${foot}, c = f.querySelector(".msg-action"), s = getComputedStyle(c); return [getComputedStyle(f).opacity, s.opacity, s.pointerEvents, f.offsetHeight, c.getBoundingClientRect().left >= 0].join(); })()`;
+    is(await evaluate(`${foot}.querySelector(".ts-word").textContent + (${chat}.querySelector(".turn-status") ? ", and a line" : "") + (/^\\d+s$/.test(${foot}.querySelector(".ts-meta").textContent) ? ", with its time" : "")`), "Done, with its time", "The end");
+    is(await evaluate(copy), `1,0,none,${desk ? 24 : 36},true`, "The buttons under the check");
+    const at = `(() => { const c = ${chat}.querySelector(".bot-done canvas").getBoundingClientRect(), b = ${foot}.closest(".assistant-body").getBoundingClientRect(); return [Math.round(c.left), Math.round(c.top + c.height / 2 - b.top)].join(); })()`;
+    const lineAt = await evaluate("window.lineAt"), doneAt = await evaluate(at);
+    is(doneAt, lineAt, "The check is where the line's sign was");
     await sleep(700);
     await screenshot("step-done");
-    await waitFor(`!${chat}.querySelector(".turn-status")`, 4000);
+    await waitFor(`!${chat}.querySelector(".bot-done")`, 4000);
+    await sleep(400);
+    is(await evaluate(copy), `1,1,auto,${desk ? 24 : 36},true`, "The buttons after the check");
+    await screenshot("step-buttons");
     await evaluate("clearInterval(window.stepsTimer)");
     // The time goes up a second at a time and its digits roll; the tokens only go up.
     const metas = await evaluate("window.metas"), odd = metas.filter((m) => !/^\d+s( · [\d,]+ tokens)?$/.test(m)), up = (list) => list.every((n, i) => !i || n >= list[i - 1]);
@@ -92,7 +101,7 @@ export default async function asks({ step, evaluate, waitFor, screenshot, sleep,
     await evaluate(`Date.now = ((now) => () => now() + 65000 - parseInt(${time}.textContent) * 1000)(window.realNow = Date.now)`);
     await waitFor(`/^1m 0[5-9]s$/.test(${time}?.textContent) && !${time}.querySelector("[data-old]")`, 3000);
     await evaluate("Date.now = realNow");
-    await evaluate(`window.checks = 0; window.checksTimer = setInterval(() => { if (${chat}?.querySelector(".turn-status.bot-done")) checks++; }, 20)`);
+    await evaluate(`window.checks = 0; window.checksTimer = setInterval(() => { if (${chat}?.querySelector(".bot-done")) checks++; }, 20)`);
     await evaluate(`document.getElementById("send-btn").click()`);
     await waitFor(`${idle} && !${chat}.querySelector(".turn-status")`, 10000);
     await sleep(400);

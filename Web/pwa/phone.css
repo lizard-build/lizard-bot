@@ -864,7 +864,13 @@ body.lizard-phone { --bg-primary: #000; } /* panel.css loads later and sets its 
    only then, but a turn replayed after the app comes back (iOS drops the connection in the
    background) gets footers on its messages so far, with a time that reads as the end. The turn
    that runs is the messages after the last sent one while the status line spins (phone.js). */
-.lizard-phone .msg-assistant.phone-running .msg-footer { display: none; }
+:is(.lizard-phone, .lizard-desk) .msg-assistant.phone-running .msg-footer { display: none; }
+/* On a computer the last reply's buttons stay, the others come with the mouse. The copy sign starts
+   where the text does. */
+.lizard-desk .msg-footer { margin-top: 0; }
+.lizard-desk .msg-action { margin-left: -4px; color: var(--text-secondary); }
+.lizard-desk .msg-action svg { width: 16px; height: 16px; }
+.lizard-desk .msg-assistant:nth-last-child(1 of .msg) .msg-footer { opacity: 1; pointer-events: auto; }
 .lizard-phone .msg-action { width: 36px; height: 36px; border-radius: 10px; color: var(--text-secondary); }
 .lizard-phone .msg-action svg { width: 20px; height: 20px; }
 /* The composer's + as ChatGPT's: white and bold, bare (no button face), close to the text. */
@@ -1894,7 +1900,7 @@ body.lizard-desk.chat-menu-docked .chat-subbar { gap: 4px; padding-left: 10px; }
 }
 /* The room the real messages take: under each reply its row of buttons, under the last one the
    list's own padding. Without it the words jumped up when the messages replaced this view. */
-.bot-saved-view > .msg-assistant > .assistant-body::after { content: ""; height: 24px; margin-top: -4px; }
+.bot-saved-view > .msg-assistant > .assistant-body::after { content: ""; height: 24px; }
 .lizard-phone .bot-saved-view > .msg-assistant > .assistant-body::after { height: 36px; margin-top: -8px; }
 .lizard-desk .bot-saved-view { padding-bottom: 14px; background: #212121; }
 .lizard-phone .bot-saved-view {

@@ -4,11 +4,14 @@
     const say = async (what) => { console.log("PROBE", new Date().toISOString().slice(11, 19), what, mem(), await look()); await screenshot(what.replace(/\W+/g, "-")); };
     await waitFor(opened, 180000); await sleep(2000); await say("opened");
     const spot = async (q) => JSON.parse(await evaluate(`(() => { const r = ${q}.getBoundingClientRect(); return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 }); })()`));
+    const stack = (why) => { const r = spawnSync("sh", ["-c", "P=$(pgrep -f 'LizardBot.app/LizardBot' | head -1); echo pid $P; ps -o %cpu,rss,stat -p $P; sample $P 1 -mayDie 2>/dev/null | sed -n '/Call graph/,/Thread_.*[^m]$/p' | head -90"]); console.log("STACK", why, "\n" + r.stdout.toString()); };
+    let taps = 0;
+    const real = act; const tapped = async (a) => { const n = ++taps, t = setTimeout(() => stack("20 s after tap " + n), 20000); try { return await real(a); } finally { clearTimeout(t); } };
     for (const round of [1, 2, 3]) {
-      if (round > 1) { await act({ op: "tap", ...await spot(`document.getElementById("composer-input")`) }); await sleep(1500); await say("typing " + round); }
-      await act({ op: "tap", ...await spot(`document.getElementById("attach-file-btn")`) }); await sleep(1500);
-      await act({ op: "label", text: "Photo Library" }); await sleep(5000); await say("library " + round);
-      await act({ op: "tap", x: 66, y: 378 }); await sleep(800); await act({ op: "tap", x: 365, y: 105 });
+      if (round > 1) { await tapped({ op: "tap", ...await spot(`document.getElementById("composer-input")`) }); await sleep(1500); await say("typing " + round); }
+      await tapped({ op: "tap", ...await spot(`document.getElementById("attach-file-btn")`) }); await sleep(1500);
+      await tapped({ op: "label", text: "Photo Library" }); await sleep(5000); await say("library " + round);
+      await tapped({ op: "tap", x: 66, y: 378 }); await sleep(800); await tapped({ op: "tap", x: 365, y: 105 });
       for (const s of [1, 2, 4]) { await sleep(s * 1000); await say("picked " + round + " +" + s); }
     }
     spawnSync("pkill", ["-9", "-f", "WebKit.WebContent"]); console.log("PROBE killed");

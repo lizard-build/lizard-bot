@@ -52,7 +52,7 @@ const target = { id: "none" };
 '''+s[j:]
 i=s.index("const evaluate = async (expression)"); j=s.index("let shot = 0;",i)
 s=s[:i]+'''const evaluate = (code) => Promise.race([simPush("eval", { code }).then((v) => (v && typeof v === "object" && "id" in v && "value" in v ? v.value : v)), new Promise((_, rej) => setTimeout(() => rej(new Error("no answer from the page: " + code.slice(0, 80))), 15000))]);
-const act = (a) => Promise.race([simPush("act", a), new Promise((_, rej) => setTimeout(() => rej(new Error("no answer from the driver: " + a.op)), 60000))]);
+const act = (a) => Promise.race([simPush("act", a), new Promise((_, rej) => setTimeout(() => rej(new Error("no answer from the driver: " + a.op)), 150000))]);
 '''+s[j:]
 i=s.index("const screenshot = async (name)"); j=s.index("const waitFor = async",i)
 s=s[:i]+'''const screenshot = async (name) => {

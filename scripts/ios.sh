@@ -47,9 +47,11 @@ case "${1:-}" in
     xcrun simctl bootstatus "$id" -b > /dev/null
     sips -s format heic -z 6048 8064 "$(ls /System/Library/Desktop\ Pictures/*.heic | head -1)" --out /tmp/big.heic | tail -1
     xcrun simctl addmedia "$id" /tmp/big.heic; wait $C
+    node Web/test/sim.mjs sim --udid "$id" --host host/target/debug/lizard-bot-host --port 18930 --out /tmp/simout > /tmp/sim.log 2>&1 & N=$!
+    for i in $(seq 90); do curl -s -m 2 -o /dev/null http://127.0.0.1:18930/pwa/build.txt && break; sleep 1; done; echo "PROBE server after $i s"
     xcodebuild -project ios/LizardBot.xcodeproj -scheme UIDriver -derivedDataPath "$OUT/build" test-without-building -destination "id=$id" > /tmp/xc.log 2>&1 & D=$!
-    node Web/test/sim.mjs sim --udid "$id" --host host/target/debug/lizard-bot-host --port 18930 --out /tmp/simout 2>&1 | cut -c1-900 & N=$!
     (sleep 420; kill $N) & wait $N || true
+    cut -c1-900 /tmp/sim.log; tail -25 /tmp/xc.log | cut -c1-300; xcrun simctl io "$id" screenshot /tmp/simout/zz-end.png || true
     kill $D || true; grep "error:" /tmp/xc.log | head
     cd /tmp/simout; for f in *.png; do sips -Z 700 "$f" > /dev/null; done; mkdir -p "$OUT"; tar cf "$OUT/app.png" *.png; exit 1 ;;
   shot)

@@ -22,7 +22,7 @@ final class Driver: XCTestCase {
         app.launchEnvironment["LIZARD_BOT_SITE"] = base
         app.launch()
         var misses = 0
-        while misses < 20 {
+        while misses < 120 {
             guard let a = http("/__act/next") else { misses += 1; sleep(1); continue }
             misses = 0
             guard let op = a["op"] as? String else { continue }

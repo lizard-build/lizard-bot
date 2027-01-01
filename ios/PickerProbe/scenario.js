@@ -2,7 +2,7 @@
     const look = () => evaluate(`JSON.stringify({ kb: document.documentElement.style.getPropertyValue("--kb"), body: [document.body.className, Math.round(document.body.getBoundingClientRect().height)], inner: innerHeight, vv: Math.round(visualViewport.height), focus: document.activeElement?.id || document.activeElement?.tagName, thumbs: document.querySelectorAll("#attach-thumbs > *").length, startup: !document.getElementById("panel-startup")?.hidden, born: Math.round(performance.timeOrigin), errors: window.__errors })`).catch((e) => "NO ANSWER " + e.message);
     const mem = () => spawnSync("sh", ["-c", "ps axo rss,command | grep WebKit.WebContent | grep -v grep | awk '{if($1>m)m=$1}END{print int(m/1024)}'"]).stdout.toString().trim() + " MB";
     const say = async (what) => { console.log("PROBE", new Date().toISOString().slice(11, 19), what, mem(), await look()); await screenshot(what.replace(/\W+/g, "-")); };
-    await waitFor(opened, 40000); await sleep(2000); await say("opened");
+    await waitFor(opened, 180000); await sleep(2000); await say("opened");
     const spot = async (q) => JSON.parse(await evaluate(`(() => { const r = ${q}.getBoundingClientRect(); return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 }); })()`));
     for (const round of [1, 2, 3]) {
       if (round > 1) { await act({ op: "tap", ...await spot(`document.getElementById("composer-input")`) }); await sleep(1500); await say("typing " + round); }

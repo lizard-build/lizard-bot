@@ -930,7 +930,8 @@
     if (want != null && modes.get(box) === "pinned") box.scrollTop = want;
   });
   // A reply's buttons do not show while its turn runs (phone.css): the replies after the last sent
-  // message, while the status line spins, are marked here. The rule was a pair of :has(), which made the browser style every message's buttons again on each streamed word.
+  // message, while the status line spins, are marked here. The rule was a pair of :has(), which made
+  // the browser style every message's buttons again on each streamed word.
   const running = new WeakMap(); // a chat's list -> the replies marked in it
   function markRunning(box) {
     const now = new Set();

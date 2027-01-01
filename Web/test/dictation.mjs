@@ -32,9 +32,16 @@ export default async function dictation({ step, evaluate, waitFor, screenshot, s
     postMessage(m) { this.got.push(m.type); if (m.type === "end") setTimeout(() => this.onmessage({ data: { type: "text", text: window.__said || ${JSON.stringify(SAID)}, lang: "en" } }), window.__late || 150); }
     terminate() {} };
     window.__mic = "yes";
+    // As iOS does after a while off screen: the audio of so many starts does not run, and resume() never answers.
+    const Audio = window.AudioContext;
+    window.__held = 0;
+    window.AudioContext = class extends Audio {
+      constructor(o) { super(o); window.__audio = this; this.held = window.__held > 0 && window.__held-- > 0; if (this.held) super.suspend(); }
+      resume() { return this.held ? new Promise(() => {}) : super.resume(); }
+    };
     navigator.mediaDevices.getUserMedia = async () => {
       if (window.__mic === "no") throw new DOMException("no", "NotAllowedError");
-      const a = new AudioContext(), o = a.createOscillator(), to = a.createMediaStreamDestination();
+      const a = new Audio(), o = a.createOscillator(), to = a.createMediaStreamDestination();
       o.connect(to); o.start();
       return window.__stream = to.stream;
     };
@@ -125,6 +132,37 @@ export default async function dictation({ step, evaluate, waitFor, screenshot, s
     await press(mic);
     await waitFor(`${mic}.getAttribute("aria-label") === "Dictate" && !document.querySelector(".dict-layer")`, 8000);
     if (await evaluate(`document.body.innerText.includes("did not start")`)) throw new Error("it says the microphone did not start");
+    await evaluate(`${input}.value = "Draft one two!"; ${input}.dispatchEvent(new Event("input", { bubbles: true }))`);
+  });
+
+  await step("audio that does not start is started again", async () => {
+    await evaluate(`window.__held = 1`);
+    await starts();
+    await hears(["three"], []);
+    await is("Draft one two! three");
+    await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await is("Draft one two!");
+  });
+
+  await step("audio that never starts: there is a word about it, and the next time works", async () => {
+    await evaluate(`window.__held = 3`);
+    await press(mic);
+    await waitFor(`${mic}.classList.contains("on")`, 2000);
+    await hears([], []);
+    if (await evaluate(`${input}.placeholder.includes("Listening")`)) throw new Error("it says it listens, and hears nothing");
+    await waitFor(`document.body.innerText.includes("No sound from the microphone")`, 9000);
+    await waitFor(`!${mic}.classList.contains("on") && !document.querySelector(".dict-layer")`, 2000);
+    await is("Draft one two!");
+    await starts();
+    await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  });
+
+  await step("audio that came to a stop does not keep the last words", async () => {
+    await starts();
+    await evaluate(`(__audio.held = true, Object.getPrototypeOf(AudioContext.prototype).suspend.call(__audio))`);
+    await press(mic);
+    await waitFor(`${input}.value.includes(${JSON.stringify(TIDY)})`, 9000);
+    await waitFor(`!document.querySelector(".dict-layer")`, 4000);
     await evaluate(`${input}.value = "Draft one two!"; ${input}.dispatchEvent(new Event("input", { bubbles: true }))`);
   });
 

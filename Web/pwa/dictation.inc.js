@@ -176,32 +176,100 @@
       const w = engine();
       w.postMessage({ type: "open", base: BOT_SPEECH, langs: LANGS(), words: words() });
       try {
+        await microphone(me, w);
+      } catch (e) {
+        if (!goes(me)) return; // stopped before it was up
+        drop();
+        say(e?.name === "NotAllowedError" ? "Lizard Crew may not use the microphone. Allow it in the settings." : e?.name === "NotFoundError" ? "No microphone found."
+          : e?.silent ? "No sound from the microphone. Close Lizard Crew, open it and try again." : "The microphone did not start.");
+      }
+    }
+    const goes = (me) => d === me && me.state === "on";
+
+    // The microphone is on once it is heard, not once it is granted: after a while off screen iOS may
+    // hold the page's sound back, and then resume() neither works nor fails. Each try starts anew, the
+    // later ones in another way. The host's log says which one it was.
+    async function microphone(me, w) {
+      const asked = performance.now(), tried = [];
+      const report = (why) => globalThis.__botHostSay?.({ type: "speechReady", from: "microphone", ms: Math.round(performance.now() - asked), why });
+      for (let n = 1; n <= 3; n++) {
         // Plain sound, no filters made for calls: the model does better on it.
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
-        if (d !== me || me.state !== "on") { stream.getTracks().forEach((t) => t.stop()); return; }
-        ready?.();
-        const audio = new (globalThis.AudioContext || globalThis.webkitAudioContext)();
-        me.close = () => { stream.getTracks().forEach((t) => t.stop()); audio.close().catch(() => {}); me.close = null; };
-        await audio.audioWorklet.addModule("/pwa/dictation-mic.js");
-        await audio.resume();
-        if (d !== me || me.state !== "on") return me.close?.();
+        // The first time the user may be asked, and take their time.
+        const slow = n > 1 ? 0 : setTimeout(() => { if (goes(me)) report("not granted yet"); }, 5000);
+        const stream = await granted(n > 1 || { echoCancellation: false, noiseSuppression: false, autoGainControl: true }, n > 1 ? 3000 : 0).finally(() => clearTimeout(slow));
+        if (!goes(me)) { stream?.getTracks().forEach((t) => t.stop()); return; }
+        if (n === 1) ready?.();
+        const why = stream ? await hears(me, w, stream, n === 3) : "not granted in time";
+        if (!goes(me)) return;
+        if (!why) return report([`try ${n}`, ...tried].join("; "));
+        tried.push(why);
+        // It runs and hears nothing at all: switched off, or it leaves out silence. It may yet come.
+        if (n === 3 && me.runs) { report("silent: " + tried.join("; ")); return hint("No sound from the microphone yet"); }
+        me.close?.();
+        hint("One moment…");
+        await new Promise((go) => setTimeout(go, 250)); // iOS lets go of the sound a little later
+        if (!goes(me)) return;
+      }
+      report("no sound: " + tried.join("; "));
+      throw Object.assign(new Error("no sound"), { silent: true });
+    }
+    // The microphone's stream, or null when it takes longer than `ms` (0: however long).
+    function granted(audio, ms) {
+      return new Promise((go, no) => {
+        let late = false;
+        const timer = ms && setTimeout(() => { late = true; go(null); }, ms);
+        navigator.mediaDevices.getUserMedia({ audio }).then((stream) => { if (late) stream.getTracks().forEach((t) => t.stop()); go(stream); }, no).finally(() => clearTimeout(timer));
+      });
+    }
+    // One try. "" when there is sound, or else what was there instead.
+    async function hears(me, w, stream, session) {
+      const track = stream.getAudioTracks()[0], began = performance.now(), is = navigator.audioSession;
+      if (session && is) try { is.type = "play-and-record"; } catch {}
+      const audio = new (globalThis.AudioContext || globalThis.webkitAudioContext)();
+      me.close = () => {
+        me.close = me.mic = null;
+        me.runs = false;
+        stream.getTracks().forEach((t) => t.stop());
+        audio.close().catch(() => {});
+        if (session && is) try { is.type = "auto"; } catch {}
+      };
+      const mine = me.close, resume = () => { audio.resume().catch(() => {}); };
+      let pieces = 0, loud = false, failed = null;
+      audio.audioWorklet.addModule("/pwa/dictation-mic.js").then(() => {
+        if (me.close !== mine) return;
         const mic = new AudioWorkletNode(audio, "bot-mic", { numberOfOutputs: 1 });
-        me.mic = mic;
         mic.port.onmessage = ({ data }) => {
-          if (d !== me) return;
-          if (!data) { me.close?.(); w.postMessage({ type: "end" }); return; }
+          if (d !== me || me.close !== mine) return;
+          if (!data) return end(me);
+          pieces++;
+          me.runs = true;
+          if (!loud) {
+            if (!data.loud) return; // digital silence: a microphone that is on hears something in any room
+            loud = true;
+            me.mic = mic;
+            if (me.state === "on" && !me.text) hint("Listening…");
+          }
           light.level(data.loud);
-          if (!me.hears) { me.hears = true; if (me.state === "on" && !me.text) hint("Listening…"); }
           w.postMessage({ type: "sound", x: data.x, loud: data.loud }, [data.x.buffer]);
         };
         audio.createMediaStreamSource(stream).connect(mic).connect(audio.destination);
-        // Unplugged, or a call took it: what was said until then stays.
-        stream.getAudioTracks()[0].addEventListener("ended", () => { if (d === me && me.state === "on") stop(); });
-      } catch (e) {
-        if (d !== me || me.state !== "on") return; // stopped before it was up
-        drop();
-        say(e?.name === "NotAllowedError" ? "Lizard Crew may not use the microphone. Allow it in the settings." : e?.name === "NotFoundError" ? "No microphone found." : "The microphone did not start.");
-      }
+      }).catch((e) => { failed = e; });
+      resume();
+      // A call, or another app, took the sound for a while.
+      audio.addEventListener("statechange", () => { if (me.close === mine && loud && goes(me) && audio.state !== "running") resume(); });
+      // Unplugged, or a call took it: what was said until then stays.
+      track.addEventListener("ended", () => { if (loud && goes(me)) stop(); });
+      // A headset takes a second or two to give sound, once the audio runs.
+      while (!loud && !failed && goes(me) && track.readyState === "live" && performance.now() - began < (audio.state === "running" ? 3000 : 1200)) await new Promise((go) => setTimeout(go, 40));
+      if (loud) return "";
+      return failed ? String(failed.name || failed) : [audio.state, `${pieces} pieces`, track.readyState !== "live" ? track.readyState : track.muted ? "muted" : ""].filter(Boolean).join(" ");
+    }
+    // All the sound is with the worker.
+    function end(me) {
+      if (d !== me || me.through) return;
+      me.through = true;
+      me.close?.();
+      worker?.postMessage({ type: "end" });
     }
 
     function heard(m) {
@@ -214,7 +282,7 @@
       if (m.type === "words" && d.state === "on") {
         const text = [...m.done, ...m.open].join(" ");
         if (text) hint("");
-        else hint("Listening…");
+        else if (d.mic) hint("Listening…");
         write(text);
         draw(text, m.done.length);
       }
@@ -239,8 +307,10 @@
       name("Dictate");
       light.level(0);
       hint("");
-      if (d.mic) d.mic.port.postMessage("end");
-      else { d.close?.(); worker?.postMessage({ type: "end" }); }
+      const me = d;
+      if (!me.mic) return end(me);
+      me.mic.port.postMessage("end");
+      setTimeout(end, 1000, me); // the audio has come to a stop meanwhile, and does not answer
     }
     async function ended(text) {
       const me = d;

@@ -41,18 +41,17 @@ case "${1:-}" in
   project) project ;;
   test)
     project; id=$(simulator); xcrun simctl list devices available | grep "$id"
-    python3 ios/PickerProbe/serve.py & P=$!
+    (cd host && cargo build 2>&1 | tail -2) & C=$!
+    python3 ios/PickerProbe/patch.py "$PWD" ios/PickerProbe/scenario.js
+    xcodebuild -project ios/LizardBot.xcodeproj -scheme UIDriver -derivedDataPath "$OUT/build" build-for-testing -destination "id=$id" > /tmp/xb.log 2>&1 || grep "error" /tmp/xb.log
     xcrun simctl bootstatus "$id" -b > /dev/null
-    sips -s format heic -z 6048 8064 "$(ls /System/Library/Desktop\ Pictures/*.heic | head -1)" --out /tmp/big.heic | tail -1; ls -l /tmp/big.heic
-    xcrun simctl addmedia "$id" /tmp/big.heic
-    (while sleep 1; do ps axo rss,command | grep "WebKit.WebContent" | grep -v grep | awk -v t="$(date +%T)" '{if ($1>m) m=$1} END {print "MEM", t, int(m/1024) " MB"}'; done) & M=$!
-    xcodebuild -project ios/LizardBot.xcodeproj -scheme UIDriver -derivedDataPath "$OUT/build" test -destination "id=$id" > /tmp/xc.log 2>&1 || { grep -i "error\|failed" /tmp/xc.log | head -40; }
-    grep "Executed\|Terminat" /tmp/xc.log | head; kill $P $M
-    cd /tmp; ls probe-*.png; for f in probe-*.png; do sips -Z 700 "$f" > /dev/null; done
-    python3 -c "
-import glob,base64
-for f in sorted(glob.glob('/tmp/probe-*.png')): print('name',f)"
-    mkdir -p "$OUT"; tar cf "$OUT/app.png" probe-*.png; exit 1 ;;
+    sips -s format heic -z 6048 8064 "$(ls /System/Library/Desktop\ Pictures/*.heic | head -1)" --out /tmp/big.heic | tail -1
+    xcrun simctl addmedia "$id" /tmp/big.heic; wait $C
+    xcodebuild -project ios/LizardBot.xcodeproj -scheme UIDriver -derivedDataPath "$OUT/build" test-without-building -destination "id=$id" > /tmp/xc.log 2>&1 & D=$!
+    node Web/test/sim.mjs sim --udid "$id" --host host/target/debug/lizard-bot-host --port 18930 --out /tmp/simout 2>&1 | cut -c1-900 & N=$!
+    (sleep 420; kill $N) & wait $N || true
+    kill $D || true; grep "error:" /tmp/xc.log | head
+    cd /tmp/simout; for f in *.png; do sips -Z 700 "$f" > /dev/null; done; mkdir -p "$OUT"; tar cf "$OUT/app.png" *.png; exit 1 ;;
   shot)
     project
     id=$(simulator)

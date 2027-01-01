@@ -43,8 +43,11 @@ case "${1:-}" in
     project; id=$(simulator); xcrun simctl list devices available | grep "$id"
     python3 ios/PickerProbe/serve.py & P=$!
     xcrun simctl bootstatus "$id" -b > /dev/null
+    sips -s format heic -z 6048 8064 "$(ls /System/Library/Desktop\ Pictures/*.heic | head -1)" --out /tmp/big.heic | tail -1; ls -l /tmp/big.heic
+    xcrun simctl addmedia "$id" /tmp/big.heic
+    (while sleep 1; do ps axo rss,command | grep "WebKit.WebContent" | grep -v grep | awk -v t="$(date +%T)" '{if ($1>m) m=$1} END {print "MEM", t, int(m/1024) " MB"}'; done) & M=$!
     xcodebuild -project ios/LizardBot.xcodeproj -scheme UIDriver -derivedDataPath "$OUT/build" test -destination "id=$id" > /tmp/xc.log 2>&1 || { grep -i "error\|failed" /tmp/xc.log | head -40; }
-    grep "Executed\|Terminat" /tmp/xc.log | head; kill $P
+    grep "Executed\|Terminat" /tmp/xc.log | head; kill $P $M
     cd /tmp; ls probe-*.png; for f in probe-*.png; do sips -Z 700 "$f" > /dev/null; done
     python3 -c "
 import glob,base64

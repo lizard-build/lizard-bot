@@ -15,9 +15,9 @@ final class Probe: XCTestCase {
             library.tap(); sleep(8); shot("\(round)3-library")
             let photo = app.images.matching(NSPredicate(format: "label BEGINSWITH 'Photo'")).firstMatch
             say("TEST photo \(photo.waitForExistence(timeout: 15))")
-            if photo.exists { photo.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.17, dy: 0.5)).tap() }
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 66, dy: 378)).tap()
             sleep(2); shot("\(round)4-picked")
-            for name in ["Add", "Done"] where app.buttons[name].firstMatch.exists { say("TEST press \(name)"); app.buttons[name].firstMatch.tap(); break }
+            let add = app.buttons["Add"].firstMatch; say("TEST add \(add.exists) \(add.frame)"); app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: add.exists ? add.frame.midX : 365, dy: add.exists ? add.frame.midY : 105)).tap()
             sleep(1); shot("\(round)5-after1"); sleep(6); shot("\(round)6-after7")
         }
     }

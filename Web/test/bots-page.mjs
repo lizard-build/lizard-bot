@@ -47,6 +47,8 @@ export default async function bots({ step, evaluate, waitFor, screenshot, sleep,
   const row = (name) => `[...document.querySelectorAll(".bot-roster .bot-row")].find((r) => r.querySelector(".bot-row-name").textContent === ${JSON.stringify(name)})`;
   const field = (label) => `[...document.querySelectorAll(".bot-side-field")].find((f) => f.firstChild.textContent === ${JSON.stringify(label)}).querySelector("input, textarea, select")`;
   const choose = (expr, value) => evaluate(`(() => { const s = ${expr}; s.value = ${JSON.stringify(value)}; s.dispatchEvent(new Event("input", { bubbles: true })); s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+  // Opens a pill's menu and says what is in it.
+  const options = async (label) => { await press(`document.querySelector('.bot-choice[aria-label^="${label}:"]')`); return evaluate(`[...document.querySelectorAll(".bot-choice-menu .bot-choice-item")].map((o) => o.textContent)`); };
   const wide = `(() => { const s = document.querySelector("dialog[open] .bot-dialog-body, .bot-side:not([hidden]) .bot-side-body, .bot-page:not([hidden])"); return !s || s.scrollWidth <= s.clientWidth; })()`;
 
   await step("a bot from the window: a template, a face, an agent; its first message is its work", async () => {
@@ -59,17 +61,25 @@ export default async function bots({ step, evaluate, waitFor, screenshot, sleep,
     await screenshot("new-bot");
     must(await evaluate(wide), "the window is wider than its box");
     await press(by(".bot-sample", "Watcher"));
-    const r = await evaluate(`({ name: document.querySelector(".bot-edit-name").value, job: document.querySelector(".bot-edit-job").value, agents: [...document.querySelector(".bot-picks select").options].map((o) => o.text), mark: !!document.querySelector(".bot-edit-face .bot-tile.mark svg") })`);
-    must(r.name === "Watcher" && r.job.startsWith("Watch web pages") && r.mark, r);
+    const r = await evaluate(`(async () => ({ name: document.querySelector(".bot-edit-name").value, job: document.querySelector(".bot-edit-job").value, face: getComputedStyle(document.querySelector(".bot-edit-face .bot-tile.face")).color, moves: await (async () => { const at = () => document.querySelector(".bot-edit-face svg").innerHTML, was = at(); await new Promise((r) => setTimeout(r, 300)); return at() !== was; })(), picks: [...document.querySelectorAll(".bot-picks .bot-choice:not([hidden])")].map((b) => b.textContent), natives: document.querySelectorAll("dialog select").length }))()`);
+    must(r.picks.length === 3 && !r.picks.some((p) => /default/i.test(p)) && !r.natives, r);
+    r.agents = await options("Agent");
+    await screenshot("agents-menu");
+    await press(`document.querySelector('.bot-choice-item[aria-selected="true"]')`);
+    must(!(await options("Model")).some((m) => /default/i.test(m)), "a model called Default");
+    await press(`document.querySelector('.bot-choice-item[aria-selected="true"]')`);
+    must(r.name === "Watcher" && r.job.startsWith("Watch web pages") && r.face === "rgb(167, 139, 250)" && r.moves, r);
     must(["Claude Code", "ChatGPT", "Grok", "Gemini", "Pi"].every((a) => r.agents.includes(a)), r.agents);
     await fill(`document.querySelector(".bot-edit-name")`, "Scout");
     await fill(`document.querySelector(".bot-edit-job")`, "SAY I look after your news.");
     await press(by(".bot-look-color", "Orange"));
     await screenshot("new-bot-filled");
+    await evaluate(`{ window.__did = new Set(); new MutationObserver(() => { for (const t of document.querySelectorAll(".bot-row .bot-tile.face")) { if (t.dataset.face) __did.add(t.dataset.face); } }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-face"] }); }`);
     await press(by(".bot-dialog-acts button", "Create"));
     await says("I look after your news.");
+    await waitFor(`(__did.has("working") || __did.has("typing")) && __did.has("done") && document.querySelector(".bot-row .bot-tile").head.rests()`, 5000);
     const b = await bot("Scout");
-    must(b.look.color === "#fb923c" && b.look.shape === "eye" && b.primary, b);
+    must(b.look.color === "#fb923c" && b.look.shape === "horned" && b.model && b.model !== "default" && b.effort && b.primary, b);
     must((await text(".bot-name")) === "Scout", await text(".bot-name"));
     must(await evaluate(`${chat}.querySelectorAll(".msg-user").length`) === 1, "the first message is not there once");
     await sleep(500);
@@ -184,7 +194,7 @@ export default async function bots({ step, evaluate, waitFor, screenshot, sleep,
     await press(by(".bot-new, .phone-new-bot", "New bot"));
     await waitFor(`!!document.querySelector("dialog.bot-edit[open]")`, 3000);
     await fill(`document.querySelector(".bot-edit-name")`, "Writer");
-    await choose(`document.querySelector(".bot-picks select")`, "codex");
+    await options("Agent"); await press(`document.querySelector('.bot-choice-item[data-value="codex"]')`);
     await sleep(150);
     await press(by(".bot-dialog-acts button", "Create"));
     await waitFor(`document.querySelector(".bot-name")?.innerText.trim() === "Writer"`, 8000);
@@ -292,7 +302,7 @@ export default async function bots({ step, evaluate, waitFor, screenshot, sleep,
   await step("another agent keeps the bot and its memory", async () => {
     await details("Job");
     await press(by(".bot-side-btn", "Edit"));
-    await choose(`document.querySelector(".bot-picks select")`, "codex");
+    await options("Agent"); await press(`document.querySelector('.bot-choice-item[data-value="codex"]')`);
     must((await text(".bot-dialog-body")).includes("starts a new conversation"), "the window does not say what happens");
     await screenshot("edit");
     await press(by(".bot-dialog-acts button", "Save"));

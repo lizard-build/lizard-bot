@@ -84,6 +84,25 @@
     row.addEventListener("click", () => { botRoomOpen(room.id); closeChatMenu(); });
     return row;
   }
+  // What a bot's lizard does (faces.js): it rolls while the bot works, turns into three dots while it
+  // writes, into a "!" while it waits for the user, and jumps when the work ends. The others only
+  // blink or look aside now and then, one at a time. `place` names the spot the tile is in: a row
+  // drawn again has a new tile, and that one goes on where the old one was.
+  const botFaceAt = new Map();
+  function botFaceState(tile, state, place, chat) {
+    const head = tile?.head;
+    if (!head) return;
+    if (botFaceAt.get(place) !== head) { head.follow(botFaceAt.get(place)); botFaceAt.set(place, head); }
+    const busy = head.state === "working" || head.state === "typing";
+    const now = state === "wait" ? "alert" : state === "run" ? chat?.streamMsgId && chat.botStep === "Writing" ? "typing" : "working" : busy ? "done" : head.state === "alert" ? "idle" : "";
+    if (now && now !== head.state) head.set(now).wake();
+    tile.dataset.face = head.state;
+  }
+  setInterval(() => {
+    if (document.hidden) return;
+    const still = [...document.querySelectorAll(".bot-tile.face")].filter((t) => t.head?.state === "idle" && !t.head.live && t.checkVisibility?.() !== false), head = still[Math.floor(Math.random() * still.length)]?.head, r = Math.random();
+    if (head) { head.act(r < 0.6 ? "blink" : r < 0.85 ? "look" : r < 0.95 ? "tongue" : "wink"); head.wake(); }
+  }, 1800);
   // The dots and the open bot, on the rows there are.
   function botRosterDots() {
     const open = botRoomShown() ? "room-" + botRoomId : activeId;
@@ -92,6 +111,8 @@
       if (!id) continue;
       const room = row.dataset.room && botRoomOf(row.dataset.room), state = room ? room.busy.length ? "run" : room.unread ? "unseen" : "" : botStateOf(id, botOf(id)?.sid);
       for (const s of ["run", "wait", "unseen"]) row.classList.toggle(s, s === state);
+      if (room) row.querySelectorAll(".bot-tile").forEach((t, i) => botFaceState(t, room.busy.includes(room.bots[i]) ? "run" : "", id + i));
+      else botFaceState(row.querySelector(".bot-tile"), state, id, chats.get(id));
       if (id === open || !row.dataset.room && !botRoomShown() && String(activeId).startsWith(id + "-")) row.setAttribute("aria-current", "true"); else row.removeAttribute("aria-current");
     }
     botSideHead();

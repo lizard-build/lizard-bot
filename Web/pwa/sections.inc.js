@@ -201,6 +201,7 @@
     menu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 9h16"/><path d="M4 15h10"/></svg>',
     start: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.6v12.8a.8.8 0 0 0 1.2.7l10-6.4a.8.8 0 0 0 0-1.4l-10-6.4a.8.8 0 0 0-1.2.7z"/></svg>',
     trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5"/></svg>',
+    tick: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
     down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>',
   };
   // The sign of the work (working-line.inc.js) in the yellow of Working.
@@ -368,7 +369,7 @@
     node.classList.toggle("starting", starting);
     node.dataset.state = card.state;
     const title = el("div", "bot-card-title"), meta = el("div", "bot-card-meta"), { state } = card;
-    if (card.bot) title.append(globalThis.__botTile(card.bot));
+    if (card.bot) { title.append(globalThis.__botTile(card.bot)); botFaceState(title.firstChild, state, "card" + card.key, chats.get(card.id)); }
     title.append(el("span", "", card.title));
     // Who does it: an agent by its mark, a bot by its name.
     const who = card.agent ? el("span", "bot-card-agent") : el("span", "bot-card-by", card.by);
@@ -441,28 +442,19 @@
     field.value = task?.text || "";
     save.type = "submit";
     const agentsNow = () => {
-      const bots = botHub.bots(), of = (label, rows) => { const g = el("optgroup"); g.label = label; g.append(...rows.map(([v, t]) => new Option(t, v))); return g; };
-      const agents = of("Agents", botMenuHarnesses().filter((h) => h.id !== "pi" || botSideModels("pi").length).map((h) => [h.id, h.label]));
-      who.select.replaceChildren(agents, ...(bots.length ? [of("Bots", bots.map((b) => ["bot:" + b.id, b.name]))] : []));
-      who.select.value = at.who;
-      if (who.select.selectedIndex < 0) who.select.selectedIndex = 0;
-      at.who = who.select.value;
-      const bot = bots.find((b) => "bot:" + b.id === at.who);
-      who.icon.replaceChildren();
-      if (bot) who.icon.append(globalThis.__botTile(bot)); else who.icon.innerHTML = HARNESS_ICON(at.who, 14);
-      who.say();
+      const bots = botHub.bots();
+      const agents = botMenuHarnesses().filter((h) => h.id !== "pi" || botSideModels("pi").length).map((h) => ({ id: h.id, label: h.label, icon: HARNESS_ICON(h.id, 14), group: bots.length ? "Agents" : "" }));
+      at.who = who.fill([...agents, ...bots.map((b) => ({ id: "bot:" + b.id, label: b.name, icon: globalThis.__botTile(b), group: "Bots" }))], at.who);
       // A bot has its own model.
-      model.box.hidden = !!bot;
-      if (bot) return;
-      const models = at.who === "pi" || at.who === "claude" ? botSideModels(at.who) : modelsFor(at.who);
-      model.select.replaceChildren(...models.map((m) => new Option(m.label, m.id)));
-      model.select.value = (task ? at.model : at.model ?? (at.who === last ? lastFor(at.who === "pi" ? "claude" : at.who).model : "")) || "";
-      if (model.select.selectedIndex < 0) model.select.value = at.who === "pi" ? "" : defaultModelFor(at.who);
-      if (model.select.selectedIndex < 0) model.select.selectedIndex = 0;
-      model.say();
+      const bot = bots.some((b) => "bot:" + b.id === at.who);
+      model.box.hidden = bot;
+      if (bot) return void model.fill([], null);
+      const models = botRealModels(at.who), kept = at.model || !task && at.who === last && lastFor(at.who === "pi" ? "claude" : at.who).model;
+      model.fill(models, models.some((m) => m.id === kept) ? kept : botRealModel(at.who));
+      model.box.hidden = !models.length;
     };
-    who.select.addEventListener("change", () => { at.who = who.select.value; at.model = null; agentsNow(); });
-    model.select.addEventListener("change", () => { at.model = model.select.value; model.say(); });
+    who.onpick = (id) => { at.who = id; at.model = null; agentsNow(); };
+    model.onpick = (id) => { at.model = id; agentsNow(); };
     const grow = () => { field.style.height = "auto"; field.style.height = Math.min(field.scrollHeight, 260) + "px"; save.disabled = !field.value.trim(); };
     field.addEventListener("input", grow);
     const close = () => { if (botDraft?.node === node) botDraft = null; botBoardPaint(); };
@@ -471,7 +463,7 @@
       if (!text || node.inert) return;
       node.inert = true;
       const bot = at.who.startsWith("bot:") ? at.who.slice(4) : null;
-      const done = await botHub.send({ type: "boardSave", task: { ...(task ? { id: task.id } : {}), text, bot, agent: bot ? null : at.who, model: bot ? null : model.select.value || null, effort: null } });
+      const done = await botHub.send({ type: "boardSave", task: { ...(task ? { id: task.id } : {}), text, bot, agent: bot ? null : at.who, model: bot ? null : model.value || null, effort: null } });
       node.inert = false;
       if (done.ok) return close();
       globalThis.__botPhone.toast(done.error || "Could not save the task.", "error");
@@ -507,15 +499,94 @@
     field.focus({ preventScroll: true });
     field.setSelectionRange(field.value.length, field.value.length);
   }
-  // A pill with the browser's own list under it: the same on a phone.
+  // A pill and its menu. fill(rows, value): rows are { id, label, icon, group }, icon a node or an
+  // SVG. onpick(id) after a choice. The menu lies in the window the pill is in: over it nothing shows.
+  let botPickMenu = null;
+  const botPickClose = (back) => { const m = botPickMenu; if (!m) return; botPickMenu = null; m.node.remove(); m.box.setAttribute("aria-expanded", "false"); if (back) m.box.focus({ preventScroll: true }); };
   function botPick(label) {
-    const box = el("label", "bot-choice"), icon = el("span", "bot-choice-icon"), name = el("span", "bot-choice-name"), select = el("select");
-    const arrow = el("span", "bot-choice-arrow");
+    const box = el("button", "bot-choice"), icon = el("span", "bot-choice-icon"), name = el("span", "bot-choice-name"), arrow = el("span", "bot-choice-arrow");
+    const face = (from) => from?.nodeType ? from.cloneNode(true) : null;
+    const put = (to, from) => { if (face(from)) to.replaceChildren(face(from)); else to.innerHTML = from || ""; };
     arrow.innerHTML = BOT_SIGN.down;
-    select.setAttribute("aria-label", label);
-    box.append(icon, name, arrow, select);
-    return { box, icon, select, say: () => { name.textContent = (select.selectedOptions[0]?.textContent || "").replace(/ \(recommended\)$/, ""); } };
+    box.type = "button";
+    box.setAttribute("aria-haspopup", "listbox");
+    box.setAttribute("aria-expanded", "false");
+    box.append(icon, name, arrow);
+    const pick = {
+      box, rows: [], value: null, onpick: () => {},
+      fill(rows, value) {
+        const now = rows.find((r) => r.id === value) || rows[0];
+        pick.rows = rows;
+        pick.value = now?.id ?? null;
+        put(icon, now?.icon);
+        name.textContent = now?.label || "";
+        box.dataset.value = pick.value ?? "";
+        box.setAttribute("aria-label", label + ": " + name.textContent);
+        return pick.value;
+      },
+    };
+    const open = (byKey) => {
+      const node = el("div", "bot-choice-menu"), items = [];
+      node.setAttribute("role", "listbox");
+      node.setAttribute("aria-label", label);
+      let group = null;
+      for (const r of pick.rows) {
+        if (r.group && r.group !== group) node.append(el("div", "bot-choice-group", group = r.group));
+        const item = el("button", "bot-choice-item"), pic = el("span", "bot-choice-icon"), tick = el("span", "bot-choice-tick");
+        item.type = "button";
+        item.dataset.value = r.id;
+        item.setAttribute("role", "option");
+        item.setAttribute("aria-selected", String(r.id === pick.value));
+        put(pic, r.icon);
+        tick.innerHTML = BOT_SIGN.tick;
+        item.append(pic, el("span", "bot-choice-name", r.label), tick);
+        item.addEventListener("click", (e) => { e.stopPropagation(); botPickClose(true); if (r.id !== pick.value) pick.onpick(r.id); });
+        items.push(item);
+        node.append(item);
+      }
+      node.addEventListener("click", (e) => e.stopPropagation());
+      node.addEventListener("keydown", (e) => {
+        const at = items.indexOf(document.activeElement), to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 }[e.key];
+        if (e.key === "Tab") return botPickClose(true);
+        if (e.key !== "Escape" && to === undefined) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.key === "Escape") botPickClose(true); else items[(to + items.length) % items.length].focus();
+      });
+      (box.closest("dialog") || document.body).append(node);
+      box.setAttribute("aria-expanded", "true");
+      // Under the pill, or over it where there is more room. It goes with the pill when the window
+      // scrolls or a phone's keyboard leaves.
+      const place = () => {
+        const r = box.getBoundingClientRect(), pane = box.closest(".bot-dialog-body")?.getBoundingClientRect();
+        if (!r.width || pane && (r.bottom < pane.top || r.top > pane.bottom)) return botPickClose();
+        const high = visualViewport?.height || innerHeight, under = high - r.bottom - 14, over = r.top - 14;
+        const up = under < Math.min(node.scrollHeight, 320) && over > under;
+        node.style.maxHeight = Math.min(380, up ? over : under) + "px";
+        node.style.left = Math.max(8, Math.min(r.left, innerWidth - node.offsetWidth - 8)) + "px";
+        node.style.top = (up ? r.top - 6 - node.offsetHeight : r.bottom + 6) + "px";
+        node.classList.toggle("up", up);
+      };
+      botPickMenu = { node, box, place };
+      place();
+      const now = items.find((i) => i.dataset.value === String(pick.value)) || items[0];
+      now?.scrollIntoView({ block: "nearest" });
+      if (byKey) now?.focus({ preventScroll: true });
+    };
+    box.addEventListener("click", (e) => {
+      const mine = botPickMenu?.box === box;
+      botPickClose();
+      if (!mine) open(e.detail === 0);
+    });
+    box.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && botPickMenu) { e.preventDefault(); e.stopPropagation(); botPickClose(); }
+      else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (botPickMenu) (botPickMenu.node.querySelector('[aria-selected="true"]') || botPickMenu.node.querySelector("button"))?.focus(); else open(true); }
+    });
+    return pick;
   }
+  document.addEventListener("pointerdown", (e) => { if (botPickMenu && !botPickMenu.node.contains(e.target) && !botPickMenu.box.contains(e.target)) botPickClose(); }, true);
+  document.addEventListener("scroll", (e) => { if (botPickMenu && !botPickMenu.node.contains(e.target)) botPickMenu.place(); }, true);
+  for (const on of [window, visualViewport]) on?.addEventListener("resize", () => botPickMenu?.place());
 
   // Start: the card goes from the board first, so two apps never start it twice, then its text
   // is the first prompt of a new chat, or the next one of the bot's chat. The board stays open.

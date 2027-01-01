@@ -36,7 +36,7 @@ itself, whatever the app sent. Conversations in a bot's folder are in no `chatLi
       alarmWhy, hookWhy: string | null,       // why there is no alarm, no address
       bots: [ {
         id, name, chat: "bot-<b>",
-        look: { color: "#10b981", shape: "lizard" | "blob" | "ring" | …, image: "data:image/…" | null },
+        look: { color: "#10b981", shape: "gecko" | "chameleon" | …, image: "data:image/…" | null },
         agent: "claude" | "codex" | "gemini" | "grok" | "pi", model: string | null, effort: string | null,
         folder, sid: string | null,          // the conversation its chat holds now
         pinned, hidden, primary, muted, order, createdAt,
@@ -104,3 +104,21 @@ A push for a group carries the chat `room-<id>`.
 
 A run with nothing to tell answers `NO_REPLY` and nothing else: no unread mark, no push, and the
 panel shows "Nothing new" in gray in place of the reply.
+
+## Faces
+
+A bot's face is one of six lizard heads in one flat color: gecko, chameleon, frilled, iguana,
+bearded, horned. `Web/pwa/faces.js` draws and moves them in code, as SVG. A head is one outline of 72
+points, each on a spring; a state only says where the points and the parts (crest, eyes, tongue,
+tail) should be, so one state grows out of another without a cut.
+
+- `working`: it curls into a ball and rolls, its tail flies round it. `typing`: it is the middle one of
+  three dots while the answer is written. `alert`: it turns into a "!" and back while the bot waits
+  for the user. `done`: it jumps out of the ball once.
+- `listening`: in the New bot window, while the user types. The big face there also breathes, looks
+  around and shows its tongue (`live`).
+- Any other face blinks or looks aside now and then, one at a time, so a list at rest draws nothing.
+  One clock moves all heads; those out of sight wait.
+- `botFaceState` (bots.inc.js) gives a tile its state. A row drawn again has a new tile, which goes on
+  where the old one was.
+- With "reduce motion" on, none of them move.

@@ -26,7 +26,7 @@ mkdir -p "$OUT/pwa"
 cp -R "$WEB/studio/src" "$OUT/src"
 cp -R "$WEB/studio/icons" "$OUT/icons"
 cp -R "$WEB/bot" "$OUT/bot"
-for f in boot.js heal.js app.js phone.js desk-lists.js search.js pdf-viewer.js phone.css config.js setup-script.js dictation-worker.js dictation-mic.js; do cp "$WEB/pwa/$f" "$OUT/pwa/"; done
+for f in boot.js heal.js faces.js app.js phone.js desk-lists.js search.js pdf-viewer.js phone.css config.js setup-script.js dictation-worker.js dictation-mic.js; do cp "$WEB/pwa/$f" "$OUT/pwa/"; done
 # The viewer loads this module on demand. Send the sandbox program as a
 # separate argument to python3, alongside the requested path.
 {
@@ -1058,7 +1058,7 @@ for f in /bot/shim.js /src/cloud.js /src/panel/startup.js /src/panel/window-mode
   grep -qxF "$f" <<< "$LIST" || fail "$f is not in the lists of scripts in app.js and startup.js"
 done
 # chat.js changes with almost every release, the others less: a file of its own.
-bundle /app.js /pwa/boot.js /pwa/app.js
+bundle /app.js /pwa/boot.js /pwa/faces.js /pwa/app.js
 # shellcheck disable=SC2046
 bundle /panel.js $(printf '%s\n' "$LIST" | grep -vxF /src/panel/chat.js)
 bundle /chat.js /src/panel/chat.js

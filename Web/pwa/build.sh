@@ -111,6 +111,10 @@ sedi 's/^    const h = HARNESSES.find((x) => x.id === id);$/    const h = botMen
 for hook in 'botMenuHarnesses().find(' 'harnessLabel(botFace(chat));' 'const current = chat ? botFace(chat)' 'of botMenuHarnesses())' 'if (h.id === "pi") {' 'else if (!harnessReady[h.id]) row' 'botChooseHarness(chat, h.id)' 'const face = botFace(chat), id' 'harnessLabel(face);' 'HARNESS_ICON(face, 13)' 'botMenuModels(chat, agent), chat' '    botDressModels(chat);' 'if (botFace(chat) === "claude") refresh'; do
   [ "$(grep -acF "$hook" "$PANEL_JS")" = 1 ] || { echo "Missing Pi hook $hook" >&2; exit 1; }
 done
+# A list in an agent's form opens the app's menu (botSelect in Web/pwa/sections.inc.js).
+sedi 's/^        label\.appendChild(field);$/&\
+        if (field.tagName === "SELECT" \&\& !field.multiple) botSelect(field);/' "$PANEL_JS"
+grep -qF '!field.multiple) botSelect(field);' "$PANEL_JS" || { echo "build.sh: the form's list patch did not apply" >&2; exit 1; }
 # The Settings window (Web/pwa/settings.inc.js): General, Computer, Agents and Models in place of
 # Studio's tabs. Studio's file editor stays, without its row of files (each is a screen of its own).
 sedi '/^  function renderSettings() {$/,/^  }$/c\

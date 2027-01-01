@@ -500,7 +500,7 @@
     field.setSelectionRange(field.value.length, field.value.length);
   }
   // A pill and its menu. fill(rows, value): rows are { id, label, icon, group }, icon a node or an
-  // SVG. onpick(id) after a choice. The menu lies in the window the pill is in: over it nothing shows.
+  // SVG, and `off` is a row that can't be picked. onpick(id) after a choice. The menu lies in the window the pill is in: over it nothing shows.
   let botPickMenu = null;
   const botPickClose = (back) => { const m = botPickMenu; if (!m) return; botPickMenu = null; m.node.remove(); m.box.setAttribute("aria-expanded", "false"); if (back) m.box.focus({ preventScroll: true }); };
   function botPick(label) {
@@ -535,6 +535,7 @@
         const item = el("button", "bot-choice-item"), pic = el("span", "bot-choice-icon"), tick = el("span", "bot-choice-tick");
         item.type = "button";
         item.dataset.value = r.id;
+        item.disabled = !!r.off;
         item.setAttribute("role", "option");
         item.setAttribute("aria-selected", String(r.id === pick.value));
         put(pic, r.icon);
@@ -546,14 +547,15 @@
       }
       node.addEventListener("click", (e) => e.stopPropagation());
       node.addEventListener("keydown", (e) => {
-        const at = items.indexOf(document.activeElement), to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 }[e.key];
+        const on = items.filter((i) => !i.disabled), at = on.indexOf(document.activeElement), to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: on.length - 1 }[e.key];
         if (e.key === "Tab") return botPickClose(true);
         if (e.key !== "Escape" && to === undefined) return;
         e.preventDefault();
         e.stopPropagation();
-        if (e.key === "Escape") botPickClose(true); else items[(to + items.length) % items.length].focus();
+        if (e.key === "Escape") botPickClose(true); else on[(to + on.length) % on.length]?.focus();
       });
       (box.closest("dialog") || document.body).append(node);
+      if (box.botSelect) node.style.minWidth = Math.min(box.offsetWidth, innerWidth - 16) + "px";
       box.setAttribute("aria-expanded", "true");
       // Under the pill, or over it where there is more room. It goes with the pill when the window
       // scrolls or a phone's keyboard leaves.
@@ -584,6 +586,26 @@
     });
     return pick;
   }
+  // The same menu for a <select> that is in the page: the pill stands before it with its classes, the
+  // select is hidden and still holds the options, the value and the "change" event.
+  function botSelect(select) {
+    const pick = botPick(select.getAttribute("aria-label") || select.closest("label")?.firstElementChild?.textContent || ""), { box } = pick;
+    const fill = () => { pick.fill([...select.options].map((o) => ({ id: o.value, label: o.textContent, off: o.disabled })), select.value); box.disabled = select.disabled; box.removeAttribute("aria-invalid"); };
+    box.classList.add("bot-select", ...select.classList);
+    box.botSelect = select;
+    select.hidden = true;
+    select.focus = (how) => box.focus(how);
+    select.before(box);
+    pick.onpick = (id) => { select.value = id; select.dispatchEvent(new Event("change", { bubbles: true })); fill(); };
+    select.addEventListener("change", fill);
+    // A form that needs an answer: the browser can't point at a hidden field, so the pill says it.
+    select.addEventListener("invalid", (e) => { e.preventDefault(); box.setAttribute("aria-invalid", "true"); box.focus(); });
+    new MutationObserver(fill).observe(select, { attributes: true, attributeFilter: ["disabled"], childList: true });
+    fill();
+    return select;
+  }
+  // The key a drawn-again page finds the focus by: a pill goes by its select's.
+  const botFocusKey = (e) => (e?.botSelect || e)?.dataset.key;
   document.addEventListener("pointerdown", (e) => { if (botPickMenu && !botPickMenu.node.contains(e.target) && !botPickMenu.box.contains(e.target)) botPickClose(); }, true);
   document.addEventListener("scroll", (e) => { if (botPickMenu && !botPickMenu.node.contains(e.target)) botPickMenu.place(); }, true);
   for (const on of [window, visualViewport]) on?.addEventListener("resize", () => botPickMenu?.place());

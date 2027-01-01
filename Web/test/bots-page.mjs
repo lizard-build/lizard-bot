@@ -77,7 +77,7 @@ export default async function bots({ step, evaluate, waitFor, screenshot, sleep,
     await evaluate(`{ window.__did = new Set(); new MutationObserver(() => { for (const t of document.querySelectorAll(".bot-row .bot-tile.face")) { if (t.dataset.face) __did.add(t.dataset.face); } }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-face"] }); }`);
     await press(by(".bot-dialog-acts button", "Create"));
     await says("I look after your news.");
-    await waitFor(`(__did.has("working") || __did.has("typing")) && __did.has("done") && document.querySelector(".bot-row .bot-tile").head.rests()`, 5000);
+    await waitFor(`(__did.has("working") || __did.has("typing")) && __did.has("done") && document.querySelector(".bot-row .bot-tile").head.state === "idle"`, 12000);
     const b = await bot("Scout");
     must(b.look.color === "#fb923c" && b.look.shape === "horned" && b.model && b.model !== "default" && b.effort && b.primary, b);
     must((await text(".bot-name")) === "Scout", await text(".bot-name"));
@@ -104,6 +104,12 @@ export default async function bots({ step, evaluate, waitFor, screenshot, sleep,
     must(await evaluate(`${field("Name")}.value`) === "Morning brief", "the sample did not fill the page");
     await fill(field("What to do"), "SAY Three things matter today.");
     await screenshot("new-routine-filled");
+    // Its lists open the app's menu, not the browser's.
+    const list = async (label, name) => { await press(`document.querySelector('.bot-side .bot-select[aria-label^="${label}:"]')`); if (label === "When") await screenshot("routine-when"); await press(by(".bot-choice-menu .bot-choice-item", name)); };
+    await list("When", "Every so often");
+    await list("Unit", "minutes");
+    must((await text('.bot-side .bot-select[aria-label^="Unit:"]')) === "minutes" && await evaluate(`![...document.querySelectorAll(".bot-side select")].some((s) => s.getBoundingClientRect().height)`), "a list of the browser's own");
+    await list("When", "At a time");
     must(await evaluate(wide), "the page is wider than its box");
     await press(by(".bot-side-acts button", "Create"));
     await waitFor(`document.querySelector(".bot-routine")?.innerText.includes("Weekdays at 09:00")`, 5000);

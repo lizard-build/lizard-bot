@@ -123,6 +123,8 @@
     name.dataset.asks ||= name.textContent;
     name.textContent = q.header || name.dataset.asks;
     card.querySelector(".ask-tag")?.remove();
+    // For the board (sections.inc.js): the answers of a question that takes one of them.
+    entry.botPicks = multi ? [] : options.map((o) => ({ label: o.label, says: o.description || "", pick: () => at.record(q, o.label) }));
     entry.hintText = card.querySelector(":scope > .ask-hint").textContent = "";
     otherWrap.classList.add("bot-other");
     otherWrap.classList.remove("hidden");

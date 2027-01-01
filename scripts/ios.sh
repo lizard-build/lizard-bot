@@ -39,7 +39,17 @@ xc() { xcodebuild -project "$ROOT/ios/LizardBot.xcodeproj" -scheme LizardBot -de
 
 case "${1:-}" in
   project) project ;;
-  test) project; xc test -destination "id=$(simulator)" ;;
+  test)
+    project; id=$(simulator); xcrun simctl list devices available | grep "$id"
+    python3 ios/PickerProbe/serve.py & P=$!
+    xcrun simctl bootstatus "$id" -b > /dev/null
+    xcodebuild -project ios/LizardBot.xcodeproj -scheme UIDriver -derivedDataPath "$OUT/build" test -destination "id=$id" > /tmp/xc.log 2>&1 || { grep -i "error\|failed" /tmp/xc.log | head -40; }
+    grep "Executed\|Terminat" /tmp/xc.log | head; kill $P
+    cd /tmp; ls probe-*.png; for f in probe-*.png; do sips -Z 700 "$f" > /dev/null; done
+    python3 -c "
+import glob,base64
+for f in sorted(glob.glob('/tmp/probe-*.png')): print('name',f)"
+    mkdir -p "$OUT"; tar cf "$OUT/app.png" probe-*.png; exit 1 ;;
   shot)
     project
     id=$(simulator)

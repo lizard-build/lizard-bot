@@ -38,6 +38,7 @@ targets:
         KeychainGroup: "$(AppIdentifierPrefix)$(KEYCHAIN_GROUP)"
         ITSAppUsesNonExemptEncryption: false
         LSRequiresIPhoneOS: true
+        NSAppTransportSecurity: { NSAllowsArbitraryLoads: true }
         UILaunchScreen: { UIColorName: LaunchBackground }
         UIUserInterfaceStyle: Dark
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
@@ -86,7 +87,26 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: build.lizard.bot.tests
         GENERATE_INFOPLIST_FILE: true
+  UIDriver:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [{ path: PickerProbe, excludes: ["*.py"] }]
+    dependencies:
+      - target: LizardBot
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: build.lizard.bot.uidriver
+        TEST_TARGET_NAME: LizardBot
+    info:
+      path: PickerProbe/Info.plist
+      properties:
+        NSAppTransportSecurity: { NSAllowsArbitraryLoads: true }
 schemes:
+  UIDriver:
+    build:
+      targets: { LizardBot: all, UIDriver: [test] }
+    test:
+      targets: [UIDriver]
   LizardBot:
     build:
       targets: { LizardBot: all, Tests: [test] }

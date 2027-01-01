@@ -91,6 +91,10 @@ export default async function sections({ step, evaluate, waitFor, screenshot, sl
     must(r.page === "kanban" && r.heads[0] === "To do" && r.heads[1] === "Working" && r.heads[2] === "Needs you" && /^Done \d+$/.test(r.heads[3]) && r.chat === "hidden", r);
     if (desk) must(!r.list, "the list is still beside the board");
     must((await cards("done")).includes("hello one"), await cards("done"));
+    // Done is a list by day, and an agent is its mark with its name.
+    const list = await evaluate(`({ first: ${col("done")}.querySelector(".bot-col-list").firstElementChild.textContent, agent: ${card("hello one")}.querySelector(".bot-card-agent").getAttribute("aria-label"), mark: !!${card("hello one")}.querySelector(".bot-card-agent svg") })`);
+    must(list.first === "Today" && list.agent === "Claude Code" && list.mark, list);
+    if (desk) must(await evaluate(`${col("todo")}.querySelector(".bot-col-list").firstElementChild.className === "bot-board-new"`), "no New task in To do");
   });
   await step("a new task: its text, its agent and its model", async () => {
     await press(`document.querySelector(".bot-board-new")`);
@@ -147,12 +151,19 @@ export default async function sections({ step, evaluate, waitFor, screenshot, sl
       await cdp("Input.setInterceptDrags", { enabled: false });
     } else await press(`${card("slow sort the docs")}.querySelector(".bot-card-start")`);
     await waitFor(`!!${col("run")}.querySelector(".bot-card")`, 8000);
+    await sleep(700);
     await screenshot("working");
+    // The sign of the work turns, in the board's yellow.
+    const sign = () => evaluate(`(() => { const c = ${col("run")}.querySelector(".bot-card-step canvas"); if (!c) return null; const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let sum = 0, yellow = 0, lit = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 120) { lit++; sum = (sum * 31 + d[i] + i) % 1e9; if (d[i] > d[i + 2] + 40) yellow++; } return { sum, lit, yellow }; })()`);
+    const one = await sign();
+    await sleep(400);
+    const two = await sign();
+    must(one && two && one.lit > 8 && one.yellow > one.lit * 0.9 && one.sum !== two.sum, [one, two]);
     must(await evaluate(`${at}.section`) === "kanban", "the board closed");
     must((await cards("todo")).length === 0 && (await cards("run")).join() === "slow sort the docs", [await cards("todo"), await cards("run")]);
     await waitFor(`!${col("run")}.querySelector(".bot-card") && ${col("done")}.innerText.includes("slow sort the docs")`, 30000);
     // Nobody has read it yet.
-    await waitFor(`!!${card("slow sort the docs")}.querySelector(".bot-card-title > i")`, 3000);
+    await waitFor(`!!${card("slow sort the docs")}.querySelector(".bot-card-new")`, 3000);
     await screenshot("done");
     must(await dot("chats") === "unseen", "Chats has no dot: " + await dot("chats"));
   });
@@ -182,6 +193,27 @@ export default async function sections({ step, evaluate, waitFor, screenshot, sl
       await evaluate(`${col("wait")}.scrollIntoView({ inline: "start" })`), await sleep(500);
       await screenshot("needs-you-column");
     }
+  });
+  await step("a question is answered on the board, and two one after the other", async () => {
+    const pick = (text) => `[...${col("wait")}.querySelectorAll(".bot-card-pick")].find((b) => b.firstChild.textContent === ${JSON.stringify(text)})`;
+    await press(pick("Blue"));
+    await waitFor(`!${col("wait")}.querySelector(".bot-card") && !!${card("slow sort the docs")}`, 8000);
+    must(await evaluate(`${at}.section === "kanban" && ${at}.page === "kanban"`), "the board closed");
+    await waitFor(`${col("done")}.innerText.includes("slow sort the docs")`, 20000);
+    must(await evaluate(`${messages}.textContent.includes("Blue")`), "the chat does not have the answer");
+    await section("chats");
+    await send("ask me twice");
+    await waitFor(`!!${messages}.querySelector(".ask-question")`, 10000);
+    await section("kanban");
+    if (!desk) await evaluate(`${col("wait")}.scrollIntoView({ inline: "start" })`), await sleep(500);
+    await waitFor(`${col("wait")}.querySelector(".bot-card-note")?.textContent === "Which day?"`, 5000);
+    must(await evaluate(`${pick("Tuesday")}.querySelector(".bot-best").textContent === "Recommended"`), "not said which answer is the better one");
+    await screenshot("two-questions");
+    await press(pick("Tuesday"));
+    await waitFor(`${col("wait")}.querySelector(".bot-card-note")?.textContent === "Which hour?"`, 3000);
+    await press(pick("Noon"));
+    await waitFor(`!${col("wait")}.querySelector(".bot-card")`, 8000);
+    await waitFor(`${messages}.textContent.includes("Tuesday") && ${messages}.textContent.includes("Noon")`, 8000);
   });
 
   await step("Files is a page: a table, a filter and the way back", async () => {

@@ -204,6 +204,8 @@
     tick: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
     down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>',
   };
+  // The sign of the work (working-line.inc.js) in the yellow of Working.
+  const BOT_BOARD_COLORS = [[251, 191, 36], [254, 240, 190]];
   let botBoard = null, botDoneShown = BOT_DONE_STEP, botDraft = null;
   const botStarting = new Set();
 
@@ -233,9 +235,18 @@
   }
   function botBoardMount() {
     const { page, head } = botPageMake("kanban", "Kanban");
-    head.append(botIconButton("desk-side-btn bot-board-new", "New task", BOT_SIGN.plus, () => botTaskEdit()));
+    // A phone shows a column at a time: there the button is in the header, in reach from each of them.
+    // A computer has it on top of "To do".
+    const phone = document.body.classList.contains("lizard-phone"), add = phone ? botIconButton("desk-side-btn bot-board-new", "New task", BOT_SIGN.plus, () => botTaskEdit()) : el("button", "bot-board-new");
+    if (phone) head.append(add);
+    else {
+      add.type = "button";
+      add.innerHTML = BOT_SIGN.plus;
+      add.append("New task");
+      add.addEventListener("click", () => botTaskEdit());
+    }
     const board = el("div", "bot-board");
-    botBoard = { page, board, columns: {}, cards: new Map() };
+    botBoard = { page, board, add, phone, columns: {}, cards: new Map(), days: new Map() };
     for (const [key, name] of BOT_COLUMNS) {
       const column = el("section", "bot-col"), top = el("h2", "bot-col-head"), count = el("span", "bot-col-count"), list = el("div", "bot-col-list");
       column.dataset.col = key;
@@ -269,7 +280,7 @@
     const bots = new Map(botHub.bots().map((b) => [b.id, b])), cards = { todo: [], run: [], wait: [], done: [] };
     for (const task of botHub.board()) {
       const bot = bots.get(task.bot);
-      cards.todo.push({ key: "task-" + task.id, task, bot, title: task.text, by: bot ? bot.name : harnessLabel(task.agent), at: task.createdAt, state: "" });
+      cards.todo.push({ key: "task-" + task.id, task, bot, title: task.text, agent: bot ? "" : task.agent || DEFAULT_HARNESS, by: bot?.name || "", at: task.createdAt, state: "" });
     }
     let done = 0;
     for (const { chat, item, title, ts } of chatMenuEntries()) {
@@ -277,8 +288,9 @@
       if (c.incognito) continue;
       const state = botDotOf(c), column = state === "wait" || state === "run" ? state : "done";
       if (column === "done" && (!c.sessionId || ++done > botDoneShown)) continue;
-      cards[column].push({ key: "chat-" + c.id, id: c.id, title, note: botCardNote(chat, state), by: harnessLabel(botFace(c)), at: state === "run" && chat?.turnStartedAt || ts, state });
+      cards[column].push({ key: "chat-" + c.id, id: c.id, title, ...botCardNow(chat, state), agent: botFace(c), at: state === "run" && chat?.turnStartedAt || ts, state });
     }
+    cards.done.sort((a, b) => b.at - a.at);
     botBoard.columns.done.total = done;
     // A bot's chat never ends, so it is here only while it works or asks.
     const open = [...chats.values()].filter((c) => botIsBot(c.id)), seen = new Set();
@@ -288,17 +300,17 @@
       seen.add(id);
       const routine = id.startsWith(bot.chat + "-r") && bot.routines?.find((r) => r.id === id.slice(bot.chat.length + 2));
       const chat = chats.get(id);
-      cards[state].unshift({ key: "chat-" + id, id, bot, title: routine?.name || bot.name, note: botCardNote(chat, state), by: routine ? bot.name : harnessLabel(bot.agent), at: chat?.turnStartedAt || bot.last?.at, state });
+      cards[state].unshift({ key: "chat-" + id, id, bot, title: routine?.name || bot.name, ...botCardNow(chat, state), agent: routine ? "" : bot.agent, by: routine ? bot.name : "", at: chat?.turnStartedAt || bot.last?.at, state });
     }
     return cards;
   }
-  // What it does or asks, when this panel knows.
-  function botCardNote(chat, state) {
-    if (!chat) return "";
-    if (state === "run") return chat.turnRunning && chat.botShown ? botStep(chat) : "";
-    if (state !== "wait") return "";
+  // What it does or asks, when this panel knows: the step with its sign, or the question with the
+  // answers it takes.
+  function botCardNow(chat, state) {
+    if (state === "run") return chat?.turnRunning && chat.botShown ? { note: botStep(chat), sign: chat.botShown.sign } : {};
+    if (!chat || state !== "wait") return {};
     const ask = [...chat.permCards?.values() || []][0] || pendingAsyncQuestion(chat);
-    return (ask?.card?.querySelector(".ask-question") || ask?.card?.querySelector(".perm-title"))?.textContent.trim() || "";
+    return { note: (ask?.card?.querySelector(".ask-question") || ask?.card?.querySelector(".perm-title"))?.textContent.trim() || "", picks: !ask?.sending && ask?.botPicks || [] };
   }
 
   function botBoardPaint() {
@@ -308,9 +320,11 @@
     if (botDraft?.id && !cards.todo.some((c) => c.task.id === botDraft.id)) botDraft = null;
     for (const [key] of BOT_COLUMNS) {
       const { list, count, column } = botBoard.columns[key], nodes = [];
-      if (key === "todo" && botDraft && !botDraft.id) nodes.push(botDraft.node);
+      if (key === "todo") { if (botDraft && !botDraft.id) nodes.push(botDraft.node); else if (!botBoard.phone) nodes.push(botBoard.add); }
+      let day = "";
       for (const card of cards[key]) {
         kept.add(card.key);
+        if (key === "done" && card.at && day !== botDay(card.at)) nodes.push(botDayNode(day = botDay(card.at)));
         nodes.push(card.task && botDraft?.id === card.task.id ? botDraft.node : botCardNode(card));
       }
       // Only what moved: the card under the mouse or the finger stays in place.
@@ -323,9 +337,13 @@
     }
     for (const key of botBoard.cards.keys()) if (!kept.has(key)) botBoard.cards.delete(key);
   }
+  function botDayNode(day) {
+    if (!botBoard.days.has(day)) botBoard.days.set(day, el("h3", "bot-board-day", day));
+    return botBoard.days.get(day);
+  }
   function botCardNode(card) {
     const starting = !!card.task && botStarting.has(card.task.id);
-    const stamp = JSON.stringify([card.title, card.note, card.by, card.bot?.look, globalThis.__botAgo(card.at), card.state, starting]);
+    const stamp = JSON.stringify([card.title, card.note, card.sign, card.picks?.map((p) => p.label), card.agent, card.by, card.bot?.look, globalThis.__botAgo(card.at), card.state, starting]);
     const old = botBoard.cards.get(card.key);
     if (old?.stamp === stamp) { old.node.botCard = card; return old.node; }
     // A new face on the same element keeps its focus and its place under the mouse.
@@ -350,20 +368,64 @@
     }
     node.classList.toggle("starting", starting);
     node.dataset.state = card.state;
-    const title = el("div", "bot-card-title"), meta = el("div", "bot-card-meta"), side = el("span", "bot-card-side", globalThis.__botAgo(card.at));
-    if (card.bot) { title.append(globalThis.__botTile(card.bot)); botFaceState(title.firstChild, card.state, "card" + card.key, chats.get(card.id)); }
+    const title = el("div", "bot-card-title"), meta = el("div", "bot-card-meta"), { state } = card;
+    if (card.bot) { title.append(globalThis.__botTile(card.bot)); botFaceState(title.firstChild, state, "card" + card.key, chats.get(card.id)); }
     title.append(el("span", "", card.title));
-    if (card.state === "unseen") title.append(el("i"));
-    meta.append(el("span", "bot-card-by", card.by), side);
-    node.replaceChildren(title, ...(card.note ? [el("div", "bot-card-note", card.note)] : []), meta);
+    // Who does it: an agent by its mark, a bot by its name.
+    const who = card.agent ? el("span", "bot-card-agent") : el("span", "bot-card-by", card.by);
+    if (card.agent) {
+      who.innerHTML = HARNESS_ICON(card.agent, 14);
+      who.title = harnessLabel(card.agent);
+      who.setAttribute("role", "img");
+      who.setAttribute("aria-label", who.title);
+    }
+    const when = el("span", "bot-card-side", globalThis.__botAgo(card.at));
     if (card.task) {
       const go = botIconButton("bot-card-start", "Start", BOT_SIGN.start, () => botTaskStart(node.botCard.task));
       go.disabled = starting;
-      meta.append(go);
+      meta.append(who, go);
+      node.replaceChildren(title, meta);
       if (had && had !== node) go.focus({ preventScroll: true });
+    } else if (state === "run") {
+      const mark = node.botMark ||= botWork.make({ size: botBoard.phone ? 20 : 18, colors: BOT_BOARD_COLORS }), step = el("span", "bot-card-step");
+      step.append(mark.canvas, el("span", "bot-card-note", card.note || ""));
+      meta.append(step, who, when);
+      node.replaceChildren(title, meta);
+      botWork.show(mark, card.sign || "think");
+    } else if (state === "wait") {
+      meta.append(who, when);
+      const top = el("div", "bot-card-top"), asks = card.note ? [el("div", "bot-card-note", card.note)] : [];
+      top.append(title, meta);
+      if (card.picks?.length) {
+        const list = el("div", "bot-card-picks");
+        card.picks.forEach((p, i) => list.append(botPickButton(p, () => botCardAnswer(node, i))));
+        asks.push(list);
+      }
+      node.replaceChildren(top, ...asks);
+      if (had && had !== node) node.focus({ preventScroll: true });
+    } else {
+      meta.append(when);
+      if (state === "unseen") meta.append(el("i", "bot-card-new"));
+      title.title = card.title; // two lines of it are on screen
+      node.replaceChildren(who, title, meta);
     }
     botBoard.cards.set(card.key, { node, stamp });
     return node;
+  }
+
+  function botPickButton({ label, says }, act) {
+    const best = /\s*\((recommended)\)\s*$/i.exec(label), b = el("button", "bot-card-pick", best ? label.slice(0, best.index) : label);
+    b.type = "button";
+    if (says) b.title = says;
+    if (best) b.append(el("span", "bot-best", "Recommended"));
+    b.addEventListener("click", (e) => { e.stopPropagation(); act(); });
+    return b;
+  }
+  // The same as an answer picked and sent in the chat. Of several questions the next one comes up here.
+  function botCardAnswer(node, i) {
+    if (!connected || !hostReady) return globalThis.__botPhone.toast("No connection to your computer. Try again in a moment.", "error");
+    node.botCard.picks[i]?.pick();
+    botBoardPaint();
   }
 
   // ---- a task: a new one on top of "To do", or one of its cards opened in place ----------------
@@ -410,7 +472,7 @@
     node.addEventListener("submit", (e) => { e.preventDefault(); send(); });
     node.addEventListener("click", (e) => e.stopPropagation());
     node.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); botBoard.cards.get("task-" + task?.id)?.node.focus({ preventScroll: true }); }
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); (task ? botBoard.cards.get("task-" + task.id)?.node : botBoard.add)?.focus({ preventScroll: true }); }
       // A new line on a phone; there the button adds it.
       else if (e.key === "Enter" && e.target === field && !e.isComposing && (e.metaKey || e.ctrlKey || !e.shiftKey && document.body.classList.contains("lizard-desk"))) { e.preventDefault(); send(); }
     });

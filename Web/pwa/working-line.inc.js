@@ -9,7 +9,7 @@
     const still = matchMedia("(prefers-reduced-motion: reduce)");
     // --control-primary, and the light a lit dot goes to.
     const GREEN = [16, 185, 129], LIT = [167, 243, 208];
-    const color = (k) => `rgb(${GREEN.map((v, i) => Math.round(v + (LIT[i] - v) * k))})`;
+    const color = (k, [dim, lit]) => `rgb(${dim.map((v, i) => Math.round(v + (lit[i] - v) * k))})`;
 
     // The ball: dots spread evenly over a sphere, seen from a little above.
     const fib = (n) => Array.from({ length: n }, (_, i) => { const y = 1 - 2 * (i + 0.5) / n, r = sqrt(1 - y * y), f = i * 2.399963; return [cos(f) * r, y, sin(f) * r]; });
@@ -151,7 +151,7 @@
       for (const [x, y, z, light, shown] of all.filter((d) => d[4] > 0.03).sort((a, b) => a[2] - b[2])) {
         const d = near(z);
         c.globalAlpha = clamp(shown) * clamp((0.2 + 0.85 * d) * (0.5 + 0.5 * light));
-        c.fillStyle = color(clamp(light * 1.2 - 0.3) * d);
+        c.fillStyle = color(clamp(light * 1.2 - 0.3) * d, m.colors);
         c.beginPath();
         c.arc(size / 2 + x * R, size / 2 + y * R, size * 0.047 * (0.62 + 0.52 * d) * (1 + 0.12 * clamp(light)), 0, TAU);
         c.fill();
@@ -189,10 +189,11 @@
       for (const m of live.values()) if (m.seen) { frame = requestAnimationFrame(tick); return; }
     }
     return {
-      make() { // as big as asks.css has it: a computer's text is smaller
+      // As big as asks.css has it: a computer's text is smaller. The board has its own (sections.inc.js).
+      make({ size = document.body.classList.contains("lizard-desk") ? 20 : 26, colors = [GREEN, LIT] } = {}) {
         const canvas = document.createElement("canvas"), only = () => Object.fromEntries(NAMES.map((name) => [name, name === "think" ? 1 : 0]));
         canvas.setAttribute("aria-hidden", "true");
-        return { canvas, c: canvas.getContext("2d"), size: document.body.classList.contains("lizard-desk") ? 20 : 26, sign: "think", seen: true, at: 0, s: { t: 0, a: 0, fast: only(), slow: only() } };
+        return { canvas, c: canvas.getContext("2d"), size, colors, sign: "think", seen: true, at: 0, s: { t: 0, a: 0, fast: only(), slow: only() } };
       },
       show(m, sign) {
         const fresh = !live.has(m.canvas) || m.sign !== sign;

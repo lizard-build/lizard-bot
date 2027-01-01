@@ -12,11 +12,11 @@
 //                                               "net" (why: they could not be kept)
 //        { type: "kept", ok }                   whether the files are on the device for the next time
 //        { type: "words", done, open }          the words so far; open ones may still change
-//        { type: "text", text, lang }           the end
-//        { type: "failed", why }
+//        { type: "text", text, lang, without }  the end; without: the language it seems to be, whose files did not come
+//        { type: "failed", why, net }           net: the files did not come
 //
 // A recording is kept until its text is out: words said while the files load are not lost, and when
-// the language turns out to be another one, it is heard again in that one.
+// the language turns out to be another one, it is heard again in that one, once its files are here.
 
 const PACKS = {
   "en-ru-uk": ["en", "ru", "uk"], "en-es-it-pt": ["es", "it", "pt"], "fr-de": ["fr", "de"], "pl-cs-sk": ["pl", "cs", "sk"],
@@ -42,6 +42,8 @@ const RATE = 16000;
 const LOOKS = [1.2, 2.5, 5, 10];
 // The last pass over the whole recording may take this long, in ms. Past it the live words are the text.
 const SOON = 1500;
+// A download that brings nothing for this long, in ms, has come to a halt.
+const HALT = 15_000;
 
 let base = "", x = null, vad = null, lid = 0, lidLangs = [];
 const packs = {}; // name -> tinyasr_models pointer
@@ -92,25 +94,41 @@ async function keep(url, blob) {
     if (!await cache.match(url)) throw "gone";
   } catch (e) { why += ", cache: " + (e?.name || e); lost = true; }
 }
-async function file(name, waiting) {
+// The whole file from the network. One that comes to a halt is asked for once more.
+async function load(url) {
+  for (let n = 1; ; n++) {
+    const stop = new AbortController();
+    let timer = 0;
+    const alive = () => { clearTimeout(timer); timer = setTimeout(() => stop.abort(), HALT); };
+    try {
+      alive();
+      const res = await fetch(url, { signal: stop.signal });
+      if (!res.ok) throw new Error("The speech files did not load (" + res.status + ").");
+      const total = Number(res.headers.get("content-length")) || 0, parts = [];
+      let got = 0;
+      for (const reader = res.body.getReader(); ;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        alive();
+        parts.push(value);
+        got += value.length;
+        if (total > 1e7 && rec) postMessage({ type: "loading", part: got / total });
+      }
+      if (total && got < total) throw new Error("The speech files came in part.");
+      return new Blob(parts);
+    } catch (e) {
+      if (n === 2) throw Object.assign(new Error(stop.signal.aborted ? "The speech files came to a halt." : String(e?.message || e)), { net: true });
+    } finally { clearTimeout(timer); }
+  }
+}
+async function file(name) {
   const url = base + name;
   let res = await find(url);
   if (!res) {
     from = 3;
-    res = await fetch(url);
-    if (!res.ok) throw new Error("The speech files did not load (" + res.status + ").");
-    const total = Number(res.headers.get("content-length")) || 0, parts = [];
-    let got = 0;
-    for (const reader = res.body.getReader(); ;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      parts.push(value);
-      got += value.length;
-      if (waiting && total) postMessage({ type: "loading", part: got / total });
-    }
-    const blob = new Blob(parts);
+    const blob = await load(url);
     res = new Response(blob);
-    if (!total || got === total) await keep(url, blob);
+    await keep(url, blob);
   }
   if (!name.endsWith(".gz")) return new Uint8Array(await res.arrayBuffer());
   return new Uint8Array(await new Response(res.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
@@ -158,11 +176,16 @@ async function start() {
   vad = await voice;
   x = made.instance.exports;
 }
-async function pack(lang, waiting) {
+const coming = {}; // name -> the promise of a pack on its way
+async function pack(lang) {
   const name = packOf[lang];
   if (packs[name]) return packs[name];
-  const bytes = await file(name + ".tzf.gz", waiting);
-  return packs[name] = put(bytes, (p, n) => put(vad, (v, vn) => made((err, en) => x.tinyasr_load(p, n, v, vn, err, en))));
+  return coming[name] ||= (async () => {
+    try {
+      const bytes = await file(name + ".tzf.gz");
+      return packs[name] = put(bytes, (p, n) => put(vad, (v, vn) => made((err, en) => x.tinyasr_load(p, n, v, vn, err, en))));
+    } finally { delete coming[name]; }
+  })();
 }
 async function languages() {
   if (lid) return;
@@ -231,8 +254,8 @@ function look(r) {
   return best !== r.lang && top / sum > 0.6 ? best : null;
 }
 async function change(r, lang) {
-  await pack(lang, true);
   if (r !== rec || r.ends) return;
+  r.want = null;
   r.lang = lang;
   session(r);
   // Heard again from the start, by the loop in feed. The old words stay in sight until it is through.
@@ -260,14 +283,20 @@ async function feed(r) {
   if (r.looks < LOOKS.length && r.speech >= LOOKS[r.looks]) {
     while (r.looks < LOOKS.length && r.speech >= LOOKS[r.looks]) r.looks++;
     const lang = look(r);
-    if (lang) await change(r, lang);
+    if (lang && packs[packOf[lang]]) await change(r, lang);
+    // Its files are not here yet: meanwhile it goes on in the old one, and for good when they do not come.
+    else if (lang) {
+      r.want = lang;
+      pack(lang).then(() => next(r, async () => { if (r.want === lang) await change(r, lang); }), () => { if (r.want === lang) r.want = null; });
+    }
   }
   say(r);
 }
 async function finish(r) {
   if (r !== rec) return;
-  const was = r.lang, lang = r.looks < 3 ? look(r) : null;
-  if (lang) { await pack(lang, true); r.lang = lang; }
+  const was = r.lang, lang = r.looks < 3 || r.want ? look(r) : null;
+  let without = "";
+  if (lang) try { await pack(lang); r.lang = lang; } catch { without = lang; } // the words of the old one are better than none
   if (r !== rec) return;
   let out;
   // The whole recording once more, with what came after each word in mind: fewer mistakes. It takes a
@@ -287,7 +316,7 @@ async function finish(r) {
     out = [...r.done, ...r.open];
   }
   over(r);
-  postMessage({ type: "text", text: out.map((w) => w.text).join(" "), lang: r.lang });
+  postMessage({ type: "text", text: out.map((w) => w.text).join(" "), lang: r.lang, without });
 }
 function over(r) {
   r.ended = true;
@@ -301,7 +330,7 @@ function next(r, work) {
   turn = turn.then(work).catch((e) => {
     if (rec !== r) return;
     try { over(r); } catch { rec = null; }
-    postMessage({ type: "failed", why: String(e?.message || e) });
+    postMessage({ type: "failed", why: String(e?.message || e), net: !!e?.net });
   });
 }
 const likely = (langs) => [...new Set(langs.map((l) => l.toLowerCase().split("-")[0]))].filter((l) => packOf[l]);
@@ -322,7 +351,7 @@ onmessage = ({ data: m }) => {
       from = 0;
       why = "";
       await start();
-      await pack(r.lang, true);
+      await pack(r.lang);
       postMessage({ type: "ready", from: FROM[from], ms: Math.round(performance.now() - asked), why });
       if (r !== rec) return;
       session(r);

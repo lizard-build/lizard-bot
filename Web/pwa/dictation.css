@@ -81,6 +81,26 @@
 }
 .lizard-phone .dict-back.right { left: auto; right: 0; }
 .lizard-phone .dict-back svg { width: 19px; height: 19px; }
+/* What the box would say if it were empty: the microphone or the model takes a moment. */
+.dict-note {
+  position: absolute;
+  z-index: 6;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  border: 1px solid var(--border-primary);
+  border-radius: 16px;
+  background: rgba(44, 44, 47, 0.92);
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 18px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.dict-note[hidden] { display: none; }
+/* A new chat on a phone has the agent's button on the left. */
+.lizard-phone .dict-note { left: auto; right: 0; transform: none; }
 @keyframes dict-back { from { opacity: 0; transform: translateY(14px) scale(0.5); } }
 
 @media (prefers-reduced-motion: reduce) {

@@ -12,6 +12,9 @@
   //   words   () => names worth knowing: the chat's title, its folder
   //   langs   () => languages the user writes in, by their chats
   //   say     (text) shows a short message
+  //
+  // The light is on, and the box says "Listening…", only while there is sound. The host's log gets a line
+  // for each microphone and each recording: how it went, never the words.
   const DICT_LAP = 2600, DICT_PASS = 2300; // ms: the light that crosses the box while an agent works, and its rest
   const BOT_SPEECH = globalThis.__botSpeech || "https://crew-speech-3my71.onlizard.com/1/";
   function botDictation({ box, input, wrap, button, send, key, changed, submit, ready, tidy, words, langs, say }) {
@@ -170,48 +173,97 @@
       if (me.after && !/^\s/.test(me.after)) me.after = " " + me.after;
       button.classList.add("on");
       name("Stop");
+      me.began = performance.now();
       draw("");
-      light.start(button);
       watch();
+      wake(me);
       const w = engine();
       w.postMessage({ type: "open", base: BOT_SPEECH, langs: LANGS(), words: words() });
       try {
         await microphone(me, w);
       } catch (e) {
         if (!goes(me)) return; // stopped before it was up
-        drop();
+        if (me.loud) {
+          me.lost = true;
+          stop();
+          say("The microphone stopped. What you said until then is in the box.");
+          return;
+        }
+        drop("no microphone: " + (e?.silent ? "no sound" : e?.name || e));
         say(e?.name === "NotAllowedError" ? "Lizard Crew may not use the microphone. Allow it in the settings." : e?.name === "NotFoundError" ? "No microphone found."
           : e?.silent ? "No sound from the microphone. Close Lizard Crew, open it and try again." : "The microphone did not start.");
       }
     }
     const goes = (me) => d === me && me.state === "on";
+    const tell = (from, since, why) => globalThis.__botHostSay?.({ type: "speechReady", from, ms: Math.round(performance.now() - since), why });
+    // How a recording ended, once.
+    function told(me, why) {
+      if (!me || me.told) return;
+      me.told = true;
+      tell("recording", me.began, why + (me.dims ? ", screen may lock" : ""));
+    }
+    // A phone locks its screen after some seconds without a touch, and the recording with it.
+    async function wake(me) {
+      try {
+        const lock = await navigator.wakeLock.request("screen");
+        if (goes(me)) me.lock = lock; else lock.release();
+      } catch { me.dims = true; }
+    }
 
     // The microphone is on once it is heard, not once it is granted: after a while off screen iOS may
     // hold the page's sound back, and then resume() neither works nor fails. Each try starts anew, the
-    // later ones in another way. The host's log says which one it was.
+    // later ones in another way. So it goes too when the sound is lost later: a call, a headset that
+    // went. What was said until then stays with the worker.
     async function microphone(me, w) {
-      const asked = performance.now(), tried = [];
-      const report = (why) => globalThis.__botHostSay?.({ type: "speechReady", from: "microphone", ms: Math.round(performance.now() - asked), why });
-      for (let n = 1; n <= 3; n++) {
-        // Plain sound, no filters made for calls: the model does better on it.
-        // The first time the user may be asked, and take their time.
-        const slow = n > 1 ? 0 : setTimeout(() => { if (goes(me)) report("not granted yet"); }, 5000);
-        const stream = await granted(n > 1 || { echoCancellation: false, noiseSuppression: false, autoGainControl: true }, n > 1 ? 3000 : 0).finally(() => clearTimeout(slow));
-        if (!goes(me)) { stream?.getTracks().forEach((t) => t.stop()); return; }
-        if (n === 1) ready?.();
-        const why = stream ? await hears(me, w, stream, n === 3) : "not granted in time";
+      for (let times = 0; times < 5; times++) {
+        const asked = performance.now(), tried = [];
+        let on = false, grant = 0;
+        for (let n = 1; n <= 3 && !on; n++) {
+          // The first time the user may be asked, and take their time.
+          const first = n === 1 && !times, slow = first ? setTimeout(() => { if (goes(me)) tell("microphone", asked, "not granted yet"); }, 5000) : 0;
+          let why = "not granted in time", stream = null;
+          try {
+            // Plain sound, no filters made for calls: the model does better on it.
+            stream = await granted(n > 1 || { echoCancellation: false, noiseSuppression: false, autoGainControl: true }, first ? 0 : 3000);
+          } catch (e) {
+            if (!me.loud) throw e;
+            why = String(e?.name || e);
+          } finally { clearTimeout(slow); }
+          if (!goes(me)) { stream?.getTracks().forEach((t) => t.stop()); return; }
+          if (n === 1) { ready?.(); grant = Math.round(performance.now() - asked); }
+          if (stream) why = await hears(me, w, stream, n === 3);
+          if (!goes(me)) return;
+          if (!why) { tell("microphone", asked, [`try ${n}, granted in ${grant}`, ...tried].join("; ")); on = true; break; }
+          tried.push(why);
+          // It runs and hears nothing at all: switched off, or it leaves out silence. It may yet come.
+          if (n === 3 && me.runs) { tell("microphone", asked, "silent: " + tried.join("; ")); hint("No sound yet"); on = true; break; }
+          me.close?.();
+          hint("One moment…");
+          await new Promise((go) => setTimeout(go, 250)); // iOS lets go of the sound a little later
+          if (!goes(me)) return;
+        }
+        if (!on) { tell("microphone", asked, "no sound: " + tried.join("; ")); break; }
+        const gone = await lost(me);
         if (!goes(me)) return;
-        if (!why) return report([`try ${n}`, ...tried].join("; "));
-        tried.push(why);
-        // It runs and hears nothing at all: switched off, or it leaves out silence. It may yet come.
-        if (n === 3 && me.runs) { report("silent: " + tried.join("; ")); return hint("No sound from the microphone yet"); }
+        tell("microphone", asked, "lost: " + gone);
         me.close?.();
+        light.end();
         hint("One moment…");
-        await new Promise((go) => setTimeout(go, 250)); // iOS lets go of the sound a little later
+        await new Promise((go) => setTimeout(go, 250));
         if (!goes(me)) return;
       }
-      report("no sound: " + tried.join("; "));
       throw Object.assign(new Error("no sound"), { silent: true });
+    }
+    // Waits until no sound comes any more, and says why; or until the recording is over.
+    async function lost(me) {
+      for (let bad = 0, why = ""; ;) {
+        await new Promise((go) => setTimeout(go, 300));
+        if (!goes(me)) return "";
+        why = me.track.readyState !== "live" ? "ended" : me.track.muted ? "muted" : performance.now() - me.came > 600 ? "no pieces" : "";
+        // Not at once: a page that was busy gets what waited, and a short sound of the system passes.
+        bad = why ? bad + 1 : 0;
+        if (bad === 4 || why === "ended") return why;
+      }
     }
     // The microphone's stream, or null when it takes longer than `ms` (0: however long).
     function granted(audio, ms) {
@@ -233,6 +285,7 @@
         audio.close().catch(() => {});
         if (session && is) try { is.type = "auto"; } catch {}
       };
+      me.track = track;
       const mine = me.close, resume = () => { audio.resume().catch(() => {}); };
       let pieces = 0, loud = false, failed = null;
       audio.audioWorklet.addModule("/pwa/dictation-mic.js").then(() => {
@@ -243,11 +296,12 @@
           if (!data) return end(me);
           pieces++;
           me.runs = true;
+          me.came = performance.now();
           if (!loud) {
             if (!data.loud) return; // digital silence: a microphone that is on hears something in any room
-            loud = true;
+            loud = me.loud = true;
             me.mic = mic;
-            if (me.state === "on" && !me.text) hint("Listening…");
+            if (me.state === "on") { light.start(button); hint(me.text ? "" : "Listening…"); }
           }
           light.level(data.loud);
           w.postMessage({ type: "sound", x: data.x, loud: data.loud }, [data.x.buffer]);
@@ -257,8 +311,6 @@
       resume();
       // A call, or another app, took the sound for a while.
       audio.addEventListener("statechange", () => { if (me.close === mine && loud && goes(me) && audio.state !== "running") resume(); });
-      // Unplugged, or a call took it: what was said until then stays.
-      track.addEventListener("ended", () => { if (loud && goes(me)) stop(); });
       // A headset takes a second or two to give sound, once the audio runs.
       while (!loud && !failed && goes(me) && track.readyState === "live" && performance.now() - began < (audio.state === "running" ? 3000 : 1200)) await new Promise((go) => setTimeout(go, 40));
       if (loud) return "";
@@ -278,23 +330,26 @@
       if (!d) return;
       // The first time the files come from the network. What is said until then is not lost, so nobody
       // has to wait before they speak: only the text comes later.
-      if (m.type === "loading") { if (d.state === "ends" && !d.text) hint(`Almost ready, ${Math.round(m.part * 100)}%`); return; }
+      if (m.type === "loading") { d.loads = performance.now(); if (d.state === "ends") hint(`Almost ready, ${Math.round(m.part * 100)}%`); return; }
       if (m.type === "words" && d.state === "on") {
         const text = [...m.done, ...m.open].join(" ");
-        if (text) hint("");
-        else if (d.mic) hint("Listening…");
+        if (d.mic) hint(text ? "" : "Listening…");
         write(text);
         draw(text, m.done.length);
       }
       if (m.type === "text") {
         try { if (m.lang) localStorage.setItem(NAME, m.lang); } catch {}
-        ended(m.text);
+        if (m.without) {
+          d.lost = true; // it has its word about it
+          say(`${new Intl.DisplayNames(["en"], { type: "language" }).of(m.without)} did not load, so the words may be wrong. Check your connection and try again.`);
+        }
+        ended(m.text, m.lang + (m.without ? " without " + m.without : ""));
       }
       if (m.type === "failed") {
         const text = d.text;
-        if (text) return ended(text);
-        drop();
-        say("Could not turn speech into text. Try again.");
+        if (text) return ended(text, "failed: " + m.why);
+        drop("failed: " + m.why);
+        say(m.net ? "The speech model did not load. Check your connection and try again." : "Could not turn speech into text. Try again.");
       }
     }
 
@@ -308,23 +363,51 @@
       light.level(0);
       hint("");
       const me = d;
+      me.lock?.release();
+      // The model may still be on its way: the square is back, and a press on it ends the wait.
+      setTimeout(() => {
+        if (d !== me || me.state !== "ends") return;
+        button.classList.add("on");
+        name("Stop waiting");
+        if (!me.loads) hint("One moment…");
+      }, 2500);
       if (!me.mic) return end(me);
       me.mic.port.postMessage("end");
       setTimeout(end, 1000, me); // the audio has come to a stop meanwhile, and does not answer
     }
-    async function ended(text) {
+    // The wait for the last words is given up: those that are there stay.
+    function enough() {
       const me = d;
+      worker?.postMessage({ type: "drop" });
+      // A download that goes on is of use the next time. A worker that says nothing is not.
+      if (worker && !(performance.now() - me.loads < 5000)) { worker.terminate(); worker = null; }
+      told(me, "the user stopped waiting");
+      over();
+    }
+    async function ended(text, how = "") {
+      const me = d;
+      me.close?.();
       rest();
       text = text.trim();
       write(text);
-      if (!text) { over(); if (me.then === "send") submit(); return; }
+      button.classList.remove("on");
+      name("Dictate");
+      hint("");
+      told(me, `${text.length} letters ${how}`.trim() + (me.hid ? ", off screen" : ""));
+      if (!text) {
+        const long = performance.now() - me.began > 2500;
+        over();
+        if (me.then === "send") submit();
+        else if (long && me.loud && !me.lost) say("No words heard. Try again.");
+        return;
+      }
       draw(text, Infinity, true);
       me.state = "tidy";
       layer.querySelector(".dict-caret")?.remove();
       light.sweep();
       sheen();
       let better = null;
-      try { better = await tidy(text); } catch {}
+      try { better = await tidy(text, me.hid); } catch {}
       if (d !== me) return;
       dull();
       better = better?.trim();
@@ -354,6 +437,7 @@
     function leave() {
       if (d?.then !== "send") return;
       worker?.postMessage({ type: "drop" });
+      told(d, "sent before its last words");
       over();
       submit();
     }
@@ -362,6 +446,7 @@
     function over() {
       const me = d;
       d = null;
+      me?.lock?.release();
       send.classList.remove("dict-waits");
       cancelAnimationFrame(frame);
       dull();
@@ -374,9 +459,10 @@
       rest();
     }
     // As if nothing was said.
-    function drop() {
+    function drop(why = "dropped") {
       const me = d;
       if (!me) return;
+      told(me, why);
       worker?.postMessage({ type: "drop" });
       if (key() === me.chat) { input.value = me.whole; changed(); }
       over();
@@ -388,11 +474,29 @@
       frame = requestAnimationFrame(watch);
       if (!d) return cancelAnimationFrame(frame);
       // Another chat is in front, or the user writes: the words that are there stay.
-      if (key() !== d.chat || input.value !== d.mine) { worker?.postMessage({ type: "drop" }); over(); }
+      if (key() !== d.chat || input.value !== d.mine) {
+        worker?.postMessage({ type: "drop" });
+        told(d, key() !== d.chat ? "another chat" : "typed over");
+        over();
+      }
+      if (note) note.hidden = !input.value;
     }
     function name(text) { button.title = text; button.setAttribute("aria-label", text); button.setAttribute("aria-pressed", String(text === "Stop")); }
     // What the empty box says; "" gives the box its own words back.
+    let note = null; // the same over the box, which shows its own words only while it is empty
     function hint(text, me = d) {
+      const more = text && text !== "Listening…" ? text : "";
+      if (!more) { note?.remove(); note = null; }
+      else {
+        if (!note) {
+          note = document.createElement("div");
+          note.className = "dict-note";
+          note.setAttribute("role", "status");
+          box.parentElement.append(note);
+        }
+        note.textContent = more;
+        note.hidden = !input.value;
+      }
       if (text) { input.dataset.hint = ""; input.placeholder = text; }
       else if (me) { delete input.dataset.hint; input.placeholder = me.hint; }
     }
@@ -442,6 +546,7 @@
     button.addEventListener("mousedown", (e) => e.preventDefault());
     button.addEventListener("click", () => {
       if (!d || d.state === "cools") { if (d) over(); begin(); } else if (d.state === "on") stop(); else if (d.state === "tidy") over();
+      else if (button.classList.contains("on")) enough();
     });
     // Send, by its button or Enter, before the words are in order: it waits for them. Pressed again, it
     // sends what is there. The button is "stop" while an agent works and nothing is typed on a phone, or
@@ -454,12 +559,18 @@
       if (d.state === "on") stop("send"); else if (d.then === "send") leave(); else sendLater();
     };
     document.addEventListener("click", (e) => { if (d && sends() && e.target?.closest?.("#send-btn")) sent(e); }, true);
-    // iOS stops the page soon after the app leaves the screen. After app.js, which loads a new build
-    // then: not with words in the box.
-    document.addEventListener("visibilitychange", () => { if (document.hidden && box.closest(".lizard-phone")) setTimeout(leave); });
+    // iOS stops the page soon after the app leaves the screen, and its microphone at once: the recording
+    // ends there, its words wait in the box. After app.js, which loads a new build then: not with words
+    // in the box or on their way.
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden || !d || !box.closest(".lizard-phone")) return;
+      d.hid = true;
+      if (d.state === "on") stop();
+      setTimeout(leave);
+    });
     document.addEventListener("keydown", (e) => {
       if (!d || e.isComposing) return;
-      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); if (d.state === "on" || d.state === "ends") drop(); else over(); return; }
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); if (d.state === "on" || d.state === "ends") drop("Escape"); else over(); return; }
       if (e.key === "Enter" && !e.shiftKey && (e.target === input || e.target === button)) sent(e);
     }, true);
     name("Dictate");
@@ -645,9 +756,13 @@
   // The dictated text put in order by an agent the user has signed in to (host/src/tidy.rs). Nothing
   // when no host is there, it is too old to know how, or it takes too long: the words stay as they were.
   const botIncognito = () => !!chats.get(activeId)?.incognito;
-  async function botTidy(text) {
+  // A long text takes an agent longer: about as long as it takes to write it (tidy.rs, wait). `back`: the app
+  // was off screen, and its line to the host may need a moment.
+  async function botTidy(text, back) {
+    for (let i = 0; back && i < 20 && !globalThis.__botConnected?.(); i++) await new Promise((go) => setTimeout(go, 200));
     if (!globalThis.__botSupports?.("tidy")) return null;
-    const m = await globalThis.__botRead({ type: "tidy", text, words: botDictWords(), incognito: botIncognito() }, null, 6000);
+    if (text.length > 6000) { globalThis.__botPhone?.toast("Too long to tidy up. The words stay as you said them."); return null; } // tidy.rs, LONGEST
+    const m = await globalThis.__botRead({ type: "tidy", text, words: botDictWords(), incognito: botIncognito() }, null, 6000 + 6 * text.length);
     return m?.text || null;
   }
   // The microphone is on: the agent starts now, to be up when the words are.

@@ -16,6 +16,10 @@ class H(http.server.BaseHTTPRequestHandler):
         if u.path == "/say":
             if u.query != "tick": print(time.strftime("PROBE %T"), urllib.parse.unquote(u.query), flush=True)
             self.send_response(204); self.end_headers(); return
+        if u.path == "/kill":
+            import subprocess
+            print(time.strftime("PROBE %T"), "KILL", subprocess.run("pkill -9 -f WebKit.WebContent; echo $?", shell=True, capture_output=True, text=True).stdout.strip(), flush=True)
+            self.send_response(204); self.end_headers(); return
         self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers(); self.wfile.write(PAGE)
     def log_message(self, *a): pass
 http.server.ThreadingHTTPServer(("127.0.0.1", 18930), H).serve_forever()

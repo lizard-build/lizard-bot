@@ -21,4 +21,27 @@ final class Probe: XCTestCase {
             sleep(1); shot("\(round)5-after1"); sleep(6); shot("\(round)6-after7")
         }
     }
+
+    func kill() { _ = try? String(contentsOf: URL(string: "http://127.0.0.1:18930/kill")!, encoding: .utf8) }
+    func at(_ app: XCUIApplication, _ x: CGFloat, _ y: CGFloat) { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)).tap() }
+    /// The page's process ends: with nothing over it, under the library, and right after a pick.
+    func testKilled() {
+        let app = XCUIApplication()
+        app.launchEnvironment["LIZARD_BOT_SITE"] = "http://127.0.0.1:18930"
+        app.launch(); sleep(5)
+        say("TEST killed bare"); kill(); sleep(5); shot("k1-bare")
+        at(app, 200, 350); sleep(3)
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Photo Library'")).firstMatch.tap(); sleep(6)
+        say("TEST killed under library"); kill(); sleep(2); shot("k2-library-2s"); sleep(4); shot("k3-library-6s")
+        at(app, 200, 350); sleep(3)
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Photo Library'")).firstMatch.tap(); sleep(6)
+        at(app, 66, 378); sleep(1); at(app, 365, 105)
+        say("TEST killed after pick"); kill(); sleep(2); shot("k4-pick-2s"); sleep(5); shot("k5-pick-7s")
+    }
+    /// The live site, signed out.
+    func testLive() {
+        let app = XCUIApplication()
+        app.launch(); sleep(12); shot("s1-live")
+        kill(); sleep(1); shot("s2-killed-1s"); sleep(3); shot("s3-killed-4s"); sleep(8); shot("s4-killed-12s")
+    }
 }

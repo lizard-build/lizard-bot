@@ -214,6 +214,13 @@
     pressed = { go: expectKeyboard, timer: setTimeout(() => { pressed = null; }, 400) };
     if (document.body.classList.contains("keyboard-open")) inSight(box);
   }, { passive: true, capture: true });
+  // A focus from code brings no keyboard until something else asks for one. The menu of "Add a file"
+  // did: in the iPhone app the keyboard then moved the menu, the menu called the keyboard, without
+  // end, and iOS closed the app. So that focus goes as the finger comes down.
+  document.addEventListener("pointerdown", (e) => {
+    if (desk || !e.target.closest?.("#attach-file-btn") || document.body.classList.contains("keyboard-open")) return;
+    if (typing()) document.activeElement.blur();
+  }, { passive: true, capture: true });
   // The message box swells under the finger (phone.css, box-pressed): 8 px at each side, and by less
   // than one at the top and the foot. A quick tap plays it to its full size too.
   let swollen = null; // { holder, since }

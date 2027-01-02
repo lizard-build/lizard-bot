@@ -337,6 +337,7 @@
       }
       node.addEventListener("change", () => { d[key] = node.value; change?.(); });
       wrap.appendChild(node);
+      botSelect(node);
       parent.appendChild(wrap);
     };
     const choice = (parent, key, label, options, change) => {
@@ -479,7 +480,7 @@
   let botOwnFocus = [], botOwnMore = false;
   function botOwnKeepFocus() {
     const at = document.activeElement?.closest?.(".bot-own-form") ? document.activeElement : null;
-    if (at) botOwnFocus = [at.dataset.key, at.selectionStart];
+    if (at) botOwnFocus = [botFocusKey(at), at.selectionStart];
   }
 
   // The whole tab: the list, or the one model being added or edited. false: a host from before

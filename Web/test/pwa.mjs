@@ -606,8 +606,9 @@ async function settingsTabs() {
     const seen = await evaluate(`(() => { const body = document.getElementById("settings-body"), all = body.getBoundingClientRect(), row = document.getElementById("settings-tabs").getBoundingClientRect();
       const out = [...body.querySelectorAll("button, select, input, .bot-set-name"), ...(${DESK} ? document.querySelectorAll("#settings-tabs button") : [])].filter((e) => { const r = e.getBoundingClientRect(); return r.width && (r.right > all.right + 0.5 || r.left < all.left - 0.5); });
       const small = ${DESK} ? [] : [...body.querySelectorAll("button:not(.settings-switch), select, input")].filter((e) => { const r = e.getBoundingClientRect(); return r.height && r.height < 43.5; });
-      return { cut: out.map((e) => e.outerHTML.slice(0, 90)), small: small.map((e) => e.outerHTML.slice(0, 90)), page: body.innerText, title: document.querySelector(".settings-title").textContent }; })()`);
+      return { cut: out.map((e) => e.outerHTML.slice(0, 90)), lists: [...body.querySelectorAll("select")].filter((e) => e.getBoundingClientRect().height).length, small: small.map((e) => e.outerHTML.slice(0, 90)), page: body.innerText, title: document.querySelector(".settings-title").textContent }; })()`);
     if (seen.cut.length) throw new Error(label + " is cut off: " + seen.cut[0]);
+    if (seen.lists) throw new Error(label + " has a list of the browser's own");
     if (seen.small.length) throw new Error(label + " is too small to press: " + seen.small[0]);
     if (!DESK && seen.title !== label) throw new Error("The header says " + seen.title);
     if (pages.includes(seen.page)) throw new Error(label + " shows another page");
@@ -1423,7 +1424,14 @@ const scenarios = {
       await openSettingsAt("Computer");
       await says("Running");
       const size = await evaluate(`document.querySelector('[data-key="v:Size"]').value`);
-      await evaluate(`(() => { const s = document.querySelector('[data-key="v:Size"]'); s.value = "small"; s.dispatchEvent(new Event("change")); })()`);
+      const list = `document.querySelector('[data-key="v:Size"]').previousElementSibling`;
+      await evaluate(`${list}.click()`);
+      await sleep(250);
+      await screenshot("set-size-menu");
+      await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))`);
+      if (await evaluate(`!!document.querySelector(".bot-choice-menu") || document.getElementById("settings-overlay").classList.contains("hidden")`)) throw Error("Escape did not close the menu alone");
+      await evaluate(`${list}.click()`);
+      await evaluate(`document.querySelector('.bot-choice-menu [data-value="small"]').click()`);
       await says("restarts the computer");
       await screenshot("set-size");
       await press("Cancel");

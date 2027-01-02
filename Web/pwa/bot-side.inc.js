@@ -307,6 +307,7 @@
         n.addEventListener("input", set);
         unit.addEventListener("change", set);
         line.append(el("span", "", "Every"), n, unit);
+        botSelect(unit);
         return line;
       };
       if (t.kind === "every") more.append(often());
@@ -364,6 +365,7 @@
     });
     paint();
     box.append(botField("When", kind), more);
+    botSelect(kind);
   }
   function botHookPart(bot, r) {
     if (r.hook) {

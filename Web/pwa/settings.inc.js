@@ -106,6 +106,7 @@
     }
     s.addEventListener("change", () => change(s.value, s));
     const row = botSetRow(name, { side: s });
+    botSelect(s);
     row.classList.add("bot-set-pick");
     return row;
   }
@@ -433,7 +434,7 @@
     }));
     botSetHead(where);
     botOwnKeepFocus();
-    const held = !document.activeElement?.closest?.(".bot-own-form") && body.contains(document.activeElement) ? document.activeElement.dataset.key : "";
+    const held = !document.activeElement?.closest?.(".bot-own-form") && body.contains(document.activeElement) ? botFocusKey(document.activeElement) : "";
     const screen = [settingsTab, botAgentOpen, isConfigTab(settingsTab) && cfgKeyBy[settingsTab], !!where].join(), top = screen === botSetScreen ? body.scrollTop : 0;
     botSetScreen = screen;
     body.replaceChildren();

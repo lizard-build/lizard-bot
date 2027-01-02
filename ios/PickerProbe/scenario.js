@@ -16,6 +16,6 @@
       for (const s of [1, 2, 4]) { await sleep(s * 1000); await say("picked " + round + " +" + s); }
     }
     spawnSync("pkill", ["-9", "-f", "WebKit.WebContent"]); console.log("PROBE killed");
-    for (const s of [300, 700, 1500, 3000, 6000]) { await sleep(s); await screenshot("killed-" + s); }
+    for (const s of [300, 700, 1500, 3000, 6000]) { await sleep(s); await screenshot("killed-" + s); console.log("PROBE killed +" + s, await look()); }
     console.log("PROBE after the kill", await look());
   },

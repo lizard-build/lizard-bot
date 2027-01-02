@@ -32,7 +32,7 @@ async function simServe(u, req, res) {
 }
 const bridgeScript = `
 ;(() => { const realFetch = window.__realFetch;
-  if (window.__botIOS && !Object.keys(window.__botIOS.storage.local).length) Object.assign(window.__botIOS.storage.local, JSON.parse(JSON.stringify(window.__botTestSeed)));
+  if (window.__botIOS && !Object.keys(window.__botIOS.storage.local).length) Object.assign(window.__botIOS.storage.local, JSON.parse(JSON.stringify(window.__botTestSeed))); if (window.__botIOS && window.__botTestSeed) window.webkit.messageHandlers.bot.postMessage({ op: "storageSet", payload: { area: "local", values: window.__botTestSeed, removed: [] } });
   window.__errors = []; addEventListener("error", (e) => window.__errors.push(e.message)); addEventListener("unhandledrejection", (e) => window.__errors.push(String(e.reason)));
   (async () => { for (;;) { try {
     const m = await (await realFetch("/__eval/next")).json(); if (!m.id) continue;

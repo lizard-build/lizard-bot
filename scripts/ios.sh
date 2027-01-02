@@ -53,7 +53,7 @@ case "${1:-}" in
     (sleep 600; kill $N) & wait $N || true
     cut -c1-900 /tmp/sim.log; tail -25 /tmp/xc.log | cut -c1-300; xcrun simctl io "$id" screenshot /tmp/simout/zz-end.png || true
     for f in ~/Library/Logs/DiagnosticReports/*izard*; do [ -f "$f" ] && { echo "CRASH $f"; python3 ios/PickerProbe/symbols.py "$f"; cp "$f" /tmp/simout/crash.ips; }; done
-    kill $D || true; grep "error:" /tmp/xc.log | head
+    kill $D || true; grep "error:" /tmp/xc.log | head || true
     cd /tmp/simout; for f in *.png; do sips -Z 700 "$f" > /dev/null; done; mkdir -p "$OUT"; tar cf "$OUT/app.png" *.png $(ls *.ips 2>/dev/null); exit 1 ;;
   shot)
     project

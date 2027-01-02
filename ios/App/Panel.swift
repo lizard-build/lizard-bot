@@ -93,8 +93,14 @@ final class Panel: UIViewController {
     @objc private func keyboardMoves(_ note: Notification) {
         guard loaded, let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect, let window = view.window else { return }
         let frame = view.convert(window.convert(end, from: window.screen.coordinateSpace), from: window)
-        let height = max(0, view.bounds.maxY - frame.minY)
+        let height = Self.keyboardHeight(frame, in: view.bounds)
         js("window.__botKeyboard?.(\(Double(height)), \(Date().timeIntervalSince1970 * 1000))")
+    }
+
+    /// How much of the view the keyboard covers from below. iOS can give an empty frame at the top of
+    /// the screen for a keyboard that is not there (the photo library closes): that is 0, not all of it.
+    static func keyboardHeight(_ frame: CGRect, in bounds: CGRect) -> CGFloat {
+        frame.isEmpty || frame.minY <= bounds.minY ? 0 : max(0, bounds.maxY - frame.minY)
     }
 
     private func load() {

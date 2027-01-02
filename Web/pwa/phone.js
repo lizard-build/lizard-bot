@@ -61,7 +61,9 @@
   }
   window.__botKeyboard = (h, at) => {
     if (desk) return;
-    const go = () => keyboardTo(typing() && h > 80 ? Math.round(h) : 0, at);
+    // As tall as the screen is no keyboard: an app from before 2027-01-02 says so when iOS gives the
+    // keyboard an empty frame (a photo was picked), and the page shrank to nothing, all dark.
+    const go = () => keyboardTo(typing() && h > 80 && h < innerHeight * 0.8 ? Math.round(h) : 0, at);
     clearTimeout(pressed?.timer);
     if (pressed) Object.assign(pressed, { go, timer: setTimeout(clicked, 80) }); else go();
   };

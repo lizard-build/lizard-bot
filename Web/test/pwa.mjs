@@ -4506,6 +4506,19 @@ const scenarios = {
       await waitFor(`document.body.innerText.includes("This is a test reply")`, 20000);
       await waitFor(`iosCalls.some((c) => c[0] === "turnDone") && iosCalls.some((c) => c[0] === "storageSet" && c[1].values.rkChatV2)`, 10000);
     });
+    await step("Add a file takes away a focus that has no keyboard, and leaves one that has", async () => {
+      const press = async (kb) => {
+        await evaluate(`(document.getElementById("composer-input").focus(), 1)`);
+        await sleep(900); // phone.js looks at the keyboard after a blur and a focus, and Chrome has none
+        await evaluate(`(window.__botKeyboard(${kb}, Date.now()), 1)`);
+        await sleep(600);
+        return evaluate(`(document.getElementById("attach-file-btn").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })), document.activeElement?.id || "")`);
+      };
+      const without = await press(0), up = await press(336);
+      await evaluate(`(window.__botKeyboard(0, Date.now()), 1)`);
+      await sleep(500);
+      if (without === "composer-input" || up !== "composer-input") throw new Error(JSON.stringify({ without, up }));
+    });
     // A picked photo puts the focus in the message box while the photo library leaves the screen; the
     // app could then tell of a keyboard as tall as the screen, and the page shrank to nothing.
     await step("a picked photo leaves the chat on screen, whatever iOS says of the keyboard", async () => {

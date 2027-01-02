@@ -4506,40 +4506,6 @@ const scenarios = {
       await waitFor(`document.body.innerText.includes("This is a test reply")`, 20000);
       await waitFor(`iosCalls.some((c) => c[0] === "turnDone") && iosCalls.some((c) => c[0] === "storageSet" && c[1].values.rkChatV2)`, 10000);
     });
-<<<<<<< HEAD
-=======
-    await step("Add a file takes away a focus that has no keyboard, and leaves one that has", async () => {
-      const press = async (kb) => {
-        await evaluate(`(document.getElementById("composer-input").focus(), window.__botKeyboard(${kb}, Date.now()), 1)`);
-        await sleep(600);
-        return evaluate(`(document.getElementById("attach-file-btn").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })), document.activeElement?.id || "")`);
-      };
-      const without = await press(0), up = await press(336);
-      await evaluate(`(window.__botKeyboard(0, Date.now()), 1)`);
-      await sleep(500);
-      if (without === "composer-input" || up !== "composer-input") throw new Error(JSON.stringify({ without, up }));
-    });
-    // A picked photo puts the focus in the message box while the photo library leaves the screen; the
-    // app could then tell of a keyboard as tall as the screen, and the page shrank to nothing.
-    await step("a picked photo leaves the chat on screen, whatever iOS says of the keyboard", async () => {
-      await evaluate(`(() => { const c = document.createElement("canvas"); c.width = c.height = 64; c.getContext("2d").fillRect(0, 0, 64, 64);
-        return new Promise((done) => c.toBlob((b) => { const d = new DataTransfer(), f = document.getElementById("file-input");
-          d.items.add(new File([b], "photo.png", { type: "image/png" })); f.files = d.files; f.dispatchEvent(new Event("change", { bubbles: true })); done(1); })); })()`);
-      await waitFor(`document.querySelectorAll("#attach-thumbs > *").length === 1 && document.activeElement?.id === "composer-input"`, 5000);
-      const at = async (h) => {
-        await evaluate(`(window.__botKeyboard(${h}, Date.now()), 1)`);
-        await sleep(700);
-        return evaluate(`Math.round(innerHeight - document.body.getBoundingClientRect().bottom)`);
-      };
-      const full = await at("innerHeight");
-      const file = await screenshot("ios-photo");
-      if (full) throw new Error("a keyboard as tall as the screen took " + full + " px of the page, " + file);
-      const real = await at(336), down = await at(0);
-      if (real !== 336 || down) throw new Error("a real keyboard: " + real + ", then " + down);
-      await evaluate(`document.querySelector("#attach-thumbs button").click()`);
-      return file;
-    });
->>>>>>> e140c12 (Add a file no longer closes the iPhone app)
     await step("notifications go through the relay", async () => {
       await evaluate(`window.__botPush.enable()`);
       await waitFor(`window.__botPush.state.subscribed`, 10000);

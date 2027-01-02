@@ -5,6 +5,7 @@
     await waitFor(opened, 180000); await sleep(2000); await say("opened");
     const spot = async (q) => JSON.parse(await evaluate(`(() => { const r = ${q}.getBoundingClientRect(); return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 }); })()`));
     const stack = (why) => { const r = spawnSync("sh", ["-c", "P=$(pgrep -f 'LizardBot.app/LizardBot' | head -1); echo pid $P; ps -o %cpu,rss,stat -p $P; sample $P 1 -mayDie 2>/dev/null | sed -n '/Call graph/,/Thread_.*[^m]$/p' | head -90"]); console.log("STACK", why, "\n" + r.stdout.toString()); };
+    console.log("PAGE", await evaluate(`JSON.stringify({ input: (() => { const i = document.getElementById("file-input"), r = i.getBoundingClientRect(); return [getComputedStyle(i).display, r.width, r.height, i.outerHTML]; })() })`));
     let taps = 0;
     const real = act; const tapped = async (a) => { const n = ++taps, t = setTimeout(() => stack("20 s after tap " + n), 20000); try { return await real(a); } finally { clearTimeout(t); } };
     for (const round of [1, 2, 3]) {
